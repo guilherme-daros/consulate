@@ -42,18 +42,24 @@ playground/
 ## Build, Run Examples & Test
 
 ```bash
-# Build examples and run all unit + compile-fail tests
+# Build host examples and run all unit + compile-fail tests
 ./scripts/build --tests --examples
 
-# Build only a single example
+# Cross-compile RP2040 firmware (.uf2) using pico-sdk (Option A)
+./scripts/build --firmware
+
+# Flash the built .uf2 to a Pico in BOOTSEL mode from WSL2 (auto-detects RPI-RP2/RP2350)
+./scripts/flash-uf2 build/pico/uart_demo/UartDemo.uf2 --wait
+
+# Build only a single host example
 ./scripts/build --example UartDriverApp
 ./output/UartDriverApp
 
-# Use a specific compiler or Release mode
+# Use a specific host compiler or Release mode
 ./scripts/build --tests --examples --compiler clang++ --release
 
 # Clean build artifacts
 ./scripts/build --clean
 ```
 
-See [docs/architecture.md](docs/architecture.md) for design details on the hybrid `requires` + `static_assert` safety model and hardware/host backend separation.
+See [docs/architecture.md](docs/architecture.md) for design details on the hybrid `requires` + `static_assert` safety model and hardware/host backend separation, and [docs/bare-metal-plan.md](docs/bare-metal-plan.md) for the roadmap from `pico-sdk` bring-up to standalone bare-metal RP2040 firmware.

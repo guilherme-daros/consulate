@@ -1,2 +1,25 @@
+# Default: host build (libs/, examples/, tests/)
 CompileFlags:
-  Add: [-std=c++23, -Wall, -pedantic, -Wextra]
+  CompilationDatabase: build/host
+  Add: [-std=c++23, -Wall, -Wextra, -Wpedantic]
+
+---
+# RP2040 cross-compiled firmware (uses build/pico/ + ARM newlib/libstdc++ sysroot)
+If:
+  PathMatch: firmware/.*
+CompileFlags:
+  CompilationDatabase: build/pico
+  Add:
+    - --target=arm-none-eabi
+    - -isystem
+    - /usr/lib/arm-none-eabi/include/c++/14.2.1
+    - -isystem
+    - /usr/lib/arm-none-eabi/include/c++/14.2.1/arm-none-eabi/thumb/v6-m/nofp
+    - -isystem
+    - /usr/lib/arm-none-eabi/include/c++/14.2.1/backward
+    - -isystem
+    - /usr/lib/gcc/arm-none-eabi/14.2.1/include
+    - -isystem
+    - /usr/lib/gcc/arm-none-eabi/14.2.1/include-fixed
+    - -isystem
+    - /usr/lib/arm-none-eabi/include

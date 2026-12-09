@@ -210,13 +210,17 @@ struct UartHw {
   Dmacr dmacr;
 };
 
-// On actual RP2040 silicon, these bind directly to MMIO with zero overhead:
-inline UartHw<mmio::Rp2040AtomicOps>& uart0() noexcept {
-  return *reinterpret_cast<UartHw<mmio::Rp2040AtomicOps>*>(kUart0Base);
-}
-
-inline UartHw<mmio::Rp2040AtomicOps>& uart1() noexcept {
-  return *reinterpret_cast<UartHw<mmio::Rp2040AtomicOps>*>(kUart1Base);
+// On actual RP2040 silicon, binds directly to MMIO with zero overhead.
+// Templated by instance index (0 or 1) to avoid colliding with pico-sdk's
+// global `uart0` / `uart1` preprocessor macros.
+template <unsigned Index>
+inline UartHw<mmio::Rp2040AtomicOps>& uart() noexcept {
+  static_assert(Index < 2u, "RP2040 only has UART0 (0) and UART1 (1)!");
+  if constexpr (Index == 0u) {
+    return *reinterpret_cast<UartHw<mmio::Rp2040AtomicOps>*>(kUart0Base);
+  } else {
+    return *reinterpret_cast<UartHw<mmio::Rp2040AtomicOps>*>(kUart1Base);
+  }
 }
 
 // Verify exact hardware struct layout against pico-sdk's uart_hw_t

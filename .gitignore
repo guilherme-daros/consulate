@@ -2,8 +2,9 @@
 /.cache
 /.bin
 /build
-/build-*
+__pycache__/
 
 # Output
 /output
 /compile_commands.json
+/firmware/compile_commands.json

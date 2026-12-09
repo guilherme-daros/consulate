@@ -14,7 +14,10 @@ target_link_libraries(pico-mmio-tests PRIVATE pico::mmio gtest_main)
 target_compile_options(pico-mmio-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(pico-mmio-tests)
 
-add_executable(pico-rp2040-tests rp2040/TestUart.cpp)
+add_executable(pico-rp2040-tests
+  rp2040/TestUart.cpp
+  rp2040/TestGpioLed.cpp
+)
 target_include_directories(pico-rp2040-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(pico-rp2040-tests PRIVATE pico::rp2040 gtest_main)
 target_compile_options(pico-rp2040-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)

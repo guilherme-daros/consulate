@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Flash a .uf2 firmware image to a Raspberry Pi Pico from WSL2 via drvfs."""
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+BOOTSEL_LABELS = ("RPI-RP2", "RP2350")
+POWERSHELL_FALLBACK = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+
+
+def find_powershell() -> str | None:
+    ps = shutil.which("powershell.exe")
+    if ps:
+        return ps
+    if os.path.isfile(POWERSHELL_FALLBACK):
+        return POWERSHELL_FALLBACK
+    return None
+
+
+def detect_pico_drive() -> tuple[str, str] | None:
+    """Ask Windows for the drive letter of a mounted RPI-RP2 or RP2350 volume."""
+    ps = find_powershell()
+    if not ps:
+        return None
+
+    ps_script = (
+        "Get-Volume | Where-Object { $_.FileSystemLabel -in @('RPI-RP2','RP2350') -and $_.DriveLetter } "
+        "| Select-Object -First 1 | ForEach-Object { \"$($_.DriveLetter):$($_.FileSystemLabel)\" }"
+    )
+    res = subprocess.run(
+        [ps, "-NoProfile", "-NonInteractive", "-Command", ps_script],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return None
+
+    output = res.stdout.strip()
+    if not output:
+        return None
+
+    match = re.fullmatch(r"([A-Za-z]):(.+)", output)
+    if not match:
+        return None
+    return match.group(1).upper(), match.group(2).strip()
+
+
+def normalize_drive(raw: str) -> str:
+    cleaned = raw.strip().rstrip(":/\\").upper()
+    if not re.fullmatch(r"[A-Z]", cleaned):
+        print(f"Error: Invalid Windows drive letter '{raw}'. Expected e.g. 'E' or 'E:'.", file=sys.stderr)
+        sys.exit(2)
+    return cleaned
+
+
+def run_cmd(cmd: list[str], check: bool = True) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(cmd, text=True, check=check)
+
+
+def is_mounted(mount_point: Path) -> bool:
+    res = subprocess.run(["mountpoint", "-q", str(mount_point)], check=False)
+    return res.returncode == 0
+
+
+def unmount_quiet(mount_point: Path) -> None:
+    if is_mounted(mount_point):
+        # Lazy unmount (-l) handles the Pico rebooting and disconnecting immediately after copy.
+        subprocess.run(["sudo", "umount", "-l", str(mount_point)], stderr=subprocess.DEVNULL, check=False)
+
+
+def wait_for_drive(explicit_drive: str | None, timeout_s: float) -> tuple[str, str]:
+    deadline = time.monotonic() + timeout_s
+    printed_wait = False
+
+    while True:
+        if explicit_drive:
+            return explicit_drive, "specified"
+
+        detected = detect_pico_drive()
+        if detected:
+            return detected
+
+        if time.monotonic() >= deadline:
+            break
+
+        if not printed_wait:
+            print("Waiting for Pico in BOOTSEL mode (RPI-RP2 / RP2350)...")
+            printed_wait = True
+        time.sleep(0.5)
+
+    if find_powershell() is None:
+        print(
+            "Error: powershell.exe not found; cannot auto-detect drive letter. "
+            "Pass it explicitly with --drive (e.g. --drive E).",
+            file=sys.stderr,
+        )
+    else:
+        print(
+            "Error: No RPI-RP2 / RP2350 drive found. Hold BOOTSEL while plugging in the Pico, "
+            "or pass --drive <LETTER>.",
+            file=sys.stderr,
+        )
+    sys.exit(1)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Mount a Pico BOOTSEL drive in WSL2 via drvfs and flash a .uf2 file."
+    )
+    parser.add_argument("uf2", type=Path, help="Path to the .uf2 file to flash.")
+    parser.add_argument("-d", "--drive", type=str, default=None, help="Windows drive letter (e.g. E or E:).")
+    parser.add_argument("-m", "--mount-point", type=Path, default=Path("/mnt/pico"), help="WSL mount directory.")
+    parser.add_argument("-w", "--wait", action="store_true", help="Wait for RPI-RP2 / RP2350 drive to appear.")
+    parser.add_argument("--timeout", type=float, default=30.0, help="Seconds to wait when --wait is set (default: 30).")
+    parser.add_argument("--force", action="store_true", help="Skip INFO_UF2.TXT safety check.")
+    parser.add_argument("--keep-mounted", action="store_true", help="Do not unmount after flashing.")
+    args = parser.parse_args()
+
+    uf2_path: Path = args.uf2.resolve()
+    if not uf2_path.is_file():
+        print(f"Error: UF2 file not found: {uf2_path}", file=sys.stderr)
+        sys.exit(1)
+    if uf2_path.suffix.lower() != ".uf2":
+        print(f"Error: Expected a .uf2 file, got: {uf2_path.name}", file=sys.stderr)
+        sys.exit(2)
+
+    explicit_drive = normalize_drive(args.drive) if args.drive else None
+    drive_letter, label = wait_for_drive(explicit_drive, args.timeout if args.wait else 0.0)
+    mount_point: Path = args.mount_point
+
+    print(f"Found target drive {drive_letter}: ({label})")
+
+    if not mount_point.exists():
+        run_cmd(["sudo", "mkdir", "-p", str(mount_point)])
+
+    # Clear any stale mount from a previously rebooted Pico.
+    unmount_quiet(mount_point)
+
+    try:
+        print(f"Mounting {drive_letter}: at {mount_point}...")
+        run_cmd(["sudo", "mount", "-t", "drvfs", f"{drive_letter}:", str(mount_point)])
+
+        info_file = mount_point / "INFO_UF2.TXT"
+        if not info_file.is_file():
+            if not args.force:
+                print(
+                    f"Error: {info_file} not found on {drive_letter}:. Refusing to flash an unrecognized drive "
+                    "(pass --force to override).",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
+        else:
+            first_line = info_file.read_text(errors="replace").splitlines()[0].strip()
+            print(f"Bootloader: {first_line}")
+
+        dest = mount_point / uf2_path.name
+        print(f"Copying {uf2_path.name} ({uf2_path.stat().st_size} bytes) -> {dest}...")
+        # Use cp + sync rather than shutil.copy2 since drvfs metadata chmod/utime can fail once the Pico reboots.
+        run_cmd(["cp", str(uf2_path), str(dest)])
+        subprocess.run(["sync"], check=False)
+        print("Flash complete! The Pico should now reboot into the new firmware.")
+    except subprocess.CalledProcessError as exc:
+        print(f"Error: Command failed with exit code {exc.returncode}: {' '.join(exc.cmd)}", file=sys.stderr)
+        sys.exit(exc.returncode)
+    finally:
+        if not args.keep_mounted:
+            unmount_quiet(mount_point)
+
+
+if __name__ == "__main__":
+    main()
