@@ -88,7 +88,11 @@ def main():
         fw_build_type = "Release" if args.release else "RelWithDebInfo"
         configure_firmware(board=args.board, build_type=fw_build_type)
         build(build_dir=PICO_BUILD_DIR)
-        print(f"\nFirmware UF2 ready: {PICO_BUILD_DIR}/uart_demo/UartDemo.uf2")
+        print(f"\nFirmware UF2s ready under {PICO_BUILD_DIR}/demo/:")
+        for root, _, files in os.walk(os.path.join(PICO_BUILD_DIR, "demo")):
+            for f in sorted(files):
+                if f.endswith(".uf2"):
+                    print(f"  {os.path.join(root, f)}")
 
     if args.examples or args.example or args.tests or not args.firmware:
         configure(

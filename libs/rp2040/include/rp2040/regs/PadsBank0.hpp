@@ -1,5 +1,5 @@
-#ifndef PICO_RP2040_PADSBANK0_HPP
-#define PICO_RP2040_PADSBANK0_HPP
+#ifndef PICO_RP2040_REGS_PADSBANK0_HPP
+#define PICO_RP2040_REGS_PADSBANK0_HPP
 
 #include <cstddef>
 #include <cstdint>
@@ -9,15 +9,14 @@
 #include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
-#include "rp2040/IoBank0.hpp"
+#include "rp2040/AddressMap.hpp"
+#include "rp2040/regs/IoBank0.hpp"
 
 // RP2040 User Bank 0 Pads register block matching pico-sdk:
 //   - src/rp2040/hardware_regs/include/hardware/regs/pads_bank0.h
 //   - src/rp2040/hardware_structs/include/hardware/structs/pads_bank0.h
 
-namespace rp2040 {
-
-inline constexpr std::uintptr_t kPadsBank0Base = 0x4001c000u;
+namespace rp2040::regs {
 
 enum class PadVoltage : std::uint32_t {
   V3_3 = 0,
@@ -37,13 +36,13 @@ enum class SlewRate : std::uint32_t {
 };
 
 template <typename AtomicOps = mmio::Rp2040AtomicOps>
-struct PadsBank0Hw {
+struct PadsBank0 {
   // 0x00: Bank voltage select
   struct VoltageSelect : mmio::Register<VoltageSelect, mmio::access::RW, AtomicOps> {
     using Select = mmio::EnumField<VoltageSelect, 0, 1, PadVoltage>;  // [0] VOLTAGE_SELECT
   };
 
-  // 0x04..0x78: Per-GPIO pad control (reset value: 0x56 -> IE=1, DRIVE=4mA, PDE=1, SCHMITT=1)
+  // 0x04..0x78: Per-GPIO pad control (reset: 0x56 -> IE=1, DRIVE=4mA, PDE=1, SCHMITT=1)
   struct PadCtrl : mmio::Register<PadCtrl, mmio::access::RW, AtomicOps> {
     using SlewFast = mmio::EnumField<PadCtrl, 0, 1, SlewRate>;    // [0]   SLEWFAST
     using Schmitt = mmio::FlagField<PadCtrl, 1>;                  // [1]   SCHMITT
@@ -58,16 +57,16 @@ struct PadsBank0Hw {
   PadCtrl io[kNumBank0Gpios];
 };
 
-inline PadsBank0Hw<mmio::Rp2040AtomicOps>& pads_bank0() noexcept {
-  return *reinterpret_cast<PadsBank0Hw<mmio::Rp2040AtomicOps>*>(kPadsBank0Base);
+inline PadsBank0<mmio::Rp2040AtomicOps>& pads_bank0() noexcept {
+  return addr::mmio_at<PadsBank0<mmio::Rp2040AtomicOps>, addr::kPadsBank0>();
 }
 
-using HwPadsBank0 = PadsBank0Hw<mmio::Rp2040AtomicOps>;
+using HwPadsBank0 = PadsBank0<mmio::Rp2040AtomicOps>;
 static_assert(std::is_standard_layout_v<HwPadsBank0>);
 static_assert(sizeof(HwPadsBank0) == 0x007c);
 static_assert(offsetof(HwPadsBank0, voltage_select) == 0x0000);
 static_assert(offsetof(HwPadsBank0, io) == 0x0004);
 
-}  // namespace rp2040
+}  // namespace rp2040::regs
 
 #endif

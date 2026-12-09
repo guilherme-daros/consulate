@@ -1,5 +1,5 @@
-#ifndef PICO_RP2040_UART_HPP
-#define PICO_RP2040_UART_HPP
+#ifndef PICO_RP2040_REGS_UART_HPP
+#define PICO_RP2040_REGS_UART_HPP
 
 #include <cstddef>
 #include <cstdint>
@@ -9,15 +9,13 @@
 #include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
+#include "rp2040/AddressMap.hpp"
 
 // Real RP2040 PL011 UART peripheral register block matching pico-sdk:
 //   - src/rp2040/hardware_regs/include/hardware/regs/uart.h
 //   - src/rp2040/hardware_structs/include/hardware/structs/uart.h
 
-namespace rp2040 {
-
-inline constexpr std::uintptr_t kUart0Base = 0x40034000u;
-inline constexpr std::uintptr_t kUart1Base = 0x40038000u;
+namespace rp2040::regs {
 
 enum class WordLength : std::uint32_t {
   Bits5 = 0b00,
@@ -45,7 +43,7 @@ enum class FifoLevel : std::uint32_t {
 };
 
 template <typename AtomicOps = mmio::Rp2040AtomicOps>
-struct UartHw {
+struct Uart {
   // 0x00: Data Register (UARTDR) - FIFO push/pop, no RMW/aliases
   struct Dr : mmio::Register<Dr, mmio::access::Fifo, AtomicOps> {
     using Data = mmio::Field<Dr, 0, 8>;  // [7:0]  DATA
@@ -210,21 +208,17 @@ struct UartHw {
   Dmacr dmacr;
 };
 
-// On actual RP2040 silicon, binds directly to MMIO with zero overhead.
-// Templated by instance index (0 or 1) to avoid colliding with pico-sdk's
-// global `uart0` / `uart1` preprocessor macros.
 template <unsigned Index>
-inline UartHw<mmio::Rp2040AtomicOps>& uart() noexcept {
+inline Uart<mmio::Rp2040AtomicOps>& uart() noexcept {
   static_assert(Index < 2u, "RP2040 only has UART0 (0) and UART1 (1)!");
   if constexpr (Index == 0u) {
-    return *reinterpret_cast<UartHw<mmio::Rp2040AtomicOps>*>(kUart0Base);
+    return addr::mmio_at<Uart<mmio::Rp2040AtomicOps>, addr::kUart0>();
   } else {
-    return *reinterpret_cast<UartHw<mmio::Rp2040AtomicOps>*>(kUart1Base);
+    return addr::mmio_at<Uart<mmio::Rp2040AtomicOps>, addr::kUart1>();
   }
 }
 
-// Verify exact hardware struct layout against pico-sdk's uart_hw_t
-using HwUart = UartHw<mmio::Rp2040AtomicOps>;
+using HwUart = Uart<mmio::Rp2040AtomicOps>;
 static_assert(std::is_standard_layout_v<HwUart>);
 static_assert(sizeof(HwUart) == 0x004c);
 static_assert(offsetof(HwUart, dr) == 0x0000);
@@ -242,6 +236,6 @@ static_assert(offsetof(HwUart, mis) == 0x0040);
 static_assert(offsetof(HwUart, icr) == 0x0044);
 static_assert(offsetof(HwUart, dmacr) == 0x0048);
 
-}  // namespace rp2040
+}  // namespace rp2040::regs
 
 #endif

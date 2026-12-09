@@ -1,5 +1,5 @@
-#ifndef PICO_RP2040_SIO_HPP
-#define PICO_RP2040_SIO_HPP
+#ifndef PICO_RP2040_REGS_SIO_HPP
+#define PICO_RP2040_REGS_SIO_HPP
 
 #include <cstddef>
 #include <cstdint>
@@ -7,8 +7,8 @@
 
 #include "mmio/Access.hpp"
 #include "mmio/AtomicOps.hpp"
-#include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
+#include "rp2040/AddressMap.hpp"
 
 // RP2040 Single-Cycle I/O (SIO) GPIO register block matching pico-sdk:
 //   - src/rp2040/hardware_regs/include/hardware/regs/sio.h
@@ -17,15 +17,11 @@
 // Important hardware note: SIO sits on the Cortex-M0+ IOPORT (0xd0000000) and
 // does NOT support RP2040's +0x1000/+0x2000/+0x3000 APB atomic aliases.
 // Instead, it exposes dedicated single-cycle write-only SET/CLR/XOR registers.
-// Modeling gpio_out/gpio_oe with access::Fifo forbids accidental APB alias
-// calls while still allowing direct read/write.
 
-namespace rp2040 {
-
-inline constexpr std::uintptr_t kSioBase = 0xd0000000u;
+namespace rp2040::regs {
 
 template <typename AtomicOps = mmio::Rp2040AtomicOps>
-struct SioHw {
+struct Sio {
   struct Cpuid : mmio::Register<Cpuid, mmio::access::RO, AtomicOps> {};
   struct GpioIn : mmio::Register<GpioIn, mmio::access::RO, AtomicOps> {};
   struct GpioHiIn : mmio::Register<GpioHiIn, mmio::access::RO, AtomicOps> {};
@@ -53,9 +49,6 @@ struct SioHw {
   GpioOeClr gpio_oe_clr;    // 0x28
   GpioOeTogl gpio_oe_togl;  // 0x2c
 
-  // Single-cycle atomic GPIO output / OE operations.
-  // Under SimulatedRp2040AtomicOps, also mirrors the hardware effect into
-  // gpio_out / gpio_oe so host tests observe identical state to silicon.
   void set_out_mask(std::uint32_t mask) noexcept {
     gpio_set.write_raw(mask);
     if constexpr (std::is_same_v<AtomicOps, mmio::SimulatedRp2040AtomicOps>) {
@@ -99,11 +92,9 @@ struct SioHw {
   }
 };
 
-inline SioHw<mmio::Rp2040AtomicOps>& sio() noexcept {
-  return *reinterpret_cast<SioHw<mmio::Rp2040AtomicOps>*>(kSioBase);
-}
+inline Sio<mmio::Rp2040AtomicOps>& sio() noexcept { return addr::mmio_at<Sio<mmio::Rp2040AtomicOps>, addr::kSio>(); }
 
-using HwSio = SioHw<mmio::Rp2040AtomicOps>;
+using HwSio = Sio<mmio::Rp2040AtomicOps>;
 static_assert(std::is_standard_layout_v<HwSio>);
 static_assert(offsetof(HwSio, cpuid) == 0x0000);
 static_assert(offsetof(HwSio, gpio_in) == 0x0004);
@@ -117,6 +108,6 @@ static_assert(offsetof(HwSio, gpio_oe_set) == 0x0024);
 static_assert(offsetof(HwSio, gpio_oe_clr) == 0x0028);
 static_assert(offsetof(HwSio, gpio_oe_togl) == 0x002c);
 
-}  // namespace rp2040
+}  // namespace rp2040::regs
 
 #endif

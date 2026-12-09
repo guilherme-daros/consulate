@@ -8,8 +8,9 @@ A zero-overhead, C++23 header-only MMIO register and RP2040 peripheral driver co
 
 | Library | CMake Target | Description |
 | --- | --- | --- |
-| `mmio` | `pico::mmio` | Access policies & concepts (`RO`, `WO`, `RW`, `Fifo`, `W1C`), RP2040 atomic alias backends, `Field` / `EnumField` / `FlagField`, CRTP `Register` |
-| `rp2040` | `pico::rp2040` | RP2040 PL011 `UartHw` MMIO register map (exact `uart_hw_t` layout) and RAII-guarded `UartDriver` |
+| `mmio` | `pico::mmio` | Access policies & concepts (`RO`, `WO`, `RW`, `Fifo`, `W1C`, `RW1C`), RP2040 atomic alias backends, `Field` / `EnumField` / `FlagField`, CRTP `Register` |
+| `drivers` | `pico::drivers` | Chip-agnostic HAL concepts (`OutputPin`, `InputPin`) and device drivers (`Led`) |
+| `rp2040` | `pico::rp2040` | RP2040 `AddressMap`, silicon register maps (`regs/`), peripheral HAL (`hal/`), and Raspberry Pi Pico board bindings (`board/Pico.hpp`) |
 | Everything | `pico::all` | Umbrella interface target linking all libraries |
 
 ## Project Layout
@@ -20,23 +21,32 @@ playground/
 ├── .clang-format
 ├── .clangd
 ├── docs/
-│   └── architecture.md
+│   ├── architecture.md
+│   └── bare-metal-plan.md
+├── firmware/
+│   └── demo/{blink,uart}/     # Real RP2040 Pico firmware (.uf2)
 ├── scripts/
-│   └── build
+│   ├── build
+│   └── flash-uf2
 ├── libs/
 │   ├── mmio/
-│   │   ├── README.md
 │   │   ├── include/mmio/      # Access.hpp, AtomicOps.hpp, Field.hpp, Register.hpp
 │   │   └── examples/          # RegisterApp
+│   ├── drivers/
+│   │   └── include/drivers/   # Concepts.hpp, Led.hpp
 │   └── rp2040/
-│       ├── README.md
-│       ├── include/rp2040/    # Uart.hpp, UartDriver.hpp
+│       ├── include/rp2040/
+│       │   ├── AddressMap.hpp
+│       │   ├── regs/          # IoBank0, PadsBank0, Sio, Timer, Uart
+│       │   ├── hal/           # Gpio, Timer, Uart
+│       │   └── board/         # Pico.hpp
 │       └── examples/          # UartDriverApp
 └── tests/
     ├── CMakeLists.txt         # GoogleTest unit suites + CTest compile-fail checks
     ├── support/               # Host mock platform helpers
     ├── mmio/                  # TestMmio.cpp, TestCompileFail.cpp
-    └── rp2040/                # TestUart.cpp
+    ├── drivers/               # TestLed.cpp
+    └── rp2040/                # TestGpio.cpp, TestTimer.cpp, TestUart.cpp
 ```
 
 ## Build, Run Examples & Test
@@ -49,7 +59,7 @@ playground/
 ./scripts/build --firmware
 
 # Flash the built .uf2 to a Pico in BOOTSEL mode from WSL2 (auto-detects RPI-RP2/RP2350)
-./scripts/flash-uf2 build/pico/uart_demo/UartDemo.uf2 --wait
+./scripts/flash-uf2 build/pico/demo/uart/UartDemo.uf2 --wait
 
 # Build only a single host example
 ./scripts/build --example UartDriverApp

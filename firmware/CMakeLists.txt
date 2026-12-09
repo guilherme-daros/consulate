@@ -27,4 +27,4 @@ set(PICO_MMIO_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(PICO_MMIO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/.." "${CMAKE_CURRENT_BINARY_DIR}/pico-mmio")
 
-add_subdirectory(uart_demo)
+add_subdirectory(demo)

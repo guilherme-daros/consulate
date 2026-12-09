@@ -1,31 +1,31 @@
 #include "mmio/AtomicOps.hpp"
-#include "rp2040/Uart.hpp"
+#include "rp2040/regs/Uart.hpp"
 
 // Negative compilation test harness invoked by CTest with -DTEST_FAIL_*.
 void compile_fail_cases() {
-  using Uart = rp2040::UartHw<mmio::SimulatedRp2040AtomicOps>;
-  Uart hw{};
+  using UartRegs = rp2040::regs::Uart<mmio::SimulatedRp2040AtomicOps>;
+  UartRegs regs{};
 
 #ifdef TEST_FAIL_CROSS_REGISTER
-  hw.lcr_h.modify(Uart::Cr::UartEn::enable());
+  regs.lcr_h.modify(UartRegs::Cr::UartEn::enable());
 #endif
 #ifdef TEST_FAIL_WRITE_RO
-  hw.fr.write(Uart::Fr::TxFe::enable());
+  regs.fr.write(UartRegs::Fr::TxFe::enable());
 #endif
 #ifdef TEST_FAIL_READ_W1C
-  (void)hw.icr.read();
+  (void)regs.icr.read();
 #endif
 #ifdef TEST_FAIL_MODIFY_W1C
-  hw.icr.modify(Uart::Icr::RxIc::enable());
+  regs.icr.modify(UartRegs::Icr::RxIc::enable());
 #endif
 #ifdef TEST_FAIL_MODIFY_FIFO
-  hw.dr.modify(Uart::Dr::Data::value('B'));
+  regs.dr.modify(UartRegs::Dr::Data::value('B'));
 #endif
 #ifdef TEST_FAIL_OVERLAPPING_FIELDS
-  hw.lcr_h.modify(Uart::LcrH::Wlen::value(rp2040::WordLength::Bits8),
-                  Uart::LcrH::Wlen::value(rp2040::WordLength::Bits7));
+  regs.lcr_h.modify(UartRegs::LcrH::Wlen::value(rp2040::regs::WordLength::Bits8),
+                    UartRegs::LcrH::Wlen::value(rp2040::regs::WordLength::Bits7));
 #endif
 #ifdef TEST_FAIL_SET_MULTIBIT
-  hw.lcr_h.set<Uart::LcrH::Wlen>();
+  regs.lcr_h.set<UartRegs::LcrH::Wlen>();
 #endif
 }

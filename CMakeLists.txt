@@ -28,6 +28,15 @@ target_include_directories(pico-mmio-core INTERFACE
 target_compile_features(pico-mmio-core INTERFACE cxx_std_23)
 add_library(pico::mmio ALIAS pico-mmio-core)
 
+# pico::drivers (chip-agnostic device drivers & HAL concepts)
+add_library(pico-mmio-drivers INTERFACE)
+target_include_directories(pico-mmio-drivers INTERFACE
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/libs/drivers/include>
+  $<INSTALL_INTERFACE:include>
+)
+target_compile_features(pico-mmio-drivers INTERFACE cxx_std_23)
+add_library(pico::drivers ALIAS pico-mmio-drivers)
+
 # pico::rp2040
 add_library(pico-mmio-rp2040 INTERFACE)
 target_include_directories(pico-mmio-rp2040 INTERFACE
@@ -35,12 +44,12 @@ target_include_directories(pico-mmio-rp2040 INTERFACE
   $<INSTALL_INTERFACE:include>
 )
 target_compile_features(pico-mmio-rp2040 INTERFACE cxx_std_23)
-target_link_libraries(pico-mmio-rp2040 INTERFACE pico::mmio)
+target_link_libraries(pico-mmio-rp2040 INTERFACE pico::mmio pico::drivers)
 add_library(pico::rp2040 ALIAS pico-mmio-rp2040)
 
 # Umbrella target: pico::all
 add_library(pico-mmio-all INTERFACE)
-target_link_libraries(pico-mmio-all INTERFACE pico::mmio pico::rp2040)
+target_link_libraries(pico-mmio-all INTERFACE pico::mmio pico::drivers pico::rp2040)
 add_library(pico::all ALIAS pico-mmio-all)
 
 # --- Examples ---

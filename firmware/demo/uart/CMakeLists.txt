@@ -5,7 +5,6 @@ target_link_libraries(UartDemo PRIVATE
   pico_stdlib
   hardware_clocks
   hardware_resets
-  hardware_timer
 )
 
 target_compile_options(UartDemo PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic>)

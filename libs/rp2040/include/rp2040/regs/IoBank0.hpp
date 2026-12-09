@@ -1,5 +1,5 @@
-#ifndef PICO_RP2040_IOBANK0_HPP
-#define PICO_RP2040_IOBANK0_HPP
+#ifndef PICO_RP2040_REGS_IOBANK0_HPP
+#define PICO_RP2040_REGS_IOBANK0_HPP
 
 #include <cstddef>
 #include <cstdint>
@@ -9,14 +9,14 @@
 #include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
+#include "rp2040/AddressMap.hpp"
 
 // RP2040 User Bank 0 IO register block matching pico-sdk:
 //   - src/rp2040/hardware_regs/include/hardware/regs/io_bank0.h
 //   - src/rp2040/hardware_structs/include/hardware/structs/io_bank0.h
 
-namespace rp2040 {
+namespace rp2040::regs {
 
-inline constexpr std::uintptr_t kIoBank0Base = 0x40014000u;
 inline constexpr unsigned kNumBank0Gpios = 30u;
 
 enum class GpioFunction : std::uint32_t {
@@ -41,7 +41,7 @@ enum class SignalOverride : std::uint32_t {
 };
 
 template <typename AtomicOps = mmio::Rp2040AtomicOps>
-struct IoBank0Hw {
+struct IoBank0 {
   // GPIO status register (read-only)
   struct Status : mmio::Register<Status, mmio::access::RO, AtomicOps> {
     using OutFromPeri = mmio::FlagField<Status, 8>;  // [8]  OUTFROMPERI
@@ -84,11 +84,11 @@ struct IoBank0Hw {
   IrqCtrl dormant_wake_irq_ctrl;
 };
 
-inline IoBank0Hw<mmio::Rp2040AtomicOps>& io_bank0() noexcept {
-  return *reinterpret_cast<IoBank0Hw<mmio::Rp2040AtomicOps>*>(kIoBank0Base);
+inline IoBank0<mmio::Rp2040AtomicOps>& io_bank0() noexcept {
+  return addr::mmio_at<IoBank0<mmio::Rp2040AtomicOps>, addr::kIoBank0>();
 }
 
-using HwIoBank0 = IoBank0Hw<mmio::Rp2040AtomicOps>;
+using HwIoBank0 = IoBank0<mmio::Rp2040AtomicOps>;
 static_assert(std::is_standard_layout_v<HwIoBank0>);
 static_assert(sizeof(HwIoBank0) == 0x0190);
 static_assert(offsetof(HwIoBank0, io) == 0x0000);
@@ -97,6 +97,6 @@ static_assert(offsetof(HwIoBank0, proc0_irq_ctrl) == 0x0100);
 static_assert(offsetof(HwIoBank0, proc1_irq_ctrl) == 0x0130);
 static_assert(offsetof(HwIoBank0, dormant_wake_irq_ctrl) == 0x0160);
 
-}  // namespace rp2040
+}  // namespace rp2040::regs
 
 #endif

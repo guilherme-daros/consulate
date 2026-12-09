@@ -1,30 +1,31 @@
-#ifndef PICO_RP2040_LED_HPP
-#define PICO_RP2040_LED_HPP
+#ifndef PICO_DRIVERS_LED_HPP
+#define PICO_DRIVERS_LED_HPP
 
 #include <type_traits>
+#include <utility>
 
-#include "mmio/AtomicOps.hpp"
-#include "rp2040/Gpio.hpp"
+#include "drivers/Concepts.hpp"
 
-namespace rp2040 {
+namespace drivers {
 
 enum class LedPolarity {
-  ActiveHigh,  // Logical ON drives pin HIGH (e.g. Raspberry Pi Pico onboard GP25)
+  ActiveHigh,  // Logical ON drives pin HIGH (e.g. Raspberry Pi Pico GP25)
   ActiveLow,   // Logical ON drives pin LOW (common for external sinking LEDs)
 };
 
-// Zero-overhead typed LED driver built on rp2040::GpioPin.
-template <unsigned PinNum, LedPolarity Polarity = LedPolarity::ActiveHigh, typename AtomicOps = mmio::Rp2040AtomicOps>
+// Zero-overhead, chip-agnostic LED driver parameterized over any OutputPin.
+template <OutputPin PinT, LedPolarity Polarity = LedPolarity::ActiveHigh>
 class Led {
  public:
-  using Pin = GpioPin<PinNum, AtomicOps>;
+  using Pin = PinT;
 
   Led() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_default_constructible_v<PinT>
       : pin_() {}
 
-  Led(typename Pin::IoHw& io, typename Pin::PadsHw& pads, typename Pin::Sio& sio_regs) noexcept
-      : pin_(io, pads, sio_regs) {}
+  template <typename... Args>
+    requires(sizeof...(Args) > 0 && std::is_constructible_v<PinT, Args...>)
+  explicit Led(Args&&... args) noexcept : pin_(std::forward<Args>(args)...) {}
 
   Led(const Led&) = delete;
   Led& operator=(const Led&) = delete;
@@ -61,10 +62,6 @@ class Led {
   Pin pin_;
 };
 
-// Convenience alias for the standard Raspberry Pi Pico onboard LED (GP25, active-high).
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
-using PicoOnboardLed = Led<25, LedPolarity::ActiveHigh, AtomicOps>;
-
-}  // namespace rp2040
+}  // namespace drivers
 
 #endif

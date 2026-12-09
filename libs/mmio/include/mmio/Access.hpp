@@ -81,6 +81,16 @@ struct W1C {
   static constexpr bool can_w1c = true;
 };
 
+// Readable Write-1-to-Clear register (e.g. TIMER_INTR): reading inspects raw
+// interrupt flags, writing 1 clears them; RMW is disallowed so unrelated flags
+// are never accidentally cleared.
+struct RW1C {
+  static constexpr bool can_read = true;
+  static constexpr bool can_write = false;
+  static constexpr bool can_modify = false;
+  static constexpr bool can_w1c = true;
+};
+
 template <typename Policy>
 concept Readable = Policy::can_read;
 

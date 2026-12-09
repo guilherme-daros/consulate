@@ -1,15 +1,20 @@
-#ifndef PICO_RP2040_GPIO_HPP
-#define PICO_RP2040_GPIO_HPP
+#ifndef PICO_RP2040_HAL_GPIO_HPP
+#define PICO_RP2040_HAL_GPIO_HPP
 
 #include <cstdint>
 #include <type_traits>
 
+#include "drivers/Concepts.hpp"
 #include "mmio/AtomicOps.hpp"
-#include "rp2040/IoBank0.hpp"
-#include "rp2040/PadsBank0.hpp"
-#include "rp2040/Sio.hpp"
+#include "rp2040/regs/IoBank0.hpp"
+#include "rp2040/regs/PadsBank0.hpp"
+#include "rp2040/regs/Sio.hpp"
 
-namespace rp2040 {
+namespace rp2040::hal {
+
+using regs::DriveStrength;
+using regs::GpioFunction;
+using regs::SlewRate;
 
 enum class Pull {
   None,
@@ -19,16 +24,15 @@ enum class Pull {
 };
 
 // Compile-time checked RP2040 Bank 0 GPIO pin driver (GPIO 0..29).
-// On real hardware, default-constructs directly against IO_BANK0/PADS_BANK0/SIO;
-// on host, accepts mock register blocks for unit testing.
+// Satisfies drivers::OutputPin and drivers::InputPin.
 template <unsigned PinNum, typename AtomicOps = mmio::Rp2040AtomicOps>
 class GpioPin {
-  static_assert(PinNum < kNumBank0Gpios, "RP2040 Bank 0 only supports GPIO pins 0..29!");
+  static_assert(PinNum < regs::kNumBank0Gpios, "RP2040 Bank 0 only supports GPIO pins 0..29!");
 
  public:
-  using IoHw = IoBank0Hw<AtomicOps>;
-  using PadsHw = PadsBank0Hw<AtomicOps>;
-  using Sio = SioHw<AtomicOps>;
+  using IoRegs = regs::IoBank0<AtomicOps>;
+  using PadsRegs = regs::PadsBank0<AtomicOps>;
+  using SioRegs = regs::Sio<AtomicOps>;
 
   static constexpr unsigned kPin = PinNum;
   static constexpr std::uint32_t kMask = std::uint32_t{1} << PinNum;
@@ -36,10 +40,10 @@ class GpioPin {
   // Real hardware constructor (zero runtime overhead)
   GpioPin() noexcept
     requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
-      : io_(io_bank0()), pads_(pads_bank0()), sio_(sio()) {}
+      : io_(regs::io_bank0()), pads_(regs::pads_bank0()), sio_(regs::sio()) {}
 
   // Dependency-injected constructor (for host simulation / unit tests)
-  GpioPin(IoHw& io, PadsHw& pads, Sio& sio_regs) noexcept : io_(io), pads_(pads), sio_(sio_regs) {}
+  GpioPin(IoRegs& io, PadsRegs& pads, SioRegs& sio_regs) noexcept : io_(io), pads_(pads), sio_(sio_regs) {}
 
   GpioPin(const GpioPin&) = delete;
   GpioPin& operator=(const GpioPin&) = delete;
@@ -47,23 +51,23 @@ class GpioPin {
   // Mirrors pico-sdk gpio_set_function(): enables input & clears output disable
   // on the pad, then sets FUNCSEL (clearing all signal overrides).
   void set_function(GpioFunction fn) noexcept {
-    pads_.io[PinNum].modify(PadsHw::PadCtrl::Ie::enable(), PadsHw::PadCtrl::Od::disable());
-    io_.io[PinNum].ctrl.write(IoHw::Ctrl::FuncSel::value(fn));
+    pads_.io[PinNum].modify(PadsRegs::PadCtrl::Ie::enable(), PadsRegs::PadCtrl::Od::disable());
+    io_.io[PinNum].ctrl.write(IoRegs::Ctrl::FuncSel::value(fn));
   }
 
-  GpioFunction function() const noexcept { return io_.io[PinNum].ctrl.template read<typename IoHw::Ctrl::FuncSel>(); }
+  GpioFunction function() const noexcept { return io_.io[PinNum].ctrl.template read<typename IoRegs::Ctrl::FuncSel>(); }
 
   void set_pulls(Pull pull) noexcept {
     const bool up = (pull == Pull::Up || pull == Pull::BusKeep);
     const bool down = (pull == Pull::Down || pull == Pull::BusKeep);
-    pads_.io[PinNum].modify(PadsHw::PadCtrl::Pue::value(up), PadsHw::PadCtrl::Pde::value(down));
+    pads_.io[PinNum].modify(PadsRegs::PadCtrl::Pue::value(up), PadsRegs::PadCtrl::Pde::value(down));
   }
 
   void set_drive_strength(DriveStrength drive) noexcept {
-    pads_.io[PinNum].modify(PadsHw::PadCtrl::Drive::value(drive));
+    pads_.io[PinNum].modify(PadsRegs::PadCtrl::Drive::value(drive));
   }
 
-  void set_slew_rate(SlewRate slew) noexcept { pads_.io[PinNum].modify(PadsHw::PadCtrl::SlewFast::value(slew)); }
+  void set_slew_rate(SlewRate slew) noexcept { pads_.io[PinNum].modify(PadsRegs::PadCtrl::SlewFast::value(slew)); }
 
   // Glitch-free SIO output initialization: disables OE, sets initial output
   // level, muxes pin to SIO, then enables OE.
@@ -94,11 +98,14 @@ class GpioPin {
   bool is_output() const noexcept { return (sio_.gpio_oe.read() & kMask) != 0u; }
 
  private:
-  IoHw& io_;
-  PadsHw& pads_;
-  Sio& sio_;
+  IoRegs& io_;
+  PadsRegs& pads_;
+  SioRegs& sio_;
 };
 
-}  // namespace rp2040
+static_assert(drivers::OutputPin<GpioPin<0>>);
+static_assert(drivers::InputPin<GpioPin<0>>);
+
+}  // namespace rp2040::hal
 
 #endif
