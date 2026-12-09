@@ -1,12 +1,28 @@
 # Default: host build (libs/, examples/, tests/)
+If:
+  PathExclude: .*firmware/.*
 CompileFlags:
   CompilationDatabase: build/host
-  Add: [-std=c++23, -Wall, -Wextra, -Wpedantic]
+  Add:
+    - -std=c++23
+    - -Wall
+    - -Wextra
+    - -Wpedantic
+    - -I/home/geagaa/projects/embedded-cpp/playground/libs/mmio/include
+    - -I/home/geagaa/projects/embedded-cpp/playground/libs/util/include
+    - -I/home/geagaa/projects/embedded-cpp/playground/libs/drivers/include
+    - -I/home/geagaa/projects/embedded-cpp/playground/libs/rp2040/include
+    - -isystem
+    - /usr/include/c++/15
+    - -isystem
+    - /usr/include/x86_64-linux-gnu/c++/15
+    - -isystem
+    - /usr/include/c++/15/backward
 
 ---
 # RP2040 cross-compiled firmware (uses build/pico/ + ARM newlib/libstdc++ sysroot)
 If:
-  PathMatch: firmware/.*
+  PathMatch: .*firmware/.*
 CompileFlags:
   CompilationDatabase: build/pico
   Add:

@@ -14,12 +14,10 @@ namespace {
 // Option A bridge: adapts pico-sdk's clocks and resets to rp2040::hal::Uart.
 // All UART, GPIO, Pad, SIO, LED, and Timer accesses go through pico::mmio/rp2040.
 struct PicoUart0Platform {
-  rp2040::hal::Timer<> timer{};
-
   std::uint32_t clock_hz() const noexcept { return clock_get_hz(clk_peri); }
   void reset() noexcept { reset_block_num(RESET_UART0); }
   void unreset() noexcept { unreset_block_num_wait_blocking(RESET_UART0); }
-  void busy_wait_us(std::uint32_t us) noexcept { timer.busy_wait_us(us); }
+  void busy_wait_us(std::uint32_t us) const noexcept { rp2040::hal::Timer{}.busy_wait_us(us); }
   void tight_loop() const noexcept { tight_loop_contents(); }
 };
 
@@ -32,11 +30,11 @@ int main() {
   stdio_init_all();
 
   // Board devices & pins via rp2040::board::pico
-  rp2040::board::pico::OnboardLed<> led;
+  rp2040::board::pico::OnboardLed led;
   led.init(/*initial_on=*/false);
 
-  rp2040::board::pico::Uart0TxPin<> uart0_tx;
-  rp2040::board::pico::Uart0RxPin<> uart0_rx;
+  rp2040::board::pico::Uart0TxPin uart0_tx;
+  rp2040::board::pico::Uart0RxPin uart0_rx;
   uart0_tx.set_function(rp2040::hal::GpioFunction::Uart);
   uart0_rx.set_function(rp2040::hal::GpioFunction::Uart);
 
@@ -46,8 +44,9 @@ int main() {
   const std::uint32_t actual_baud = uart.init({.baudrate = 115200});
   uart.set_loopback(true);
 
+  rp2040::hal::Timer timer;
   std::uint32_t tick = 0;
-  std::uint64_t next_heartbeat_us = platform.timer.now_us() + 1'000'000u;
+  std::uint64_t next_heartbeat_us = timer.now_us() + 1'000'000u;
   bool banner_printed = false;
 
   while (true) {
@@ -74,7 +73,7 @@ int main() {
       }
     }
 
-    const std::uint64_t now_us = platform.timer.now_us();
+    const std::uint64_t now_us = timer.now_us();
     if (now_us >= next_heartbeat_us) {
       next_heartbeat_us = now_us + 1'000'000u;
       led.toggle();

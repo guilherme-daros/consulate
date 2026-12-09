@@ -68,20 +68,27 @@ struct IoBank0 {
     Ctrl ctrl;
   };
 
-  struct IntrReg : mmio::Register<IntrReg, mmio::access::RW, AtomicOps> {};
+  // Raw interrupts (readable + write-1-to-clear; 8 GPIOs x 4 event bits per word)
+  struct RawIntrReg : mmio::Register<RawIntrReg, mmio::access::RW1C, AtomicOps> {};
+  struct IrqMaskReg : mmio::Register<IrqMaskReg, mmio::access::RW, AtomicOps> {};
   struct IrqStatusReg : mmio::Register<IrqStatusReg, mmio::access::RO, AtomicOps> {};
 
   struct IrqCtrl {
-    IntrReg inte[4];
-    IntrReg intf[4];
+    IrqMaskReg inte[4];
+    IrqMaskReg intf[4];
     IrqStatusReg ints[4];
   };
 
   PinRegs io[kNumBank0Gpios];
-  IntrReg intr[4];
+  RawIntrReg intr[4];
   IrqCtrl proc0_irq_ctrl;
   IrqCtrl proc1_irq_ctrl;
   IrqCtrl dormant_wake_irq_ctrl;
+
+  IrqCtrl& irq_ctrl_for_core(std::uint32_t core) noexcept { return (core == 0u) ? proc0_irq_ctrl : proc1_irq_ctrl; }
+  const IrqCtrl& irq_ctrl_for_core(std::uint32_t core) const noexcept {
+    return (core == 0u) ? proc0_irq_ctrl : proc1_irq_ctrl;
+  }
 };
 
 inline IoBank0<mmio::Rp2040AtomicOps>& io_bank0() noexcept {

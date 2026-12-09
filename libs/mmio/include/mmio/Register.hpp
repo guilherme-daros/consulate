@@ -149,6 +149,31 @@ class Register {
     AtomicOps::raw_write(&raw_, mask);
   }
 
+  // Runtime-mask atomic alias ops (useful for packed registers like IO_BANK0 INTE/INTF/INTR)
+  void set_mask(StorageType mask) noexcept
+    requires access::Modifiable<AccessPolicy>
+  {
+    AtomicOps::atomic_set(&raw_, mask);
+  }
+
+  void clear_mask(StorageType mask) noexcept
+    requires access::Modifiable<AccessPolicy>
+  {
+    AtomicOps::atomic_clr(&raw_, mask);
+  }
+
+  void toggle_mask(StorageType mask) noexcept
+    requires access::Modifiable<AccessPolicy>
+  {
+    AtomicOps::atomic_xor(&raw_, mask);
+  }
+
+  void clear_flags_mask(StorageType mask) noexcept
+    requires access::WriteOneToClear<AccessPolicy>
+  {
+    AtomicOps::raw_write(&raw_, mask);
+  }
+
  private:
   template <typename RegT>
   friend void simulate_hw_state(RegT& reg, typename RegT::StorageType raw_val) noexcept;
