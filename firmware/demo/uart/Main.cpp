@@ -1,22 +1,21 @@
 #include <cstdint>
 #include <cstdio>
 
-#include "hardware/clocks.h"
-#include "hardware/resets.h"
 #include "mmio/AtomicOps.hpp"
 #include "pico/stdlib.h"
 #include "rp2040/board/Pico.hpp"
+#include "rp2040/hal/Clocks.hpp"
+#include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Uart.hpp"
 
 namespace {
 
-// Option A bridge: adapts pico-sdk's clocks and resets to rp2040::hal::Uart.
-// All UART, GPIO, Pad, SIO, LED, and Timer accesses go through pico::mmio/rp2040.
-struct PicoUart0Platform {
-  std::uint32_t clock_hz() const noexcept { return clock_get_hz(clk_peri); }
-  void reset() noexcept { reset_block_num(RESET_UART0); }
-  void unreset() noexcept { unreset_block_num_wait_blocking(RESET_UART0); }
+// 100% native pico::rp2040 platform adapter for rp2040::hal::Uart (zero hardware/* SDK calls).
+struct NativeUart0Platform {
+  std::uint32_t clock_hz() const noexcept { return rp2040::hal::Clocks{}.peri_clock_hz(); }
+  void reset() const noexcept { rp2040::hal::Resets{}.reset_block<rp2040::hal::ResetBlock::Uart0>(); }
+  void unreset() const noexcept { rp2040::hal::Resets{}.unreset_block_blocking<rp2040::hal::ResetBlock::Uart0>(); }
   void busy_wait_us(std::uint32_t us) const noexcept { rp2040::hal::Timer{}.busy_wait_us(us); }
   void tight_loop() const noexcept { tight_loop_contents(); }
 };
@@ -24,7 +23,7 @@ struct PicoUart0Platform {
 }  // namespace
 
 int main() {
-  using Uart = rp2040::hal::Uart<mmio::Rp2040AtomicOps, PicoUart0Platform>;
+  using Uart = rp2040::hal::Uart<mmio::Rp2040AtomicOps, NativeUart0Platform>;
 
   // USB CDC serial console (TinyUSB via pico_enable_stdio_usb)
   stdio_init_all();
@@ -39,7 +38,7 @@ int main() {
   uart0_rx.set_function(rp2040::hal::GpioFunction::Uart);
 
   // Initialize real PL011 UART0 silicon and enable internal hardware loopback
-  PicoUart0Platform platform{};
+  NativeUart0Platform platform{};
   Uart uart(rp2040::regs::uart<0>(), platform);
   const std::uint32_t actual_baud = uart.init({.baudrate = 115200});
   uart.set_loopback(true);

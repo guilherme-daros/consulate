@@ -31,6 +31,8 @@ add_executable(pico-rp2040-tests
   rp2040/TestPwm.cpp
   rp2040/TestAdc.cpp
   rp2040/TestNvic.cpp
+  rp2040/TestResets.cpp
+  rp2040/TestClocks.cpp
 )
 target_include_directories(pico-rp2040-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(pico-rp2040-tests PRIVATE pico::rp2040 gtest_main)

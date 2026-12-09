@@ -1,11 +1,11 @@
 #include <cstdint>
 #include <cstdio>
 
-#include "hardware/resets.h"
 #include "pico/stdlib.h"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Adc.hpp"
 #include "rp2040/hal/Gpio.hpp"
+#include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
 
 int main() {
@@ -15,7 +15,7 @@ int main() {
   led.init(/*initial_on=*/false);
 
   // Release ADC from reset, power it on, and enable the internal temp sensor
-  reset_unreset_block_num_wait_blocking(RESET_ADC);
+  rp2040::hal::Resets{}.reset_unreset_block_blocking<rp2040::hal::ResetBlock::Adc>();
 
   rp2040::hal::Adc adc;
   adc.enable();

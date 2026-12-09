@@ -41,26 +41,26 @@ Before dropping `pico-sdk`, it helps to know the exact 4-step chain between powe
 
 ---
 
-### Phase 1 — Replace `pico-sdk` Hardware Calls One Block at a Time — **In Progress (2/4 Done)**
+### Phase 1 — Replace `pico-sdk` Hardware Calls One Block at a Time — **Done**
 
-**Goal:** Eliminate every `pico-sdk` hardware driver call from firmware while still relying on `pico-sdk` only for boot2/crt0/UF2. Register maps live in `rp2040/regs/`, drivers in `rp2040/hal/`, base addresses in `rp2040/AddressMap.hpp`, and unit tests in `tests/rp2040/`.
+**Goal:** Eliminate every `pico-sdk` hardware driver call from firmware while still relying on `pico-sdk` only for boot2/crt0/UF2 (and optional USB stdio in console demos). Register maps live in `rp2040/regs/`, drivers in `rp2040/hal/`, base addresses in `rp2040/AddressMap.hpp`, and unit tests in `tests/rp2040/`.
 
-- [x] **GPIO, Pads & SIO** (`regs/{IoBank0,PadsBank0,Sio}.hpp`, `hal/Gpio.hpp`, chip-agnostic `drivers/Led.hpp`, `board/Pico.hpp`)
+- [x] **GPIO, Pads & SIO** (`regs/{IoBank0,PadsBank0,Sio}.hpp`, `PinMap.hpp`, `hal/Gpio.hpp`, chip-agnostic `drivers/Led.hpp`, `board/Pico.hpp`)
   - `IO_BANK0` (`0x40014000`), `PADS_BANK0` (`0x4001c000`), `SIO` (`0xd0000000` with dedicated `WO` atomic SET/CLR/XOR registers).
-  - Compile-time checked `hal::GpioPin<N>` satisfying `drivers::OutputPin` / `drivers::InputPin`; `board::pico::OnboardLed` drives GP25 with zero `hardware/gpio.h` calls.
+  - Compile-time checked `hal::GpioPin<N>` satisfying `drivers::OutputPin` / `drivers::InputPin`, plus `hal::GpioPort` (masked SIO ops, bank voltage, per-core & dormant-wake IRQs, `dispatch_irqs`).
 - [x] **Timer** (`regs/Timer.hpp`, `hal/Timer.hpp`, `mmio::access::RW1C`)
   - `TIMER` (`0x40054000`, `0x44` bytes) with rollover-safe 64-bit `now_us()`, `std::chrono`-native `busy_wait(duration)`, compile-time checked alarms `0..3`, `RW1C` interrupt clearing, and `hal::SteadyClock`.
-  - Both `BlinkDemo` and `UartDemo` now use `rp2040::hal::Timer` instead of `hardware/timer.h`.
-- [ ] **Resets** (`regs/Resets.hpp`, `hal/Resets.hpp`, `addr::kResets = 0x4000c000`) — **Next**
+- [x] **PWM, ADC & NVIC** (`regs/{Pwm,Adc,Nvic}.hpp`, `hal/{Pwm,Adc,Nvic}.hpp`, `util/RingBuffer.hpp`)
+  - `PWM` (`0x40050000`), `ADC` (`0x4004c000`), Cortex-M0+ `NVIC`/`SCB` (`0xe000e100`/`0xe000ed00`) with `SCB.VTOR` RAM vector installation and `ScopedIrqDisable`, plus lock-free `util::RingBuffer<T, Capacity>` for ISR-to-main queues.
+- [x] **Resets** (`regs/Resets.hpp`, `hal/Resets.hpp`, `addr::kResets = 0x4000c000`)
   - Registers: `RESET` (`RW`), `WDSEL` (`RW`), `RESET_DONE` (`RO`).
-  - Driver helpers: `reset_block<Blocks...>()` (atomic `set`), `unreset_block_blocking<Blocks...>()` (atomic `clear` + poll `RESET_DONE`).
-- [ ] **Clocks, Crystal & PLL** (`regs/{Xosc,Pll,Clocks,Watchdog}.hpp`, `hal/Clocks.hpp`)
-  - `XOSC` (`0x40024000`), `PLL_SYS` (`0x40028000`), `CLOCKS` (`0x40008000`), `WATCHDOG_TICK` (`0x4005802c`).
-  - Start 12 MHz `XOSC` (wait `STATUS.STABLE`).
-  - Configure `PLL_SYS` with `constexpr`-checked parameters (`REFDIV=1`, `FBDIV=125` → 1500 MHz VCO, `POSTDIV1=6`, `POSTDIV2=2` → 125 MHz; verify VCO in `[750, 1600]` MHz at compile time).
-  - Switch `CLK_REF` → `XOSC`, `CLK_SYS` → `PLL_SYS`, `CLK_PERI` → `CLK_SYS` (or `XOSC`), and enable the 1 MHz `WATCHDOG_TICK` driving `TIMER`.
+  - Driver helpers: `reset_block<Blocks...>()`, `unreset_block_blocking<Blocks...>()`, `reset_unreset_block_blocking<Blocks...>()`, and runtime/mask equivalents.
+- [x] **Clocks, Crystal, PLL & Watchdog Tick** (`regs/{Xosc,Pll,Clocks,Watchdog}.hpp`, `hal/Clocks.hpp`)
+  - `XOSC` (`0x40024000`), `PLL_SYS` (`0x40028000`), `PLL_USB` (`0x4002c000`), `CLOCKS` (`0x40008000`), `WATCHDOG` (`0x40058000`, `TICK` at `+0x2c`).
+  - `constexpr`-validated `PllConfig` (`kPllSys125MHz`: 1500 MHz VCO → 125 MHz; `kPllUsb48MHz`: 1200 MHz VCO → 48 MHz; VCO `[750, 1600]` MHz, `FREF >= 5` MHz, `POSTDIV1 >= POSTDIV2` checked at compile time).
+  - Full `init_default_125mhz()` bring-up (`XOSC` → `PLL_SYS`/`PLL_USB` → glitchless `CLK_REF`/`CLK_SYS` → `CLK_USB`/`CLK_ADC`/`CLK_RTC`/`CLK_PERI` → 1 MHz `WATCHDOG_TICK`), live register-based frequency readback (`sys_clock_hz()`, `peri_clock_hz()`, etc.), and `FC0` hardware frequency counter (`measure_khz()`).
 
-- **Milestone:** `NativeRp2040Platform` uses **only** `pico::rp2040` headers — zero `#include "hardware/..."` from `pico-sdk`.
+- **Milestone Achieved:** Zero `#include "hardware/..."` from `pico-sdk` across all 5 firmware demos (`BlinkDemo`, `PwmDemo`, `UartDemo`, `IrqDemo`, `AdcDemo`).
 
 ---
 
@@ -149,6 +149,6 @@ Before dropping `pico-sdk`, it helps to know the exact 4-step chain between powe
 | --- | --- | --- | --- |
 | Phase 0 (Option A) | Done | 27/27 tests pass (`mmio`, `drivers`, `rp2040`, `compile_fail`) | `BlinkDemo` & `UartDemo` flash via `scripts/flash-uf2`; USB CDC + UART0 loopback works |
 | Phase 1 (GPIO + Timer) | Done | `TestLed`, `TestGpio`, `TestTimer` pass | GP25 LED blinks at 1 Hz with zero `pico-sdk` includes in `BlinkDemo` |
-| Phase 1 (Resets + Clocks/PLL) | Pending | Unit tests for PLL math and reset sequences | Full 125 MHz PLL bring-up with zero `hardware/*` includes in `UartDemo` |
+| Phase 1 (Resets + Clocks/PLL) | Done | 47/47 tests pass (`TestResets`, `TestClocks`, `TestNvic`, `TestRingBuffer`, etc.) | Zero `hardware/*` includes across all 5 demos (`output/*.uf2`) |
 | Phase 2–4 (Standalone Bare-Metal) | Pending | Cross-build compiles with `-Wall -Wextra -Wpedantic -Werror` | Cold boot from flash via `.uf2` (no `pico-sdk` linked); `< 4 KB` binary |
 | Phase 5–6 (SVD + HAL) | Pending | Generated headers compile standalone + layout `static_assert`s | Loopback tests for SPI/I2C/UART/DMA on board |

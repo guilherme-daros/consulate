@@ -20,8 +20,10 @@ The codebase is organized into four header-only C++23 libraries plus standalone 
 4. **RP2040 Support (`libs/rp2040`, CMake `pico::rp2040`)** — Separated by folder and matching namespace:
    - `AddressMap.hpp` (`rp2040::addr`): Single source of truth for all peripheral MMIO base addresses (APB peripherals, `SIO`, and Cortex-M0+ `PPB`/`NVIC`/`SCB`) plus the centralized `mmio_at<RegBlock, Base>()` binding helper.
    - `PinMap.hpp` (`rp2040::pinmap`): `constexpr` RP2040 Bank 0 (GPIO 0..29) peripheral mux validation tables for UART, I2C, SPI, PWM slice/channel deduction, and ADC channel mapping.
-   - `regs/` (`rp2040::regs`): Pure 1:1 silicon register maps (`Adc`, `IoBank0`, `Nvic` + `Scb`, `PadsBank0`, `Pwm`, `Sio`, `Timer`, `Uart`), each verified against `pico-sdk` via `sizeof`/`offsetof` `static_assert`s. Non-APB buses — `SIO` (`0xd0000000`) and Cortex-M0+ `PPB`/`NVIC`/`SCB` (`0xe0000000`) — use `access::Fifo`/`WO`/`RO` so RP2040 APB atomic aliases can never be misapplied to them.
+   - `regs/` (`rp2040::regs`): Pure 1:1 silicon register maps (`Adc`, `Clocks`, `IoBank0`, `Nvic` + `Scb`, `PadsBank0`, `Pll`, `Pwm`, `Resets`, `Sio`, `Timer`, `Uart`, `Watchdog`, `Xosc`), each verified against `pico-sdk` via `sizeof`/`offsetof` `static_assert`s. Non-APB buses — `SIO` (`0xd0000000`) and Cortex-M0+ `PPB`/`NVIC`/`SCB` (`0xe0000000`) — use `access::Fifo`/`WO`/`RO` so RP2040 APB atomic aliases can never be misapplied to them.
    - `hal/` (`rp2040::hal`): Hand-written peripheral drivers:
+     - `Resets.hpp`: `Resets` (`reset_block<Blocks...>()`, `unreset_block_blocking<Blocks...>()`, `reset_unreset_block_blocking<Blocks...>()`, watchdog select mask).
+     - `Clocks.hpp`: `Clocks` (`XOSC`, `constexpr`-validated `PllConfig` for `PLL_SYS`/`PLL_USB`, glitchless clock mux switching, 1 MHz `WATCHDOG_TICK`, full `init_default_125mhz()` bring-up, live register frequency readback, and `FC0` frequency counter).
      - `Gpio.hpp`: `GpioPin<N>` (pulls, hysteresis, drive/slew, signal overrides, per-core & dormant-wake IRQs, `static_assert`-checked against `drivers::OutputPin` and `drivers::InputPin`), `GpioPort` (masked SIO ops, bank voltage, `dispatch_irqs`), and `GpioIrqEvent`.
      - `Nvic.hpp`: `Nvic` (IRQ enable/disable, pending flags, 2-bit `IPR` priorities, and RAM vector table installation via `SCB.VTOR` + `dmb`) and `ScopedIrqDisable` (RAII `PRIMASK` critical section guard).
      - `Timer.hpp`: `Timer` (64-bit timestamps, wrap-safe busy-wait, 4 hardware alarms) and `SteadyClock` (`std::chrono` clock).
@@ -46,7 +48,7 @@ The codebase is organized into four header-only C++23 libraries plus standalone 
 
 ## Dual Build, Host Testability & Tooling
 
-- **Host build (`build/host/`)**: Compiles host examples (`output/RegisterApp`, `output/UartDriverApp`) and runs **42 CTest checks** — GoogleTest suites for `mmio`, `util` (`RingBuffer` including a multi-threaded SPSC stress test), `drivers`, and `rp2040` (UART, GPIO/PinMap, Timer, PWM, ADC, NVIC via `SimulatedRp2040AtomicOps`), plus 7 CTest negative compilation checks verifying `requires` and `static_assert` failures.
+- **Host build (`build/host/`)**: Compiles host examples (`output/RegisterApp`, `output/UartDriverApp`) and runs **47 CTest checks** — GoogleTest suites for `mmio`, `util` (`RingBuffer` including a multi-threaded SPSC stress test), `drivers`, and `rp2040` (UART, GPIO/PinMap, Timer, PWM, ADC, NVIC, Resets, Clocks/PLL via `SimulatedRp2040AtomicOps`), plus 7 CTest negative compilation checks verifying `requires` and `static_assert` failures.
 - **Firmware build (`build/pico/`)**: Cross-compiles `firmware/` with `arm-none-eabi-g++` (`-std=c++23`), writing all `.uf2` images directly to `output/` while keeping `.elf`/`.bin`/`.hex`/`.dis`/`.map` under `build/pico/demo/`.
 - **IDE integration (`.clangd`)**: Routes `libs/`, `examples/`, and `tests/` to `build/host/compile_commands.json` (GCC 15 system headers + all four library include paths) and `firmware/.*` to `build/pico/compile_commands.json` (`--target=arm-none-eabi` + ARM newlib/libstdc++ system headers).
 - **Helper scripts (`scripts/`)**:

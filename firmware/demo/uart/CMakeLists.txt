@@ -3,8 +3,6 @@ add_executable(UartDemo Main.cpp)
 target_link_libraries(UartDemo PRIVATE
   pico::rp2040
   pico_stdlib
-  hardware_clocks
-  hardware_resets
 )
 
 target_compile_options(UartDemo PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic>)

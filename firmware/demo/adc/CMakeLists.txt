@@ -3,7 +3,6 @@ add_executable(AdcDemo Main.cpp)
 target_link_libraries(AdcDemo PRIVATE
   pico::rp2040
   pico_stdlib
-  hardware_resets
 )
 
 target_compile_options(AdcDemo PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic>)
