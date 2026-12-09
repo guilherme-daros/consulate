@@ -1,0 +1,9 @@
+# Build files
+/.cache
+/.bin
+/build
+/build-*
+
+# Output
+/output
+/compile_commands.json
