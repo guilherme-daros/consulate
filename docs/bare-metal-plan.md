@@ -1,6 +1,6 @@
 # Bare-Metal RP2040 Migration Plan (Option A → Option B)
 
-This document describes how to move `playground/` from host-only simulation to running on a real Raspberry Pi Pico (RP2040) — starting with **Option A** (booting via `pico-sdk`) and migrating incrementally to **Option B** (100% standalone C++23 bare-metal firmware with zero `pico-sdk` dependency).
+This document tracks moving `playground/` from host-only simulation to running on a real Raspberry Pi Pico (RP2040) — starting with **Option A** (booting via `pico-sdk`) and migrating incrementally to **Option B** (100% standalone C++23 bare-metal firmware with zero `pico-sdk` dependency).
 
 ---
 
@@ -24,45 +24,41 @@ Before dropping `pico-sdk`, it helps to know the exact 4-step chain between powe
    - Releases peripherals from reset (`RESETS`).
    - Starts `XOSC` (12 MHz) and optionally `PLL_SYS` (125 MHz), then routes `clk_sys` and `clk_peri` (`CLOCKS`).
    - Configures GPIO pin muxing and electrical pads (`IO_BANK0`, `PADS_BANK0`).
-   - Initializes peripheral drivers (`UartDriver`, `Timer`, etc.).
+   - Initializes peripheral drivers (`hal::Uart`, `hal::Timer`, etc.).
 
 ---
 
-## 2. Phased Plan
+## 2. Phased Plan & Progress
 
-### Phase 0 — Option A Baseline (Real Hardware Bring-Up via `pico-sdk`)
+### Phase 0 — Option A Baseline (Real Hardware Bring-Up via `pico-sdk`) — **Done**
 
-**Goal:** Prove `pico::mmio` (`Rp2040AtomicOps`) and `rp2040::UartDriver` work on real silicon immediately, using the already-cloned `pico-sdk` for boot2, clocks, resets, pin-mux, and `.uf2` generation.
+**Goal:** Prove `pico::mmio` (`Rp2040AtomicOps`) and `pico::rp2040` work on real silicon using the sibling `pico-sdk` clone for boot2, clocks, resets, and `.uf2` generation.
 
-- Add a `firmware/uart_blink/` target that includes `pico_sdk_init.cmake` (`PICO_SDK_PATH=../pico-sdk`) and links `pico::rp2040` alongside `hardware_clocks`, `hardware_resets`, `hardware_timer`, and `hardware_gpio`.
-- Implement a thin `PicoUart0Platform` (~20 lines) mapping `UartDriver`'s `Platform` interface directly to `pico-sdk`:
-  - `clock_hz()` → `clock_get_hz(clk_peri)`
-  - `reset()` / `unreset()` → `reset_block_num(RESET_UART0)` / `unreset_block_num_wait_blocking(RESET_UART0)`
-  - `busy_wait_us(us)` → `busy_wait_us(us)`
-  - `tight_loop()` → `tight_loop_contents()`
-- Configure GP0/GP1 with `gpio_set_function(0/1, GPIO_FUNC_UART)`, bind `rp2040::uart0()`, and transmit over 115200 8N1.
-- **Milestone:** Flash `.uf2` via BOOTSEL and see output on a USB-UART adapter attached to GP0/GP1.
+- [x] Standalone `firmware/CMakeLists.txt` importing `../pico-sdk/pico_sdk_init.cmake` and `pico::rp2040`, building into `build/pico/` via `./scripts/build --firmware`.
+- [x] `firmware/demo/uart` (`UartDemo`): `PicoUart0Platform`, USB CDC console (`pico_enable_stdio_usb`), onboard LED, and interactive PL011 `UART0` internal loopback (`set_loopback(true)`).
+- [x] `firmware/demo/blink` (`BlinkDemo`): Minimal 1 Hz GP25 blink using `rp2040::board::pico::OnboardLed` and `rp2040::hal::Timer` with zero `pico-sdk` `#include`s (links only `pico_runtime`).
+- [x] WSL2 flashing helper `scripts/flash-uf2` (auto-detects `RPI-RP2`/`RP2350`, mounts via `drvfs`, verifies `INFO_UF2.TXT`, copies `.uf2`, and unmounts).
 
 ---
 
-### Phase 1 — Replace `pico-sdk` Hardware Calls One Block at a Time
+### Phase 1 — Replace `pico-sdk` Hardware Calls One Block at a Time — **In Progress (2/4 Done)**
 
-**Goal:** Eliminate every `pico-sdk` hardware driver call from firmware while still relying on `pico-sdk` only for boot2/crt0/UF2. Each new peripheral is added under `libs/rp2040/include/rp2040/` with host unit tests in `tests/rp2040/`.
+**Goal:** Eliminate every `pico-sdk` hardware driver call from firmware while still relying on `pico-sdk` only for boot2/crt0/UF2. Register maps live in `rp2040/regs/`, drivers in `rp2040/hal/`, base addresses in `rp2040/AddressMap.hpp`, and unit tests in `tests/rp2040/`.
 
-1. **Resets (`Resets.hpp`, `RESETS_BASE = 0x4000c000`)**
-   - Registers: `RESET` (`RW`), `WDSEL` (`RW`), `RESET_DONE` (`RO`).
-   - Driver helper: `reset_block<Blocks...>()` (atomic `set`), `unreset_block_blocking<Blocks...>()` (atomic `clear` + poll `RESET_DONE`).
-2. **GPIO & Pads (`IoBank0.hpp`, `PadsBank0.hpp`, `Sio.hpp`)**
-   - `IO_BANK0_BASE = 0x40014000`, `PADS_BANK0_BASE = 0x4001c000`, `SIO_BASE = 0xd0000000`.
-   - Typed `Pin<N>` wrapper setting `FUNCSEL` (e.g. `FuncSel::Uart`, `FuncSel::Sio`), pull-ups/downs, drive strength, slew rate, and SIO atomic `GPIO_OUT_SET` / `GPIO_OUT_CLR` / `GPIO_OUT_XOR` (blink GP25 LED!).
-3. **Timer (`Timer.hpp`, `TIMER_BASE = 0x40054000`)**
-   - Registers: `TIMELR`/`TIMEHR` (latched 64-bit read), `TIMERAWL`/`TIMERAWH` (unlatched), `ALARM0..3`, `INTR` (`W1C`), `INTE` (`RW`).
-   - `rp2040::SteadyClock` compatible with `std::chrono`, plus `busy_wait(std::chrono::microseconds)` replacing `pico-sdk`'s `busy_wait_us`.
-4. **Clocks, Crystal & PLL (`Xosc.hpp`, `Pll.hpp`, `Clocks.hpp`)**
-   - `XOSC_BASE = 0x40024000`, `PLL_SYS_BASE = 0x40028000`, `CLOCKS_BASE = 0x40008000`.
-   - Start 12 MHz `XOSC` (wait `STATUS.STABLE`).
-   - Configure `PLL_SYS` with `constexpr`-checked parameters (`REFDIV=1`, `FBDIV=125` → 1500 MHz VCO, `POSTDIV1=6`, `POSTDIV2=2` → 125 MHz; verify VCO in `[750, 1600]` MHz at compile time).
-   - Switch `CLK_REF` → `XOSC`, `CLK_SYS` → `PLL_SYS`, `CLK_PERI` → `CLK_SYS` (or `XOSC`), and configure `WATCHDOG_TICK` (`12` cycles → 1 MHz tick for `TIMER`).
+- [x] **GPIO, Pads & SIO** (`regs/{IoBank0,PadsBank0,Sio}.hpp`, `hal/Gpio.hpp`, chip-agnostic `drivers/Led.hpp`, `board/Pico.hpp`)
+  - `IO_BANK0` (`0x40014000`), `PADS_BANK0` (`0x4001c000`), `SIO` (`0xd0000000` with dedicated `WO` atomic SET/CLR/XOR registers).
+  - Compile-time checked `hal::GpioPin<N>` satisfying `drivers::OutputPin` / `drivers::InputPin`; `board::pico::OnboardLed` drives GP25 with zero `hardware/gpio.h` calls.
+- [x] **Timer** (`regs/Timer.hpp`, `hal/Timer.hpp`, `mmio::access::RW1C`)
+  - `TIMER` (`0x40054000`, `0x44` bytes) with rollover-safe 64-bit `now_us()`, `std::chrono`-native `busy_wait(duration)`, compile-time checked alarms `0..3`, `RW1C` interrupt clearing, and `hal::SteadyClock`.
+  - Both `BlinkDemo` and `UartDemo` now use `rp2040::hal::Timer` instead of `hardware/timer.h`.
+- [ ] **Resets** (`regs/Resets.hpp`, `hal/Resets.hpp`, `addr::kResets = 0x4000c000`) — **Next**
+  - Registers: `RESET` (`RW`), `WDSEL` (`RW`), `RESET_DONE` (`RO`).
+  - Driver helpers: `reset_block<Blocks...>()` (atomic `set`), `unreset_block_blocking<Blocks...>()` (atomic `clear` + poll `RESET_DONE`).
+- [ ] **Clocks, Crystal & PLL** (`regs/{Xosc,Pll,Clocks,Watchdog}.hpp`, `hal/Clocks.hpp`)
+  - `XOSC` (`0x40024000`), `PLL_SYS` (`0x40028000`), `CLOCKS` (`0x40008000`), `WATCHDOG_TICK` (`0x4005802c`).
+  - Start 12 MHz `XOSC` (wait `STATUS.STABLE`).
+  - Configure `PLL_SYS` with `constexpr`-checked parameters (`REFDIV=1`, `FBDIV=125` → 1500 MHz VCO, `POSTDIV1=6`, `POSTDIV2=2` → 125 MHz; verify VCO in `[750, 1600]` MHz at compile time).
+  - Switch `CLK_REF` → `XOSC`, `CLK_SYS` → `PLL_SYS`, `CLK_PERI` → `CLK_SYS` (or `XOSC`), and enable the 1 MHz `WATCHDOG_TICK` driving `TIMER`.
 
 - **Milestone:** `NativeRp2040Platform` uses **only** `pico::rp2040` headers — zero `#include "hardware/..."` from `pico-sdk`.
 
@@ -70,7 +66,7 @@ Before dropping `pico-sdk`, it helps to know the exact 4-step chain between powe
 
 ### Phase 2 — Standalone ARM Cross-Compilation Toolchain & Freestanding Runtime
 
-**Goal:** Build ARM Cortex-M0+ binaries directly from `playground/CMakeLists.txt` without `pico-sdk`'s CMake machinery, while preserving the host GCC/Clang build for unit & compile-fail tests.
+**Goal:** Build ARM Cortex-M0+ binaries directly without `pico-sdk`'s CMake machinery, while preserving `build/host/` for unit & compile-fail tests.
 
 - Add `cmake/toolchains/rp2040.cmake`:
   - `CMAKE_SYSTEM_NAME Generic`, `CMAKE_SYSTEM_PROCESSOR arm`
@@ -80,8 +76,7 @@ Before dropping `pico-sdk`, it helps to know the exact 4-step chain between powe
 - Add `libs/rp2040/runtime/Freestanding.cpp`:
   - `__cxa_pure_virtual` trap handler
   - Optional compile-time/link-time guard forbidding accidental `operator new` heap allocations
-  - `__aeabi_*` / `memcpy` / `memset` (either from `libgcc`/newlib-nano or RP2040 Bootrom table lookup)
-- Extend `scripts/build` with `--target host|rp2040` (using `build/host/` and `build/pico/` directories).
+  - `__aeabi_*` / `memcpy` / `memset` (from `libgcc`/newlib-nano or RP2040 Bootrom table lookup)
 
 ---
 
@@ -91,7 +86,7 @@ Before dropping `pico-sdk`, it helps to know the exact 4-step chain between powe
 
 1. **Stage-2 Bootloader (`libs/rp2040/boot/`)**
    - Include a minimal `boot2_w25q080.S` (standard Pico flash, Quad-SPI) and a fallback `boot2_generic_03h.S` (works on any SPI flash).
-   - Add a small Python script (`scripts/pad_boot2.py`, ~35 lines) that pads the assembled `boot2` binary to 252 bytes and appends the RP2040 CRC32 checksum (polynomial `0x04c11db7`, init `0xffffffff`, non-reflected), emitting a linkable object/assembly file in section `.boot2`.
+   - Add `scripts/pad_boot2.py` (~35 lines) padding the assembled `boot2` binary to 252 bytes and appending the RP2040 CRC32 checksum (polynomial `0x04c11db7`, init `0xffffffff`, non-reflected) into section `.boot2`.
 2. **Linker Script (`libs/rp2040/boot/rp2040.ld`)**
    - Memory regions:
      - `FLASH (rx) : ORIGIN = 0x10000000, LENGTH = 2048K`
@@ -105,26 +100,25 @@ Before dropping `pico-sdk`, it helps to know the exact 4-step chain between powe
      6. `_estack = ORIGIN(RAM) + LENGTH(RAM)`
 3. **C++ Startup (`libs/rp2040/boot/Startup.cpp`)**
    - Define the vector table as a `constexpr` array placed in `.vectors` (`__attribute__((section(".vectors"), used))`).
-   - Implement `Reset_Handler()` in C++: copy `.data`, zero `.bss`, iterate `[__init_array_start, __init_array_end)`, call `main()`, and loop on `wfi` if `main()` ever returns.
+   - Implement `Reset_Handler()` in C++: copy `.data`, zero `.bss`, iterate `[__init_array_start, __init_array_end)`, call `main()`, and loop on `wfi` if `main()` returns.
    - Provide weak default handlers for `NMI`, `HardFault`, `SVCall`, `PendSV`, `SysTick`, and all 32 RP2040 IRQs.
 
-- **Milestone:** `arm-none-eabi-size` reports a clean, tiny bare-metal `.elf` (< 4 KB for blink + UART) with zero `pico-sdk` objects linked.
+- **Milestone:** `arm-none-eabi-size` reports a clean bare-metal `.elf` (< 4 KB for blink + UART) with zero `pico-sdk` objects linked.
 
 ---
 
 ### Phase 4 — Standalone UF2 Conversion & Flashing
 
-**Goal:** Produce drag-and-drop `.uf2` images and support one-command SWD flashing.
+**Goal:** Produce drag-and-drop `.uf2` images without `picotool` and support one-command SWD flashing.
 
 - Add `scripts/elf2uf2.py` (~70 lines, zero external dependencies):
-  - Reads `PT_LOAD` segments from the `.elf` (using `arm-none-eabi-objcopy -O binary` or Python ELF parsing), splits into 256-byte payload blocks, wraps each in a 512-byte UF2 block with RP2040 family ID `0xe48bff56`, and writes `<target>.uf2` as a CMake `POST_BUILD` step.
-- Optional OpenOCD flash helper (`scripts/flash`):
+  - Reads `PT_LOAD` segments from the `.elf`, splits into 256-byte payload blocks, wraps each in a 512-byte UF2 block with RP2040 family ID `0xe48bff56`, and writes `<target>.uf2` as a CMake `POST_BUILD` step.
+- Reuse `scripts/flash-uf2` for WSL2 BOOTSEL flashing, plus an optional OpenOCD SWD flash helper (`scripts/flash`):
   ```bash
   openocd -f interface/cmsis-dap.cfg -f target/rp2040.cfg \
     -c "adapter speed 5000" \
-    -c "program build/pico/output/BlinkUart.elf verify reset exit"
+    -c "program build/pico/demo/blink/BlinkDemo.elf verify reset exit"
   ```
-- **Milestone:** Drag-and-drop `.uf2` (or `openocd`) boots the Pico cleanly from cold power-on, blinks GP25, and streams UART0 at 115200 8N1.
 
 ---
 
@@ -133,8 +127,8 @@ Before dropping `pico-sdk`, it helps to know the exact 4-step chain between powe
 **Goal:** Stop hand-writing register maps and scale cleanly to the entire RP2040 (and eventually RP2350).
 
 - Write `scripts/svd2mmio.py` parsing the official `rp2040.svd` XML into `libs/rp2040/include/rp2040/regs/*.hpp`:
-  - Emits `mmio::Register` structs with exact padding, `access::RO` / `RW` / `W1C` / `Fifo` policies, `Field` / `FlagField` / `EnumField` aliases, and `sizeof` / `offsetof` `static_assert`s.
-  - Covers `SPI`, `I2C`, `PWM`, `ADC`, `DMA`, `PIO`, `WATCHDOG`, `RTC`, `USBCTRL`, `SIO`, `NVIC`.
+  - Emits `mmio::Register` structs with exact padding, `access::RO` / `WO` / `RW` / `W1C` / `RW1C` / `Fifo` policies, `Field` / `FlagField` / `EnumField` aliases, and `sizeof` / `offsetof` `static_assert`s.
+  - Covers `SPI`, `I2C`, `PWM`, `ADC`, `DMA`, `PIO`, `WATCHDOG`, `RTC`, `USBCTRL`, `NVIC`.
 
 ---
 
@@ -142,7 +136,7 @@ Before dropping `pico-sdk`, it helps to know the exact 4-step chain between powe
 
 **Goal:** Build the ergonomic C++ layer on top of the generated register blocks:
 
-- **Ownership & RAII**: move-only `Pin<N>` (compile-time pin-mux validation), `DmaChannel`, `PioStateMachine`, `SpinLockGuard`, `IrqGuard`.
+- **Ownership & RAII**: move-only `Pin<N>` with `rp2040/PinMap.hpp` compile-time pin-mux validation, `DmaChannel`, `PioStateMachine`, `SpinLockGuard`, `IrqGuard`.
 - **Type-safe I/O**: `std::expected<T, Error>` + `std::span<std::byte>` across UART, SPI, I2C, and Flash.
 - **Zero-allocation C++20/23 coroutines**: static `WFI`/`WFE` executor waking tasks from NVIC IRQs (`co_await uart.read(buf)`, `co_await timer.sleep(10ms)`).
 - **Optional 3rd-party C stacks**: link generic upstream `lwip`, `mbedtls`, `btstack`, `tinyusb`, and `cyw43-driver`, supplying only their small RP2040 port glue against our C++ HAL.
@@ -151,9 +145,10 @@ Before dropping `pico-sdk`, it helps to know the exact 4-step chain between powe
 
 ## 3. Verification Checklist (Host + Hardware)
 
-| Stage | Host Verification (`ctest`) | Real Pico Hardware Verification |
-| --- | --- | --- |
-| Phase 0 (Option A) | Existing 16/16 tests pass | UART0 GP0/GP1 prints at 115200 8N1; `set_format` live switch works |
-| Phase 1 (`RESETS`/`GPIO`/`TIMER`/`CLOCKS`) | Unit tests for PLL math, reset sequences, pin-mux offsets | GP25 LED blinks at exact 1 Hz (`SteadyClock`); UART0 clock accurate |
-| Phase 2–4 (Standalone Bare-Metal) | Cross-build compiles with `-Wall -Wextra -Wpedantic -Werror` | Cold boot from flash via `.uf2` (no `pico-sdk` linked); `< 4 KB` binary |
-| Phase 5–6 (SVD + HAL) | Generated headers compile standalone + layout `static_assert`s | Loopback tests for SPI/I2C/UART/DMA on board |
+| Stage | Status | Host Verification (`ctest`) | Real Pico Hardware Verification |
+| --- | --- | --- | --- |
+| Phase 0 (Option A) | Done | 27/27 tests pass (`mmio`, `drivers`, `rp2040`, `compile_fail`) | `BlinkDemo` & `UartDemo` flash via `scripts/flash-uf2`; USB CDC + UART0 loopback works |
+| Phase 1 (GPIO + Timer) | Done | `TestLed`, `TestGpio`, `TestTimer` pass | GP25 LED blinks at 1 Hz with zero `pico-sdk` includes in `BlinkDemo` |
+| Phase 1 (Resets + Clocks/PLL) | Pending | Unit tests for PLL math and reset sequences | Full 125 MHz PLL bring-up with zero `hardware/*` includes in `UartDemo` |
+| Phase 2–4 (Standalone Bare-Metal) | Pending | Cross-build compiles with `-Wall -Wextra -Wpedantic -Werror` | Cold boot from flash via `.uf2` (no `pico-sdk` linked); `< 4 KB` binary |
+| Phase 5–6 (SVD + HAL) | Pending | Generated headers compile standalone + layout `static_assert`s | Loopback tests for SPI/I2C/UART/DMA on board |
