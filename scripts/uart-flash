@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""Host uploader for the RP2040 bare-metal UART Bootloader (zero third-party deps).
+
+Protocol matches libs/rp2040/include/rp2040/boot/UartBootProtocol.hpp:
+  Frame: [0x52, 0x50, cmd_or_status(u8), seq(u8), len(u16_le), payload(len), crc32(u32_le)]
+  CRC32: standard IEEE 802.3 (zlib.crc32) over [cmd_or_status, seq, len_lo, len_hi, payload...].
+
+Examples:
+  ./scripts/uart-flash /dev/ttyUSB0 output/BlinkApp.bin --wait
+  ./scripts/uart-flash /dev/ttyUSB0 --ping
+  ./scripts/uart-flash /dev/ttyUSB0 --bootsel
+"""
+
+import argparse
+import os
+import select
+import struct
+import sys
+import termios
+import time
+import zlib
+from pathlib import Path
+
+MAGIC = b"\x52\x50"  # "RP"
+
+CMD_PING = 0x01
+CMD_ERASE = 0x02
+CMD_WRITE = 0x03
+CMD_VERIFY = 0x04
+CMD_BOOT = 0x05
+CMD_BOOTSEL = 0x06
+
+STATUS_NAMES = {
+    0x00: "Ok",
+    0x01: "BadCrc",
+    0x02: "UnknownCommand",
+    0x03: "InvalidLength",
+    0x04: "InvalidAlignment",
+    0x05: "OutOfBounds",
+    0x06: "FlashFailed",
+    0x07: "CrcMismatch",
+    0x08: "InvalidApp",
+}
+
+BAUD_MAP = {
+    9600: termios.B9600,
+    19200: termios.B19200,
+    38400: termios.B38400,
+    57600: termios.B57600,
+    115200: termios.B115200,
+    230400: termios.B230400,
+    460800: termios.B460800,
+    921600: termios.B921600,
+}
+
+
+class PosixSerial:
+    """Minimal raw 8N1 POSIX serial port wrapper using only Python stdlib termios."""
+
+    def __init__(self, device: str, baud: int) -> None:
+        if baud not in BAUD_MAP:
+            raise ValueError(f"Unsupported baud rate {baud}. Supported: {sorted(BAUD_MAP)}")
+        self.fd = os.open(device, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        attrs = termios.tcgetattr(self.fd)
+        # Raw 8N1, no flow control, no echo, no CR/LF translation.
+        attrs[0] = 0
+        attrs[1] = 0
+        attrs[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
+        attrs[3] = 0
+        attrs[4] = BAUD_MAP[baud]
+        attrs[5] = BAUD_MAP[baud]
+        attrs[6][termios.VMIN] = 0
+        attrs[6][termios.VTIME] = 0
+        termios.tcsetattr(self.fd, termios.TCSANOW, attrs)
+        termios.tcflush(self.fd, termios.TCIOFLUSH)
+
+    def close(self) -> None:
+        if self.fd >= 0:
+            os.close(self.fd)
+            self.fd = -1
+
+    def __enter__(self) -> "PosixSerial":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def write_all(self, data: bytes) -> None:
+        view = memoryview(data)
+        sent = 0
+        while sent < len(data):
+            _, writable, _ = select.select([], [self.fd], [], 2.0)
+            if not writable:
+                raise TimeoutError("Timed out writing to serial port")
+            n = os.write(self.fd, view[sent:])
+            sent += n
+        termios.tcdrain(self.fd)
+
+    def read_exact(self, count: int, timeout: float) -> bytes:
+        buf = bytearray()
+        deadline = time.monotonic() + timeout
+        while len(buf) < count:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"Timed out waiting for {count} bytes (got {len(buf)})")
+            readable, _, _ = select.select([self.fd], [], [], remaining)
+            if not readable:
+                continue
+            chunk = os.read(self.fd, count - len(buf))
+            if not chunk:
+                continue
+            buf.extend(chunk)
+        return bytes(buf)
+
+    def flush_input(self) -> None:
+        termios.tcflush(self.fd, termios.TCIFLUSH)
+
+
+def encode_frame(cmd: int, seq: int, payload: bytes = b"") -> bytes:
+    body = struct.pack("<BBH", cmd, seq & 0xFF, len(payload)) + payload
+    crc = zlib.crc32(body) & 0xFFFFFFFF
+    return MAGIC + body + struct.pack("<I", crc)
+
+
+def read_response(port: PosixSerial, expected_seq: int, timeout: float = 2.0) -> tuple[int, bytes]:
+    deadline = time.monotonic() + timeout
+    # Synchronize to MAGIC ("RP").
+    matched = 0
+    while matched < 2:
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            raise TimeoutError("Timed out waiting for bootloader frame magic")
+        b = port.read_exact(1, rem)[0]
+        if matched == 0:
+            matched = 1 if b == MAGIC[0] else 0
+        else:
+            if b == MAGIC[1]:
+                matched = 2
+            elif b == MAGIC[0]:
+                matched = 1
+            else:
+                matched = 0
+
+    header = port.read_exact(4, max(0.05, deadline - time.monotonic()))
+    status, seq, length = struct.unpack("<BBH", header)
+    rest = port.read_exact(length + 4, max(0.05, deadline - time.monotonic()))
+    payload, crc_bytes = rest[:length], rest[length:]
+    (rx_crc,) = struct.unpack("<I", crc_bytes)
+    calc_crc = zlib.crc32(header + payload) & 0xFFFFFFFF
+    if rx_crc != calc_crc:
+        raise RuntimeError(f"Response CRC mismatch: got 0x{rx_crc:08x}, expected 0x{calc_crc:08x}")
+    if seq != (expected_seq & 0xFF):
+        raise RuntimeError(f"Response sequence mismatch: got {seq}, expected {expected_seq & 0xFF}")
+    return status, payload
+
+
+def send_command(port: PosixSerial, cmd: int, seq: int, payload: bytes = b"", timeout: float = 2.0) -> tuple[int, bytes]:
+    port.write_all(encode_frame(cmd, seq, payload))
+    return read_response(port, seq, timeout=timeout)
+
+
+def check_ok(status: int, action: str) -> None:
+    if status != 0:
+        name = STATUS_NAMES.get(status, f"0x{status:02x}")
+        raise RuntimeError(f"{action} failed: bootloader returned {name} (0x{status:02x})")
+
+
+def sync_ping(port: PosixSerial, wait: bool, timeout_s: float) -> tuple[int, int, int, int, int]:
+    deadline = time.monotonic() + (timeout_s if wait else 2.5)
+    seq = 0
+    printed_wait = False
+    while True:
+        port.flush_input()
+        try:
+            status, payload = send_command(port, CMD_PING, seq, b"", timeout=0.25)
+            check_ok(status, "PING")
+            if len(payload) != 20:
+                raise RuntimeError(f"Unexpected PING payload length: {len(payload)}")
+            return struct.unpack("<IIIII", payload)
+        except TimeoutError:
+            seq = (seq + 1) & 0xFF
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    "No response from RP2040 UART bootloader. "
+                    "Reset/power-cycle the Pico (or pull GP14 low) and retry with --wait."
+                )
+            if not printed_wait:
+                print("Waiting for RP2040 UART bootloader (reset or power-cycle Pico)...")
+                printed_wait = True
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Flash an RP2040 app .bin over UART0 to UartBootloaderDemoBareMetal.")
+    parser.add_argument("port", help="Serial device path (e.g. /dev/ttyUSB0 or /dev/ttyACM0)")
+    parser.add_argument("binary", nargs="?", help="Path to app .bin linked at 0x10008000 (e.g. output/BlinkApp.bin)")
+    parser.add_argument("--baud", type=int, default=115200, help="UART baud rate (default: 115200)")
+    parser.add_argument("-w", "--wait", action="store_true", help="Wait up to --timeout seconds for Pico boot window")
+    parser.add_argument("--timeout", type=float, default=30.0, help="Wait timeout in seconds (default: 30)")
+    parser.add_argument("--ping", action="store_true", help="Ping the bootloader and print slot info, then exit")
+    parser.add_argument("--bootsel", action="store_true", help="Reboot Pico into USB BOOTSEL mode and exit")
+    parser.add_argument("--no-boot", action="store_true", help="Flash & verify, but stay in bootloader without booting")
+    args = parser.parse_args()
+
+    if not args.ping and not args.bootsel and not args.binary:
+        parser.error("Provide a binary file path, or pass --ping / --bootsel")
+
+    with PosixSerial(args.port, args.baud) as port:
+        proto_ver, app_base, app_max, page_size, sector_size = sync_ping(port, args.wait, args.timeout)
+        print(
+            f"Connected: RP2040 UART Bootloader v{proto_ver} | "
+            f"app_base=0x{app_base:08x} max={app_max // 1024} KB "
+            f"page={page_size} B sector={sector_size} B"
+        )
+
+        if args.ping:
+            return
+
+        seq = 1
+        if args.bootsel:
+            status, _ = send_command(port, CMD_BOOTSEL, seq, b"")
+            check_ok(status, "BOOTSEL")
+            print("Pico rebooted into USB BOOTSEL mode.")
+            return
+
+        bin_path = Path(args.binary)
+        image = bin_path.read_bytes()
+        if not image:
+            raise RuntimeError(f"Binary file is empty: {bin_path}")
+        if len(image) > app_max:
+            raise RuntimeError(f"Binary size ({len(image)} B) exceeds app slot ({app_max} B)")
+
+        erase_size = ((len(image) + sector_size - 1) // sector_size) * sector_size
+        total_sectors = erase_size // sector_size
+        for sector_idx in range(total_sectors):
+            offset = sector_idx * sector_size
+            status, _ = send_command(port, CMD_ERASE, seq, struct.pack("<II", offset, sector_size), timeout=5.0)
+            check_ok(status, f"ERASE @ 0x{offset:06x}")
+            seq = (seq + 1) & 0xFF
+            sys.stdout.write(f"\rErasing 0x{app_base:08x}: {sector_idx + 1}/{total_sectors} sectors")
+            sys.stdout.flush()
+        print(f" ({erase_size} bytes erased).")
+
+        total_pages = (len(image) + page_size - 1) // page_size
+        t0 = time.monotonic()
+        for page_idx in range(total_pages):
+            offset = page_idx * page_size
+            chunk = image[offset : offset + page_size]
+            status, _ = send_command(port, CMD_WRITE, seq, struct.pack("<I", offset) + chunk, timeout=2.0)
+            check_ok(status, f"WRITE @ 0x{offset:06x}")
+            seq = (seq + 1) & 0xFF
+            pct = ((page_idx + 1) * 100) // total_pages
+            sys.stdout.write(f"\rWriting {bin_path.name}: {page_idx + 1}/{total_pages} pages ({pct}%)")
+            sys.stdout.flush()
+        elapsed = time.monotonic() - t0
+        print(f"\nWrote {len(image)} bytes in {elapsed:.2f}s ({len(image) / max(elapsed, 1e-3) / 1024.0:.1f} KB/s).")
+
+        expected_crc = zlib.crc32(image) & 0xFFFFFFFF
+        status, payload = send_command(port, CMD_VERIFY, seq, struct.pack("<II", len(image), expected_crc), timeout=5.0)
+        check_ok(status, "VERIFY")
+        (device_crc,) = struct.unpack("<I", payload)
+        print(f"Verified CRC32: 0x{device_crc:08x} (MATCH)")
+        seq = (seq + 1) & 0xFF
+
+        if not args.no_boot:
+            status, _ = send_command(port, CMD_BOOT, seq, b"")
+            check_ok(status, "BOOT")
+            print(f"Booting application at 0x{app_base:08x}!")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        sys.exit(130)
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)

@@ -1,0 +1,239 @@
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cstdint>
+#include <string_view>
+#include <vector>
+
+#include "rp2040/boot/UartBootProtocol.hpp"
+#include "rp2040/hal/Flash.hpp"
+
+namespace {
+
+using namespace rp2040::boot;
+using namespace rp2040::hal;
+
+struct MockTransport {
+  std::vector<std::uint8_t> tx;
+  int flush_count = 0;
+
+  void write_bytes(std::span<const std::uint8_t> data) noexcept { tx.insert(tx.end(), data.begin(), data.end()); }
+  void flush() noexcept { ++flush_count; }
+};
+
+struct MockBootActions {
+  int boot_count = 0;
+  int bootsel_count = 0;
+
+  void boot_app() noexcept { ++boot_count; }
+  void enter_bootsel() noexcept { ++bootsel_count; }
+};
+
+std::vector<std::uint8_t> make_frame(Command cmd, std::uint8_t seq, std::span<const std::uint8_t> payload = {}) {
+  std::vector<std::uint8_t> body(4u + payload.size());
+  body[0] = static_cast<std::uint8_t>(cmd);
+  body[1] = seq;
+  write_u16_le(&body[2], static_cast<std::uint16_t>(payload.size()));
+  for (std::size_t i = 0u; i < payload.size(); ++i) {
+    body[4u + i] = payload[i];
+  }
+  const std::uint32_t c = crc32(body);
+
+  std::vector<std::uint8_t> frame;
+  frame.push_back(kFrameMagic0);
+  frame.push_back(kFrameMagic1);
+  frame.insert(frame.end(), body.begin(), body.end());
+  std::uint8_t crc_bytes[4]{};
+  write_u32_le(crc_bytes, c);
+  frame.insert(frame.end(), crc_bytes, crc_bytes + 4);
+  return frame;
+}
+
+struct DecodedResponse {
+  Status status = Status::BadCrc;
+  std::uint8_t seq = 0u;
+  std::vector<std::uint8_t> payload;
+};
+
+DecodedResponse decode_response(const std::vector<std::uint8_t>& raw) {
+  EXPECT_GE(raw.size(), 10u);
+  EXPECT_EQ(raw[0], kFrameMagic0);
+  EXPECT_EQ(raw[1], kFrameMagic1);
+  const std::uint16_t len = read_u16_le(&raw[4]);
+  EXPECT_EQ(raw.size(), 10u + len);
+  const std::uint32_t expected_crc = read_u32_le(&raw[6u + len]);
+  const std::uint32_t actual_crc = crc32({&raw[2], 4u + len});
+  EXPECT_EQ(actual_crc, expected_crc);
+
+  DecodedResponse resp{};
+  resp.status = static_cast<Status>(raw[2]);
+  resp.seq = raw[3];
+  resp.payload.assign(raw.begin() + 6, raw.begin() + 6 + len);
+  return resp;
+}
+
+template <typename EngineT>
+DecodedResponse send_and_recv(EngineT& engine, MockTransport& transport, Command cmd, std::uint8_t seq,
+                              std::span<const std::uint8_t> payload = {}) {
+  transport.tx.clear();
+  const auto frame = make_frame(cmd, seq, payload);
+  bool handled = false;
+  for (const std::uint8_t byte : frame) {
+    handled = engine.feed_byte(byte);
+  }
+  EXPECT_TRUE(handled);
+  return decode_response(transport.tx);
+}
+
+TEST(UartBootloaderTest, Crc32MatchesStandardIeeeVector) {
+  constexpr std::string_view kCheck = "123456789";
+  std::array<std::uint8_t, 9> bytes{};
+  for (std::size_t i = 0u; i < kCheck.size(); ++i) {
+    bytes[i] = static_cast<std::uint8_t>(kCheck[i]);
+  }
+  EXPECT_EQ(crc32(bytes), 0xCBF43926u);
+}
+
+TEST(UartBootloaderTest, AppHeaderValidationChecksSpAndThumbResetVector) {
+  EXPECT_TRUE(is_valid_app_header(0x20040000u, 0x10008101u));
+  EXPECT_FALSE(is_valid_app_header(0xFFFFFFFFu, 0xFFFFFFFFu));  // Erased flash
+  EXPECT_FALSE(is_valid_app_header(0x20040004u, 0x10008101u));  // SP not 8-byte aligned
+  EXPECT_FALSE(is_valid_app_header(0x10000000u, 0x10008101u));  // SP outside SRAM
+  EXPECT_FALSE(is_valid_app_header(0x20040000u, 0x10008100u));  // Missing Thumb bit
+  EXPECT_FALSE(is_valid_app_header(0x20040000u, 0x10000101u));  // Inside bootloader slot, not app slot
+}
+
+TEST(UartBootloaderTest, SimulatedFlashEnforcesAlignmentAndNorSemantics) {
+  SimulatedFlash<64u * 1024u> flash;
+
+  EXPECT_EQ(flash.erase(100u, 4096u).error(), FlashError::UnalignedOffset);
+  EXPECT_EQ(flash.erase(0x8000u, 100u).error(), FlashError::UnalignedSize);
+  EXPECT_EQ(flash.erase(0x10000u, 4096u).error(), FlashError::OutOfBounds);
+
+  std::array<std::uint8_t, 256> page{};
+  page.fill(0xA5u);
+  ASSERT_TRUE(flash.erase(0x8000u, 4096u).has_value());
+  ASSERT_TRUE(flash.program(0x8000u, page).has_value());
+  EXPECT_EQ(flash.read_view(0x8000u, 4u)[0], 0xA5u);
+
+  // NOR flash cannot turn 0 bits back into 1 bits without erasing.
+  page.fill(0x5Au);
+  ASSERT_TRUE(flash.program(0x8000u, page).has_value());
+  EXPECT_EQ(flash.read_view(0x8000u, 4u)[0], 0x00u);
+}
+
+TEST(UartBootloaderTest, EndToEndFlashVerifyAndBootSession) {
+  MockTransport transport;
+  SimulatedFlash<64u * 1024u> flash;  // 32 KB bootloader + 32 KB app slot
+  MockBootActions actions;
+  UartBootloaderEngine engine(transport, flash, actions);
+
+  EXPECT_FALSE(engine.has_valid_app());
+  EXPECT_FALSE(engine.host_synced());
+
+  // 1. PING returns protocol version & geometry.
+  const auto ping = send_and_recv(engine, transport, Command::Ping, 1u);
+  EXPECT_EQ(ping.status, Status::Ok);
+  EXPECT_TRUE(engine.host_synced());
+  ASSERT_EQ(ping.payload.size(), 20u);
+  EXPECT_EQ(read_u32_le(&ping.payload[0]), kProtocolVersion);
+  EXPECT_EQ(read_u32_le(&ping.payload[4]), static_cast<std::uint32_t>(kAppXipBase));
+  EXPECT_EQ(read_u32_le(&ping.payload[8]), 32u * 1024u);
+  EXPECT_EQ(read_u32_le(&ping.payload[12]), 256u);
+  EXPECT_EQ(read_u32_le(&ping.payload[16]), 4096u);
+
+  // Booting before flashing must fail with InvalidApp.
+  const auto bad_boot = send_and_recv(engine, transport, Command::Boot, 2u);
+  EXPECT_EQ(bad_boot.status, Status::InvalidApp);
+  EXPECT_EQ(actions.boot_count, 0);
+
+  // 2. ERASE 1 sector (4 KB) at relative offset 0 (maps to 0x8000, never touching 0x0000..0x7FFF).
+  std::array<std::uint8_t, 8> erase_req{};
+  write_u32_le(&erase_req[0], 0u);
+  write_u32_le(&erase_req[4], 4096u);
+  const auto erase_resp = send_and_recv(engine, transport, Command::Erase, 3u, erase_req);
+  EXPECT_EQ(erase_resp.status, Status::Ok);
+  EXPECT_EQ(flash.erase_count(), 1u);
+
+  // 3. Build a 300-byte fake app image (2 pages: 256 B + 44 B partial tail) with valid vector header.
+  std::vector<std::uint8_t> image(300u);
+  for (std::size_t i = 0u; i < image.size(); ++i) {
+    image[i] = static_cast<std::uint8_t>((i * 37u + 13u) & 0xffu);
+  }
+  write_u32_le(&image[0], 0x20040000u);  // Initial MSP
+  write_u32_le(&image[4], 0x100080c1u);  // Thumb Reset_Handler inside app slot
+
+  // Write page 0 (256 B) and page 1 (44 B -> bootloader pads tail with 0xFF).
+  std::vector<std::uint8_t> write0(4u + 256u);
+  write_u32_le(&write0[0], 0u);
+  for (std::size_t i = 0u; i < 256u; ++i) {
+    write0[4u + i] = image[i];
+  }
+  EXPECT_EQ(send_and_recv(engine, transport, Command::Write, 4u, write0).status, Status::Ok);
+
+  std::vector<std::uint8_t> write1(4u + 44u);
+  write_u32_le(&write1[0], 256u);
+  for (std::size_t i = 0u; i < 44u; ++i) {
+    write1[4u + i] = image[256u + i];
+  }
+  EXPECT_EQ(send_and_recv(engine, transport, Command::Write, 5u, write1).status, Status::Ok);
+
+  // Verify Flash bytes match image and tail padding is 0xFF.
+  const auto stored = flash.read_view(kAppFlashOffset, 512u);
+  for (std::size_t i = 0u; i < image.size(); ++i) {
+    EXPECT_EQ(stored[i], image[i]);
+  }
+  EXPECT_EQ(stored[300], 0xFFu);
+  EXPECT_EQ(stored[511], 0xFFu);
+
+  // 4. VERIFY detects mismatch and accepts exact CRC32.
+  const std::uint32_t expected_crc = crc32(image);
+  std::array<std::uint8_t, 8> verify_req{};
+  write_u32_le(&verify_req[0], static_cast<std::uint32_t>(image.size()));
+  write_u32_le(&verify_req[4], expected_crc ^ 1u);
+  const auto bad_verify = send_and_recv(engine, transport, Command::Verify, 6u, verify_req);
+  EXPECT_EQ(bad_verify.status, Status::CrcMismatch);
+  EXPECT_EQ(read_u32_le(bad_verify.payload.data()), expected_crc);
+
+  write_u32_le(&verify_req[4], expected_crc);
+  const auto ok_verify = send_and_recv(engine, transport, Command::Verify, 7u, verify_req);
+  EXPECT_EQ(ok_verify.status, Status::Ok);
+
+  // 5. BOOT validates app header, flushes UART, and triggers chainload.
+  EXPECT_TRUE(engine.has_valid_app());
+  const auto boot_resp = send_and_recv(engine, transport, Command::Boot, 8u);
+  EXPECT_EQ(boot_resp.status, Status::Ok);
+  EXPECT_EQ(actions.boot_count, 1);
+  EXPECT_EQ(transport.flush_count, 1);
+
+  // 6. BOOTSEL triggers USB ROM bootloader escape hatch.
+  const auto bootsel_resp = send_and_recv(engine, transport, Command::Bootsel, 9u);
+  EXPECT_EQ(bootsel_resp.status, Status::Ok);
+  EXPECT_EQ(actions.bootsel_count, 1);
+}
+
+TEST(UartBootloaderTest, RejectsCorruptCrcAndOutOfBoundsErase) {
+  MockTransport transport;
+  SimulatedFlash<64u * 1024u> flash;
+  MockBootActions actions;
+  UartBootloaderEngine engine(transport, flash, actions);
+
+  // Corrupt last byte of a PING frame -> BadCrc.
+  auto frame = make_frame(Command::Ping, 42u);
+  frame.back() ^= 0xFFu;
+  for (const std::uint8_t b : frame) {
+    engine.feed_byte(b);
+  }
+  const auto resp = decode_response(transport.tx);
+  EXPECT_EQ(resp.status, Status::BadCrc);
+  EXPECT_EQ(resp.seq, 42u);
+  EXPECT_FALSE(engine.host_synced());
+
+  // Attempt to erase past end of 32 KB app slot -> OutOfBounds.
+  std::array<std::uint8_t, 8> oob{};
+  write_u32_le(&oob[0], 32u * 1024u);
+  write_u32_le(&oob[4], 4096u);
+  EXPECT_EQ(send_and_recv(engine, transport, Command::Erase, 43u, oob).status, Status::OutOfBounds);
+}
+
+}  // namespace

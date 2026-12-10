@@ -38,6 +38,7 @@ add_executable(pico-rp2040-tests
   rp2040/TestClocks.cpp
   rp2040/TestSvdAndPeripherals.cpp
   rp2040/TestUsbDevice.cpp
+  rp2040/TestUartBootloader.cpp
 )
 target_include_directories(pico-rp2040-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(pico-rp2040-tests PRIVATE pico::rp2040 gtest_main)

@@ -68,6 +68,19 @@ set_source_files_properties("${RUNTIME_DIR}/Freestanding.cpp" PROPERTIES
   COMPILE_OPTIONS "-fno-tree-loop-distribute-patterns"
 )
 
+# --- 2b. App-Slot Runtime (Startup.cpp + Freestanding.cpp, no boot2 — loaded at 0x10008000) ---
+add_library(rp2040_app_runtime OBJECT
+  "${BOOT_DIR}/Startup.cpp"
+  "${RUNTIME_DIR}/Freestanding.cpp"
+)
+target_link_libraries(rp2040_app_runtime PRIVATE pico::rp2040)
+target_compile_options(rp2040_app_runtime PRIVATE
+  $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
+)
+set_source_files_properties("${RUNTIME_DIR}/Freestanding.cpp" PROPERTIES
+  COMPILE_OPTIONS "-fno-tree-loop-distribute-patterns"
+)
+
 # --- 3. Standalone Upstream TinyUSB + Pure C++23 RP2040 DCD + UsbSerial (CDC-ACM) ---
 add_library(rp2040_usb_cdc STATIC
   "${TINYUSB_SOURCE_DIR}/src/tusb.c"
@@ -87,7 +100,7 @@ target_compile_options(rp2040_usb_cdc PRIVATE
 
 # Defines <BaseName>DemoBareMetal -> output/<BaseName>DemoBareMetal.uf2.
 function(add_rp2040_demo BASE_NAME)
-  cmake_parse_arguments(DEMO "USB_STDIO" "BAREMETAL;PICOSDK" "SOURCES" ${ARGN})
+  cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY" "BAREMETAL;PICOSDK" "SOURCES" ${ARGN})
 
   set(TARGET_NAME "${BASE_NAME}DemoBareMetal")
   set(DEMO_SRCS ${DEMO_SOURCES})
@@ -129,6 +142,47 @@ function(add_rp2040_demo BASE_NAME)
     COMMAND "${CMAKE_OBJDUMP}" -h -d "$<TARGET_FILE:${TARGET_NAME}>" > "${DIS_FILE}"
     COMMAND "${CMAKE_SIZE}" "$<TARGET_FILE:${TARGET_NAME}>"
     BYPRODUCTS "${UF2_FILE}" "${DIS_FILE}"
+    VERBATIM
+  )
+endfunction()
+
+# Defines <BaseName>App -> output/<BaseName>App.bin (linked at 0x10008000 for UartBootloader).
+function(add_rp2040_bootloaded_app BASE_NAME)
+  cmake_parse_arguments(APP "USB_STDIO" "" "SOURCES" ${ARGN})
+
+  set(TARGET_NAME "${BASE_NAME}App")
+
+  add_executable(${TARGET_NAME}
+    ${APP_SOURCES}
+    $<TARGET_OBJECTS:rp2040_app_runtime>
+  )
+
+  set(EXTRA_LIBS "")
+  if(APP_USB_STDIO)
+    list(APPEND EXTRA_LIBS rp2040_usb_cdc)
+  endif()
+
+  target_link_libraries(${TARGET_NAME} PRIVATE pico::rp2040 pico::util ${EXTRA_LIBS} gcc)
+  target_compile_options(${TARGET_NAME} PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
+  )
+  target_link_options(${TARGET_NAME} PRIVATE
+    "-T${BOOT_DIR}/rp2040_app.ld"
+    "-Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}.map"
+    "-Wl,--print-memory-usage"
+  )
+  set_target_properties(${TARGET_NAME} PROPERTIES
+    SUFFIX ".elf"
+    LINK_DEPENDS "${BOOT_DIR}/rp2040_app.ld"
+  )
+
+  set(BIN_FILE "${UF2_OUTPUT_DIR}/${TARGET_NAME}.bin")
+  add_custom_command(
+    TARGET ${TARGET_NAME} POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${UF2_OUTPUT_DIR}"
+    COMMAND "${CMAKE_OBJCOPY}" -Obinary "$<TARGET_FILE:${TARGET_NAME}>" "${BIN_FILE}"
+    COMMAND "${CMAKE_SIZE}" "$<TARGET_FILE:${TARGET_NAME}>"
+    BYPRODUCTS "${BIN_FILE}"
     VERBATIM
   )
 endfunction()

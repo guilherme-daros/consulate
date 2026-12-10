@@ -31,11 +31,13 @@ playground/
 ├── demo/                      # Unified RP2040 demos (both baremetal & pico-sdk backends)
 │   ├── CMakeLists.txt
 │   ├── {blink,pwm,async_blink}/Main.cpp
-│   └── {usb_serial,uart,irq,adc}/{BareMetalMain.cpp,PicoSdkMain.cpp}
+│   ├── {usb_serial,uart,irq,adc}/{BareMetalMain.cpp,PicoSdkMain.cpp}
+│   └── uart_bootloader/Main.cpp  # Standalone RP2040 UART Bootloader (0x10000000..0x10007FFF)
 ├── scripts/
 │   ├── build
 │   ├── flash-uf2
 │   ├── attach-serial
+│   ├── uart-flash
 │   ├── svd2mmio.py
 │   ├── pad_boot2.py
 │   └── elf2uf2.py
@@ -47,9 +49,10 @@ playground/
 │       ├── include/rp2040/
 │       │   ├── AddressMap.hpp, PinMap.hpp
 │       │   ├── regs/          # Hand-written + 31 SVD-generated peripheral maps
-│       │   ├── hal/           # Adc, Clocks, Dma, Gpio, I2c, Nvic, Pio, Pwm, Resets, Spi, SpinLock, Timer, Uart, UsbDevice
+│       │   ├── hal/           # Adc, Bootrom, Clocks, Dma, Flash, Gpio, I2c, Nvic, Pio, Pwm, Resets, Spi, SpinLock, Timer, Uart, UsbDevice
+│       │   ├── boot/          # UartBootProtocol.hpp
 │       │   └── board/         # Pico.hpp
-│       ├── boot/, runtime/    # boot2_w25q080.S, rp2040.ld, Startup.cpp, Freestanding.cpp
+│       ├── boot/, runtime/    # boot2_w25q080.S, rp2040.ld, rp2040_app.ld, Startup.cpp, Freestanding.cpp
 │       └── usb/               # Upstream TinyUSB C++23 DCD, CDC descriptors, UsbSerial
 └── tests/                     # GoogleTest unit suites + CTest compile-fail checks
 ```
@@ -69,6 +72,10 @@ playground/
 # Flash any built .uf2 to a Pico in BOOTSEL mode from WSL2 and attach serial monitor
 ./scripts/flash-uf2 output/UsbSerialDemoBareMetal.uf2 --wait
 ./scripts/attach-serial --wait --monitor
+
+# Or flash the standalone UART Bootloader once via USB, then upload apps over UART0 (GP0/GP1)
+./scripts/flash-uf2 output/UartBootloaderDemoBareMetal.uf2 --wait
+./scripts/uart-flash /dev/ttyUSB0 output/BlinkApp.bin --wait
 
 # Use a specific host compiler or Release mode
 ./scripts/build --tests --compiler clang++ --release
