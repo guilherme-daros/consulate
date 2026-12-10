@@ -69,7 +69,7 @@ class StaticFramePool {
 // Cooperative yield awaiter: suspends once and resumes on the next executor poll.
 struct YieldAwaiter {
   [[nodiscard]] constexpr bool await_ready() const noexcept { return false; }
-  constexpr void await_suspend(std::coroutine_handle<>) const noexcept {}
+  constexpr void await_suspend(std::coroutine_handle<void>) const noexcept {}
   constexpr void await_resume() const noexcept {}
 };
 
@@ -181,7 +181,7 @@ struct PollUntilAwaiter {
   ReadyPred pred;
 
   [[nodiscard]] bool await_ready() noexcept { return pred(); }
-  constexpr void await_suspend(std::coroutine_handle<>) const noexcept {}
+  constexpr void await_suspend(std::coroutine_handle<void>) const noexcept {}
   constexpr void await_resume() const noexcept {}
 };
 

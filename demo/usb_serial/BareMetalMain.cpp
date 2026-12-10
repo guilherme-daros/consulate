@@ -17,9 +17,9 @@
 
 namespace {
 
-void print_temp(const rp2040::usb::UsbSerial& usb, rp2040::hal::Adc<>& adc) {
+void print_temp(const rp2040::usb::UsbSerial& usb, auto& adc) {
   const std::uint16_t raw = adc.read_input(rp2040::hal::AdcInput::TempSensor);
-  const std::int32_t temp_x10 = rp2040::hal::Adc<>::raw_to_temp_c_x10(raw);
+  const std::int32_t temp_x10 = adc.raw_to_temp_c_x10(raw);
   usb.write_all("temp=");
   usb.write_fixed_100(temp_x10 * 10);
   usb.write_all(" C (raw=");
@@ -28,7 +28,7 @@ void print_temp(const rp2040::usb::UsbSerial& usb, rp2040::hal::Adc<>& adc) {
 }
 
 void print_banner(const rp2040::usb::UsbSerial& usb) {
-  const std::uint32_t rev = rp2040::regs::svd::sysinfo().chip_id.read<rp2040::regs::svd::Sysinfo<>::ChipId::Revision>();
+  const std::uint32_t rev = rp2040::regs::svd::sysinfo().chip_id.read<rp2040::regs::svd::HwSysinfo::ChipId::Revision>();
   usb.writeln();
   usb.writeln("==========================================");
   usb.writeln(" Consulate — RP2040 Bare-Metal USB CDC");
@@ -46,12 +46,12 @@ void print_banner(const rp2040::usb::UsbSerial& usb) {
 int main() {
   rp2040::board::pico::OnboardLed led;
   led.init(/*initial_on=*/false);
-  rp2040::hal::Timer<> timer;
+  rp2040::hal::Timer timer;
 
   // Bring ADC out of reset and enable the onboard temperature sensor.
-  rp2040::hal::Resets<> resets;
+  rp2040::hal::Resets resets;
   resets.reset_unreset_block_blocking<rp2040::hal::ResetBlock::Adc>();
-  rp2040::hal::Adc<> adc;
+  rp2040::hal::Adc adc;
   adc.enable();
   adc.set_temp_sensor_enabled(true);
 

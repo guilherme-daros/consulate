@@ -53,9 +53,10 @@ enum class ActiveChannel : std::uint8_t {
 };
 
 // Routes bootloader responses back to whichever transport (USB CDC or UART0) supplied the command.
+template <typename TimerT>
 class DualSerialTransport {
  public:
-  DualSerialTransport(rp2040::usb::UsbSerial& usb, BootUart& uart, rp2040::hal::Timer<>& timer) noexcept
+  DualSerialTransport(rp2040::usb::UsbSerial& usb, BootUart& uart, TimerT& timer) noexcept
       : usb_(usb), uart_(uart), timer_(timer) {}
 
   void set_active(ActiveChannel ch) noexcept { active_ = ch; }
@@ -97,25 +98,26 @@ class DualSerialTransport {
  private:
   rp2040::usb::UsbSerial& usb_;
   BootUart& uart_;
-  rp2040::hal::Timer<>& timer_;
+  TimerT& timer_;
   ActiveChannel active_ = ActiveChannel::Usb;
 };
 
+template <typename LedT>
 struct BootloaderActions {
-  rp2040::board::pico::OnboardLed<>& led;
+  LedT& led;
 
   [[noreturn]] void boot_app() const noexcept {
     led.off();
     // Cleanly tear down USB and UART0 so the loaded app sees a fresh hardware state
     // and the host observes a clean USB detach before the app re-enumerates (if it uses USB).
-    rp2040::hal::Nvic<>{}.disable<rp2040::hal::Irq::UsbCtrl>();
+    rp2040::hal::Nvic{}.disable<rp2040::hal::Irq::UsbCtrl>();
     rp2040::hal::Resets{}.reset_block<rp2040::hal::ResetBlock::UsbCtrl, rp2040::hal::ResetBlock::Uart0>();
     rp2040::boot::chainload_app(rp2040::boot::kAppXipBase);
   }
 
   [[noreturn]] void enter_bootsel() const noexcept {
     led.off();
-    rp2040::hal::Nvic<>{}.disable<rp2040::hal::Irq::UsbCtrl>();
+    rp2040::hal::Nvic{}.disable<rp2040::hal::Irq::UsbCtrl>();
     rp2040::hal::Resets{}.reset_block<rp2040::hal::ResetBlock::UsbCtrl, rp2040::hal::ResetBlock::Uart0>();
     rp2040::hal::bootrom::reset_usb_boot();
   }
@@ -146,7 +148,7 @@ int main() {
   BootUart uart(rp2040::regs::uart<0>(), platform);
   (void)uart.init({.baudrate = kBaudRate});
 
-  rp2040::hal::Timer<> timer;
+  rp2040::hal::Timer timer;
   DualSerialTransport transport(usb, uart, timer);
   rp2040::hal::Flash flash;
   BootloaderActions actions{led};

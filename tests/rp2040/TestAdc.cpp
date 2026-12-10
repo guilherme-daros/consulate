@@ -53,13 +53,14 @@ TEST(Rp2040AdcTest, InitAnalogPinDisablesDigitalInputAndPulls) {
 }
 
 TEST(Rp2040AdcTest, MillivoltAndTemperatureConversionsMatchDatasheet) {
+  using HwAdc = rp2040::hal::Adc<mmio::Rp2040AtomicOps>;
   // Half-scale (2048/4096) at 3300 mV -> 1650 mV
-  static_assert(rp2040::hal::Adc<>::raw_to_millivolts(2048u, 3300u) == 1650u);
+  static_assert(HwAdc::raw_to_millivolts(2048u, 3300u) == 1650u);
   // 0.706 V -> raw ~= 876.3 -> ~27.0 C (270 tenths of °C)
-  constexpr std::int32_t t_27c = rp2040::hal::Adc<>::raw_to_temp_c_x10(876u, 3300u);
+  constexpr std::int32_t t_27c = HwAdc::raw_to_temp_c_x10(876u, 3300u);
   static_assert(t_27c >= 269 && t_27c <= 272);
 
-  EXPECT_EQ(rp2040::hal::Adc<>::raw_to_millivolts(0u), 0u);
-  EXPECT_EQ(rp2040::hal::Adc<>::raw_to_millivolts(2048u), 1650u);
+  EXPECT_EQ(HwAdc::raw_to_millivolts(0u), 0u);
+  EXPECT_EQ(HwAdc::raw_to_millivolts(2048u), 1650u);
   EXPECT_NEAR(t_27c, 270, 2);
 }

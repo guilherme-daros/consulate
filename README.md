@@ -31,8 +31,8 @@ consulate/
 ├── demo/                      # Unified RP2040 demos (both baremetal & pico-sdk backends)
 │   ├── CMakeLists.txt
 │   ├── {blink,pwm,async_blink}/Main.cpp
-│   ├── {usb_serial,uart,irq,adc}/{BareMetalMain.cpp,PicoSdkMain.cpp}
-│   └── uart_bootloader/Main.cpp  # Standalone RP2040 UART Bootloader (0x10000000..0x10007FFF)
+│   ├── {usb_serial,uart,irq,adc,watchdog,rtc}/{BareMetalMain.cpp,PicoSdkMain.cpp}
+│   └── uart_bootloader/Main.cpp  # Standalone RP2040 USB+UART Bootloader (0x10000000..0x10007FFF)
 ├── scripts/
 │   ├── build
 │   ├── flash-uf2
@@ -49,7 +49,7 @@ consulate/
 │       ├── include/rp2040/
 │       │   ├── AddressMap.hpp, PinMap.hpp
 │       │   ├── regs/          # Hand-written + 31 SVD-generated peripheral maps
-│       │   ├── hal/           # Adc, Bootrom, Clocks, Dma, Flash, Gpio, I2c, Nvic, Pio, Pwm, Resets, Spi, SpinLock, Timer, Uart, UsbDevice
+│       │   ├── hal/           # Adc, Bootrom, Clocks, Dma, Flash, Gpio, I2c, Nvic, Pio, Pwm, Resets, Rtc, Spi, SpinLock, Timer, Uart, UsbDevice, Watchdog
 │       │   ├── boot/          # UartBootProtocol.hpp
 │       │   └── board/         # Pico.hpp
 │       ├── boot/, runtime/    # boot2_w25q080.S, rp2040.ld, rp2040_app.ld, Startup.cpp, Freestanding.cpp
@@ -57,13 +57,30 @@ consulate/
 └── tests/                     # GoogleTest unit suites + CTest compile-fail checks
 ```
 
+## Firmware Footprint Comparison
+
+All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptions -Os` (zero `pico-sdk`, zero `newlib`, zero `malloc`, zero `printf`). Bootloader Apps (`*App.bin`) omit the 256-byte `boot2` stage and link directly at `0x10008000` for flashing via `UartBootloaderDemoBareMetal` (`scripts/uart-flash`).
+
+| Demo | Bare-Metal `.uf2` (Flash / BSS) | `pico-sdk` `.uf2` (Flash / BSS) | Bootloader App `.bin` (Flash / BSS) | Bare-Metal vs `pico-sdk` |
+| --- | ---: | ---: | ---: | ---: |
+| `Blink` | 1,364 B / 192 B | 9,800 B / 1,164 B | 1,108 B / 192 B | **7.2× smaller** |
+| `Pwm` | 1,432 B / 192 B | 9,876 B / 1,164 B | 1,176 B / 192 B | **6.9× smaller** |
+| `AsyncBlink` | 2,080 B / 716 B | 10,524 B / 1,688 B | 1,824 B / 716 B | **5.1× smaller** |
+| `Irq` *(USB CDC)* | 10,976 B / 2,516 B | 33,212 B / 3,420 B | — | **3.0× smaller** |
+| `Watchdog` *(USB CDC)* | 11,124 B / 2,380 B | 33,868 B / 3,284 B | 10,868 B / 2,380 B | **3.0× smaller** |
+| `Adc` *(USB CDC)* | 11,772 B / 2,380 B | 32,588 B / 3,284 B | — | **2.8× smaller** |
+| `Rtc` *(USB CDC)* | 12,680 B / 2,384 B | 34,428 B / 3,288 B | 12,424 B / 2,384 B | **2.7× smaller** |
+| `Uart` *(USB CDC)* | 12,712 B / 2,380 B | 34,020 B / 3,284 B | — | **2.7× smaller** |
+| `UsbSerial` *(USB CDC)* | 13,184 B / 2,380 B | 33,748 B / 3,284 B | 12,928 B / 2,380 B | **2.6× smaller** |
+| `UartBootloader` *(USB+UART)* | 13,620 B / 2,640 B | — | *(bootloader @ `0x10000000`)* | — |
+
 ## Build & Test
 
 ```bash
 # Build and run all host unit + compile-fail tests
 ./scripts/build --tests
 
-# Cross-compile standalone bare-metal RP2040 demos (*DemoBareMetal.uf2, zero pico-sdk)
+# Cross-compile standalone bare-metal RP2040 demos (*DemoBareMetal.uf2 + *App.bin, zero pico-sdk)
 ./scripts/build --baremetal
 
 # Cross-compile pico-sdk comparison demos (*DemoPicoSdk.uf2)
@@ -73,9 +90,10 @@ consulate/
 ./scripts/flash-uf2 output/UsbSerialDemoBareMetal.uf2 --wait
 ./scripts/attach-serial --wait --monitor
 
-# Or flash the standalone UART Bootloader once via USB, then upload apps over UART0 (GP0/GP1)
+# Or flash the standalone USB+UART Bootloader once via BOOTSEL, then upload apps over USB (/dev/ttyACM0) or UART0 (/dev/ttyUSB0)
 ./scripts/flash-uf2 output/UartBootloaderDemoBareMetal.uf2 --wait
-./scripts/uart-flash /dev/ttyUSB0 output/BlinkApp.bin --wait
+./scripts/attach-serial --wait
+./scripts/uart-flash /dev/ttyACM0 output/BlinkApp.bin --wait
 
 # Use a specific host compiler or Release mode
 ./scripts/build --tests --compiler clang++ --release

@@ -166,7 +166,7 @@ class Timer {
   Regs& regs_;
 };
 
-static_assert(drivers::DelayTimer<Timer<>>);
+static_assert(drivers::DelayTimer<Timer<mmio::Rp2040AtomicOps>>);
 
 // std::chrono TrivialClock backed directly by RP2040's 1 us hardware timer.
 struct SteadyClock {

@@ -13,8 +13,8 @@ extern "C" {
 
 namespace {
 
-rp2040::hal::UsbDeviceController<>& controller() noexcept {
-  static rp2040::hal::UsbDeviceController<> instance;
+auto& controller() noexcept {
+  static rp2040::hal::UsbDeviceController instance;
   return instance;
 }
 
@@ -61,7 +61,7 @@ bool dcd_init(uint8_t rhport, const tusb_rhport_init_t* rh_init) {
 
   controller().init();
 
-  rp2040::hal::Nvic<> nvic;
+  rp2040::hal::Nvic nvic;
   nvic.set_handler<rp2040::hal::Irq::UsbCtrl>(usbctrl_irq_trampoline);
   nvic.set_priority<rp2040::hal::Irq::UsbCtrl>(rp2040::hal::IrqPriority::High);
   return true;
@@ -71,7 +71,7 @@ bool dcd_deinit(uint8_t rhport) {
   if (rhport != 0u) {
     return false;
   }
-  rp2040::hal::Nvic<> nvic;
+  rp2040::hal::Nvic nvic;
   nvic.disable<rp2040::hal::Irq::UsbCtrl>();
   controller().deinit();
   return true;
@@ -85,13 +85,13 @@ void dcd_int_handler(uint8_t rhport) {
 
 void dcd_int_enable(uint8_t rhport) {
   (void)rhport;
-  rp2040::hal::Nvic<> nvic;
+  rp2040::hal::Nvic nvic;
   nvic.enable<rp2040::hal::Irq::UsbCtrl>();
 }
 
 void dcd_int_disable(uint8_t rhport) {
   (void)rhport;
-  rp2040::hal::Nvic<> nvic;
+  rp2040::hal::Nvic nvic;
   nvic.disable<rp2040::hal::Irq::UsbCtrl>();
 }
 

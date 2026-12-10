@@ -409,6 +409,37 @@ class Clocks {
     return compute_aux_div2_hz(ClockId::Adc, xosc_hz);
   }
 
+  [[nodiscard]] std::uint32_t rtc_clock_hz(std::uint32_t xosc_hz = kDefaultXoscHz) const noexcept {
+    using Ctrl = typename ClocksRegs::ClockSlice::Ctrl;
+    const auto& s = clocks_.slice(ClockId::Rtc);
+    if (!s.ctrl.template read<typename Ctrl::Enable>()) {
+      return 0u;
+    }
+    const auto aux = static_cast<ClkUsbAdcRtcAuxSrc>(s.ctrl.template read<typename Ctrl::AuxSrc>());
+    std::uint32_t src_hz = 0u;
+    switch (aux) {
+      case ClkUsbAdcRtcAuxSrc::PllUsb:
+        src_hz = pll_usb_hz(xosc_hz);
+        break;
+      case ClkUsbAdcRtcAuxSrc::PllSys:
+        src_hz = pll_sys_hz(xosc_hz);
+        break;
+      case ClkUsbAdcRtcAuxSrc::Rosc:
+        src_hz = kNominalRoscHz;
+        break;
+      case ClkUsbAdcRtcAuxSrc::Xosc:
+        src_hz = xosc_hz;
+        break;
+      default:
+        return 0u;
+    }
+    const std::uint32_t div_24_8 = s.div.read();
+    if (div_24_8 == 0u) {
+      return src_hz >> 16u;
+    }
+    return static_cast<std::uint32_t>((static_cast<std::uint64_t>(src_hz) << 8u) / div_24_8);
+  }
+
   // --- Hardware Frequency Counter (FC0) ---
 
   template <typename WaitFn = detail::NoOpClockWait>
