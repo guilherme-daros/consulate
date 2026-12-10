@@ -12,24 +12,27 @@ The codebase is organized into four header-only C++23 libraries plus standalone 
 
 2. **Embedded Utilities (`libs/util`, CMake `pico::util`, namespace `util`)** — Chip-agnostic zero-allocation primitives:
    - `RingBuffer.hpp`: Lock-free single-producer/single-consumer `util::RingBuffer<T, Capacity>` for ISR-to-main communication. Uses only atomic loads/stores (`acquire`/`release`) with power-of-two capacity and free-running indices, making it natively lock-free on ARM Cortex-M0+ (no `LDREX`/`STREX` or `libatomic` needed).
+   - `Async.hpp`: Zero-heap-allocation C++23 coroutine runtime (`StaticFramePool`, `StaticTask`, `Signal`, `yield()`, `Executor`) for bare-metal `WFI` multitasking under `-nostdlib -fno-exceptions`.
 
-3. **Chip-Agnostic Device Drivers (`libs/drivers`, CMake `pico::drivers`, namespace `drivers`)** — Reusable devices constrained by C++20 HAL concepts:
-   - `Concepts.hpp`: `OutputPin` and `InputPin` concepts decoupling device logic from any specific MCU.
+3. **Chip-Agnostic Device Drivers (`libs/drivers`, CMake `pico::drivers`, namespace `drivers`)** — Reusable devices constrained by C++20/23 HAL concepts:
+   - `Concepts.hpp`: `OutputPin`, `InputPin`, `DelayTimer`, `PwmChannel`, `SpiBus`, `I2cBus`, and `BusError` decoupling device logic from any specific MCU.
    - `Led.hpp`: Polarity-aware `Led<PinT, Polarity>` (`ActiveHigh` / `ActiveLow`) working with any `OutputPin` (RP2040, RP2350, or a host mock pin).
 
 4. **RP2040 Support (`libs/rp2040`, CMake `pico::rp2040`)** — Separated by folder and matching namespace:
    - `AddressMap.hpp` (`rp2040::addr`): Single source of truth for all peripheral MMIO base addresses (APB peripherals, `SIO`, and Cortex-M0+ `PPB`/`NVIC`/`SCB`) plus the centralized `mmio_at<RegBlock, Base>()` binding helper.
    - `PinMap.hpp` (`rp2040::pinmap`): `constexpr` RP2040 Bank 0 (GPIO 0..29) peripheral mux validation tables for UART, I2C, SPI, PWM slice/channel deduction, and ADC channel mapping.
-   - `regs/` (`rp2040::regs`): Pure 1:1 silicon register maps (`Adc`, `Clocks`, `IoBank0`, `Nvic` + `Scb`, `PadsBank0`, `Pll`, `Pwm`, `Resets`, `Sio`, `Timer`, `Uart`, `Watchdog`, `Xosc`), each verified against `pico-sdk` via `sizeof`/`offsetof` `static_assert`s. Non-APB buses — `SIO` (`0xd0000000`) and Cortex-M0+ `PPB`/`NVIC`/`SCB` (`0xe0000000`) — use `access::Fifo`/`WO`/`RO` so RP2040 APB atomic aliases can never be misapplied to them.
+   - `regs/` (`rp2040::regs` & `rp2040::regs::svd`): Hand-written 1:1 silicon register maps (`Adc`, `Clocks`, `IoBank0`, `Nvic` + `Scb`, `PadsBank0`, `Pll`, `Pwm`, `Resets`, `Sio`, `Timer`, `Uart`, `Watchdog`, `Xosc`) plus 31 SVD-generated peripheral headers in `regs/svd/` (generated from `RP2040.svd` via `scripts/svd2mmio.py`, covering all 36 RP2040 peripheral instances), every single one verified via `sizeof`/`offsetof` `static_assert`s. Non-APB buses — `SIO` (`0xd0000000`), `PPB` (`0xe0000000`), `SSI` (`0x18000000`), and `USB_DEVICE_DPRAM` (`0x50100000`) — use `access::Fifo`/`WO`/`RO` so RP2040 APB atomic aliases can never be misapplied to them.
    - `hal/` (`rp2040::hal`): Hand-written peripheral drivers:
      - `Resets.hpp`: `Resets` (`reset_block<Blocks...>()`, `unreset_block_blocking<Blocks...>()`, `reset_unreset_block_blocking<Blocks...>()`, watchdog select mask).
      - `Clocks.hpp`: `Clocks` (`XOSC`, `constexpr`-validated `PllConfig` for `PLL_SYS`/`PLL_USB`, glitchless clock mux switching, 1 MHz `WATCHDOG_TICK`, full `init_default_125mhz()` bring-up, live register frequency readback, and `FC0` frequency counter).
      - `Gpio.hpp`: `GpioPin<N>` (pulls, hysteresis, drive/slew, signal overrides, per-core & dormant-wake IRQs, `static_assert`-checked against `drivers::OutputPin` and `drivers::InputPin`), `GpioPort` (masked SIO ops, bank voltage, `dispatch_irqs`), and `GpioIrqEvent`.
-     - `Nvic.hpp`: `Nvic` (IRQ enable/disable, pending flags, 2-bit `IPR` priorities, and RAM vector table installation via `SCB.VTOR` + `dmb`) and `ScopedIrqDisable` (RAII `PRIMASK` critical section guard).
-     - `Timer.hpp`: `Timer` (64-bit timestamps, wrap-safe busy-wait, 4 hardware alarms) and `SteadyClock` (`std::chrono` clock).
-     - `Pwm.hpp`: `PwmSlice` and compile-time pin-deducing `PwmOutput<PinNum>`.
+     - `Nvic.hpp` & `SpinLock.hpp`: `Nvic` (IRQ enable/disable, pending flags, 2-bit `IPR` priorities, and RAM vector table installation via `SCB.VTOR` + `dmb`), move-only `ScopedIrqDisable` (RAII `PRIMASK` critical section guard), and `SpinLock<0..31>` + move-only `SpinLockGuard`.
+     - `Timer.hpp`: `Timer` (`drivers::DelayTimer`, 64-bit timestamps, wrap-safe busy-wait, 4 hardware alarms) and `SteadyClock` (`std::chrono` clock).
+     - `Pwm.hpp`: `PwmSlice` and compile-time pin-deducing `PwmOutput<PinNum>` (`drivers::PwmChannel`).
      - `Adc.hpp`: 12-bit SAR `Adc` (analog pin init, single-shot reads, on-chip temp sensor, `constexpr` mV and °C conversions).
-     - `Uart.hpp`: PL011 `Uart` with RAII `LcrGuard`, hardware flow control, loopback, and frame error decoding.
+     - `Uart.hpp`, `Spi.hpp`, `I2c.hpp`: PL011 `Uart` (RAII `LcrGuard`, flow control, loopback), PL022 `Spi<0..1>` (`drivers::SpiBus`), and DW_apb_i2c `I2c<0..1>` (`drivers::I2cBus`) with `std::expected` + `std::span<std::byte>` I/O.
+     - `Dma.hpp` & `Pio.hpp`: Move-only RAII `DmaChannel<0..11>` (auto-aborts on scope exit if busy) and `PioBlock<0..1>` + move-only `PioStateMachine<Idx, 0..3>` (auto-disables on scope exit).
+   - `boot/` & `runtime/`: Standalone RP2040 `boot2_w25q080.S`, `rp2040.ld`, C++23 `Startup.cpp`, and `Freestanding.cpp` (zero `pico-sdk`).
    - `board/Pico.hpp` (`rp2040::board::pico`): Board constants (`kXoscHz`, `kDefaultSysClockHz`, default pin numbers) and typed device aliases (`OnboardLed`, `Uart0TxPin`, `Uart0RxPin`).
 
 5. **Firmware Demos (`firmware/demo/`)** — Real RP2040 targets cross-compiled with `.uf2` images emitted directly to `output/`:
@@ -48,10 +51,13 @@ The codebase is organized into four header-only C++23 libraries plus standalone 
 
 ## Dual Build, Host Testability & Tooling
 
-- **Host build (`build/host/`)**: Compiles host examples (`output/RegisterApp`, `output/UartDriverApp`) and runs **47 CTest checks** — GoogleTest suites for `mmio`, `util` (`RingBuffer` including a multi-threaded SPSC stress test), `drivers`, and `rp2040` (UART, GPIO/PinMap, Timer, PWM, ADC, NVIC, Resets, Clocks/PLL via `SimulatedRp2040AtomicOps`), plus 7 CTest negative compilation checks verifying `requires` and `static_assert` failures.
-- **Firmware build (`build/pico/`)**: Cross-compiles `firmware/` with `arm-none-eabi-g++` (`-std=c++23`), writing all `.uf2` images directly to `output/` while keeping `.elf`/`.bin`/`.hex`/`.dis`/`.map` under `build/pico/demo/`.
-- **IDE integration (`.clangd`)**: Routes `libs/`, `examples/`, and `tests/` to `build/host/compile_commands.json` (GCC 15 system headers + all four library include paths) and `firmware/.*` to `build/pico/compile_commands.json` (`--target=arm-none-eabi` + ARM newlib/libstdc++ system headers).
+- **Host build (`build/host/`)**: Compiles host examples (`output/RegisterApp`, `output/UartDriverApp`) and runs **55 CTest checks** — GoogleTest suites for `mmio`, `util` (`RingBuffer`, zero-heap `Async` coroutines), `drivers`, and `rp2040` (UART, GPIO/PinMap, Timer, PWM, ADC, NVIC, Resets, Clocks/PLL, all 31 SVD headers, SpinLock, SPI, I2C, DMA, PIO via `SimulatedRp2040AtomicOps`), plus 7 CTest negative compilation checks verifying `requires` and `static_assert` failures.
+- **Standalone bare-metal build (`build/baremetal/`)**: Cross-compiles `baremetal/` with `arm-none-eabi-g++` (`-std=c++23 -nostdlib -fno-exceptions`, zero `pico-sdk`) into `output/{BlinkDemoBareMetal,PwmDemoBareMetal,AsyncBlinkBareMetal}.uf2` via `scripts/pad_boot2.py` + `scripts/elf2uf2.py`.
+- **Option A firmware build (`build/pico/`)**: Cross-compiles `firmware/` with `arm-none-eabi-g++` (`-std=c++23`) for USB-stdio console demos (`output/{Adc,Blink,Irq,Pwm,Uart}Demo.uf2`).
+- **IDE integration (`.clangd`)**: Routes host files to `build/host`, standalone startup/runtime to `build/baremetal`, and `firmware/.*` to `build/pico`.
 - **Helper scripts (`scripts/`)**:
-  - `scripts/build`: Unified wrapper for host builds/tests (`-es`, `-t`) and Pico firmware builds (`-f`).
+  - `scripts/build`: Unified wrapper for host builds/tests (`-es`, `-t`), bare-metal (`-b`), and Option A Pico firmware (`-f`).
+  - `scripts/svd2mmio.py`: CMSIS-SVD → `pico::mmio` C++23 register map generator.
+  - `scripts/pad_boot2.py` & `scripts/elf2uf2.py`: Zero-dependency RP2040 boot2 CRC32 padder and ELF32 → UF2 converter.
   - `scripts/flash-uf2`: Auto-detects a BOOTSEL `RPI-RP2` drive from WSL2 via `drvfs` and flashes a `.uf2` image.
   - `scripts/attach-serial`: Forwards the Pico's USB CDC serial device from Windows into WSL2 via `usbipd-win` and optionally launches `tio --no-reconnect`.

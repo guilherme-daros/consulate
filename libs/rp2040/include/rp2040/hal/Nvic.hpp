@@ -196,11 +196,11 @@ class Nvic {
   IrqHandler* vtable_override_;
 };
 
-// RAII Cortex-M0+ PRIMASK critical section guard.
+// Move-only RAII Cortex-M0+ PRIMASK critical section guard.
 // Masks configurable interrupts on construction and restores prior PRIMASK on exit.
 class ScopedIrqDisable {
  public:
-  ScopedIrqDisable() noexcept {
+  ScopedIrqDisable() noexcept : active_(true) {
 #if defined(__arm__) || defined(__thumb__)
     asm volatile("mrs %0, primask\n\tcpsid i" : "=r"(saved_primask_)::"memory");
 #else
@@ -209,7 +209,30 @@ class ScopedIrqDisable {
 #endif
   }
 
-  ~ScopedIrqDisable() noexcept {
+  ~ScopedIrqDisable() noexcept { restore(); }
+
+  ScopedIrqDisable(const ScopedIrqDisable&) = delete;
+  ScopedIrqDisable& operator=(const ScopedIrqDisable&) = delete;
+
+  ScopedIrqDisable(ScopedIrqDisable&& other) noexcept : saved_primask_(other.saved_primask_), active_(other.active_) {
+    other.active_ = false;
+  }
+
+  ScopedIrqDisable& operator=(ScopedIrqDisable&& other) noexcept {
+    if (this != &other) {
+      restore();
+      saved_primask_ = other.saved_primask_;
+      active_ = other.active_;
+      other.active_ = false;
+    }
+    return *this;
+  }
+
+  void restore() noexcept {
+    if (!active_) {
+      return;
+    }
+    active_ = false;
 #if defined(__arm__) || defined(__thumb__)
     asm volatile("msr primask, %0" : : "r"(saved_primask_) : "memory");
 #else
@@ -217,11 +240,9 @@ class ScopedIrqDisable {
 #endif
   }
 
-  ScopedIrqDisable(const ScopedIrqDisable&) = delete;
-  ScopedIrqDisable& operator=(const ScopedIrqDisable&) = delete;
-
  private:
   std::uint32_t saved_primask_{0u};
+  bool active_{false};
 };
 
 }  // namespace rp2040::hal

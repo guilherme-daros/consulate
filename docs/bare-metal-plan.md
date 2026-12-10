@@ -104,24 +104,25 @@ Before dropping `pico-sdk`, it helps to know the exact 4-step chain between powe
 
 ---
 
-### Phase 5 — SVD Code Generation & Scaling Across Peripherals
+### Phase 5 — SVD Code Generation & Scaling Across Peripherals — **Done**
 
 **Goal:** Stop hand-writing register maps and scale cleanly to the entire RP2040 (and eventually RP2350).
 
-- Write `scripts/svd2mmio.py` parsing the official `rp2040.svd` XML into `libs/rp2040/include/rp2040/regs/*.hpp`:
-  - Emits `mmio::Register` structs with exact padding, `access::RO` / `WO` / `RW` / `W1C` / `RW1C` / `Fifo` policies, `Field` / `FlagField` / `EnumField` aliases, and `sizeof` / `offsetof` `static_assert`s.
-  - Covers `SPI`, `I2C`, `PWM`, `ADC`, `DMA`, `PIO`, `WATCHDOG`, `RTC`, `USBCTRL`, `NVIC`.
+- [x] `scripts/svd2mmio.py` parses `pico-sdk/src/rp2040/hardware_regs/RP2040.svd` into `libs/rp2040/include/rp2040/regs/svd/*.hpp` (31 peripheral groups covering all 36 RP2040 peripheral instances, plus `regs/svd/All.hpp`):
+  - Automatically infers `access::{RO, WO, RW, Fifo, W1C, RW1C}` (enforcing `Fifo` on non-APB buses `SIO`, `PPB`, `SSI`, `USB_DEVICE_DPRAM`).
+  - Emits typed `FlagField`, `Field`, and `EnumField` descriptors, exact gap padding, `derivedFrom` multi-instance accessors (`spi<0/1>()`, `i2c<0/1>()`, `pio<0/1>()`, `uart<0/1>()`), and `sizeof`/`offsetof` `static_assert`s for every register.
 
 ---
 
-### Phase 6 — Higher-Level C++ HAL & Async Runtime
+### Phase 6 — Higher-Level C++ HAL & Async Runtime — **Done**
 
-**Goal:** Build the ergonomic C++ layer on top of the generated register blocks:
+**Goal:** Build the ergonomic C++23 layer on top of the generated register blocks:
 
-- **Ownership & RAII**: move-only `Pin<N>` with `rp2040/PinMap.hpp` compile-time pin-mux validation, `DmaChannel`, `PioStateMachine`, `SpinLockGuard`, `IrqGuard`.
-- **Type-safe I/O**: `std::expected<T, Error>` + `std::span<std::byte>` across UART, SPI, I2C, and Flash.
-- **Zero-allocation C++20/23 coroutines**: static `WFI`/`WFE` executor waking tasks from NVIC IRQs (`co_await uart.read(buf)`, `co_await timer.sleep(10ms)`).
-- **Optional 3rd-party C stacks**: link generic upstream `lwip`, `mbedtls`, `btstack`, `tinyusb`, and `cyw43-driver`, supplying only their small RP2040 port glue against our C++ HAL.
+- [x] **Broader portable concepts (`libs/drivers/Concepts.hpp`)**: `OutputPin`, `InputPin`, `DelayTimer`, `PwmChannel`, `SpiBus`, `I2cBus`, and `BusError`.
+- [x] **Ownership & RAII**: move-only `hal::DmaChannel<0..11>`, `hal::PioBlock<0..1>` + move-only `hal::PioStateMachine<Idx, 0..3>`, `hal::SpinLock<0..31>` + move-only `hal::SpinLockGuard` (combining `ScopedIrqDisable` + SIO hardware spinlock).
+- [x] **Type-safe `std::expected` + `std::span<std::byte>` I/O**: `hal::Spi<0..1>` (`drivers::SpiBus`) and `hal::I2c<0..1>` (`drivers::I2cBus`) built directly on `regs::svd::{Spi,I2c}`.
+- [x] **Zero-allocation C++23 coroutine `WFI` runtime (`libs/util/Async.hpp`)**: `StaticFramePool`, `StaticTask`, `Signal`, `yield()`, and `Executor` — demonstrated in `AsyncBlinkBareMetal.uf2` (2 concurrent coroutines woken by Hardware Alarm 0 IRQ out of `WFI` in **2,080 B Flash / 716 B RAM**, zero `malloc`, zero `pico-sdk`).
+- [ ] **Optional 3rd-party C stacks (future extension)**: link upstream `tinyusb`, `lwip`, `mbedtls`, `btstack`, or `cyw43-driver` against `regs::svd::Usb` + `hal::Spi`.
 
 ---
 
@@ -133,4 +134,4 @@ Before dropping `pico-sdk`, it helps to know the exact 4-step chain between powe
 | Phase 1 (GPIO + Timer) | Done | `TestLed`, `TestGpio`, `TestTimer` pass | GP25 LED blinks at 1 Hz with zero `pico-sdk` includes in `BlinkDemo` |
 | Phase 1 (Resets + Clocks/PLL) | Done | 47/47 tests pass (`TestResets`, `TestClocks`, `TestNvic`, `TestRingBuffer`, etc.) | Zero `hardware/*` includes across all 5 demos (`output/*.uf2`) |
 | Phase 2–4 (Standalone Bare-Metal) | Done | `build/baremetal/` compiles with `-Wall -Wextra -Wpedantic -Werror`; `boot2` byte-identical to Pico SDK; UF2s verified with `picotool info` | `BlinkDemoBareMetal.uf2` (1,364 B Flash / 192 B RAM) & `PwmDemoBareMetal.uf2` (1,432 B Flash / 192 B RAM) ready to flash via `scripts/flash-uf2` |
-| Phase 5–6 (SVD + HAL) | Pending | Generated headers compile standalone + layout `static_assert`s | Loopback tests for SPI/I2C/UART/DMA on board |
+| Phase 5–6 (SVD + HAL + Async) | Done | 31 SVD headers + SPI/I2C/DMA/PIO/SpinLock/Async tests pass under `-Werror` | `AsyncBlinkBareMetal.uf2` (2,080 B Flash / 716 B RAM) runs 2 zero-heap C++23 coroutines woken by Timer Alarm 0 IRQ out of `WFI` |

@@ -102,6 +102,7 @@ function(add_baremetal_demo TARGET_NAME SOURCE_FILE)
   )
 endfunction()
 
-# --- 3. Standalone Bare-Metal Demos (exact same Main.cpp sources as Option A!) ---
+# --- 3. Standalone Bare-Metal Demos (zero pico-sdk, zero malloc!) ---
 add_baremetal_demo(BlinkDemoBareMetal "${PLAYGROUND_ROOT}/firmware/demo/blink/Main.cpp")
 add_baremetal_demo(PwmDemoBareMetal "${PLAYGROUND_ROOT}/firmware/demo/pwm/Main.cpp")
+add_baremetal_demo(AsyncBlinkBareMetal "${CMAKE_CURRENT_LIST_DIR}/AsyncBlinkMain.cpp")

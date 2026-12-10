@@ -6,6 +6,7 @@
 #include <limits>
 #include <type_traits>
 
+#include "drivers/Concepts.hpp"
 #include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "rp2040/regs/Timer.hpp"
@@ -164,6 +165,8 @@ class Timer {
  private:
   Regs& regs_;
 };
+
+static_assert(drivers::DelayTimer<Timer<>>);
 
 // std::chrono TrivialClock backed directly by RP2040's 1 us hardware timer.
 struct SteadyClock {

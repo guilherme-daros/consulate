@@ -27,6 +27,9 @@ struct Field {
     StorageType raw_value;
 
     constexpr explicit Value(StorageType val) noexcept : raw_value(static_cast<StorageType>(val & raw_mask)) {}
+    [[nodiscard]] constexpr StorageType shifted() const noexcept {
+      return static_cast<StorageType>(raw_value << BitOffset);
+    }
   };
 
   static constexpr Value value(StorageType val) noexcept { return Value{val}; }
@@ -59,6 +62,9 @@ struct EnumField {
 
     constexpr explicit Value(EnumType e) noexcept
         : raw_value(static_cast<StorageType>(static_cast<std::underlying_type_t<EnumType>>(e) & raw_mask)) {}
+    [[nodiscard]] constexpr StorageType shifted() const noexcept {
+      return static_cast<StorageType>(raw_value << BitOffset);
+    }
   };
 
   static constexpr Value value(EnumType e) noexcept { return Value{e}; }
@@ -87,6 +93,9 @@ struct FlagField {
     StorageType raw_value;
 
     constexpr explicit Value(bool flag) noexcept : raw_value(flag ? StorageType{1} : StorageType{0}) {}
+    [[nodiscard]] constexpr StorageType shifted() const noexcept {
+      return static_cast<StorageType>(raw_value << BitOffset);
+    }
   };
 
   static constexpr Value value(bool flag) noexcept { return Value{flag}; }

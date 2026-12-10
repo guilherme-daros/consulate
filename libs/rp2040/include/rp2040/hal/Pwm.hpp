@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <type_traits>
 
+#include "drivers/Concepts.hpp"
 #include "mmio/AtomicOps.hpp"
 #include "rp2040/PinMap.hpp"
 #include "rp2040/hal/Gpio.hpp"
@@ -151,6 +152,8 @@ class PwmOutput {
   Pin pin_;
   Slice slice_;
 };
+
+static_assert(drivers::PwmChannel<PwmOutput<25>>);
 
 }  // namespace rp2040::hal
 

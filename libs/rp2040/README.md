@@ -6,8 +6,9 @@ RP2040 silicon register maps, peripheral HAL drivers, and Raspberry Pi Pico boar
 
 - `rp2040/AddressMap.hpp` (`rp2040::addr`) — Peripheral MMIO base addresses and `mmio_at<RegBlock, Base>()`.
 - `rp2040/PinMap.hpp` (`rp2040::pinmap`) — `constexpr` RP2040 GPIO 0..29 peripheral mux validation (UART, I2C, SPI, PWM, ADC).
-- `rp2040/regs/` (`rp2040::regs`) — Pure 1:1 silicon register maps (`Adc`, `Clocks`, `IoBank0`, `Nvic`, `PadsBank0`, `Pll`, `Pwm`, `Resets`, `Sio`, `Timer`, `Uart`, `Watchdog`, `Xosc`) verified with `sizeof`/`offsetof` assertions.
-- `rp2040/hal/` (`rp2040::hal`) — Hand-written peripheral drivers (`Adc`, `Clocks`, `GpioPin` + `GpioPort` + GPIO IRQs, `Nvic` + `ScopedIrqDisable`, `PwmSlice` + `PwmOutput`, `Resets`, `Timer` + `SteadyClock`, `Uart`).
+- `rp2040/regs/` (`rp2040::regs`) — Hand-written 1:1 silicon register maps (`Adc`, `Clocks`, `IoBank0`, `Nvic`, `PadsBank0`, `Pll`, `Pwm`, `Resets`, `Sio`, `Timer`, `Uart`, `Watchdog`, `Xosc`) plus SVD-generated `rp2040/regs/svd/` (`rp2040::regs::svd`, 31 peripheral groups covering all 36 RP2040 blocks via `scripts/svd2mmio.py`).
+- `rp2040/hal/` (`rp2040::hal`) — Peripheral drivers (`Adc`, `Clocks`, `DmaChannel`, `GpioPin` + `GpioPort`, `I2c`, `Nvic` + `ScopedIrqDisable`, `PioBlock` + `PioStateMachine`, `PwmSlice` + `PwmOutput`, `Resets`, `Spi`, `SpinLock` + `SpinLockGuard`, `Timer` + `SteadyClock`, `Uart`).
+- `rp2040/boot/` & `rp2040/runtime/` — Standalone bare-metal `boot2_w25q080.S`, `rp2040.ld`, C++23 `Startup.cpp`, and `Freestanding.cpp` (zero `pico-sdk`).
 - `rp2040/board/Pico.hpp` (`rp2040::board::pico`) — Board constants (`kXoscHz`, default pin assignments) and typed device aliases (`OnboardLed`, `Uart0TxPin`, `Uart0RxPin`).
 
 ## Example

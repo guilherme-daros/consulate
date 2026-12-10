@@ -14,7 +14,10 @@ target_link_libraries(pico-mmio-tests PRIVATE pico::mmio gtest_main)
 target_compile_options(pico-mmio-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(pico-mmio-tests)
 
-add_executable(pico-util-tests util/TestRingBuffer.cpp)
+add_executable(pico-util-tests
+  util/TestRingBuffer.cpp
+  util/TestAsync.cpp
+)
 target_link_libraries(pico-util-tests PRIVATE pico::util gtest_main)
 target_compile_options(pico-util-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(pico-util-tests)
@@ -33,6 +36,7 @@ add_executable(pico-rp2040-tests
   rp2040/TestNvic.cpp
   rp2040/TestResets.cpp
   rp2040/TestClocks.cpp
+  rp2040/TestSvdAndPeripherals.cpp
 )
 target_include_directories(pico-rp2040-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(pico-rp2040-tests PRIVATE pico::rp2040 gtest_main)
