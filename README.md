@@ -27,6 +27,7 @@ consulate/
 │   └── backend_picosdk.cmake
 ├── docs/
 │   ├── architecture.md
+│   ├── parity-roadmap.md
 │   └── pico-examples-comparison.md
 ├── demo/                      # Unified RP2040 demos (both baremetal & pico-sdk backends)
 │   ├── CMakeLists.txt
@@ -102,4 +103,4 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 ./scripts/build --clean
 ```
 
-See [docs/architecture.md](docs/architecture.md) for design details on the hybrid `requires` + `static_assert` safety model and hardware/host backend separation, and [docs/pico-examples-comparison.md](docs/pico-examples-comparison.md) for a feature-by-feature comparison against `pico-examples`.
+See [docs/architecture.md](docs/architecture.md) for design details on the hybrid `requires` + `static_assert` safety model and hardware/host backend separation, [docs/pico-examples-comparison.md](docs/pico-examples-comparison.md) for current `pico-examples` coverage, and [docs/parity-roadmap.md](docs/parity-roadmap.md) for the phased plan to reach full RP2040 & Pico W parity.

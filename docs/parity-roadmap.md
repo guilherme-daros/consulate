@@ -1,0 +1,157 @@
+# Roadmap to Full `pico-examples` Parity (RP2040 & Pico W)
+
+This plan outlines the concrete phases to close every remaining RP2040 and Raspberry Pi Pico W gap tracked in [pico-examples-comparison.md](pico-examples-comparison.md), keeping Consulate's core guarantees intact:
+
+- **Zero `pico-sdk` dependency** in the standalone bare-metal build (`-DDEMO_BACKEND=baremetal`, `-std=c++23 -nostdlib -fno-exceptions -Wall -Wextra -Wpedantic -Werror`).
+- **Host testability first**: every new HAL is parameterized on `AtomicOps` (default `mmio::Rp2040AtomicOps`) and ships with GoogleTest unit tests under `tests/`.
+- **Clean C++23 ergonomics**: `std::expected`, `std::span`, `std::optional`, `std::chrono`, move-only RAII guards, CTAD (no empty `<>`), and zero heap allocation in core HALs.
+- **Side-by-side comparison**: new demos live under `demo/<name>/` and emit both `*DemoBareMetal.uf2` (+ `*App.bin` for the UART/USB bootloader) and `*DemoPicoSdk.uf2` where practical.
+
+---
+
+## Phase 1 — Core RP2040 Silicon Peripherals (Zero External Hardware)
+
+These blocks are entirely on-chip and only require register/HAL code against our existing `regs/svd/*.hpp` maps.
+
+### 1.1 Multicore (`hal/Multicore.hpp`)
+- **Covers:** `multicore/hello_multicore`, `multicore/multicore_fifo_irqs`, `multicore/multicore_runner`, `multicore/multicore_runner_queue`
+- **Implementation:**
+  - `SioFifo` helpers (`can_push()`, `can_pop()`, `push_blocking()`, `pop_blocking()`, `drain()`, `clear_status()`) on `regs::svd::Sio` (`FIFO_ST`, `FIFO_WR`, `FIFO_RD`).
+  - `launch_core1(void (*entry)(), std::span<std::uint32_t> stack)` implementing the RP2040 datasheet §2.8.2 reset & 6-word handshake (`PSM.FRCE_OFF.PROC1` pulse, then echo-verified `[0, 0, 1, VTOR, sp, entry]`).
+  - `reset_core1()` via `PSM.FRCE_OFF.PROC1`.
+  - Pair with existing `hal::SpinLock` and `util::RingBuffer` for lock-free cross-core queues + `SIO_IRQ_PROC0`/`SIO_IRQ_PROC1` handlers.
+- **Deliverables:** `libs/rp2040/include/rp2040/hal/Multicore.hpp`, `tests/rp2040/TestMulticore.cpp`, `demo/multicore/` (Core 1 computes/blinks and exchanges messages with Core 0's USB console).
+
+### 1.2 SIO Hardware Divider & Interpolators (`hal/Divider.hpp`, `hal/Interp.hpp`)
+- **Covers:** `divider`, `interp/hello_interp`
+- **Implementation:**
+  - `hal::Divider`: typed wrappers for `SIO.DIV_UDIVIDEND`/`DIV_SDIVIDEND`, 8-cycle wait (or `DIV_CSR.READY` poll), returning `DivResult{quotient, remainder}` plus IRQ-safe save/restore guard.
+  - `hal::Interp<0..1>`: lane 0/1 `CTRL` configuration (shift, mask, signed, cross-input, blend, clamp), `ACCUM`/`BASE` writes, and `PEEK`/`POP` reads.
+- **Deliverables:** `hal/Divider.hpp`, `hal/Interp.hpp`, host unit tests, `demo/interp/`.
+
+### 1.3 System Info, Flash RUID, TRNG & Double-Tap BOOTSEL (`hal/System.hpp`, `hal/Flash.hpp`)
+- **Covers:** `system/unique_board_id`, `system/rand`, `system/boot_info`, `system/hello_double_tap`, `binary_info`
+- **Implementation:**
+  - Extend `hal::Flash` with SRAM-resident `read_unique_id()` (QSPI `0x4B` command + 4 dummy bytes → 64-bit Winbond RUID) so USB serial descriptors can even expose each board's true hardware serial number.
+  - `hal::System`: `ROSC.RANDOMBIT` entropy sampler (`random_u32()`), `VREG_AND_CHIP_RESET.CHIP_RESET` boot-reason decoding (`had_por()`, `had_run()`, `had_psm_restart()`), and optional double-tap-to-BOOTSEL helper using `WATCHDOG.SCRATCH`.
+  - Optional `.binary_info` flash header block so `picotool info` displays app name/version/pins on bare-metal `.uf2`s.
+- **Deliverables:** `hal/System.hpp`, `Flash::read_unique_id()`, host unit tests, `demo/system/`.
+
+### 1.4 Low Power & Dormant Wake (`hal/LowPower.hpp`)
+- **Covers:** `low_power`
+- **Implementation:**
+  - `CLOCKS.SLEEP_EN0`/`SLEEP_EN1` clock gating + `SCB.SCR.SLEEPDEEP` helpers.
+  - `XOSC.DORMANT` / `ROSC.DORMANT` entry with wake from `RTC_IRQ` or `hal::GpioPin::set_dormant_wake_enabled()` (already implemented in `hal/Gpio.hpp`).
+- **Deliverables:** `hal/LowPower.hpp`, host tests, `demo/low_power/` (enter dormant mode, wake on GP14 button press).
+
+---
+
+## Phase 2 — Complete Partial Peripheral HALs
+
+Finish the remaining hardware capabilities on peripherals whose base HALs already exist.
+
+### 2.1 DMA IRQs, CRC Sniffer & Ring Transfers (`hal/Dma.hpp`)
+- **Covers:** `dma/channel_irq`, `dma/control_blocks`, `dma/sniff_crc`, `adc/dma_capture`, `spi/spi_dma`
+- **Implementation:**
+  - Add `set_irq_enabled<IrqIdx>(bool)`, `irq_pending<IrqIdx>()`, `clear_irq<IrqIdx>()` (`INTE0/1`, `INTS0/1`).
+  - Add `ring_size` (power-of-two wrap) & `ring_write` fields to `DmaConfig` for scatter/gather control blocks.
+  - Add `DmaSniffer` (`SNIFF_CTRL`, `SNIFF_DATA`) supporting CRC32, CRC16-CCITT, and byte-sum modes.
+- **Deliverables:** Expanded `hal/Dma.hpp`, unit tests, `demo/dma/` (memory-to-memory + CRC32 sniffer + completion IRQ).
+
+### 2.2 ADC FIFO + Free-Running DMA Capture (`hal/Adc.hpp`)
+- **Covers:** `adc/dma_capture`, `adc/microphone_adc`
+- **Implementation:**
+  - `configure_fifo(FifoConfig{enable, shift_8bit, dreq_enable, thresh, err_bit})`, `fifo_level()`, `fifo_get()`, `fifo_drain()`.
+  - `set_clkdiv(float_or_fixed)`, `set_round_robin(mask)`, `run_free_running(bool)` (`CS.START_MANY`), and `fifo_data_addr()` for DMA DREQ (`DmaDreq::Adc`).
+- **Deliverables:** Expanded `hal/Adc.hpp`, unit tests, `demo/adc_dma/`.
+
+### 2.3 PIO Ergonomics & `pioasm` CMake Integration (`hal/Pio.hpp`, `cmake/pioasm.cmake`)
+- **Covers:** `pio/hello_pio`, `pio/pio_blink`, `pio/ws2812`, `pio/uart_tx`, `pio/uart_rx`, `pio/uart_dma`, `pio/quadrature_encoder`, `pio/spi`, `pio/i2c`, `pio/logic_analyser`
+- **Implementation:**
+  - Add `cmake/pioasm.cmake` (or a small zero-dep Python PIO assembler / `pioasm` finder) to compile `.pio` files into C++23 `constexpr` headers.
+  - Extend `PioStateMachine` with `exec(uint16_t instr)`, `set_consecutive_pindirs(pin, count, is_out)`, `set_pins()`, `set_fifo_join(None | TxOnly | RxOnly)`, `tx_fifo_addr()`/`rx_fifo_addr()`, and `dreq_tx()`/`dreq_rx()`.
+- **Deliverables:** Expanded `hal/Pio.hpp`, `cmake/pioasm.cmake`, unit tests, `demo/pio_blink/` and `demo/ws2812/`.
+
+### 2.4 PWM Input Capture, Clocks Extras & Flash Cache/Stream (`hal/Pwm.hpp`, `hal/Clocks.hpp`, `hal/Flash.hpp`)
+- **Covers:** `pwm/measure_duty_cycle`, `clocks/hello_gpout`, `clocks/hello_resus`, `flash/cache_perfctr`, `flash/xip_stream`, `flash/ssi_dma`
+- **Implementation:**
+  - `PwmSlice::set_div_mode(FreeRunning | BHigh | BRising | BFalling)` for hardware duty-cycle/frequency measurement on channel B.
+  - `Clocks::configure_gpout<0..3>(aux, div)` and `Clocks::enable_resus(...)`.
+  - `XipCache` helper on `regs::svd::XipCtrl` (`ctr_hit()`, `ctr_acc()`, `reset_counters()`, `start_stream()` for `XIP_STREAM` DMA).
+
+---
+
+## Phase 3 — Bus Slave Modes & Portable External Device Drivers (`libs/drivers/`)
+
+All external chip drivers live in `consulate::drivers`, constrained strictly by `drivers::SpiBus`, `drivers::I2cBus`, `drivers::OutputPin`, and `drivers::DelayTimer` so they are 100% chip-agnostic and host-testable with mock buses.
+
+- **SPI & I2C Slave Modes:**
+  - Add `Spi::init_slave(...)` + IRQ/DMA helpers (`spi/spi_master_slave`, `spi/spi_dma`).
+  - Add `I2c::init_slave(addr, ...)` + IRQ handler (`i2c/slave_mem_i2c`) and an `i2c/bus_scan` demo.
+- **Portable Device Drivers (`libs/drivers/include/drivers/`):**
+  - Environmental & motion sensors: `Bme280` / `Bmp280` (I2C/SPI), `Mpu6050`, `Lis3dh`, `Ina219`, `Dht` (GPIO timing).
+  - Displays & indicators: `Ssd1306` / `Ssd1309` OLED, `St7789` TFT LCD, `Lcd1602` (I2C), `Max7219` LED matrix/7-segment, `Ws2812` RGB LED strip.
+
+---
+
+## Phase 4 — Full USB Stack (Extra Device Classes + USB Host)
+
+Our `hal::UsbDeviceController` + upstream TinyUSB `0.18.0` foundation already handles USB enumeration and CDC-ACM.
+
+### 4.1 Modular USB Device Classes (`libs/rp2040/usb/`)
+- **Covers:** `usb/device` (HID, MSC, MIDI, Vendor, Composite)
+- **Implementation:**
+  - Allow demos to select USB classes (`CFG_TUD_CDC`, `CFG_TUD_HID`, `CFG_TUD_MSC`, `CFG_TUD_MIDI`) cleanly via CMake target options.
+  - Add idiomatic C++23 wrappers (`UsbHid`, `UsbMsc`, `UsbMidi`) alongside `UsbSerial`.
+
+### 4.2 RP2040 USB Host Controller Driver (`hal/UsbHost.hpp`, `TinyUsbHcd.cpp`)
+- **Covers:** `usb/host` (HID keyboard/mouse, CDC host, MSC host), `usb/dual`
+- **Implementation:**
+  - Implement pure C++23 `rp2040::hal::UsbHostController` on `regs::svd::Usb` (`MAIN_CTRL.HOST_NDEVICE = 1`, `SIE_CTRL` `StartTrans`/`SendSetup`/`SendData`/`ReceiveData`, `ADDR_ENDP1..15` interrupt polling, `SOF_EN`, DPRAM host layout).
+  - Bridge TinyUSB's `device/hcd.h` C ABI in `libs/rp2040/usb/TinyUsbHcd.cpp` — zero `pico-sdk`.
+
+---
+
+## Phase 5 — Raspberry Pi Pico W Support (RP2040 + CYW43439 Wireless)
+
+Brings full Wi-Fi and Bluetooth LE support to your **Pico W** board with the same upstream-C-stack + pure-C++23-hardware-bridge pattern that worked so cleanly for TinyUSB!
+
+### 5.1 Multi-Board Abstraction (`board/PicoW.hpp`, `-DCONSULATE_BOARD=pico|pico_w`)
+- **Covers:** `blink` (Pico W), `status_led`
+- **Implementation:**
+  - Add `libs/rp2040/include/rp2040/board/PicoW.hpp` defining the CYW43439 pins (`kCyw43WlOnPin = 23`, `kCyw43DataPin = 24`, `kCyw43CsPin = 25`, `kCyw43ClkPin = 29`) and `Cyw43LedPin` satisfying `drivers::OutputPin` (drives `WL_GPIO0`).
+  - Add `-DCONSULATE_BOARD=pico|pico_w` to `demo/CMakeLists.txt` so `Blink`, `UsbSerial`, etc. work cleanly on Pico W too.
+
+### 5.2 Infineon CYW43439 PIO gSPI Transport & Upstream `cyw43-driver` (`libs/rp2040/wifi/`)
+- **Covers:** `status_led/status_blink`, `pico_w/wifi/wifi_scan`
+- **Implementation:**
+  - Implement the 3-wire bidirectional PIO gSPI bus (`hal::Pio` + `hal::Dma` + `hal::Gpio`) and `cyw43_bus_spi_*` / `cyw43_arch` platform hooks in C++23.
+  - Fetch upstream `georgerobotics/cyw43-driver` via `FetchContent` (just like TinyUSB `0.18.0`, with optional `-DCYW43_DIR=...` override).
+  - **Milestone 1:** Blink the Pico W's CYW43 onboard LED (`WL_GPIO0`) with zero `pico-sdk`.
+  - **Milestone 2:** Run a live 2.4 GHz Wi-Fi scan and print nearby SSIDs/RSSIs over `UsbSerial`.
+
+### 5.3 TCP/IP Networking (`lwIP` + Optional `mbedTLS`)
+- **Covers:** `pico_w/wifi/{tcp_client,tcp_server,http_client,ntp_client,access_point,iperf}`
+- **Implementation:**
+  - Fetch upstream `lwip` (raw `NO_SYS=1` callback API, zero RTOS required) and bind `cyw43-driver`'s Ethernet frames to an `lwip` `netif`.
+  - Drive `cyw43_poll()` + `sys_check_timeouts()` from either the main loop or a `util::async::Executor` coroutine woken by the CYW43 GPIO IRQ (`GP24`).
+  - Provide thin C++23 `TcpSocket` / `UdpSocket` / `WifiClient` wrappers using `std::span<const std::byte>` and `std::expected`.
+  - Optionally link upstream `mbedtls` for HTTPS / TLS client demos.
+
+### 5.4 Bluetooth LE (`BTstack`)
+- **Covers:** `bluetooth/{ble_temp_sensor,ble_doorbell,ble_pointer,ble_wifi_provisioner,btstack_examples}`
+- **Implementation:**
+  - Fetch upstream `bluekitchen/btstack` and wire its HCI transport to `cyw43-driver`'s Bluetooth HCI channel (shared over the same PIO gSPI bus).
+  - Run `btstack_run_loop` on top of our `hal::Timer` + `util::async::Executor` and build a standalone `demo/ble_temp_sensor/` reading the RP2040 ADC temperature sensor over BLE GATT.
+
+---
+
+## Suggested Execution Order
+
+| Order | Milestone | Why Here |
+| :---: | --- | --- |
+| **1** | **Phase 1.1–1.3** (`Multicore`, `Divider`/`Interp`, `System` + Flash RUID) | Pure on-chip RP2040 silicon, fast wins, unlocks dual-core + real hardware USB serial numbers |
+| **2** | **Phase 2.1–2.3** (`DMA` IRQs/sniffer, `ADC` FIFO, `PIO` helpers + `pioasm`) | Directly unlocks **both** `adc_dma`/`ws2812` AND the PIO+DMA transport needed for Pico W's CYW43 |
+| **3** | **Phase 5.1–5.2** (`PicoW` board + `cyw43-driver` LED & Wi-Fi scan) | Unlocks your Pico W hardware early — blink `WL_GPIO0` and scan Wi-Fi with zero `pico-sdk` |
+| **4** | **Phase 5.3–5.4** (`lwIP` TCP/IP + `BTstack` BLE on Pico W) | Full Pico W Wi-Fi & BLE parity |
+| **5** | **Phase 3 & Phase 4** (External sensor/display drivers, USB HID/MSC/Host) | Broadens reusable `consulate::drivers` and USB capabilities as hardware/needs arise |
