@@ -1,5 +1,5 @@
-#ifndef PICO_MMIO_ACCESS_HPP
-#define PICO_MMIO_ACCESS_HPP
+#ifndef CONSULATE_MMIO_ACCESS_HPP
+#define CONSULATE_MMIO_ACCESS_HPP
 
 #include <cstdint>
 #include <initializer_list>

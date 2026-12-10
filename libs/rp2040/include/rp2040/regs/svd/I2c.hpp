@@ -1,5 +1,5 @@
-#ifndef PICO_RP2040_REGS_SVD_I2C_HPP
-#define PICO_RP2040_REGS_SVD_I2C_HPP
+#ifndef CONSULATE_RP2040_REGS_SVD_I2C_HPP
+#define CONSULATE_RP2040_REGS_SVD_I2C_HPP
 
 #include <cstddef>
 #include <cstdint>

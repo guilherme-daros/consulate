@@ -1,5 +1,5 @@
-#ifndef PICO_MMIO_FIELD_HPP
-#define PICO_MMIO_FIELD_HPP
+#ifndef CONSULATE_MMIO_FIELD_HPP
+#define CONSULATE_MMIO_FIELD_HPP
 
 #include <type_traits>
 

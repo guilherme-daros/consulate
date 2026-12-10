@@ -1,5 +1,5 @@
-#ifndef PICO_RP2040_HAL_GPIO_HPP
-#define PICO_RP2040_HAL_GPIO_HPP
+#ifndef CONSULATE_RP2040_HAL_GPIO_HPP
+#define CONSULATE_RP2040_HAL_GPIO_HPP
 
 #include <concepts>
 #include <cstdint>

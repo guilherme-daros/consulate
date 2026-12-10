@@ -4,11 +4,11 @@
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 include(FetchContent)
 
-set(BOOT_DIR "${PLAYGROUND_ROOT}/libs/rp2040/boot")
-set(RUNTIME_DIR "${PLAYGROUND_ROOT}/libs/rp2040/runtime")
-set(USB_DIR "${PLAYGROUND_ROOT}/libs/rp2040/usb")
-set(SCRIPTS_DIR "${PLAYGROUND_ROOT}/scripts")
-set(UF2_OUTPUT_DIR "${PLAYGROUND_ROOT}/output")
+set(BOOT_DIR "${CONSULATE_ROOT}/libs/rp2040/boot")
+set(RUNTIME_DIR "${CONSULATE_ROOT}/libs/rp2040/runtime")
+set(USB_DIR "${CONSULATE_ROOT}/libs/rp2040/usb")
+set(SCRIPTS_DIR "${CONSULATE_ROOT}/scripts")
+set(UF2_OUTPUT_DIR "${CONSULATE_ROOT}/output")
 
 # Upstream TinyUSB (hardware-agnostic core + CDC class only — ZERO pico-sdk).
 # Override with -DTINYUSB_DIR=/path/to/tinyusb for offline builds.
@@ -59,7 +59,7 @@ add_library(rp2040_baremetal_runtime OBJECT
   "${BOOT_DIR}/Startup.cpp"
   "${RUNTIME_DIR}/Freestanding.cpp"
 )
-target_link_libraries(rp2040_baremetal_runtime PRIVATE pico::rp2040)
+target_link_libraries(rp2040_baremetal_runtime PRIVATE consulate::rp2040)
 target_compile_options(rp2040_baremetal_runtime PRIVATE
   $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
 )
@@ -73,7 +73,7 @@ add_library(rp2040_app_runtime OBJECT
   "${BOOT_DIR}/Startup.cpp"
   "${RUNTIME_DIR}/Freestanding.cpp"
 )
-target_link_libraries(rp2040_app_runtime PRIVATE pico::rp2040)
+target_link_libraries(rp2040_app_runtime PRIVATE consulate::rp2040)
 target_compile_options(rp2040_app_runtime PRIVATE
   $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
 )
@@ -93,7 +93,7 @@ add_library(rp2040_usb_cdc STATIC
 )
 target_include_directories(rp2040_usb_cdc PUBLIC "${USB_DIR}/include")
 target_include_directories(rp2040_usb_cdc SYSTEM PUBLIC "${TINYUSB_SOURCE_DIR}/src")
-target_link_libraries(rp2040_usb_cdc PUBLIC pico::rp2040)
+target_link_libraries(rp2040_usb_cdc PUBLIC consulate::rp2040)
 target_compile_options(rp2040_usb_cdc PRIVATE
   $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
 )
@@ -118,7 +118,7 @@ function(add_rp2040_demo BASE_NAME)
     list(APPEND EXTRA_LIBS rp2040_usb_cdc)
   endif()
 
-  target_link_libraries(${TARGET_NAME} PRIVATE pico::rp2040 pico::util ${EXTRA_LIBS} gcc)
+  target_link_libraries(${TARGET_NAME} PRIVATE consulate::rp2040 consulate::util ${EXTRA_LIBS} gcc)
   target_compile_options(${TARGET_NAME} PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
   )
@@ -162,7 +162,7 @@ function(add_rp2040_bootloaded_app BASE_NAME)
     list(APPEND EXTRA_LIBS rp2040_usb_cdc)
   endif()
 
-  target_link_libraries(${TARGET_NAME} PRIVATE pico::rp2040 pico::util ${EXTRA_LIBS} gcc)
+  target_link_libraries(${TARGET_NAME} PRIVATE consulate::rp2040 consulate::util ${EXTRA_LIBS} gcc)
   target_compile_options(${TARGET_NAME} PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
   )

@@ -3,7 +3,7 @@
 
 pico_sdk_init()
 
-set(UF2_OUTPUT_DIR "${PLAYGROUND_ROOT}/output")
+set(UF2_OUTPUT_DIR "${CONSULATE_ROOT}/output")
 
 # Defines <BaseName>DemoPicoSdk -> output/<BaseName>DemoPicoSdk.uf2.
 function(add_rp2040_demo BASE_NAME)
@@ -21,11 +21,11 @@ function(add_rp2040_demo BASE_NAME)
   add_executable(${TARGET_NAME} ${DEMO_SRCS})
 
   if(DEMO_USB_STDIO)
-    target_link_libraries(${TARGET_NAME} PRIVATE pico::rp2040 pico::util pico_stdlib)
+    target_link_libraries(${TARGET_NAME} PRIVATE consulate::rp2040 consulate::util pico_stdlib)
     pico_enable_stdio_usb(${TARGET_NAME} 1)
     pico_enable_stdio_uart(${TARGET_NAME} 0)
   else()
-    target_link_libraries(${TARGET_NAME} PRIVATE pico::rp2040 pico::util pico_runtime)
+    target_link_libraries(${TARGET_NAME} PRIVATE consulate::rp2040 consulate::util pico_runtime)
   endif()
 
   target_compile_options(${TARGET_NAME} PRIVATE

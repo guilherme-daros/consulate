@@ -1,5 +1,5 @@
-#ifndef PICO_RP2040_HAL_SPI_HPP
-#define PICO_RP2040_HAL_SPI_HPP
+#ifndef CONSULATE_RP2040_HAL_SPI_HPP
+#define CONSULATE_RP2040_HAL_SPI_HPP
 
 #include <algorithm>
 #include <cstddef>

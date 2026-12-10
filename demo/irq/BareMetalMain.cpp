@@ -35,7 +35,7 @@ void on_io_bank0_irq() {
 
 void print_banner(const rp2040::usb::UsbSerial& usb) {
   usb.writeln();
-  usb.writeln("=== pico::rp2040 Bare-Metal GPIO IRQ Demo ===");
+  usb.writeln("=== Consulate Bare-Metal GPIO IRQ Demo ===");
   usb.write_all("Watching GP");
   usb.write_uint(kButtonPin);
   usb.writeln(" falling edge (short to GND), or press 'f' to force IRQ.");

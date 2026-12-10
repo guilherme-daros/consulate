@@ -1,5 +1,5 @@
-#ifndef PICO_MMIO_REGISTER_HPP
-#define PICO_MMIO_REGISTER_HPP
+#ifndef CONSULATE_MMIO_REGISTER_HPP
+#define CONSULATE_MMIO_REGISTER_HPP
 
 #include <cstdint>
 #include <type_traits>

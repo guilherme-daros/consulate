@@ -1,5 +1,5 @@
-#ifndef PICO_UTIL_RINGBUFFER_HPP
-#define PICO_UTIL_RINGBUFFER_HPP
+#ifndef CONSULATE_UTIL_RINGBUFFER_HPP
+#define CONSULATE_UTIL_RINGBUFFER_HPP
 
 #include <array>
 #include <atomic>

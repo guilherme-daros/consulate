@@ -38,7 +38,7 @@ def configure(build_tests=True, compiler=None, build_type="Debug"):
     cmd = (
         f'cmake -G "Ninja" -S . -B {HOST_BUILD_DIR}'
         f" -DCMAKE_BUILD_TYPE={build_type}"
-        f" -DPICO_MMIO_BUILD_TESTS={'ON' if build_tests else 'OFF'}"
+        f" -DCONSULATE_BUILD_TESTS={'ON' if build_tests else 'OFF'}"
     )
     if compiler:
         cmd += f" -DCMAKE_CXX_COMPILER={compiler}"
@@ -90,7 +90,7 @@ def print_uf2s(suffix):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Build and test pico-mmio libraries and RP2040 demos.")
+    parser = argparse.ArgumentParser(description="Build and test Consulate libraries and RP2040 demos.")
     parser.add_argument("-c", "--clean", action="store_true", help="Delete build, output, and .bin folders.")
     parser.add_argument("-t", "--tests", action="store_true", help="Build and run host unit & compile-fail tests.")
     parser.add_argument(

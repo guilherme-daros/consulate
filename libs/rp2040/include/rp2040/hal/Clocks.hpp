@@ -1,5 +1,5 @@
-#ifndef PICO_RP2040_HAL_CLOCKS_HPP
-#define PICO_RP2040_HAL_CLOCKS_HPP
+#ifndef CONSULATE_RP2040_HAL_CLOCKS_HPP
+#define CONSULATE_RP2040_HAL_CLOCKS_HPP
 
 #include <cstdint>
 #include <type_traits>

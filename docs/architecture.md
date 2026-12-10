@@ -4,21 +4,21 @@
 
 The codebase is organized into four header-only C++23 libraries plus standalone RP2040 firmware demos, keeping hardware-agnostic logic cleanly separated from silicon register maps:
 
-1. **MMIO Core (`libs/mmio`, CMake `pico::mmio`, namespace `mmio`)** — Hardware-agnostic typed register primitives:
+1. **MMIO Core (`libs/mmio`, CMake `consulate::mmio`, namespace `mmio`)** — Hardware-agnostic typed register primitives:
    - `Access.hpp`: Access policy tags (`RO`, `WO`, `RW`, `Fifo`, `W1C`, `RW1C`), C++20 capability concepts (`Readable`, `Writable`, `Modifiable`, `WriteOneToClear`), and compile-time mask/overlap helpers.
    - `AtomicOps.hpp`: Zero-size backend policies implementing RP2040/RP2350 APB atomic register aliases (`+0x1000` XOR, `+0x2000` SET, `+0x3000` CLR, `hw_write_masked`) plus a host-RAM simulation backend (`SimulatedRp2040AtomicOps`).
    - `Field.hpp`: Typed bitfield descriptors (`Field`, `EnumField`, `FlagField`) with compile-time bounds validation.
    - `Register.hpp`: Standard-layout CRTP `Register` wrapping a single `volatile StorageT raw_` with zero extra bytes, supporting both compile-time field operations and dynamic bitmask atomic ops (`set_mask`, `clear_mask`, `toggle_mask`, `clear_flags_mask`).
 
-2. **Embedded Utilities (`libs/util`, CMake `pico::util`, namespace `util`)** — Chip-agnostic zero-allocation primitives:
+2. **Embedded Utilities (`libs/util`, CMake `consulate::util`, namespace `util`)** — Chip-agnostic zero-allocation primitives:
    - `RingBuffer.hpp`: Lock-free single-producer/single-consumer `util::RingBuffer<T, Capacity>` for ISR-to-main communication. Uses only atomic loads/stores (`acquire`/`release`) with power-of-two capacity and free-running indices, making it natively lock-free on ARM Cortex-M0+ (no `LDREX`/`STREX` or `libatomic` needed).
    - `Async.hpp`: Zero-heap-allocation C++23 coroutine runtime (`StaticFramePool`, `StaticTask`, `Signal`, `yield()`, `Executor`) for bare-metal `WFI` multitasking under `-nostdlib -fno-exceptions`.
 
-3. **Chip-Agnostic Device Drivers (`libs/drivers`, CMake `pico::drivers`, namespace `drivers`)** — Reusable devices constrained by C++20/23 HAL concepts:
+3. **Chip-Agnostic Device Drivers (`libs/drivers`, CMake `consulate::drivers`, namespace `drivers`)** — Reusable devices constrained by C++20/23 HAL concepts:
    - `Concepts.hpp`: `OutputPin`, `InputPin`, `DelayTimer`, `PwmChannel`, `SpiBus`, `I2cBus`, and `BusError` decoupling device logic from any specific MCU.
    - `Led.hpp`: Polarity-aware `Led<PinT, Polarity>` (`ActiveHigh` / `ActiveLow`) working with any `OutputPin` (RP2040, RP2350, or a host mock pin).
 
-4. **RP2040 Support (`libs/rp2040`, CMake `pico::rp2040`)** — Separated by folder and matching namespace:
+4. **RP2040 Support (`libs/rp2040`, CMake `consulate::rp2040`)** — Separated by folder and matching namespace:
    - `AddressMap.hpp` (`rp2040::addr`): Single source of truth for all peripheral MMIO base addresses (APB peripherals, `SIO`, and Cortex-M0+ `PPB`/`NVIC`/`SCB`) plus the centralized `mmio_at<RegBlock, Base>()` binding helper.
    - `PinMap.hpp` (`rp2040::pinmap`): `constexpr` RP2040 Bank 0 (GPIO 0..29) peripheral mux validation tables for UART, I2C, SPI, PWM slice/channel deduction, and ADC channel mapping.
    - `regs/` (`rp2040::regs` & `rp2040::regs::svd`): Hand-written 1:1 silicon register maps (`Adc`, `Clocks`, `IoBank0`, `Nvic` + `Scb`, `PadsBank0`, `Pll`, `Pwm`, `Resets`, `Sio`, `Timer`, `Uart`, `Watchdog`, `Xosc`) plus 31 SVD-generated peripheral headers in `regs/svd/` (generated from `RP2040.svd` via `scripts/svd2mmio.py`, covering all 36 RP2040 peripheral instances), every single one verified via `sizeof`/`offsetof` `static_assert`s. Non-APB buses — `SIO` (`0xd0000000`), `PPB` (`0xe0000000`), `SSI` (`0x18000000`), and `USB_DEVICE_DPRAM` (`0x50100000`) — use `access::Fifo`/`WO`/`RO` so RP2040 APB atomic aliases can never be misapplied to them.
@@ -62,7 +62,7 @@ The codebase is organized into four header-only C++23 libraries plus standalone 
 - **IDE integration (`.clangd`)**: Routes host files to `build/host`, `demo/*/PicoSdkMain.cpp` to `build/pico`, and all other `demo/*` + `libs/rp2040/{boot,runtime,usb}/*` files to `build/baremetal`.
 - **Helper scripts (`scripts/`)**:
   - `scripts/build`: Unified wrapper for host tests (`-t`), standalone bare-metal demos (`-b`), and `pico-sdk` demos (`-f` / `--picosdk`).
-  - `scripts/svd2mmio.py`: CMSIS-SVD → `pico::mmio` C++23 register map generator.
+  - `scripts/svd2mmio.py`: CMSIS-SVD → `consulate::mmio` C++23 register map generator.
   - `scripts/pad_boot2.py` & `scripts/elf2uf2.py`: Zero-dependency RP2040 boot2 CRC32 padder and ELF32 → UF2 converter.
   - `scripts/flash-uf2`: Auto-detects a BOOTSEL `RPI-RP2` drive from WSL2 via `drvfs` and flashes a `.uf2` image.
   - `scripts/attach-serial`: Forwards the Pico's USB CDC serial device from Windows into WSL2 via `usbipd-win` and optionally launches `tio --no-reconnect`.

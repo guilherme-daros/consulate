@@ -1,5 +1,5 @@
-#ifndef PICO_RP2040_REGS_SVD_TIMER_HPP
-#define PICO_RP2040_REGS_SVD_TIMER_HPP
+#ifndef CONSULATE_RP2040_REGS_SVD_TIMER_HPP
+#define CONSULATE_RP2040_REGS_SVD_TIMER_HPP
 
 #include <cstddef>
 #include <cstdint>

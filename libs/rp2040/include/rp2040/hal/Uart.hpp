@@ -1,5 +1,5 @@
-#ifndef PICO_RP2040_HAL_UART_HPP
-#define PICO_RP2040_HAL_UART_HPP
+#ifndef CONSULATE_RP2040_HAL_UART_HPP
+#define CONSULATE_RP2040_HAL_UART_HPP
 
 #include <cstddef>
 #include <cstdint>

@@ -1,4 +1,4 @@
-# `pico::mmio`
+# `consulate::mmio`
 
 Zero-overhead C++23 memory-mapped I/O register and bitfield primitives.
 

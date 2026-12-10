@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate pico::mmio C++23 register map headers from a CMSIS-SVD file (e.g. RP2040.svd).
+"""Generate consulate::mmio C++23 register map headers from a CMSIS-SVD file (e.g. RP2040.svd).
 
 Features:
   - Emits standard-layout `template <typename AtomicOps = mmio::Rp2040AtomicOps>` register structs
@@ -252,7 +252,7 @@ def group_peripherals(periphs: list[SvdPeripheral]) -> list[tuple[str, SvdPeriph
 
 
 def emit_header(struct_name: str, base_periph: SvdPeripheral, instances: list[SvdPeripheral]) -> str:
-    guard = f"PICO_RP2040_REGS_SVD_{struct_name.upper()}_HPP"
+    guard = f"CONSULATE_RP2040_REGS_SVD_{struct_name.upper()}_HPP"
     lines: list[str] = [
         f"#ifndef {guard}",
         f"#define {guard}",
@@ -402,7 +402,7 @@ def emit_header(struct_name: str, base_periph: SvdPeripheral, instances: list[Sv
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Generate pico::mmio C++23 register maps from CMSIS-SVD.")
+    parser = argparse.ArgumentParser(description="Generate consulate::mmio C++23 register maps from CMSIS-SVD.")
     parser.add_argument("svd", type=Path, help="Path to CMSIS-SVD file (e.g. RP2040.svd).")
     parser.add_argument("-o", "--output-dir", type=Path, required=True, help="Output directory for generated headers.")
     parser.add_argument(
@@ -433,8 +433,8 @@ def main() -> None:
 
     # Emit umbrella header
     umbrella_lines = [
-        "#ifndef PICO_RP2040_REGS_SVD_ALL_HPP",
-        "#define PICO_RP2040_REGS_SVD_ALL_HPP",
+        "#ifndef CONSULATE_RP2040_REGS_SVD_ALL_HPP",
+        "#define CONSULATE_RP2040_REGS_SVD_ALL_HPP",
         "",
         "// Auto-generated umbrella header including all RP2040 SVD register maps.",
         "",

@@ -1,5 +1,5 @@
-#ifndef PICO_UTIL_ASYNC_HPP
-#define PICO_UTIL_ASYNC_HPP
+#ifndef CONSULATE_UTIL_ASYNC_HPP
+#define CONSULATE_UTIL_ASYNC_HPP
 
 #include <array>
 #include <atomic>

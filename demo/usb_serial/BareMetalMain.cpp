@@ -31,7 +31,7 @@ void print_banner(const rp2040::usb::UsbSerial& usb) {
   const std::uint32_t rev = rp2040::regs::svd::sysinfo().chip_id.read<rp2040::regs::svd::Sysinfo<>::ChipId::Revision>();
   usb.writeln();
   usb.writeln("==========================================");
-  usb.writeln(" RP2040 Bare-Metal C++23 USB CDC Serial");
+  usb.writeln(" Consulate — RP2040 Bare-Metal USB CDC");
   usb.writeln(" Upstream TinyUSB + C++23 RP2040 DCD");
   usb.writeln(" Zero pico-sdk | Zero malloc | Zero printf");
   usb.write_all(" Silicon: RP2040 B");

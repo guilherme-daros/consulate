@@ -1,6 +1,6 @@
 # Bare-Metal RP2040 Migration Plan (Option A → Option B)
 
-This document tracks moving `playground/` from host-only simulation to running on a real Raspberry Pi Pico (RP2040) — starting with **Option A** (booting via `pico-sdk`) and migrating incrementally to **Option B** (100% standalone C++23 bare-metal firmware with zero `pico-sdk` dependency).
+This document tracks moving `consulate` from host-only simulation to running on a real Raspberry Pi Pico (RP2040) — starting with **Option A** (booting via `pico-sdk`) and migrating incrementally to **Option B** (100% standalone C++23 bare-metal firmware with zero `pico-sdk` dependency).
 
 ---
 
@@ -32,9 +32,9 @@ Before dropping `pico-sdk`, it helps to know the exact 4-step chain between powe
 
 ### Phase 0 — Option A Baseline (Real Hardware Bring-Up via `pico-sdk`) — **Done**
 
-**Goal:** Prove `pico::mmio` (`Rp2040AtomicOps`) and `pico::rp2040` work on real silicon using the sibling `pico-sdk` clone for boot2, clocks, resets, and `.uf2` generation.
+**Goal:** Prove `consulate::mmio` (`Rp2040AtomicOps`) and `consulate::rp2040` work on real silicon using the sibling `pico-sdk` clone for boot2, clocks, resets, and `.uf2` generation.
 
-- [x] Standalone `firmware/CMakeLists.txt` importing `../pico-sdk/pico_sdk_init.cmake` and `pico::rp2040`, building into `build/pico/` via `./scripts/build --firmware`.
+- [x] Standalone `demo/CMakeLists.txt` (`-DDEMO_BACKEND=pico-sdk`) importing `../pico-sdk/pico_sdk_init.cmake` and `consulate::rp2040`, building into `build/pico/` via `./scripts/build --picosdk`.
 - [x] `firmware/demo/uart` (`UartDemo`): `PicoUart0Platform`, USB CDC console (`pico_enable_stdio_usb`), onboard LED, and interactive PL011 `UART0` internal loopback (`set_loopback(true)`).
 - [x] `firmware/demo/blink` (`BlinkDemo`): Minimal 1 Hz GP25 blink using `rp2040::board::pico::OnboardLed` and `rp2040::hal::Timer` with zero `pico-sdk` `#include`s (links only `pico_runtime`).
 - [x] WSL2 flashing helper `scripts/flash-uf2` (auto-detects `RPI-RP2`/`RP2350`, mounts via `drvfs`, verifies `INFO_UF2.TXT`, copies `.uf2`, and unmounts).

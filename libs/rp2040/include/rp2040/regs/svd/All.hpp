@@ -1,5 +1,5 @@
-#ifndef PICO_RP2040_REGS_SVD_ALL_HPP
-#define PICO_RP2040_REGS_SVD_ALL_HPP
+#ifndef CONSULATE_RP2040_REGS_SVD_ALL_HPP
+#define CONSULATE_RP2040_REGS_SVD_ALL_HPP
 
 // Auto-generated umbrella header including all RP2040 SVD register maps.
 

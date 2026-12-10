@@ -1,5 +1,5 @@
-#ifndef PICO_RP2040_HAL_NVIC_HPP
-#define PICO_RP2040_HAL_NVIC_HPP
+#ifndef CONSULATE_RP2040_HAL_NVIC_HPP
+#define CONSULATE_RP2040_HAL_NVIC_HPP
 
 #include <atomic>
 #include <cstddef>

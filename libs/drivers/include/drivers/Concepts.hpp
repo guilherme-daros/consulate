@@ -1,5 +1,5 @@
-#ifndef PICO_DRIVERS_CONCEPTS_HPP
-#define PICO_DRIVERS_CONCEPTS_HPP
+#ifndef CONSULATE_DRIVERS_CONCEPTS_HPP
+#define CONSULATE_DRIVERS_CONCEPTS_HPP
 
 #include <concepts>
 #include <cstddef>
@@ -9,7 +9,7 @@
 
 // Chip-agnostic C++23 HAL concepts (comparable to Rust's embedded-hal traits).
 // Any MCU HAL or host mock satisfying these concepts plugs directly into
-// portable device drivers under pico::drivers.
+// portable device drivers under consulate::drivers.
 
 namespace drivers {
 

@@ -1,5 +1,5 @@
-#ifndef PICO_RP2040_HAL_FLASH_HPP
-#define PICO_RP2040_HAL_FLASH_HPP
+#ifndef CONSULATE_RP2040_HAL_FLASH_HPP
+#define CONSULATE_RP2040_HAL_FLASH_HPP
 
 #include <array>
 #include <cstddef>

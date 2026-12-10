@@ -39,7 +39,7 @@ int main() {
     if (connected && !was_connected) {
       was_connected = true;
       usb.writeln();
-      usb.writeln("=== pico::rp2040 Bare-Metal 12-bit ADC Demo (On-Chip Temp + GP26/ADC0) ===");
+      usb.writeln("=== Consulate Bare-Metal 12-bit ADC Demo (On-Chip Temp + GP26/ADC0) ===");
     } else if (!connected && was_connected) {
       was_connected = false;
     }

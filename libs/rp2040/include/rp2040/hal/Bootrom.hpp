@@ -1,5 +1,5 @@
-#ifndef PICO_RP2040_HAL_BOOTROM_HPP
-#define PICO_RP2040_HAL_BOOTROM_HPP
+#ifndef CONSULATE_RP2040_HAL_BOOTROM_HPP
+#define CONSULATE_RP2040_HAL_BOOTROM_HPP
 
 #include <cstddef>
 #include <cstdint>

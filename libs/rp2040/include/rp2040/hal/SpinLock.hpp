@@ -1,5 +1,5 @@
-#ifndef PICO_RP2040_HAL_SPINLOCK_HPP
-#define PICO_RP2040_HAL_SPINLOCK_HPP
+#ifndef CONSULATE_RP2040_HAL_SPINLOCK_HPP
+#define CONSULATE_RP2040_HAL_SPINLOCK_HPP
 
 #include <cstdint>
 #include <optional>

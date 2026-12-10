@@ -11,7 +11,7 @@
 
 namespace {
 
-// 100% native pico::rp2040 platform adapter for rp2040::hal::Uart (zero hardware/* SDK calls).
+// 100% native consulate::rp2040 platform adapter for rp2040::hal::Uart (zero hardware/* SDK calls).
 struct NativeUart0Platform {
   std::uint32_t clock_hz() const noexcept { return rp2040::hal::Clocks{}.peri_clock_hz(); }
   void reset() const noexcept { rp2040::hal::Resets{}.reset_block<rp2040::hal::ResetBlock::Uart0>(); }
@@ -51,7 +51,7 @@ int main() {
   while (true) {
     if (!banner_printed && stdio_usb_connected()) {
       banner_printed = true;
-      std::printf("\r\n=== pico::rp2040 C++23 Demo (USB CDC + PL011 UART0 Loopback + SIO LED) ===\r\n");
+      std::printf("\r\n=== Consulate pico-sdk Demo (USB CDC + PL011 UART0 Loopback + SIO LED) ===\r\n");
       std::printf(
           "UART0 baud=%lu Hz | IBRD=%lu FBRD=%lu LCR_H=0x%02lx CR=0x%04lx\r\n", static_cast<unsigned long>(actual_baud),
           static_cast<unsigned long>(uart.regs().ibrd.read()), static_cast<unsigned long>(uart.regs().fbrd.read()),

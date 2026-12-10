@@ -24,7 +24,7 @@ struct NativeUart0Platform {
 void print_banner(const rp2040::usb::UsbSerial& usb, std::uint32_t actual_baud,
                   const rp2040::hal::Uart<mmio::Rp2040AtomicOps, NativeUart0Platform>& uart) {
   usb.writeln();
-  usb.writeln("=== pico::rp2040 Bare-Metal C++23 Demo (USB CDC + PL011 UART0 Loopback + SIO LED) ===");
+  usb.writeln("=== Consulate Bare-Metal C++23 Demo (USB CDC + PL011 UART0 Loopback + SIO LED) ===");
   usb.write_all("UART0 baud=");
   usb.write_uint(actual_baud);
   usb.write_all(" Hz | IBRD=");

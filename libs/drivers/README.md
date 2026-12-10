@@ -1,4 +1,4 @@
-# `pico::drivers`
+# `consulate::drivers`
 
 Chip-agnostic embedded device drivers constrained by C++20/23 HAL concepts.
 

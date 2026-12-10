@@ -26,7 +26,7 @@ void print_temp(rp2040::hal::Adc<>& adc) {
 void print_banner() {
   const std::uint32_t rev = rp2040::regs::svd::sysinfo().chip_id.read<rp2040::regs::svd::Sysinfo<>::ChipId::Revision>();
   std::printf("\r\n==========================================\r\n");
-  std::printf(" RP2040 pico-sdk C++23 USB CDC Serial\r\n");
+  std::printf(" Consulate — RP2040 pico-sdk USB CDC\r\n");
   std::printf(" pico_stdlib USB stdio (comparison target)\r\n");
   std::printf(" Silicon: RP2040 B%lu @ 125 MHz (USB 48 MHz)\r\n", static_cast<unsigned long>(rev));
   std::printf(" Commands: [t]oggle LED, [r]ead temp, [i]nfo, [h]elp\r\n");

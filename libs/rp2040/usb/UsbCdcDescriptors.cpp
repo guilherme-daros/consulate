@@ -52,11 +52,11 @@ const std::uint8_t kConfigDescriptor[] = {
 };
 
 const char* const kStringDescriptors[] = {
-    nullptr,                     // 0: supported language (0x0409 English US)
-    "Raspberry Pi (C++23)",      // 1: Manufacturer
-    "RP2040 Bare-Metal Serial",  // 2: Product
-    "RP2040-CPP23-0001",         // 3: Serial number
-    "RP2040 CDC-ACM",            // 4: CDC Interface
+    nullptr,                    // 0: supported language (0x0409 English US)
+    "Consulate",                // 1: Manufacturer
+    "Consulate RP2040 Serial",  // 2: Product
+    "CONSULATE-RP2040-0001",    // 3: Serial number
+    "Consulate CDC-ACM",        // 4: CDC Interface
 };
 
 inline constexpr std::size_t kStringDescCount = sizeof(kStringDescriptors) / sizeof(kStringDescriptors[0]);

@@ -1,5 +1,5 @@
-#ifndef PICO_DRIVERS_LED_HPP
-#define PICO_DRIVERS_LED_HPP
+#ifndef CONSULATE_DRIVERS_LED_HPP
+#define CONSULATE_DRIVERS_LED_HPP
 
 #include <type_traits>
 #include <utility>

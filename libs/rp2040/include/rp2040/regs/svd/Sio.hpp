@@ -1,5 +1,5 @@
-#ifndef PICO_RP2040_REGS_SVD_SIO_HPP
-#define PICO_RP2040_REGS_SVD_SIO_HPP
+#ifndef CONSULATE_RP2040_REGS_SVD_SIO_HPP
+#define CONSULATE_RP2040_REGS_SVD_SIO_HPP
 
 #include <cstddef>
 #include <cstdint>

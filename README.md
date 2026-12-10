@@ -1,6 +1,6 @@
-# Pico MMIO (`pico::*`) C++23 Header-Only Embedded Library
+# Consulate (`consulate::*`)
 
-A zero-overhead, C++23 header-only MMIO register and RP2040 peripheral driver collection structured in the same style as `antimony`.
+A freestanding, zero-overhead C++23 bare-metal embedded framework — typed MMIO registers, SVD-generated peripheral maps, C++23 HAL drivers, zero-heap coroutines, standalone USB CDC, and a USB/UART bootloader for RP2040.
 
 **Requirements**: C++23 compiler (**GCC >= 14** or **Clang >= 19**), CMake >= 3.28, Ninja.
 
@@ -8,16 +8,16 @@ A zero-overhead, C++23 header-only MMIO register and RP2040 peripheral driver co
 
 | Library | CMake Target | Description |
 | --- | --- | --- |
-| `mmio` | `pico::mmio` | Access policies & concepts (`RO`, `WO`, `RW`, `Fifo`, `W1C`, `RW1C`), RP2040 atomic alias backends, `Field` / `EnumField` / `FlagField`, CRTP `Register` |
-| `util` | `pico::util` | Lock-free SPSC `RingBuffer` and zero-heap C++23 `Async` coroutine runtime |
-| `drivers` | `pico::drivers` | Chip-agnostic HAL concepts (`OutputPin`, `InputPin`, `DelayTimer`, `PwmChannel`, `SpiBus`, `I2cBus`) and device drivers (`Led`) |
-| `rp2040` | `pico::rp2040` | RP2040 `AddressMap`, `PinMap`, hand-written + SVD silicon register maps (`regs/`), peripheral HAL (`hal/`), standalone boot/USB runtime, and Pico board bindings (`board/Pico.hpp`) |
-| Everything | `pico::all` | Umbrella interface target linking all libraries |
+| `mmio` | `consulate::mmio` | Access policies & concepts (`RO`, `WO`, `RW`, `Fifo`, `W1C`, `RW1C`), RP2040 atomic alias backends, `Field` / `EnumField` / `FlagField`, CRTP `Register` |
+| `util` | `consulate::util` | Lock-free SPSC `RingBuffer` and zero-heap C++23 `Async` coroutine runtime |
+| `drivers` | `consulate::drivers` | Chip-agnostic HAL concepts (`OutputPin`, `InputPin`, `DelayTimer`, `PwmChannel`, `SpiBus`, `I2cBus`) and device drivers (`Led`) |
+| `rp2040` | `consulate::rp2040` | RP2040 `AddressMap`, `PinMap`, hand-written + SVD silicon register maps (`regs/`), peripheral HAL (`hal/`), standalone boot/USB runtime, and Pico board bindings (`board/Pico.hpp`) |
+| Everything | `consulate::all` | Umbrella interface target linking all libraries |
 
 ## Project Layout
 
 ```text
-playground/
+consulate/
 ├── CMakeLists.txt
 ├── .clang-format
 ├── .clangd

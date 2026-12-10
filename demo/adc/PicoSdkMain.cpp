@@ -33,7 +33,7 @@ int main() {
   while (true) {
     if (!banner_printed && stdio_usb_connected()) {
       banner_printed = true;
-      std::printf("\r\n=== pico::rp2040 12-bit ADC Demo (On-Chip Temp + GP26/ADC0) ===\r\n");
+      std::printf("\r\n=== Consulate pico-sdk 12-bit ADC Demo (On-Chip Temp + GP26/ADC0) ===\r\n");
     }
 
     const std::uint64_t now_us = timer.now_us();

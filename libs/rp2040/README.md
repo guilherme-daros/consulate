@@ -1,6 +1,6 @@
-# `pico::rp2040`
+# `consulate::rp2040`
 
-RP2040 silicon register maps, peripheral HAL drivers, and Raspberry Pi Pico board definitions built on `pico::mmio` and `pico::drivers`.
+RP2040 silicon register maps, peripheral HAL drivers, and Raspberry Pi Pico board definitions built on `consulate::mmio` and `consulate::drivers`.
 
 ## Layout
 

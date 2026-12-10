@@ -1,5 +1,5 @@
-#ifndef PICO_RP2040_REGS_ADC_HPP
-#define PICO_RP2040_REGS_ADC_HPP
+#ifndef CONSULATE_RP2040_REGS_ADC_HPP
+#define CONSULATE_RP2040_REGS_ADC_HPP
 
 #include <cstddef>
 #include <cstdint>

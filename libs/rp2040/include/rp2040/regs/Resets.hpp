@@ -1,5 +1,5 @@
-#ifndef PICO_RP2040_REGS_RESETS_HPP
-#define PICO_RP2040_REGS_RESETS_HPP
+#ifndef CONSULATE_RP2040_REGS_RESETS_HPP
+#define CONSULATE_RP2040_REGS_RESETS_HPP
 
 #include <cstddef>
 #include <cstdint>

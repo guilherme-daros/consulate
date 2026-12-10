@@ -58,7 +58,7 @@ int main() {
   while (true) {
     if (!banner_printed && stdio_usb_connected()) {
       banner_printed = true;
-      std::printf("\r\n=== pico::rp2040 GPIO IRQ Demo ===\r\n");
+      std::printf("\r\n=== Consulate pico-sdk GPIO IRQ Demo ===\r\n");
       std::printf("Watching GP%u falling edge (short to GND), or press 'f' to force IRQ.\r\n", kButtonPin);
       std::printf("Also auto-forcing a test IRQ every 2s via IO_BANK0.INTF.\r\n");
     }

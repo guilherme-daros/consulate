@@ -1,4 +1,4 @@
-# `pico::util`
+# `consulate::util`
 
 Chip-agnostic embedded C++23 utilities with zero heap allocation.
 
