@@ -14,12 +14,29 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+include(FetchContent)
 
 get_filename_component(PLAYGROUND_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 set(BOOT_DIR "${PLAYGROUND_ROOT}/libs/rp2040/boot")
 set(RUNTIME_DIR "${PLAYGROUND_ROOT}/libs/rp2040/runtime")
+set(USB_DIR "${PLAYGROUND_ROOT}/libs/rp2040/usb")
 set(SCRIPTS_DIR "${PLAYGROUND_ROOT}/scripts")
 set(UF2_OUTPUT_DIR "${PLAYGROUND_ROOT}/output")
+
+# Upstream TinyUSB (hardware-agnostic core + CDC class only — ZERO pico-sdk).
+# Override with -DTINYUSB_DIR=/path/to/tinyusb for offline builds.
+set(TINYUSB_DIR "" CACHE PATH "Optional path to a local upstream TinyUSB checkout")
+if(TINYUSB_DIR)
+  set(TINYUSB_SOURCE_DIR "${TINYUSB_DIR}")
+else()
+  FetchContent_Declare(
+    tinyusb
+    URL https://github.com/hathach/tinyusb/archive/refs/tags/0.18.0.tar.gz
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  )
+  FetchContent_MakeAvailable(tinyusb)
+  set(TINYUSB_SOURCE_DIR "${tinyusb_SOURCE_DIR}")
+endif()
 
 # Import header-only pico::mmio, pico::util, pico::drivers, pico::rp2040 (no host examples/tests).
 set(PICO_MMIO_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -69,13 +86,32 @@ set_source_files_properties("${RUNTIME_DIR}/Freestanding.cpp" PROPERTIES
   COMPILE_OPTIONS "-fno-tree-loop-distribute-patterns"
 )
 
+# --- 2b. Standalone Upstream TinyUSB + Pure C++23 RP2040 DCD + UsbSerial (CDC-ACM) ---
+# Compiles ONLY TinyUSB's hardware-agnostic core + CDC class, paired with our own
+# C++23 RP2040 DCD (TinyUsbDcd.cpp) built on rp2040::hal::UsbDeviceController.
+add_library(rp2040_usb_cdc STATIC
+  "${TINYUSB_SOURCE_DIR}/src/tusb.c"
+  "${TINYUSB_SOURCE_DIR}/src/common/tusb_fifo.c"
+  "${TINYUSB_SOURCE_DIR}/src/device/usbd.c"
+  "${TINYUSB_SOURCE_DIR}/src/device/usbd_control.c"
+  "${TINYUSB_SOURCE_DIR}/src/class/cdc/cdc_device.c"
+  "${USB_DIR}/TinyUsbDcd.cpp"
+  "${USB_DIR}/UsbCdcDescriptors.cpp"
+)
+target_include_directories(rp2040_usb_cdc PUBLIC "${USB_DIR}/include")
+target_include_directories(rp2040_usb_cdc SYSTEM PUBLIC "${TINYUSB_SOURCE_DIR}/src")
+target_link_libraries(rp2040_usb_cdc PUBLIC pico::rp2040)
+target_compile_options(rp2040_usb_cdc PRIVATE
+  $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
+)
+
 # Helper to define a standalone bare-metal RP2040 executable + .uf2 + .dis + size report.
 function(add_baremetal_demo TARGET_NAME SOURCE_FILE)
   add_executable(${TARGET_NAME}
     "${SOURCE_FILE}"
     $<TARGET_OBJECTS:rp2040_baremetal_runtime>
   )
-  target_link_libraries(${TARGET_NAME} PRIVATE pico::rp2040 pico::util gcc)
+  target_link_libraries(${TARGET_NAME} PRIVATE pico::rp2040 pico::util ${ARGN} gcc)
   target_compile_options(${TARGET_NAME} PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
   )
@@ -106,3 +142,7 @@ endfunction()
 add_baremetal_demo(BlinkDemoBareMetal "${PLAYGROUND_ROOT}/firmware/demo/blink/Main.cpp")
 add_baremetal_demo(PwmDemoBareMetal "${PLAYGROUND_ROOT}/firmware/demo/pwm/Main.cpp")
 add_baremetal_demo(AsyncBlinkBareMetal "${CMAKE_CURRENT_LIST_DIR}/AsyncBlinkMain.cpp")
+add_baremetal_demo(UsbSerialBareMetal "${CMAKE_CURRENT_LIST_DIR}/UsbSerialMain.cpp" rp2040_usb_cdc)
+add_baremetal_demo(UartDemoBareMetal "${CMAKE_CURRENT_LIST_DIR}/UartDemoMain.cpp" rp2040_usb_cdc)
+add_baremetal_demo(IrqDemoBareMetal "${CMAKE_CURRENT_LIST_DIR}/IrqDemoMain.cpp" rp2040_usb_cdc)
+add_baremetal_demo(AdcDemoBareMetal "${CMAKE_CURRENT_LIST_DIR}/AdcDemoMain.cpp" rp2040_usb_cdc)

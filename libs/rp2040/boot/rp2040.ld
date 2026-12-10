@@ -35,9 +35,10 @@ SECTIONS {
     __init_array_end = .;
   } > FLASH
 
-  /* 5. Initialized read-write data (stored in Flash, copied to SRAM by Reset_Handler) */
+  /* 5. Initialized read-write data + RAM-resident time-critical code (copied from Flash by Reset_Handler) */
   .data : ALIGN(4) {
     _sdata = .;
+    *(.time_critical*)
     *(.data*)
     . = ALIGN(4);
     _edata = .;

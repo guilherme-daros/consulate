@@ -22,6 +22,24 @@ void* memcpy(void* dst, const void* src, std::size_t n) {
   return dst;
 }
 
+void* memmove(void* dst, const void* src, std::size_t n) {
+  auto* d = static_cast<std::uint8_t*>(dst);
+  const auto* s = static_cast<const std::uint8_t*>(src);
+  if (d == s || n == 0u) {
+    return dst;
+  }
+  if (d < s) {
+    for (std::size_t i = 0; i < n; ++i) {
+      d[i] = s[i];
+    }
+  } else {
+    for (std::size_t i = n; i > 0u; --i) {
+      d[i - 1u] = s[i - 1u];
+    }
+  }
+  return dst;
+}
+
 void* memset(void* dst, int value, std::size_t n) {
   auto* d = static_cast<std::uint8_t*>(dst);
   const auto byte = static_cast<std::uint8_t>(value);
@@ -29,6 +47,25 @@ void* memset(void* dst, int value, std::size_t n) {
     d[i] = byte;
   }
   return dst;
+}
+
+int memcmp(const void* lhs, const void* rhs, std::size_t n) {
+  const auto* a = static_cast<const std::uint8_t*>(lhs);
+  const auto* b = static_cast<const std::uint8_t*>(rhs);
+  for (std::size_t i = 0; i < n; ++i) {
+    if (a[i] != b[i]) {
+      return static_cast<int>(a[i]) - static_cast<int>(b[i]);
+    }
+  }
+  return 0;
+}
+
+std::size_t strlen(const char* str) {
+  std::size_t len = 0u;
+  while (str[len] != '\0') {
+    ++len;
+  }
+  return len;
 }
 
 }  // extern "C"
