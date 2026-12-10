@@ -29,7 +29,7 @@
 //
 // Host flasher:
 //   ./scripts/attach-serial --wait
-//   ./scripts/uart-flash /dev/ttyACM0 output/BlinkApp.bin --wait
+//   ./scripts/flash-uart /dev/ttyACM0 output/BlinkApp.bin --wait
 
 namespace {
 

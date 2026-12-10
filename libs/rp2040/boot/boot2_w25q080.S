@@ -5,7 +5,7 @@
 // clk_sys / 2 = 62.5 MHz at 125 MHz clk_sys), then sets VTOR = 0x10000100, loads MSP,
 // and jumps to Reset_Handler.
 //
-// Must remain <= 252 bytes so pad_boot2.py can pad to 256 bytes with the RP2040 CRC32.
+// Must remain <= 252 bytes so pad_boot2 can pad to 256 bytes with the RP2040 CRC32.
 
 .syntax unified
 .cpu cortex-m0plus
