@@ -11,7 +11,7 @@
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
 
-// Auto-generated from RP2040.svd by scripts/svd2mmio.py — DO NOT EDIT BY HAND.
+// Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: TBMAN (Testbench manager. Allows the programmer to know what platform their software is running on.)
 
 namespace rp2040::regs::svd {

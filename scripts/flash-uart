@@ -6,9 +6,9 @@ Protocol matches libs/rp2040/include/rp2040/boot/UartBootProtocol.hpp:
   CRC32: standard IEEE 802.3 (zlib.crc32) over [cmd_or_status, seq, len_lo, len_hi, payload...].
 
 Examples:
-  ./scripts/uart-flash /dev/ttyUSB0 output/BlinkApp.bin --wait
-  ./scripts/uart-flash /dev/ttyUSB0 --ping
-  ./scripts/uart-flash /dev/ttyUSB0 --bootsel
+  ./scripts/flash-uart /dev/ttyUSB0 output/BlinkApp.bin --wait
+  ./scripts/flash-uart /dev/ttyUSB0 --ping
+  ./scripts/flash-uart /dev/ttyUSB0 --bootsel
 """
 
 import argparse

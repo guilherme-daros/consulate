@@ -48,8 +48,8 @@ add_custom_command(
 
 add_custom_command(
   OUTPUT "${BOOT2_PADDED_S}"
-  DEPENDS "${BOOT2_BIN}" "${SCRIPTS_DIR}/pad_boot2.py"
-  COMMAND "${Python3_EXECUTABLE}" "${SCRIPTS_DIR}/pad_boot2.py" "${BOOT2_BIN}" "${BOOT2_PADDED_S}"
+  DEPENDS "${BOOT2_BIN}" "${SCRIPTS_DIR}/internal/pad_boot2"
+  COMMAND "${Python3_EXECUTABLE}" "${SCRIPTS_DIR}/internal/pad_boot2" "${BOOT2_BIN}" "${BOOT2_PADDED_S}"
   VERBATIM
 )
 
@@ -138,7 +138,7 @@ function(add_rp2040_demo BASE_NAME)
   add_custom_command(
     TARGET ${TARGET_NAME} POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${UF2_OUTPUT_DIR}"
-    COMMAND "${Python3_EXECUTABLE}" "${SCRIPTS_DIR}/elf2uf2.py" "$<TARGET_FILE:${TARGET_NAME}>" "${UF2_FILE}"
+    COMMAND "${Python3_EXECUTABLE}" "${SCRIPTS_DIR}/internal/elf2uf2" "$<TARGET_FILE:${TARGET_NAME}>" "${UF2_FILE}"
     COMMAND "${CMAKE_OBJDUMP}" -h -d "$<TARGET_FILE:${TARGET_NAME}>" > "${DIS_FILE}"
     COMMAND "${CMAKE_SIZE}" "$<TARGET_FILE:${TARGET_NAME}>"
     BYPRODUCTS "${UF2_FILE}" "${DIS_FILE}"

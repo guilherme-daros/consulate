@@ -37,11 +37,9 @@ consulate/
 ├── scripts/
 │   ├── build
 │   ├── flash-uf2
+│   ├── flash-uart
 │   ├── attach-serial
-│   ├── uart-flash
-│   ├── svd2mmio.py
-│   ├── pad_boot2.py
-│   └── elf2uf2.py
+│   └── internal/              # pad_boot2, elf2uf2, svd2mmio (toolchain & codegen helpers)
 ├── libs/
 │   ├── mmio/include/mmio/     # Access.hpp, AtomicOps.hpp, Field.hpp, Register.hpp
 │   ├── core/include/consulate/ # io/Format.hpp, sync/RingBuffer.hpp, async/Async.hpp
@@ -60,7 +58,7 @@ consulate/
 
 ## Firmware Footprint Comparison
 
-All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptions -Os` (zero `pico-sdk`, zero `newlib`, zero `malloc`, zero `printf`). Bootloader Apps (`*App.bin`) omit the 256-byte `boot2` stage and link directly at `0x10008000` for flashing via `UartBootloaderDemoBareMetal` (`scripts/uart-flash`).
+All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptions -Os` (zero `pico-sdk`, zero `newlib`, zero `malloc`, zero `printf`). Bootloader Apps (`*App.bin`) omit the 256-byte `boot2` stage and link directly at `0x10008000` for flashing via `UartBootloaderDemoBareMetal` (`scripts/flash-uart`).
 
 | Demo | Bare-Metal `.uf2` (Flash / BSS) | `pico-sdk` `.uf2` (Flash / BSS) | Bootloader App `.bin` (Flash / BSS) | Bare-Metal vs `pico-sdk` |
 | --- | ---: | ---: | ---: | ---: |
@@ -94,7 +92,7 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 # Or flash the standalone USB+UART Bootloader once via BOOTSEL, then upload apps over USB (/dev/ttyACM0) or UART0 (/dev/ttyUSB0)
 ./scripts/flash-uf2 output/UartBootloaderDemoBareMetal.uf2 --wait
 ./scripts/attach-serial --wait
-./scripts/uart-flash /dev/ttyACM0 output/BlinkApp.bin --wait
+./scripts/flash-uart /dev/ttyACM0 output/BlinkApp.bin --wait
 
 # Use a specific host compiler or Release mode
 ./scripts/build --tests --compiler clang++ --release

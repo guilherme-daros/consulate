@@ -267,7 +267,7 @@ def emit_header(struct_name: str, base_periph: SvdPeripheral, instances: list[Sv
         '#include "mmio/Register.hpp"',
         '#include "rp2040/AddressMap.hpp"',
         "",
-        f"// Auto-generated from RP2040.svd by scripts/svd2mmio.py — DO NOT EDIT BY HAND.",
+        f"// Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.",
         f"// Peripheral: {base_periph.name}" + (f" ({base_periph.description})" if base_periph.description else ""),
         "",
         "namespace rp2040::regs::svd {",
