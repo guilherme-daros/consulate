@@ -1,11 +1,14 @@
 #include <cstdint>
 
+#include "consulate/io/Format.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Adc.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/usb/UsbSerial.hpp"
+
+using namespace consulate;
 
 // Standalone bare-metal 12-bit SAR ADC (On-Chip Temp + GP26/ADC0) + USB CDC demo.
 // Zero pico-sdk, zero newlib, zero printf, zero heap allocation.
@@ -38,8 +41,8 @@ int main() {
     const bool connected = usb.connected();
     if (connected && !was_connected) {
       was_connected = true;
-      usb.writeln();
-      usb.writeln("=== Consulate Bare-Metal 12-bit ADC Demo (On-Chip Temp + GP26/ADC0) ===");
+      io::println(usb);
+      io::println(usb, "=== Consulate Bare-Metal 12-bit ADC Demo (On-Chip Temp + GP26/ADC0) ===");
     } else if (!connected && was_connected) {
       was_connected = false;
     }
@@ -57,17 +60,8 @@ int main() {
       ++sample;
 
       if (connected) {
-        usb.write_all("sample #");
-        usb.write_uint(sample);
-        usb.write_all(" | temp=");
-        usb.write_fixed_10(temp_c_x10);
-        usb.write_all(" C (raw=");
-        usb.write_uint(temp_raw);
-        usb.write_all(") | GP26/ADC0=");
-        usb.write_uint(ch0_mv);
-        usb.write_all(" mV (raw=");
-        usb.write_uint(ch0_raw);
-        usb.writeln(")");
+        io::println(usb, "sample #{} | temp={} C (raw={}) | GP26/ADC0={} mV (raw={})", sample, io::Fixed<1>{temp_c_x10},
+                    temp_raw, ch0_mv, ch0_raw);
       }
     }
   }

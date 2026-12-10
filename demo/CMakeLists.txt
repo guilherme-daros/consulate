@@ -30,7 +30,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# Import header-only consulate::mmio, consulate::util, consulate::drivers, consulate::rp2040 (no host tests).
+# Import header-only consulate::mmio, consulate::core, consulate::drivers, consulate::rp2040 (no host tests).
 set(CONSULATE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${CONSULATE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/consulate")
 

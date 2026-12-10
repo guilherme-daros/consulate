@@ -1,19 +1,21 @@
 #include <cstdint>
 #include <cstdio>
 
+#include "consulate/sync/RingBuffer.hpp"
 #include "pico/stdlib.h"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/hal/Timer.hpp"
-#include "util/RingBuffer.hpp"
+
+using namespace consulate;
 
 namespace {
 
 constexpr unsigned kButtonPin = 14u;  // GP14 (pull-up; short to GND for real falling-edge IRQ)
 
 // Lock-free ISR -> main() event channel (no raw volatile globals, no tearing, no dropped bursts).
-util::RingBuffer<rp2040::hal::GpioIrqEvent, 16> g_irq_events;
+sync::RingBuffer<rp2040::hal::GpioIrqEvent, 16> g_irq_events;
 
 void on_io_bank0_irq() {
   rp2040::hal::GpioPort port;
@@ -25,9 +27,9 @@ void on_io_bank0_irq() {
       rp2040::hal::GpioPin<kButtonPin> btn;
       btn.force_irq(ev.events, false);
     }
-    
+
     led.toggle();
-    
+
     (void)g_irq_events.try_push(ev);
   });
 }

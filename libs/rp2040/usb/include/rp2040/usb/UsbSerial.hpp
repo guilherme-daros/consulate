@@ -20,6 +20,8 @@ namespace rp2040::usb {
 
 class UsbSerial {
  public:
+  static constexpr std::string_view kLineEnding = "\r\n";
+
   // Initializes the TinyUSB device stack on root hub port 0.
   UsbSerial() noexcept : active_(tusb_rhport_init(0u, nullptr)) {}
 

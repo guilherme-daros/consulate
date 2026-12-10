@@ -118,7 +118,7 @@ function(add_rp2040_demo BASE_NAME)
     list(APPEND EXTRA_LIBS rp2040_usb_cdc)
   endif()
 
-  target_link_libraries(${TARGET_NAME} PRIVATE consulate::rp2040 consulate::util ${EXTRA_LIBS} gcc)
+  target_link_libraries(${TARGET_NAME} PRIVATE consulate::rp2040 consulate::core ${EXTRA_LIBS} gcc)
   target_compile_options(${TARGET_NAME} PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
   )
@@ -162,7 +162,7 @@ function(add_rp2040_bootloaded_app BASE_NAME)
     list(APPEND EXTRA_LIBS rp2040_usb_cdc)
   endif()
 
-  target_link_libraries(${TARGET_NAME} PRIVATE consulate::rp2040 consulate::util ${EXTRA_LIBS} gcc)
+  target_link_libraries(${TARGET_NAME} PRIVATE consulate::rp2040 consulate::core ${EXTRA_LIBS} gcc)
   target_compile_options(${TARGET_NAME} PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
   )

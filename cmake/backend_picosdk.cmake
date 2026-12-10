@@ -21,11 +21,11 @@ function(add_rp2040_demo BASE_NAME)
   add_executable(${TARGET_NAME} ${DEMO_SRCS})
 
   if(DEMO_USB_STDIO)
-    target_link_libraries(${TARGET_NAME} PRIVATE consulate::rp2040 consulate::util pico_stdlib)
+    target_link_libraries(${TARGET_NAME} PRIVATE consulate::rp2040 consulate::core pico_stdlib)
     pico_enable_stdio_usb(${TARGET_NAME} 1)
     pico_enable_stdio_uart(${TARGET_NAME} 0)
   else()
-    target_link_libraries(${TARGET_NAME} PRIVATE consulate::rp2040 consulate::util pico_runtime)
+    target_link_libraries(${TARGET_NAME} PRIVATE consulate::rp2040 consulate::core pico_runtime)
   endif()
 
   target_compile_options(${TARGET_NAME} PRIVATE

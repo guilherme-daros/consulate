@@ -46,6 +46,7 @@ struct RxFrame {
 template <typename AtomicOps, typename Platform>
 class Uart {
  public:
+  static constexpr std::string_view kLineEnding = "\r\n";
   using Regs = regs::Uart<AtomicOps>;
 
   Uart(Regs& regs, Platform& platform) noexcept : regs_(regs), platform_(platform) {}

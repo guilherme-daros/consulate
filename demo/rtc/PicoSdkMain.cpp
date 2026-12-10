@@ -1,20 +1,22 @@
 #include <cstdint>
 #include <cstdio>
 
+#include "consulate/sync/RingBuffer.hpp"
 #include "pico/stdlib.h"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Clocks.hpp"
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/hal/Rtc.hpp"
 #include "rp2040/hal/Timer.hpp"
-#include "util/RingBuffer.hpp"
+
+using namespace consulate;
 
 // RP2040 RTC + Alarm IRQ demo running on top of pico-sdk USB stdio
 // (side-by-side counterpart to demo/rtc/BareMetalMain.cpp).
 
 namespace {
 
-util::RingBuffer<rp2040::hal::DateTime, 8> g_alarm_events;
+sync::RingBuffer<rp2040::hal::DateTime, 8> g_alarm_events;
 
 constexpr const char* kDayNames[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
 

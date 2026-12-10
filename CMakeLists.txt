@@ -27,14 +27,14 @@ target_include_directories(consulate-mmio INTERFACE
 target_compile_features(consulate-mmio INTERFACE cxx_std_23)
 add_library(consulate::mmio ALIAS consulate-mmio)
 
-# consulate::util (chip-agnostic embedded utilities)
-add_library(consulate-util INTERFACE)
-target_include_directories(consulate-util INTERFACE
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/libs/util/include>
+# consulate::core (chip-agnostic embedded core primitives: io, sync, async)
+add_library(consulate-core INTERFACE)
+target_include_directories(consulate-core INTERFACE
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/libs/core/include>
   $<INSTALL_INTERFACE:include>
 )
-target_compile_features(consulate-util INTERFACE cxx_std_23)
-add_library(consulate::util ALIAS consulate-util)
+target_compile_features(consulate-core INTERFACE cxx_std_23)
+add_library(consulate::core ALIAS consulate-core)
 
 # consulate::drivers (chip-agnostic device drivers & HAL concepts)
 add_library(consulate-drivers INTERFACE)
@@ -57,7 +57,7 @@ add_library(consulate::rp2040 ALIAS consulate-rp2040)
 
 # Umbrella target: consulate::all
 add_library(consulate-all INTERFACE)
-target_link_libraries(consulate-all INTERFACE consulate::mmio consulate::util consulate::drivers consulate::rp2040)
+target_link_libraries(consulate-all INTERFACE consulate::mmio consulate::core consulate::drivers consulate::rp2040)
 add_library(consulate::all ALIAS consulate-all)
 
 # --- Tests ---

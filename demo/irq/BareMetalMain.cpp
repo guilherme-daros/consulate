@@ -1,11 +1,14 @@
 #include <cstdint>
 
+#include "consulate/io/Format.hpp"
+#include "consulate/sync/RingBuffer.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/usb/UsbSerial.hpp"
-#include "util/RingBuffer.hpp"
+
+using namespace consulate;
 
 // Standalone bare-metal GPIO IRQ + NVIC + lock-free RingBuffer + USB CDC demo.
 // Zero pico-sdk, zero newlib, zero printf, zero heap allocation.
@@ -15,7 +18,7 @@ namespace {
 constexpr unsigned kButtonPin = 14u;  // GP14 (pull-up; short to GND for real falling-edge IRQ)
 
 // Lock-free ISR -> main() event channel (no raw volatile globals, no tearing, no dropped bursts).
-util::RingBuffer<rp2040::hal::GpioIrqEvent, 16> g_irq_events;
+sync::RingBuffer<rp2040::hal::GpioIrqEvent, 16> g_irq_events;
 
 void on_io_bank0_irq() {
   rp2040::hal::GpioPort port;
@@ -34,12 +37,10 @@ void on_io_bank0_irq() {
 }
 
 void print_banner(const rp2040::usb::UsbSerial& usb) {
-  usb.writeln();
-  usb.writeln("=== Consulate Bare-Metal GPIO IRQ Demo ===");
-  usb.write_all("Watching GP");
-  usb.write_uint(kButtonPin);
-  usb.writeln(" falling edge (short to GND), or press 'f' to force IRQ.");
-  usb.writeln("Also auto-forcing a test IRQ every 2s via IO_BANK0.INTF.");
+  io::println(usb);
+  io::println(usb, "=== Consulate Bare-Metal GPIO IRQ Demo ===");
+  io::println(usb, "Watching GP{} falling edge (short to GND), or press 'f' to force IRQ.", kButtonPin);
+  io::println(usb, "Also auto-forcing a test IRQ every 2s via IO_BANK0.INTF.");
 }
 
 }  // namespace
@@ -91,14 +92,8 @@ int main() {
     while (const auto ev = g_irq_events.try_pop()) {
       ++irq_count;
       if (connected) {
-        serial.write_all("IRQ #");
-        serial.write_uint(irq_count);
-        serial.write_all(" | pin=GP");
-        serial.write_uint(ev->pin);
-        serial.write_all(" | events=");
-        serial.write_hex(static_cast<std::uint32_t>(ev->events), 1u);
-        serial.write_all(" | LED=");
-        serial.writeln(led.is_on() ? "ON " : "OFF");
+        io::println(serial, "IRQ #{} | pin=GP{} | events={:#x} | LED={}", irq_count, ev->pin,
+                    static_cast<std::uint32_t>(ev->events), led.is_on() ? "ON " : "OFF");
       }
     }
   }

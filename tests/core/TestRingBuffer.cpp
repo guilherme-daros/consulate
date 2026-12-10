@@ -3,7 +3,9 @@
 #include <cstdint>
 #include <thread>
 
-#include "util/RingBuffer.hpp"
+#include "consulate/sync/RingBuffer.hpp"
+
+using namespace consulate;
 
 namespace {
 
@@ -14,10 +16,10 @@ struct TestEvent {
 
 }  // namespace
 
-TEST(UtilRingBufferTest, FifoPushPopPeekAndFullCapacity) {
-  util::RingBuffer<int, 4> rb;
+TEST(CoreRingBufferTest, FifoPushPopPeekAndFullCapacity) {
+  sync::RingBuffer<int, 4> rb;
 
-  static_assert(util::RingBuffer<int, 4>::capacity() == 4u);
+  static_assert(sync::RingBuffer<int, 4>::capacity() == 4u);
   EXPECT_TRUE(rb.empty());
   EXPECT_FALSE(rb.full());
   EXPECT_EQ(rb.size(), 0u);
@@ -52,8 +54,8 @@ TEST(UtilRingBufferTest, FifoPushPopPeekAndFullCapacity) {
   EXPECT_EQ(rb.try_pop(), std::nullopt);
 }
 
-TEST(UtilRingBufferTest, WraparoundStructEventsAndClear) {
-  util::RingBuffer<TestEvent, 4> rb;
+TEST(CoreRingBufferTest, WraparoundStructEventsAndClear) {
+  sync::RingBuffer<TestEvent, 4> rb;
 
   for (unsigned cycle = 0; cycle < 10u; ++cycle) {
     for (unsigned i = 0; i < 3u; ++i) {
@@ -76,9 +78,9 @@ TEST(UtilRingBufferTest, WraparoundStructEventsAndClear) {
   EXPECT_EQ(rb.try_pop(), std::nullopt);
 }
 
-TEST(UtilRingBufferTest, ConcurrentSingleProducerSingleConsumerOrdering) {
+TEST(CoreRingBufferTest, ConcurrentSingleProducerSingleConsumerOrdering) {
   constexpr std::uint32_t kTotalItems = 50'000u;
-  util::RingBuffer<std::uint32_t, 64> rb;
+  sync::RingBuffer<std::uint32_t, 64> rb;
 
   std::thread producer([&] {
     for (std::uint32_t i = 0; i < kTotalItems; ++i) {

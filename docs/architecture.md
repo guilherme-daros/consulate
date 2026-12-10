@@ -10,9 +10,10 @@ The codebase is organized into four header-only C++23 libraries plus standalone 
    - `Field.hpp`: Typed bitfield descriptors (`Field`, `EnumField`, `FlagField`) with compile-time bounds validation.
    - `Register.hpp`: Standard-layout CRTP `Register` wrapping a single `volatile StorageT raw_` with zero extra bytes, supporting both compile-time field operations and dynamic bitmask atomic ops (`set_mask`, `clear_mask`, `toggle_mask`, `clear_flags_mask`).
 
-2. **Embedded Utilities (`libs/util`, CMake `consulate::util`, namespace `util`)** — Chip-agnostic zero-allocation primitives:
-   - `RingBuffer.hpp`: Lock-free single-producer/single-consumer `util::RingBuffer<T, Capacity>` for ISR-to-main communication. Uses only atomic loads/stores (`acquire`/`release`) with power-of-two capacity and free-running indices, making it natively lock-free on ARM Cortex-M0+ (no `LDREX`/`STREX` or `libatomic` needed).
-   - `Async.hpp`: Zero-heap-allocation C++23 coroutine runtime (`StaticFramePool`, `StaticTask`, `Signal`, `yield()`, `Executor`) for bare-metal `WFI` multitasking under `-nostdlib -fno-exceptions`.
+2. **Embedded Core (`libs/core`, CMake `consulate::core`, namespaces `consulate::{io,sync,async}`)** — Chip-agnostic zero-allocation primitives:
+   - `consulate/io/Format.hpp` (`consulate::io`): Zero-heap `consteval`-checked `print`, `println`, `format_to`, `BufferSink`, `Fixed<Decimals>`, and extensible `Formatter<T>` working under `-nostdlib -fno-exceptions` with any serial/buffer sink.
+   - `consulate/sync/RingBuffer.hpp` (`consulate::sync`): Lock-free single-producer/single-consumer `RingBuffer<T, Capacity>` for ISR-to-main communication. Uses only atomic loads/stores (`acquire`/`release`) with power-of-two capacity and free-running indices, making it natively lock-free on ARM Cortex-M0+ (no `LDREX`/`STREX` or `libatomic` needed).
+   - `consulate/async/Async.hpp` (`consulate::async`): Zero-heap-allocation C++23 coroutine runtime (`StaticFramePool`, `StaticTask`, `Signal`, `yield()`, `Executor`) for bare-metal `WFI` multitasking under `-nostdlib -fno-exceptions`.
 
 3. **Chip-Agnostic Device Drivers (`libs/drivers`, CMake `consulate::drivers`, namespace `drivers`)** — Reusable devices constrained by C++20/23 HAL concepts:
    - `Concepts.hpp`: `OutputPin`, `InputPin`, `DelayTimer`, `PwmChannel`, `SpiBus`, `I2cBus`, and `BusError` decoupling device logic from any specific MCU.
@@ -45,10 +46,10 @@ The codebase is organized into four header-only C++23 libraries plus standalone 
    - `demo/async_blink` (`Main.cpp`): Two concurrent zero-heap C++23 coroutines woken by Hardware Timer Alarm 0 IRQ out of `WFI` (shared source).
    - `demo/usb_serial` (`BareMetalMain.cpp` / `PicoSdkMain.cpp`): Interactive USB CDC serial console with LED toggle, onboard ADC temp readout, chip info, and echo.
    - `demo/uart` (`BareMetalMain.cpp` / `PicoSdkMain.cpp`): USB CDC console, `OnboardLed`, and live PL011 `UART0` internal hardware loopback.
-   - `demo/irq` (`BareMetalMain.cpp` / `PicoSdkMain.cpp`): GPIO falling-edge interrupt handling via `Nvic` (`SCB.VTOR` + `ISER`), `GpioPort::dispatch_irqs()`, and a lock-free `util::RingBuffer<GpioIrqEvent, 16>` ISR-to-main queue.
+   - `demo/irq` (`BareMetalMain.cpp` / `PicoSdkMain.cpp`): GPIO falling-edge interrupt handling via `Nvic` (`SCB.VTOR` + `ISER`), `GpioPort::dispatch_irqs()`, and a lock-free `consulate::sync::RingBuffer<GpioIrqEvent, 16>` ISR-to-main queue.
    - `demo/adc` (`BareMetalMain.cpp` / `PicoSdkMain.cpp`): 12-bit SAR ADC reading the on-chip temperature sensor and `GP26`/`ADC0` over USB CDC.
    - `demo/watchdog` (`BareMetalMain.cpp` / `PicoSdkMain.cpp`): Persistent `SCRATCH0` boot counter, timeout vs software reboot detection, interactive hang/reboot shell.
-   - `demo/rtc` (`BareMetalMain.cpp` / `PicoSdkMain.cpp`): Live hardware calendar readout + repeating/custom `RTC_IRQ` alarm via `Nvic` and `util::RingBuffer`.
+   - `demo/rtc` (`BareMetalMain.cpp` / `PicoSdkMain.cpp`): Live hardware calendar readout + repeating/custom `RTC_IRQ` alarm via `Nvic` and `consulate::sync::RingBuffer`.
    - `demo/uart_bootloader` (`Main.cpp`, bare-metal only): Dual USB CDC + `UART0` CRC32 bootloader (`0x10000000..0x10007FFF`) that erases, programs, verifies, and chainloads `*App.bin` images at `0x10008000`.
 
 ## Hybrid Compile-Time Safety Model
@@ -60,7 +61,7 @@ The codebase is organized into four header-only C++23 libraries plus standalone 
 
 ## Dual Build, Host Testability & Tooling
 
-- **Host build (`build/host/`)**: Runs **70 CTest checks** — GoogleTest suites for `mmio`, `util` (`RingBuffer`, zero-heap `Async` coroutines), `drivers`, and `rp2040` (UART, GPIO/PinMap, Timer, PWM, ADC, NVIC, Resets, Clocks/PLL, all 31 SVD headers, SpinLock, SPI, I2C, DMA, PIO, USB Device Controller, UART Bootloader/Flash, Watchdog, and RTC via `SimulatedRp2040AtomicOps` + `SimulatedFlash`), plus 7 CTest negative compilation checks verifying `requires` and `static_assert` failures.
+- **Host build (`build/host/`)**: Runs **93 CTest checks** — GoogleTest suites for `mmio`, `core` (`io::Format`, `sync::RingBuffer`, zero-heap `async` coroutines), `drivers`, and `rp2040` (UART, GPIO/PinMap, Timer, PWM, ADC, NVIC, Resets, Clocks/PLL, all 31 SVD headers, SpinLock, SPI, I2C, DMA, PIO, USB Device Controller, UART Bootloader/Flash, Watchdog, and RTC via `SimulatedRp2040AtomicOps` + `SimulatedFlash`), plus 19 CTest negative compilation checks verifying MMIO `requires`/`static_assert` constraints and `consulate::io` `consteval` format validation.
 - **Standalone bare-metal build (`build/baremetal/`)**: Cross-compiles `demo/` with `-DDEMO_BACKEND=baremetal` and `arm-none-eabi-g++` (`-std=c++23 -nostdlib -fno-exceptions`, zero `pico-sdk`, upstream TinyUSB `0.18.0` for USB CDC) into `output/{Blink,Pwm,AsyncBlink,UsbSerial,Uart,Irq,Adc,Watchdog,Rtc,UartBootloader}DemoBareMetal.uf2` plus UART-bootloadable `output/{Blink,Pwm,AsyncBlink,UsbSerial,Watchdog,Rtc}App.bin` via `cmake/backend_baremetal.cmake`, `scripts/pad_boot2.py`, and `scripts/elf2uf2.py`.
 - **`pico-sdk` comparison build (`build/pico/`)**: Cross-compiles the same `demo/` tree with `-DDEMO_BACKEND=pico-sdk` into `output/{Blink,Pwm,AsyncBlink,UsbSerial,Uart,Irq,Adc,Watchdog,Rtc}DemoPicoSdk.uf2` via `cmake/backend_picosdk.cmake`.
 - **IDE integration (`.clangd`)**: Routes host files to `build/host`, `demo/*/PicoSdkMain.cpp` to `build/pico`, and all other `demo/*` + `libs/rp2040/{boot,runtime,usb}/*` files to `build/baremetal`.

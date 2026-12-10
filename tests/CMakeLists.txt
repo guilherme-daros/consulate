@@ -14,13 +14,14 @@ target_link_libraries(consulate-mmio-tests PRIVATE consulate::mmio gtest_main)
 target_compile_options(consulate-mmio-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-mmio-tests)
 
-add_executable(consulate-util-tests
-  util/TestRingBuffer.cpp
-  util/TestAsync.cpp
+add_executable(consulate-core-tests
+  core/TestRingBuffer.cpp
+  core/TestAsync.cpp
+  core/TestFormat.cpp
 )
-target_link_libraries(consulate-util-tests PRIVATE consulate::util gtest_main)
-target_compile_options(consulate-util-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
-gtest_discover_tests(consulate-util-tests)
+target_link_libraries(consulate-core-tests PRIVATE consulate::core gtest_main)
+target_compile_options(consulate-core-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+gtest_discover_tests(consulate-core-tests)
 
 add_executable(consulate-drivers-tests drivers/TestLed.cpp)
 target_link_libraries(consulate-drivers-tests PRIVATE consulate::drivers gtest_main)
@@ -47,24 +48,38 @@ target_compile_options(consulate-rp2040-tests PRIVATE -Wall -Wextra -Wpedantic -
 gtest_discover_tests(consulate-rp2040-tests)
 
 # --- Compile-fail tests verifying requires constraints and static_asserts ---
-function(add_compile_fail_test NAME DEFINE EXPECTED_REGEX)
+function(add_compile_fail_test NAME SOURCE DEFINE EXPECTED_REGEX)
   add_test(
     NAME "compile_fail.${NAME}"
     COMMAND ${CMAKE_COMMAND}
       "-DCOMPILER=${CMAKE_CXX_COMPILER}"
-      "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/mmio/TestCompileFail.cpp"
+      "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE}"
       "-DINCLUDE_MMIO=${CMAKE_SOURCE_DIR}/libs/mmio/include"
       "-DINCLUDE_RP2040=${CMAKE_SOURCE_DIR}/libs/rp2040/include"
+      "-DINCLUDE_CORE=${CMAKE_SOURCE_DIR}/libs/core/include"
       "-DDEFINE=${DEFINE}"
       "-DEXPECTED_REGEX=${EXPECTED_REGEX}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ExpectCompileFail.cmake"
   )
 endfunction()
 
-add_compile_fail_test(WriteRo           TEST_FAIL_WRITE_RO           "constraints not satisfied|constraint")
-add_compile_fail_test(ReadW1c           TEST_FAIL_READ_W1C           "constraints not satisfied|constraint")
-add_compile_fail_test(ModifyW1c         TEST_FAIL_MODIFY_W1C         "constraints not satisfied|constraint")
-add_compile_fail_test(ModifyFifo        TEST_FAIL_MODIFY_FIFO        "constraints not satisfied|constraint")
-add_compile_fail_test(CrossRegister     TEST_FAIL_CROSS_REGISTER     "Attempted to modify a field belonging to a different register")
-add_compile_fail_test(OverlappingFields TEST_FAIL_OVERLAPPING_FIELDS "Duplicate or overlapping bitfields in modify")
-add_compile_fail_test(SetMultiBit       TEST_FAIL_SET_MULTIBIT       "set\\(\\) only accepts 1-bit FlagFields")
+add_compile_fail_test(WriteRo           mmio/TestCompileFail.cpp TEST_FAIL_WRITE_RO           "constraints not satisfied|constraint")
+add_compile_fail_test(ReadW1c           mmio/TestCompileFail.cpp TEST_FAIL_READ_W1C           "constraints not satisfied|constraint")
+add_compile_fail_test(ModifyW1c         mmio/TestCompileFail.cpp TEST_FAIL_MODIFY_W1C         "constraints not satisfied|constraint")
+add_compile_fail_test(ModifyFifo        mmio/TestCompileFail.cpp TEST_FAIL_MODIFY_FIFO        "constraints not satisfied|constraint")
+add_compile_fail_test(CrossRegister     mmio/TestCompileFail.cpp TEST_FAIL_CROSS_REGISTER     "Attempted to modify a field belonging to a different register")
+add_compile_fail_test(OverlappingFields mmio/TestCompileFail.cpp TEST_FAIL_OVERLAPPING_FIELDS "Duplicate or overlapping bitfields in modify")
+add_compile_fail_test(SetMultiBit       mmio/TestCompileFail.cpp TEST_FAIL_SET_MULTIBIT       "set\\(\\) only accepts 1-bit FlagFields")
+
+add_compile_fail_test(FormatUnclosedBrace    core/TestFormatCompileFail.cpp TEST_FAIL_FMT_UNCLOSED_BRACE      "format_error_unclosed_brace")
+add_compile_fail_test(FormatStrayBrace       core/TestFormatCompileFail.cpp TEST_FAIL_FMT_STRAY_BRACE         "format_error_stray_closing_brace")
+add_compile_fail_test(FormatTooFewArgs       core/TestFormatCompileFail.cpp TEST_FAIL_FMT_TOO_FEW_ARGS        "format_error_too_few_arguments")
+add_compile_fail_test(FormatTooManyArgs      core/TestFormatCompileFail.cpp TEST_FAIL_FMT_TOO_MANY_ARGS       "format_error_too_many_arguments")
+add_compile_fail_test(FormatIndexOutOfRange  core/TestFormatCompileFail.cpp TEST_FAIL_FMT_INDEX_OUT_OF_RANGE  "format_error_argument_index_out_of_range")
+add_compile_fail_test(FormatMixedIndexing    core/TestFormatCompileFail.cpp TEST_FAIL_FMT_MIXED_INDEXING      "format_error_mixed_indexing")
+add_compile_fail_test(FormatBadIntSpec       core/TestFormatCompileFail.cpp TEST_FAIL_FMT_BAD_INT_SPEC        "format_error_invalid_type_specifier")
+add_compile_fail_test(FormatBadStrSpec       core/TestFormatCompileFail.cpp TEST_FAIL_FMT_BAD_STR_SPEC        "format_error_invalid_type_specifier")
+add_compile_fail_test(FormatIntPrecision     core/TestFormatCompileFail.cpp TEST_FAIL_FMT_INT_PRECISION       "format_error_precision_not_allowed")
+add_compile_fail_test(FormatStrZeroPad       core/TestFormatCompileFail.cpp TEST_FAIL_FMT_STR_ZERO_PAD        "format_error_zero_pad_not_allowed")
+add_compile_fail_test(FormatRuntimeString    core/TestFormatCompileFail.cpp TEST_FAIL_FMT_RUNTIME_STRING      "not a constant expression|consteval")
+add_compile_fail_test(FormatCustomReject     core/TestFormatCompileFail.cpp TEST_FAIL_FMT_CUSTOM_REJECT       "format_error_custom_formatter_rejected_spec")

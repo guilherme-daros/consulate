@@ -1,5 +1,5 @@
-#ifndef CONSULATE_UTIL_ASYNC_HPP
-#define CONSULATE_UTIL_ASYNC_HPP
+#ifndef CONSULATE_ASYNC_ASYNC_HPP
+#define CONSULATE_ASYNC_ASYNC_HPP
 
 #include <array>
 #include <atomic>
@@ -16,7 +16,7 @@
 //   - Signal uses single-copy atomic load/store (lock-free on ARMv6-M, ISR-safe).
 //   - Executor polls ready tasks and invokes an idle hook (e.g. WFI or host step).
 
-namespace util {
+namespace consulate::async {
 
 template <std::size_t SlotBytes, std::size_t MaxSlots>
 class StaticFramePool {
@@ -173,7 +173,7 @@ class StaticTask {
 };
 
 // Cooperative deadline sleep helper for use inside StaticTask coroutines:
-//   co_await util::sleep_us(now_us_fn, 500'000u);
+//   co_await async::sleep_us(now_us_fn, 500'000u);
 // Implemented as a helper function returning a StaticTask or an inline polling loop.
 // For zero extra frame overhead, coroutines can directly await `until_ready(pred)`:
 template <typename ReadyPred>
@@ -189,9 +189,9 @@ struct PollUntilAwaiter {
 // yielding cooperatively to sibling tasks on every poll.
 // Usage inside a StaticTask:
 //   const uint64_t deadline = timer.now_us() + 500'000u;
-//   while (timer.now_us() < deadline) { co_await util::yield(); }
+//   while (timer.now_us() < deadline) { co_await async::yield(); }
 // Or wait on an ISR Signal:
-//   while (!sig.consume()) { co_await util::yield(); }
+//   while (!sig.consume()) { co_await async::yield(); }
 
 // Fixed-capacity cooperative executor for zero-allocation StaticTasks.
 template <std::size_t MaxTasks = 8u, std::size_t FrameBytes = 128u>
@@ -267,6 +267,6 @@ class Executor {
   std::array<Task, MaxTasks> tasks_{};
 };
 
-}  // namespace util
+}  // namespace consulate::async
 
 #endif

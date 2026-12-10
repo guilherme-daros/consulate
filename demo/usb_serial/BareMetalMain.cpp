@@ -1,11 +1,14 @@
 #include <cstdint>
 
+#include "consulate/io/Format.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Adc.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/regs/svd/Sysinfo.hpp"
 #include "rp2040/usb/UsbSerial.hpp"
+
+using namespace consulate;
 
 // Standalone bare-metal RP2040 USB CDC-ACM serial demo.
 // Zero pico-sdk, zero newlib, zero printf, zero heap allocation:
@@ -20,25 +23,19 @@ namespace {
 void print_temp(const rp2040::usb::UsbSerial& usb, auto& adc) {
   const std::uint16_t raw = adc.read_input(rp2040::hal::AdcInput::TempSensor);
   const std::int32_t temp_x10 = adc.raw_to_temp_c_x10(raw);
-  usb.write_all("temp=");
-  usb.write_fixed_100(temp_x10 * 10);
-  usb.write_all(" C (raw=");
-  usb.write_uint(raw);
-  usb.write_all(")");
+  io::print(usb, "temp={:.2f} C (raw={})", io::Fixed<1>{temp_x10}, raw);
 }
 
 void print_banner(const rp2040::usb::UsbSerial& usb) {
   const std::uint32_t rev = rp2040::regs::svd::sysinfo().chip_id.read<rp2040::regs::svd::HwSysinfo::ChipId::Revision>();
-  usb.writeln();
-  usb.writeln("==========================================");
-  usb.writeln(" Consulate — RP2040 Bare-Metal USB CDC");
-  usb.writeln(" Upstream TinyUSB + C++23 RP2040 DCD");
-  usb.writeln(" Zero pico-sdk | Zero malloc | Zero printf");
-  usb.write_all(" Silicon: RP2040 B");
-  usb.write_uint(rev);
-  usb.writeln(" @ 125 MHz (USB 48 MHz)");
-  usb.writeln(" Commands: [t]oggle LED, [r]ead temp, [i]nfo, [h]elp");
-  usb.writeln("==========================================");
+  io::println(usb);
+  io::println(usb, "==========================================");
+  io::println(usb, " Consulate — RP2040 Bare-Metal USB CDC");
+  io::println(usb, " Upstream TinyUSB + C++23 RP2040 DCD");
+  io::println(usb, " Zero pico-sdk | Zero malloc | Zero printf");
+  io::println(usb, " Silicon: RP2040 B{} @ 125 MHz (USB 48 MHz)", rev);
+  io::println(usb, " Commands: [t]oggle LED, [r]ead temp, [i]nfo, [h]elp");
+  io::println(usb, "==========================================");
 }
 
 }  // namespace
@@ -89,13 +86,12 @@ int main() {
         case 't':
         case 'T':
           led.toggle();
-          usb.write_all("LED -> ");
-          usb.writeln(led.is_on() ? "ON" : "OFF");
+          io::println(usb, "LED -> {}", led.is_on() ? "ON" : "OFF");
           break;
         case 'r':
         case 'R':
           print_temp(usb, adc);
-          usb.writeln();
+          io::println(usb);
           break;
         case 'i':
         case 'I':
@@ -103,18 +99,14 @@ int main() {
           break;
         case 'h':
         case 'H':
-          usb.writeln("Commands: [t]oggle LED, [r]ead temp, [i]nfo, [h]elp (any other key echoes)");
+          io::println(usb, "Commands: [t]oggle LED, [r]ead temp, [i]nfo, [h]elp (any other key echoes)");
           break;
         case '\r':
         case '\n':
-          usb.writeln();
+          io::println(usb);
           break;
         default:
-          usb.write_all("echo: '");
-          usb.write_char(ch);
-          usb.write_all("' (");
-          usb.write_hex(*byte, 2u);
-          usb.writeln(")");
+          io::println(usb, "echo: '{}' ({:#04x})", ch, *byte);
           break;
       }
     }
@@ -124,14 +116,9 @@ int main() {
       last_heartbeat_us = now;
       ++tick;
       led.toggle();
-      usb.write_all("[#");
-      usb.write_uint(tick);
-      usb.write_all(" uptime=");
-      usb.write_uint(static_cast<std::uint32_t>(now / 1'000'000u));
-      usb.write_all("s] ");
+      io::print(usb, "[#{} uptime={}s] ", tick, static_cast<std::uint32_t>(now / 1'000'000u));
       print_temp(usb, adc);
-      usb.write_all(" led=");
-      usb.writeln(led.is_on() ? "ON" : "OFF");
+      io::println(usb, " led={}", led.is_on() ? "ON" : "OFF");
     }
   }
 }

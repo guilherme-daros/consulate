@@ -7,5 +7,4 @@ __pycache__/
 # Output
 /output
 /compile_commands.json
-/firmware/compile_commands.json
-/baremetal/compile_commands.json
+/demo/compile_commands.json
