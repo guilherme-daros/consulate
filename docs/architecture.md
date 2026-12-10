@@ -34,6 +34,7 @@ The codebase is organized into four header-only C++23 libraries plus standalone 
      - `Dma.hpp` & `Pio.hpp`: Move-only RAII `DmaChannel<0..11>` (auto-aborts on scope exit if busy) and `PioBlock<0..1>` + move-only `PioStateMachine<Idx, 0..3>` (auto-disables on scope exit).
      - `UsbDevice.hpp`: Pure C++23 RP2040 Full-Speed USB Device Controller HAL (`UsbDeviceController` + 4 KB `UsbDpram`) built on SVD `regs::svd::Usb`, handling DPRAM allocation, double-buffered Bulk IN, 12-cycle `BUF_CTRL_AVAIL` synchronization, and RP2040-E2/E15 errata.
      - `Bootrom.hpp` & `Flash.hpp`: RP2040 Mask Bootrom function table lookups (`connect_internal_flash`, `flash_exit_xip`, `flash_range_erase`, `flash_range_program`, `flash_flush_cache`, `reset_usb_boot`) and SRAM-resident `.time_critical.flash` QSPI Flash erase/program driver (plus host-testable `SimulatedFlash`).
+     - `Watchdog.hpp` & `Rtc.hpp`: RP2040 Watchdog HAL (RP2040-E1 2× tick scaling, `PSM.WDSEL`, `std::chrono` timeouts, `SCRATCH0..7`, `reboot`/`reboot_to`) and Real-Time Clock HAL (`DateTime`, `std::optional`-based repeating/one-shot `RtcAlarm`, tear-free `RTC_0`-before-`RTC_1` reads).
    - `usb/` (`rp2040::usb`): Standalone upstream TinyUSB (`0.18.0`, hardware-agnostic core + CDC class only) paired with our C++23 RP2040 DCD bridge (`TinyUsbDcd.cpp`), standard CDC-ACM descriptors (`UsbCdcDescriptors.cpp`), and zero-heap RAII `UsbSerial` wrapper (`UsbSerial.hpp`).
    - `boot/` & `runtime/`: Standalone RP2040 `boot2_w25q080.S`, `rp2040.ld`, `rp2040_app.ld` (`0x10008000` app-slot linker script), C++23 `Startup.cpp`, `Freestanding.cpp`, and `UartBootProtocol.hpp` (CRC32 framed UART bootloader protocol + `chainload_app`).
    - `board/Pico.hpp` (`rp2040::board::pico`): Board constants (`kXoscHz`, `kDefaultSysClockHz`, default pin numbers) and typed device aliases (`OnboardLed`, `Uart0TxPin`, `Uart0RxPin`).
@@ -46,6 +47,9 @@ The codebase is organized into four header-only C++23 libraries plus standalone 
    - `demo/uart` (`BareMetalMain.cpp` / `PicoSdkMain.cpp`): USB CDC console, `OnboardLed`, and live PL011 `UART0` internal hardware loopback.
    - `demo/irq` (`BareMetalMain.cpp` / `PicoSdkMain.cpp`): GPIO falling-edge interrupt handling via `Nvic` (`SCB.VTOR` + `ISER`), `GpioPort::dispatch_irqs()`, and a lock-free `util::RingBuffer<GpioIrqEvent, 16>` ISR-to-main queue.
    - `demo/adc` (`BareMetalMain.cpp` / `PicoSdkMain.cpp`): 12-bit SAR ADC reading the on-chip temperature sensor and `GP26`/`ADC0` over USB CDC.
+   - `demo/watchdog` (`BareMetalMain.cpp` / `PicoSdkMain.cpp`): Persistent `SCRATCH0` boot counter, timeout vs software reboot detection, interactive hang/reboot shell.
+   - `demo/rtc` (`BareMetalMain.cpp` / `PicoSdkMain.cpp`): Live hardware calendar readout + repeating/custom `RTC_IRQ` alarm via `Nvic` and `util::RingBuffer`.
+   - `demo/uart_bootloader` (`Main.cpp`, bare-metal only): Dual USB CDC + `UART0` CRC32 bootloader (`0x10000000..0x10007FFF`) that erases, programs, verifies, and chainloads `*App.bin` images at `0x10008000`.
 
 ## Hybrid Compile-Time Safety Model
 
@@ -56,9 +60,9 @@ The codebase is organized into four header-only C++23 libraries plus standalone 
 
 ## Dual Build, Host Testability & Tooling
 
-- **Host build (`build/host/`)**: Runs **65 CTest checks** — GoogleTest suites for `mmio`, `util` (`RingBuffer`, zero-heap `Async` coroutines), `drivers`, and `rp2040` (UART, GPIO/PinMap, Timer, PWM, ADC, NVIC, Resets, Clocks/PLL, all 31 SVD headers, SpinLock, SPI, I2C, DMA, PIO, USB Device Controller, and UART Bootloader/Flash via `SimulatedRp2040AtomicOps` + `SimulatedFlash`), plus 7 CTest negative compilation checks verifying `requires` and `static_assert` failures.
-- **Standalone bare-metal build (`build/baremetal/`)**: Cross-compiles `demo/` with `-DDEMO_BACKEND=baremetal` and `arm-none-eabi-g++` (`-std=c++23 -nostdlib -fno-exceptions`, zero `pico-sdk`, upstream TinyUSB `0.18.0` for USB CDC) into `output/{Blink,Pwm,AsyncBlink,UsbSerial,Uart,Irq,Adc,UartBootloader}DemoBareMetal.uf2` plus UART-bootloadable `output/{Blink,Pwm,AsyncBlink,UsbSerial}App.bin` via `cmake/backend_baremetal.cmake`, `scripts/pad_boot2.py`, and `scripts/elf2uf2.py`.
-- **`pico-sdk` comparison build (`build/pico/`)**: Cross-compiles the same `demo/` tree with `-DDEMO_BACKEND=pico-sdk` into `output/{Blink,Pwm,AsyncBlink,UsbSerial,Uart,Irq,Adc}DemoPicoSdk.uf2` via `cmake/backend_picosdk.cmake`.
+- **Host build (`build/host/`)**: Runs **70 CTest checks** — GoogleTest suites for `mmio`, `util` (`RingBuffer`, zero-heap `Async` coroutines), `drivers`, and `rp2040` (UART, GPIO/PinMap, Timer, PWM, ADC, NVIC, Resets, Clocks/PLL, all 31 SVD headers, SpinLock, SPI, I2C, DMA, PIO, USB Device Controller, UART Bootloader/Flash, Watchdog, and RTC via `SimulatedRp2040AtomicOps` + `SimulatedFlash`), plus 7 CTest negative compilation checks verifying `requires` and `static_assert` failures.
+- **Standalone bare-metal build (`build/baremetal/`)**: Cross-compiles `demo/` with `-DDEMO_BACKEND=baremetal` and `arm-none-eabi-g++` (`-std=c++23 -nostdlib -fno-exceptions`, zero `pico-sdk`, upstream TinyUSB `0.18.0` for USB CDC) into `output/{Blink,Pwm,AsyncBlink,UsbSerial,Uart,Irq,Adc,Watchdog,Rtc,UartBootloader}DemoBareMetal.uf2` plus UART-bootloadable `output/{Blink,Pwm,AsyncBlink,UsbSerial,Watchdog,Rtc}App.bin` via `cmake/backend_baremetal.cmake`, `scripts/pad_boot2.py`, and `scripts/elf2uf2.py`.
+- **`pico-sdk` comparison build (`build/pico/`)**: Cross-compiles the same `demo/` tree with `-DDEMO_BACKEND=pico-sdk` into `output/{Blink,Pwm,AsyncBlink,UsbSerial,Uart,Irq,Adc,Watchdog,Rtc}DemoPicoSdk.uf2` via `cmake/backend_picosdk.cmake`.
 - **IDE integration (`.clangd`)**: Routes host files to `build/host`, `demo/*/PicoSdkMain.cpp` to `build/pico`, and all other `demo/*` + `libs/rp2040/{boot,runtime,usb}/*` files to `build/baremetal`.
 - **Helper scripts (`scripts/`)**:
   - `scripts/build`: Unified wrapper for host tests (`-t`), standalone bare-metal demos (`-b`), and `pico-sdk` demos (`-f` / `--picosdk`).

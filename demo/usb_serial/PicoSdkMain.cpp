@@ -15,16 +15,16 @@
 
 namespace {
 
-void print_temp(rp2040::hal::Adc<>& adc) {
+void print_temp(auto& adc) {
   const std::uint16_t raw = adc.read_input(rp2040::hal::AdcInput::TempSensor);
-  const std::int32_t temp_x10 = rp2040::hal::Adc<>::raw_to_temp_c_x10(raw);
+  const std::int32_t temp_x10 = adc.raw_to_temp_c_x10(raw);
   const std::int32_t whole = temp_x10 / 10;
   const std::int32_t frac = (temp_x10 < 0 ? -temp_x10 : temp_x10) % 10;
   std::printf("temp=%ld.%ld0 C (raw=%u)", static_cast<long>(whole), static_cast<long>(frac), raw);
 }
 
 void print_banner() {
-  const std::uint32_t rev = rp2040::regs::svd::sysinfo().chip_id.read<rp2040::regs::svd::Sysinfo<>::ChipId::Revision>();
+  const std::uint32_t rev = rp2040::regs::svd::sysinfo().chip_id.read<rp2040::regs::svd::HwSysinfo::ChipId::Revision>();
   std::printf("\r\n==========================================\r\n");
   std::printf(" Consulate — RP2040 pico-sdk USB CDC\r\n");
   std::printf(" pico_stdlib USB stdio (comparison target)\r\n");
@@ -40,12 +40,12 @@ int main() {
 
   rp2040::board::pico::OnboardLed led;
   led.init(/*initial_on=*/false);
-  rp2040::hal::Timer<> timer;
+  rp2040::hal::Timer timer;
 
   // Bring ADC out of reset and enable the onboard temperature sensor.
-  rp2040::hal::Resets<> resets;
+  rp2040::hal::Resets resets;
   resets.reset_unreset_block_blocking<rp2040::hal::ResetBlock::Adc>();
-  rp2040::hal::Adc<> adc;
+  rp2040::hal::Adc adc;
   adc.enable();
   adc.set_temp_sensor_enabled(true);
 

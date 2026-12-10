@@ -50,6 +50,8 @@ add_rp2040_demo(UsbSerial  BAREMETAL usb_serial/BareMetalMain.cpp PICOSDK usb_se
 add_rp2040_demo(Uart       BAREMETAL uart/BareMetalMain.cpp       PICOSDK uart/PicoSdkMain.cpp       USB_STDIO)
 add_rp2040_demo(Irq        BAREMETAL irq/BareMetalMain.cpp        PICOSDK irq/PicoSdkMain.cpp        USB_STDIO)
 add_rp2040_demo(Adc            BAREMETAL adc/BareMetalMain.cpp        PICOSDK adc/PicoSdkMain.cpp        USB_STDIO)
+add_rp2040_demo(Watchdog       BAREMETAL watchdog/BareMetalMain.cpp   PICOSDK watchdog/PicoSdkMain.cpp   USB_STDIO)
+add_rp2040_demo(Rtc            BAREMETAL rtc/BareMetalMain.cpp        PICOSDK rtc/PicoSdkMain.cpp        USB_STDIO)
 add_rp2040_demo(UartBootloader SOURCES   uart_bootloader/Main.cpp     USB_STDIO BAREMETAL_ONLY)
 
 # --- UART-Bootloaded App Slot Binaries (linked at 0x10008000 -> output/*App.bin) ---
@@ -58,4 +60,6 @@ if(DEMO_BACKEND STREQUAL "baremetal")
   add_rp2040_bootloaded_app(Pwm        SOURCES pwm/Main.cpp)
   add_rp2040_bootloaded_app(AsyncBlink SOURCES async_blink/Main.cpp)
   add_rp2040_bootloaded_app(UsbSerial  SOURCES usb_serial/BareMetalMain.cpp USB_STDIO)
+  add_rp2040_bootloaded_app(Watchdog   SOURCES watchdog/BareMetalMain.cpp   USB_STDIO)
+  add_rp2040_bootloaded_app(Rtc        SOURCES rtc/BareMetalMain.cpp        USB_STDIO)
 endif()
