@@ -27,7 +27,7 @@ consulate/
 │   └── backend_picosdk.cmake
 ├── docs/
 │   ├── architecture.md
-│   └── bare-metal-plan.md
+│   └── pico-examples-comparison.md
 ├── demo/                      # Unified RP2040 demos (both baremetal & pico-sdk backends)
 │   ├── CMakeLists.txt
 │   ├── {blink,pwm,async_blink}/Main.cpp
@@ -102,4 +102,4 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 ./scripts/build --clean
 ```
 
-See [docs/architecture.md](docs/architecture.md) for design details on the hybrid `requires` + `static_assert` safety model and hardware/host backend separation, and [docs/bare-metal-plan.md](docs/bare-metal-plan.md) for the roadmap from `pico-sdk` bring-up to standalone bare-metal RP2040 firmware.
+See [docs/architecture.md](docs/architecture.md) for design details on the hybrid `requires` + `static_assert` safety model and hardware/host backend separation, and [docs/pico-examples-comparison.md](docs/pico-examples-comparison.md) for a feature-by-feature comparison against `pico-examples`.
