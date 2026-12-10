@@ -1,0 +1,42 @@
+# Official pico-sdk RP2040 backend (Option A comparison targets).
+# Included by demo/CMakeLists.txt when DEMO_BACKEND=pico-sdk.
+
+pico_sdk_init()
+
+set(UF2_OUTPUT_DIR "${PLAYGROUND_ROOT}/output")
+
+# Defines <BaseName>DemoPicoSdk -> output/<BaseName>DemoPicoSdk.uf2.
+function(add_rp2040_demo BASE_NAME)
+  cmake_parse_arguments(DEMO "USB_STDIO" "BAREMETAL;PICOSDK" "SOURCES" ${ARGN})
+
+  set(TARGET_NAME "${BASE_NAME}DemoPicoSdk")
+  set(DEMO_SRCS ${DEMO_SOURCES})
+  if(DEMO_PICOSDK)
+    list(APPEND DEMO_SRCS "${DEMO_PICOSDK}")
+  endif()
+
+  add_executable(${TARGET_NAME} ${DEMO_SRCS})
+
+  if(DEMO_USB_STDIO)
+    target_link_libraries(${TARGET_NAME} PRIVATE pico::rp2040 pico::util pico_stdlib)
+    pico_enable_stdio_usb(${TARGET_NAME} 1)
+    pico_enable_stdio_uart(${TARGET_NAME} 0)
+  else()
+    target_link_libraries(${TARGET_NAME} PRIVATE pico::rp2040 pico::util pico_runtime)
+  endif()
+
+  target_compile_options(${TARGET_NAME} PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic>
+  )
+
+  # Emit .uf2, .bin, .hex, .dis alongside the ELF, then copy .uf2 to playground/output/.
+  pico_add_extra_outputs(${TARGET_NAME})
+  add_custom_command(
+    TARGET ${TARGET_NAME} POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${UF2_OUTPUT_DIR}"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+      "${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}.uf2"
+      "${UF2_OUTPUT_DIR}/${TARGET_NAME}.uf2"
+    VERBATIM
+  )
+endfunction()

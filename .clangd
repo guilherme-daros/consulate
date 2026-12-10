@@ -1,6 +1,6 @@
-# Default: host build (libs/, examples/, tests/)
+# Default: host build (libs/, tests/)
 If:
-  PathExclude: .*(firmware|baremetal|libs/rp2040/(boot|runtime))/.*
+  PathExclude: .*(demo|libs/rp2040/(boot|runtime|usb))/.*
 CompileFlags:
   CompilationDatabase: build/host
   Add:
@@ -20,11 +20,11 @@ CompileFlags:
     - /usr/include/c++/15/backward
 
 ---
-# Standalone bare-metal RP2040 startup/runtime (uses build/baremetal/ + ARM sysroot)
+# pico-sdk RP2040 demo variants (uses build/pico/ + ARM newlib/libstdc++ sysroot)
 If:
-  PathMatch: .*(baremetal|libs/rp2040/(boot|runtime))/.*
+  PathMatch: .*demo/.*/PicoSdkMain\.cpp$
 CompileFlags:
-  CompilationDatabase: build/baremetal
+  CompilationDatabase: build/pico
   Add:
     - --target=arm-none-eabi
     - -isystem
@@ -41,11 +41,12 @@ CompileFlags:
     - /usr/lib/arm-none-eabi/include
 
 ---
-# RP2040 cross-compiled firmware (uses build/pico/ + ARM newlib/libstdc++ sysroot)
+# Standalone bare-metal RP2040 demos & boot/runtime/usb (uses build/baremetal/ + ARM sysroot)
 If:
-  PathMatch: .*firmware/.*
+  PathMatch: .*(demo|libs/rp2040/(boot|runtime|usb))/.*
+  PathExclude: .*demo/.*/PicoSdkMain\.cpp$
 CompileFlags:
-  CompilationDatabase: build/pico
+  CompilationDatabase: build/baremetal
   Add:
     - --target=arm-none-eabi
     - -isystem

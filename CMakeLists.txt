@@ -8,7 +8,6 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 set(PICO_MMIO_IS_TOP_LEVEL ${PROJECT_IS_TOP_LEVEL})
-option(PICO_MMIO_BUILD_EXAMPLES "Build example applications" ${PICO_MMIO_IS_TOP_LEVEL})
 option(PICO_MMIO_BUILD_TESTS "Build unit and compile-fail tests" ${PICO_MMIO_IS_TOP_LEVEL})
 
 if(PICO_MMIO_IS_TOP_LEVEL)
@@ -60,12 +59,6 @@ add_library(pico::rp2040 ALIAS pico-mmio-rp2040)
 add_library(pico-mmio-all INTERFACE)
 target_link_libraries(pico-mmio-all INTERFACE pico::mmio pico::util pico::drivers pico::rp2040)
 add_library(pico::all ALIAS pico-mmio-all)
-
-# --- Examples ---
-if(PICO_MMIO_BUILD_EXAMPLES)
-  add_subdirectory(libs/mmio/examples)
-  add_subdirectory(libs/rp2040/examples)
-endif()
 
 # --- Tests ---
 if(PICO_MMIO_BUILD_TESTS)

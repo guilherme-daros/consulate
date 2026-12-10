@@ -11,7 +11,3 @@ RP2040 silicon register maps, peripheral HAL drivers, and Raspberry Pi Pico boar
 - `rp2040/usb/` (`rp2040::usb`) — Upstream TinyUSB (`0.18.0`) C++23 RP2040 DCD bridge (`TinyUsbDcd.cpp`), CDC-ACM descriptors (`UsbCdcDescriptors.cpp`), and zero-heap RAII `UsbSerial` wrapper.
 - `rp2040/boot/` & `rp2040/runtime/` — Standalone bare-metal `boot2_w25q080.S`, `rp2040.ld`, C++23 `Startup.cpp`, and `Freestanding.cpp` (zero `pico-sdk`).
 - `rp2040/board/Pico.hpp` (`rp2040::board::pico`) — Board constants (`kXoscHz`, default pin assignments) and typed device aliases (`OnboardLed`, `Uart0TxPin`, `Uart0RxPin`).
-
-## Example
-
-See [examples/UartDriverApp/Main.cpp](examples/UartDriverApp/Main.cpp).

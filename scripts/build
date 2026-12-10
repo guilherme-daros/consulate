@@ -32,13 +32,12 @@ def ensure_symlink(link_path, target):
     os.symlink(target, link_path)
 
 
-def configure(build_examples=False, build_tests=False, compiler=None, build_type="Debug"):
+def configure(build_tests=True, compiler=None, build_type="Debug"):
     os.makedirs(HOST_BUILD_DIR, exist_ok=True)
 
     cmd = (
         f'cmake -G "Ninja" -S . -B {HOST_BUILD_DIR}'
         f" -DCMAKE_BUILD_TYPE={build_type}"
-        f" -DPICO_MMIO_BUILD_EXAMPLES={'ON' if build_examples else 'OFF'}"
         f" -DPICO_MMIO_BUILD_TESTS={'ON' if build_tests else 'OFF'}"
     )
     if compiler:
@@ -48,28 +47,31 @@ def configure(build_examples=False, build_tests=False, compiler=None, build_type
     ensure_symlink("compile_commands.json", f"{HOST_BUILD_DIR}/compile_commands.json")
 
 
-def configure_firmware(board="pico", build_type="Release"):
+def configure_picosdk(board="pico", build_type="Release"):
     os.makedirs(PICO_BUILD_DIR, exist_ok=True)
     cmd = (
-        f'cmake -G "Ninja" -S firmware -B {PICO_BUILD_DIR}'
+        f'cmake -G "Ninja" -S demo -B {PICO_BUILD_DIR}'
+        f" -DDEMO_BACKEND=pico-sdk"
         f" -DCMAKE_BUILD_TYPE={build_type}"
         f" -DPICO_BOARD={board}"
     )
     run_command(cmd)
-    ensure_symlink(os.path.join("firmware", "compile_commands.json"), f"../{PICO_BUILD_DIR}/compile_commands.json")
 
 
-def configure_baremetal(build_type="Release"):
+def configure_baremetal(build_type="MinSizeRel", tinyusb_dir=None):
     os.makedirs(BAREMETAL_BUILD_DIR, exist_ok=True)
     toolchain = os.path.abspath(os.path.join("cmake", "toolchains", "rp2040.cmake"))
     cmd = (
-        f'cmake -G "Ninja" -S baremetal -B {BAREMETAL_BUILD_DIR}'
+        f'cmake -G "Ninja" -S demo -B {BAREMETAL_BUILD_DIR}'
+        f" -DDEMO_BACKEND=baremetal"
         f' -DCMAKE_TOOLCHAIN_FILE="{toolchain}"'
         f" -DCMAKE_BUILD_TYPE={build_type}"
     )
+    if tinyusb_dir:
+        cmd += f' -DTINYUSB_DIR="{os.path.abspath(tinyusb_dir)}"'
     run_command(cmd)
     ensure_symlink(
-        os.path.join("baremetal", "compile_commands.json"), f"../{BAREMETAL_BUILD_DIR}/compile_commands.json"
+        os.path.join("demo", "compile_commands.json"), f"../{BAREMETAL_BUILD_DIR}/compile_commands.json"
     )
 
 
@@ -80,17 +82,31 @@ def build(build_dir=HOST_BUILD_DIR, target=None):
     run_command(cmd)
 
 
+def print_uf2s(suffix):
+    if os.path.isdir("output"):
+        for f in sorted(os.listdir("output")):
+            if f.endswith(suffix):
+                print(f"  {os.path.join('output', f)}")
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Build and test pico-mmio libraries and Pico firmware.")
+    parser = argparse.ArgumentParser(description="Build and test pico-mmio libraries and RP2040 demos.")
     parser.add_argument("-c", "--clean", action="store_true", help="Delete build, output, and .bin folders.")
-    parser.add_argument("-es", "--examples", action="store_true", help="Build all host examples.")
-    parser.add_argument("-e", "--example", type=str, help="Build a specific host example target.")
     parser.add_argument("-t", "--tests", action="store_true", help="Build and run host unit & compile-fail tests.")
-    parser.add_argument("-f", "--firmware", action="store_true", help="Cross-compile RP2040 Pico firmware (.uf2).")
     parser.add_argument(
         "-b", "--baremetal", action="store_true", help="Cross-compile standalone bare-metal RP2040 demos (zero pico-sdk)."
     )
-    parser.add_argument("--board", type=str, default="pico", help="Pico board for --firmware (default: pico).")
+    parser.add_argument(
+        "-f",
+        "--picosdk",
+        "--firmware",
+        dest="picosdk",
+        action="store_true",
+        help="Cross-compile RP2040 demos on top of pico-sdk.",
+    )
+    parser.add_argument("--target", type=str, default=None, help="Build a specific CMake target.")
+    parser.add_argument("--board", type=str, default="pico", help="Pico board for --picosdk (default: pico).")
+    parser.add_argument("--tinyusb-dir", type=str, default=None, help="Optional local upstream TinyUSB checkout.")
     parser.add_argument("--compiler", type=str, default=None, help="Host C++ compiler (e.g. clang++, g++).")
     parser.add_argument("--release", action="store_true", help="Build in Release mode.")
 
@@ -102,36 +118,28 @@ def main():
 
     build_type = "Release" if args.release else "Debug"
 
-    if args.firmware:
+    if args.picosdk:
         fw_build_type = "Release" if args.release else "RelWithDebInfo"
-        configure_firmware(board=args.board, build_type=fw_build_type)
-        build(build_dir=PICO_BUILD_DIR)
-        print("\nFirmware UF2s ready under output/:")
-        if os.path.isdir("output"):
-            for f in sorted(os.listdir("output")):
-                if f.endswith(".uf2"):
-                    print(f"  {os.path.join('output', f)}")
+        configure_picosdk(board=args.board, build_type=fw_build_type)
+        build(build_dir=PICO_BUILD_DIR, target=args.target)
+        print("\npico-sdk UF2s ready under output/:")
+        print_uf2s("DemoPicoSdk.uf2")
 
     if args.baremetal:
         bm_build_type = "Release" if args.release else "MinSizeRel"
-        configure_baremetal(build_type=bm_build_type)
-        build(build_dir=BAREMETAL_BUILD_DIR)
+        configure_baremetal(build_type=bm_build_type, tinyusb_dir=args.tinyusb_dir)
+        build(build_dir=BAREMETAL_BUILD_DIR, target=args.target)
         print("\nBare-metal UF2s ready under output/:")
-        if os.path.isdir("output"):
-            for f in sorted(os.listdir("output")):
-                if f.endswith("BareMetal.uf2"):
-                    print(f"  {os.path.join('output', f)}")
+        print_uf2s("DemoBareMetal.uf2")
 
-    if args.examples or args.example or args.tests or (not args.firmware and not args.baremetal):
+    if args.tests or (not args.picosdk and not args.baremetal):
         configure(
-            build_examples=args.examples or bool(args.example),
-            build_tests=args.tests,
+            build_tests=True,
             compiler=args.compiler,
             build_type=build_type,
         )
-        build(build_dir=HOST_BUILD_DIR, target=args.example)
-
-        if args.tests:
+        build(build_dir=HOST_BUILD_DIR, target=args.target)
+        if not args.target:
             run_command(f"ctest --test-dir {HOST_BUILD_DIR} --output-on-failure")
 
 

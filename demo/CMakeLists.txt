@@ -1,0 +1,52 @@
+cmake_minimum_required(VERSION 3.28)
+
+# Unified RP2040 firmware demos supporting two backends:
+#   -DDEMO_BACKEND=baremetal : 100% standalone C++23 (-nostdlib, zero pico-sdk, upstream TinyUSB)
+#   -DDEMO_BACKEND=pico-sdk  : Official pico-sdk runtime & USB stdio (side-by-side comparison)
+
+set(DEMO_BACKEND "baremetal" CACHE STRING "RP2040 firmware backend: baremetal or pico-sdk")
+set_property(CACHE DEMO_BACKEND PROPERTY STRINGS baremetal pico-sdk)
+
+get_filename_component(PLAYGROUND_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+
+if(DEMO_BACKEND STREQUAL "pico-sdk")
+  if(NOT DEFINED PICO_SDK_PATH AND NOT DEFINED ENV{PICO_SDK_PATH})
+    get_filename_component(PICO_SDK_PATH "${PLAYGROUND_ROOT}/../pico-sdk" ABSOLUTE)
+  endif()
+  if(NOT DEFINED PICO_BOARD)
+    set(PICO_BOARD pico CACHE STRING "Raspberry Pi Pico board type")
+  endif()
+  include("${PICO_SDK_PATH}/pico_sdk_init.cmake")
+elseif(NOT DEMO_BACKEND STREQUAL "baremetal")
+  message(FATAL_ERROR "Unsupported DEMO_BACKEND='${DEMO_BACKEND}'. Expected 'baremetal' or 'pico-sdk'.")
+endif()
+
+project(pico-mmio-demos VERSION 0.1.0 LANGUAGES C CXX ASM)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# Import header-only pico::mmio, pico::util, pico::drivers, pico::rp2040 (no host tests).
+set(PICO_MMIO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+add_subdirectory("${PLAYGROUND_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/pico-mmio")
+
+if(DEMO_BACKEND STREQUAL "baremetal")
+  include("${PLAYGROUND_ROOT}/cmake/backend_baremetal.cmake")
+else()
+  include("${PLAYGROUND_ROOT}/cmake/backend_picosdk.cmake")
+endif()
+
+# --- Unified RP2040 Demos ---
+# Shared Main.cpp demos have identical logic across both backends;
+# USB console demos select BareMetalMain.cpp or PicoSdkMain.cpp automatically.
+add_rp2040_demo(Blink      SOURCES   blink/Main.cpp)
+add_rp2040_demo(Pwm        SOURCES   pwm/Main.cpp)
+add_rp2040_demo(AsyncBlink SOURCES   async_blink/Main.cpp)
+add_rp2040_demo(UsbSerial  BAREMETAL usb_serial/BareMetalMain.cpp PICOSDK usb_serial/PicoSdkMain.cpp USB_STDIO)
+add_rp2040_demo(Uart       BAREMETAL uart/BareMetalMain.cpp       PICOSDK uart/PicoSdkMain.cpp       USB_STDIO)
+add_rp2040_demo(Irq        BAREMETAL irq/BareMetalMain.cpp        PICOSDK irq/PicoSdkMain.cpp        USB_STDIO)
+add_rp2040_demo(Adc        BAREMETAL adc/BareMetalMain.cpp        PICOSDK adc/PicoSdkMain.cpp        USB_STDIO)
