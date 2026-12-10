@@ -1,0 +1,65 @@
+/* Standalone bare-metal RP2040 linker script (Raspberry Pi Pico, 2 MB Flash / 256 KB SRAM). */
+
+MEMORY {
+  FLASH (rx)  : ORIGIN = 0x10000000, LENGTH = 2048K
+  RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 256K
+}
+
+ENTRY(Reset_Handler)
+
+SECTIONS {
+  /* 1. Stage-2 bootloader at 0x10000000 (exact 256 bytes including RP2040 CRC32) */
+  .boot2 ORIGIN(FLASH) : {
+    KEEP(*(.boot2))
+  } > FLASH
+  ASSERT(SIZEOF(.boot2) == 256, ".boot2 must be exactly 256 bytes!")
+  ASSERT(. == ORIGIN(FLASH) + 0x100, ".vectors must begin at 0x10000100!")
+
+  /* 2. Cortex-M0+ vector table at 0x10000100 (256-byte aligned for VTOR) */
+  .vectors ORIGIN(FLASH) + 0x100 : ALIGN(256) {
+    KEEP(*(.vectors))
+  } > FLASH
+
+  /* 3. Code & read-only data in XIP Flash */
+  .text : ALIGN(4) {
+    *(.text*)
+    *(.rodata*)
+    . = ALIGN(4);
+  } > FLASH
+
+  /* 4. Global C++ constructor table */
+  .init_array : ALIGN(4) {
+    __init_array_start = .;
+    KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*) SORT_BY_INIT_PRIORITY(.ctors.*)))
+    KEEP(*(.init_array .ctors))
+    __init_array_end = .;
+  } > FLASH
+
+  /* 5. Initialized read-write data (stored in Flash, copied to SRAM by Reset_Handler) */
+  .data : ALIGN(4) {
+    _sdata = .;
+    *(.data*)
+    . = ALIGN(4);
+    _edata = .;
+  } > RAM AT > FLASH
+  _sidata = LOADADDR(.data);
+
+  /* 6. Zero-initialized data in SRAM */
+  .bss (NOLOAD) : ALIGN(4) {
+    _sbss = .;
+    *(.bss*)
+    *(COMMON)
+    . = ALIGN(4);
+    _ebss = .;
+  } > RAM
+
+  /* Top of striped 256 KB SRAM (8-byte aligned per ARM AAPCS) */
+  _estack = ORIGIN(RAM) + LENGTH(RAM);
+
+  /DISCARD/ : {
+    *(.ARM.exidx*)
+    *(.ARM.extab*)
+    *(.eh_frame*)
+    *(.comment)
+  }
+}

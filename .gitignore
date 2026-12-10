@@ -8,3 +8,4 @@ __pycache__/
 /output
 /compile_commands.json
 /firmware/compile_commands.json
+/baremetal/compile_commands.json

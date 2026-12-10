@@ -1,6 +1,6 @@
 # Default: host build (libs/, examples/, tests/)
 If:
-  PathExclude: .*firmware/.*
+  PathExclude: .*(firmware|baremetal|libs/rp2040/(boot|runtime))/.*
 CompileFlags:
   CompilationDatabase: build/host
   Add:
@@ -18,6 +18,27 @@ CompileFlags:
     - /usr/include/x86_64-linux-gnu/c++/15
     - -isystem
     - /usr/include/c++/15/backward
+
+---
+# Standalone bare-metal RP2040 startup/runtime (uses build/baremetal/ + ARM sysroot)
+If:
+  PathMatch: .*(baremetal|libs/rp2040/(boot|runtime))/.*
+CompileFlags:
+  CompilationDatabase: build/baremetal
+  Add:
+    - --target=arm-none-eabi
+    - -isystem
+    - /usr/lib/arm-none-eabi/include/c++/14.2.1
+    - -isystem
+    - /usr/lib/arm-none-eabi/include/c++/14.2.1/arm-none-eabi/thumb/v6-m/nofp
+    - -isystem
+    - /usr/lib/arm-none-eabi/include/c++/14.2.1/backward
+    - -isystem
+    - /usr/lib/gcc/arm-none-eabi/14.2.1/include
+    - -isystem
+    - /usr/lib/gcc/arm-none-eabi/14.2.1/include-fixed
+    - -isystem
+    - /usr/lib/arm-none-eabi/include
 
 ---
 # RP2040 cross-compiled firmware (uses build/pico/ + ARM newlib/libstdc++ sysroot)

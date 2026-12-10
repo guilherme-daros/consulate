@@ -8,6 +8,7 @@ import sys
 BUILD_ROOT = "build"
 HOST_BUILD_DIR = os.path.join(BUILD_ROOT, "host")
 PICO_BUILD_DIR = os.path.join(BUILD_ROOT, "pico")
+BAREMETAL_BUILD_DIR = os.path.join(BUILD_ROOT, "baremetal")
 
 
 def run_command(command, check=True):
@@ -58,6 +59,20 @@ def configure_firmware(board="pico", build_type="Release"):
     ensure_symlink(os.path.join("firmware", "compile_commands.json"), f"../{PICO_BUILD_DIR}/compile_commands.json")
 
 
+def configure_baremetal(build_type="Release"):
+    os.makedirs(BAREMETAL_BUILD_DIR, exist_ok=True)
+    toolchain = os.path.abspath(os.path.join("cmake", "toolchains", "rp2040.cmake"))
+    cmd = (
+        f'cmake -G "Ninja" -S baremetal -B {BAREMETAL_BUILD_DIR}'
+        f' -DCMAKE_TOOLCHAIN_FILE="{toolchain}"'
+        f" -DCMAKE_BUILD_TYPE={build_type}"
+    )
+    run_command(cmd)
+    ensure_symlink(
+        os.path.join("baremetal", "compile_commands.json"), f"../{BAREMETAL_BUILD_DIR}/compile_commands.json"
+    )
+
+
 def build(build_dir=HOST_BUILD_DIR, target=None):
     cmd = f"cmake --build {build_dir}"
     if target:
@@ -72,6 +87,9 @@ def main():
     parser.add_argument("-e", "--example", type=str, help="Build a specific host example target.")
     parser.add_argument("-t", "--tests", action="store_true", help="Build and run host unit & compile-fail tests.")
     parser.add_argument("-f", "--firmware", action="store_true", help="Cross-compile RP2040 Pico firmware (.uf2).")
+    parser.add_argument(
+        "-b", "--baremetal", action="store_true", help="Cross-compile standalone bare-metal RP2040 demos (zero pico-sdk)."
+    )
     parser.add_argument("--board", type=str, default="pico", help="Pico board for --firmware (default: pico).")
     parser.add_argument("--compiler", type=str, default=None, help="Host C++ compiler (e.g. clang++, g++).")
     parser.add_argument("--release", action="store_true", help="Build in Release mode.")
@@ -94,7 +112,17 @@ def main():
                 if f.endswith(".uf2"):
                     print(f"  {os.path.join('output', f)}")
 
-    if args.examples or args.example or args.tests or not args.firmware:
+    if args.baremetal:
+        bm_build_type = "Release" if args.release else "MinSizeRel"
+        configure_baremetal(build_type=bm_build_type)
+        build(build_dir=BAREMETAL_BUILD_DIR)
+        print("\nBare-metal UF2s ready under output/:")
+        if os.path.isdir("output"):
+            for f in sorted(os.listdir("output")):
+                if f.endswith("BareMetal.uf2"):
+                    print(f"  {os.path.join('output', f)}")
+
+    if args.examples or args.example or args.tests or (not args.firmware and not args.baremetal):
         configure(
             build_examples=args.examples or bool(args.example),
             build_tests=args.tests,

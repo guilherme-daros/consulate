@@ -440,15 +440,18 @@ class Clocks {
     using FbDiv = typename PllRegs::FbDivInt;
     using Prim = typename PllRegs::Prim;
 
-    // Skip reconfiguration if the PLL is already locked with identical parameters.
-    if (pll.cs.template read<typename Cs::Lock>() && pll.cs.template read<typename Cs::RefDiv>() == cfg.refdiv &&
+    Resets<AtomicOps> resets_hal(resets_);
+
+    // Skip reconfiguration if the PLL is already out of reset and locked with identical parameters.
+    // Checking is_reset_done() first avoids a BusFault on cold boot when PLLs are held in reset.
+    if (resets_hal.is_reset_done(reset_block) && pll.cs.template read<typename Cs::Lock>() &&
+        pll.cs.template read<typename Cs::RefDiv>() == cfg.refdiv &&
         pll.fbdiv_int.template read<typename FbDiv::Value>() == cfg.fbdiv &&
         pll.prim.template read<typename Prim::PostDiv1>() == cfg.postdiv1 &&
         pll.prim.template read<typename Prim::PostDiv2>() == cfg.postdiv2) {
       return;
     }
 
-    Resets<AtomicOps> resets_hal(resets_);
     resets_hal.reset_unreset_block_blocking(reset_block, on_wait);
 
     // Load VCO dividers before powering on VCO.

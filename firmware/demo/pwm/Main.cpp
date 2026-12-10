@@ -33,6 +33,6 @@ int main() {
       }
     }
 
-    timer.busy_wait(4ms);
+    timer.busy_wait(10ms);
   }
 }
