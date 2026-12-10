@@ -1,5 +1,5 @@
-#ifndef CONSULATE_UTIL_RINGBUFFER_HPP
-#define CONSULATE_UTIL_RINGBUFFER_HPP
+#ifndef CONSULATE_SYNC_RINGBUFFER_HPP
+#define CONSULATE_SYNC_RINGBUFFER_HPP
 
 #include <array>
 #include <atomic>
@@ -17,7 +17,7 @@
 //   - Power-of-two capacity with free-running monotonic indices allows all
 //     Capacity slots to be used (no wasted sentinel slot).
 
-namespace util {
+namespace consulate::sync {
 
 template <typename T, std::size_t Capacity>
   requires(Capacity >= 2u && std::has_single_bit(Capacity) && std::is_trivially_copyable_v<T> &&
@@ -98,6 +98,6 @@ class RingBuffer {
   std::atomic<std::size_t> tail_{0u};
 };
 
-}  // namespace util
+}  // namespace consulate::sync
 
 #endif

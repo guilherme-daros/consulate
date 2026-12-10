@@ -19,7 +19,7 @@ These blocks are entirely on-chip and only require register/HAL code against our
   - `SioFifo` helpers (`can_push()`, `can_pop()`, `push_blocking()`, `pop_blocking()`, `drain()`, `clear_status()`) on `regs::svd::Sio` (`FIFO_ST`, `FIFO_WR`, `FIFO_RD`).
   - `launch_core1(void (*entry)(), std::span<std::uint32_t> stack)` implementing the RP2040 datasheet §2.8.2 reset & 6-word handshake (`PSM.FRCE_OFF.PROC1` pulse, then echo-verified `[0, 0, 1, VTOR, sp, entry]`).
   - `reset_core1()` via `PSM.FRCE_OFF.PROC1`.
-  - Pair with existing `hal::SpinLock` and `util::RingBuffer` for lock-free cross-core queues + `SIO_IRQ_PROC0`/`SIO_IRQ_PROC1` handlers.
+  - Pair with existing `hal::SpinLock` and `consulate::sync::RingBuffer` for lock-free cross-core queues + `SIO_IRQ_PROC0`/`SIO_IRQ_PROC1` handlers.
 - **Deliverables:** `libs/rp2040/include/rp2040/hal/Multicore.hpp`, `tests/rp2040/TestMulticore.cpp`, `demo/multicore/` (Core 1 computes/blinks and exchanges messages with Core 0's USB console).
 
 ### 1.2 SIO Hardware Divider & Interpolators (`hal/Divider.hpp`, `hal/Interp.hpp`)
@@ -134,7 +134,7 @@ Brings full Wi-Fi and Bluetooth LE support to your **Pico W** board with the sam
 - **Covers:** `pico_w/wifi/{tcp_client,tcp_server,http_client,ntp_client,access_point,iperf}`
 - **Implementation:**
   - Fetch upstream `lwip` (raw `NO_SYS=1` callback API, zero RTOS required) and bind `cyw43-driver`'s Ethernet frames to an `lwip` `netif`.
-  - Drive `cyw43_poll()` + `sys_check_timeouts()` from either the main loop or a `util::async::Executor` coroutine woken by the CYW43 GPIO IRQ (`GP24`).
+  - Drive `cyw43_poll()` + `sys_check_timeouts()` from either the main loop or a `consulate::async::Executor` coroutine woken by the CYW43 GPIO IRQ (`GP24`).
   - Provide thin C++23 `TcpSocket` / `UdpSocket` / `WifiClient` wrappers using `std::span<const std::byte>` and `std::expected`.
   - Optionally link upstream `mbedtls` for HTTPS / TLS client demos.
 
@@ -142,7 +142,7 @@ Brings full Wi-Fi and Bluetooth LE support to your **Pico W** board with the sam
 - **Covers:** `bluetooth/{ble_temp_sensor,ble_doorbell,ble_pointer,ble_wifi_provisioner,btstack_examples}`
 - **Implementation:**
   - Fetch upstream `bluekitchen/btstack` and wire its HCI transport to `cyw43-driver`'s Bluetooth HCI channel (shared over the same PIO gSPI bus).
-  - Run `btstack_run_loop` on top of our `hal::Timer` + `util::async::Executor` and build a standalone `demo/ble_temp_sensor/` reading the RP2040 ADC temperature sensor over BLE GATT.
+  - Run `btstack_run_loop` on top of our `hal::Timer` + `consulate::async::Executor` and build a standalone `demo/ble_temp_sensor/` reading the RP2040 ADC temperature sensor over BLE GATT.
 
 ---
 

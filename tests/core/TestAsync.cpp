@@ -3,24 +3,26 @@
 #include <cstdint>
 #include <vector>
 
-#include "util/Async.hpp"
+#include "consulate/async/Async.hpp"
+
+using namespace consulate;
 
 namespace {
 
-using TestTask = util::StaticTask<192, 4>;
+using TestTask = async::StaticTask<192, 4>;
 
-TestTask producer_coro(util::Signal& sig, std::vector<int>& log, int count) {
+TestTask producer_coro(async::Signal& sig, std::vector<int>& log, int count) {
   for (int i = 1; i <= count; ++i) {
     log.push_back(i * 10);
     sig.notify();
-    co_await util::yield();
+    co_await async::yield();
   }
 }
 
-TestTask consumer_coro(util::Signal& sig, std::vector<int>& log, int count) {
+TestTask consumer_coro(async::Signal& sig, std::vector<int>& log, int count) {
   for (int i = 1; i <= count; ++i) {
     while (!sig.consume()) {
-      co_await util::yield();
+      co_await async::yield();
     }
     log.push_back(i * 10 + 1);
   }
@@ -28,12 +30,12 @@ TestTask consumer_coro(util::Signal& sig, std::vector<int>& log, int count) {
 
 }  // namespace
 
-TEST(UtilAsyncTest, ZeroHeapCoroutinesInterleaveAndReclaimStaticSlots) {
+TEST(CoreAsyncTest, ZeroHeapCoroutinesInterleaveAndReclaimStaticSlots) {
   EXPECT_EQ(TestTask::Pool::active_slots(), 0u);
 
-  util::Signal sig;
+  async::Signal sig;
   std::vector<int> log;
-  util::Executor<4, 192> exec;
+  async::Executor<4, 192> exec;
 
   ASSERT_TRUE(exec.spawn(producer_coro(sig, log, 3)));
   ASSERT_TRUE(exec.spawn(consumer_coro(sig, log, 3)));
@@ -50,9 +52,9 @@ TEST(UtilAsyncTest, ZeroHeapCoroutinesInterleaveAndReclaimStaticSlots) {
   EXPECT_EQ(log, expected);
 }
 
-TEST(UtilAsyncTest, PoolExhaustionFailsGracefullyWithoutHeapOrExceptions) {
-  using TinyTask = util::StaticTask<192, 2>;
-  auto sleeper = []() -> TinyTask { co_await util::yield(); };
+TEST(CoreAsyncTest, PoolExhaustionFailsGracefullyWithoutHeapOrExceptions) {
+  using TinyTask = async::StaticTask<192, 2>;
+  auto sleeper = []() -> TinyTask { co_await async::yield(); };
 
   auto t1 = sleeper();
   auto t2 = sleeper();

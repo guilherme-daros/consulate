@@ -1,10 +1,13 @@
 #include <chrono>
 #include <cstdint>
 
+#include "consulate/io/Format.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Watchdog.hpp"
 #include "rp2040/usb/UsbSerial.hpp"
+
+using namespace consulate;
 
 // Standalone bare-metal RP2040 Watchdog demo (zero pico-sdk, zero newlib).
 // Demonstrates persistent SCRATCH0 boot counting across watchdog resets,
@@ -17,20 +20,17 @@ namespace {
 inline constexpr std::uint32_t kScratchMagic = 0xC0501A7Eu;
 
 void print_banner(const rp2040::usb::UsbSerial& usb, const auto& wdt, std::uint32_t boot_count) {
-  usb.writeln();
-  usb.writeln("=== Consulate Bare-Metal RP2040 Watchdog Demo ===");
-  usb.write_all("Boot #");
-  usb.write_uint(boot_count);
-  usb.write_all(" | reboot_cause=");
+  const char* cause = "POWER-ON / RUN RESET";
   if (wdt.enable_caused_reboot()) {
-    usb.writeln("WATCHDOG TIMEOUT (unfed!)");
+    cause = "WATCHDOG TIMEOUT (unfed!)";
   } else if (wdt.caused_reboot()) {
-    usb.writeln("SOFTWARE WATCHDOG REBOOT");
-  } else {
-    usb.writeln("POWER-ON / RUN RESET");
+    cause = "SOFTWARE WATCHDOG REBOOT";
   }
-  usb.writeln("Watchdog armed for 3000 ms (fed every 500 ms).");
-  usb.writeln("Commands: [h]ang (starve watchdog), [r]eboot now, [s]tatus");
+  io::println(usb);
+  io::println(usb, "=== Consulate Bare-Metal RP2040 Watchdog Demo ===");
+  io::println(usb, "Boot #{} | reboot_cause={}", boot_count, cause);
+  io::println(usb, "Watchdog armed for 3000 ms (fed every 500 ms).");
+  io::println(usb, "Commands: [h]ang (starve watchdog), [r]eboot now, [s]tatus");
 }
 
 }  // namespace
@@ -78,21 +78,17 @@ int main() {
         case 'h':
         case 'H':
           simulate_hang = true;
-          usb.writeln("Simulating hang — stopped feeding watchdog! Expect reboot in ~3s...");
+          io::println(usb, "Simulating hang — stopped feeding watchdog! Expect reboot in ~3s...");
           break;
         case 'r':
         case 'R':
-          usb.writeln("Triggering clean software watchdog reboot in 100 ms...");
+          io::println(usb, "Triggering clean software watchdog reboot in 100 ms...");
           watchdog.reboot(100u);
           break;
         case 's':
         case 'S':
-          usb.write_all("boot=#");
-          usb.write_uint(boot_count);
-          usb.write_all(" remaining=");
-          usb.write_uint(watchdog.time_remaining_ms());
-          usb.write_all(" ms | hanging=");
-          usb.writeln(simulate_hang ? "YES" : "NO");
+          io::println(usb, "boot=#{} remaining={} ms | hanging={}", boot_count, watchdog.time_remaining_ms(),
+                      simulate_hang ? "YES" : "NO");
           break;
         default:
           break;
@@ -107,12 +103,8 @@ int main() {
 
     if (connected && (now - last_log_us) >= 1'000'000u) {
       last_log_us = now;
-      usb.write_all("[boot #");
-      usb.write_uint(boot_count);
-      usb.write_all("] remaining=");
-      usb.write_uint(watchdog.time_remaining_ms());
-      usb.write_all(" ms | state=");
-      usb.writeln(simulate_hang ? "STARVING" : "FED");
+      io::println(usb, "[boot #{}] remaining={} ms | state={}", boot_count, watchdog.time_remaining_ms(),
+                  simulate_hang ? "STARVING" : "FED");
     }
   }
 }

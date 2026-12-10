@@ -5,6 +5,7 @@ execute_process(
     "-D${DEFINE}"
     "-I${INCLUDE_MMIO}"
     "-I${INCLUDE_RP2040}"
+    "-I${INCLUDE_CORE}"
     "${SOURCE}"
   RESULT_VARIABLE rc
   OUTPUT_VARIABLE out

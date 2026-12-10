@@ -9,7 +9,7 @@ CompileFlags:
     - -Wextra
     - -Wpedantic
     - -I/home/geagaa/projects/embedded-cpp/playground/libs/mmio/include
-    - -I/home/geagaa/projects/embedded-cpp/playground/libs/util/include
+    - -I/home/geagaa/projects/embedded-cpp/playground/libs/core/include
     - -I/home/geagaa/projects/embedded-cpp/playground/libs/drivers/include
     - -I/home/geagaa/projects/embedded-cpp/playground/libs/rp2040/include
     - -isystem
