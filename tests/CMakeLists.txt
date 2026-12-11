@@ -17,6 +17,7 @@ gtest_discover_tests(consulate-mmio-tests)
 add_executable(consulate-core-tests
   core/TestRingBuffer.cpp
   core/TestAsync.cpp
+  core/TestTimerQueue.cpp
   core/TestFormat.cpp
   core/TestDefaultSink.cpp
   core/TestCommands.cpp
@@ -48,7 +49,8 @@ add_executable(consulate-rp2040-tests
   rp2040/TestMulticore.cpp
 )
 target_include_directories(consulate-rp2040-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(consulate-rp2040-tests PRIVATE consulate::rp2040 gtest_main)
+# consulate::core is test-only here: it supplies the AlarmHw concept that TimerAlarm is checked against.
+target_link_libraries(consulate-rp2040-tests PRIVATE consulate::rp2040 consulate::core gtest_main)
 target_compile_options(consulate-rp2040-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-rp2040-tests)
 

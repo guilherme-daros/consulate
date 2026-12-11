@@ -3,9 +3,11 @@
 #include <chrono>
 #include <cstdint>
 
+#include "consulate/async/TimerQueue.hpp"
 #include "mmio/AtomicOps.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/hal/Timer.hpp"
+#include "rp2040/hal/TimerAlarm.hpp"
 
 namespace {
 
@@ -123,4 +125,89 @@ TEST(Rp2040TimerTest, AlarmsIrqsAndPauseControls) {
   timer.set_debug_pause(/*core0=*/true, /*core1=*/false);
   EXPECT_TRUE(regs.dbgpause.read<SimTimerRegs::DbgPause::Dbg0>());
   EXPECT_FALSE(regs.dbgpause.read<SimTimerRegs::DbgPause::Dbg1>());
+}
+
+// ----- TimerAlarm: hardware policy for consulate::async::TimerQueue -----
+
+namespace {
+using SimAlarm0 = rp2040::hal::TimerAlarm<0, SimOps>;
+using SimAlarm2 = rp2040::hal::TimerAlarm<2, SimOps>;
+
+static_assert(consulate::async::AlarmHw<SimAlarm0>);
+static_assert(SimAlarm0::irq() == rp2040::hal::Irq::Timer0);
+static_assert(SimAlarm2::irq() == rp2040::hal::Irq::Timer2);
+}  // namespace
+
+TEST(Rp2040TimerAlarmTest, ArmProgramsTheLowWordOfTheTargetWithoutForcingWhenItIsAhead) {
+  SimTimerRegs regs{};
+  SimTimer timer(regs);
+  SimAlarm2 alarm(timer);
+
+  set_sim_time(regs, 10'000u);
+  alarm.arm(10'250u);
+  EXPECT_EQ(regs.alarm[2].read(), 10'250u);
+  EXPECT_EQ(regs.intf.read(), 0u);
+  EXPECT_EQ(alarm.now_us(), 10'000u);
+}
+
+TEST(Rp2040TimerAlarmTest, ATargetBehindTheCounterForcesTheInterruptInsteadOfWaitingForTheWrap) {
+  SimTimerRegs regs{};
+  SimTimer timer(regs);
+  SimAlarm0 alarm(timer);
+
+  set_sim_time(regs, 10'000u);
+  alarm.arm(9'000u);
+  EXPECT_EQ(regs.intf.read(), 1u << 0);
+
+  alarm.acknowledge();
+  EXPECT_EQ(regs.intf.read(), 0u);
+  EXPECT_EQ(regs.intr.read(), 1u << 0);
+
+  alarm.arm(10'000u);  // exactly "now": the counter has moved on by the time it could match
+  EXPECT_EQ(regs.intf.read(), 1u << 0);
+}
+
+TEST(Rp2040TimerAlarmTest, ADistantTargetIsClampedToTheSignedCompareHorizon) {
+  SimTimerRegs regs{};
+  SimTimer timer(regs);
+  SimAlarm0 alarm(timer);
+
+  set_sim_time(regs, 0x1'0000'0100u);
+  alarm.arm(0x1'0000'0100u + 10'000'000'000ull);
+  EXPECT_EQ(regs.alarm[0].read(), 0x100u + 0x7fff'ffffu);
+  EXPECT_EQ(regs.intf.read(), 0u);
+}
+
+TEST(Rp2040TimerAlarmTest, TheTargetIsComputedAcrossTheLow32BitWrap) {
+  SimTimerRegs regs{};
+  SimTimer timer(regs);
+  SimAlarm0 alarm(timer);
+
+  constexpr auto kNow = std::uint64_t{0xffff'ff00u};
+  set_sim_time(regs, kNow);
+  alarm.arm(kNow + 1000u);  // crosses 2^32: the compare register holds the wrapped low word
+  EXPECT_EQ(regs.alarm[0].read(), 744u);
+  EXPECT_EQ(regs.intf.read(), 0u) << "the wrapped target is still ahead of the counter";
+}
+
+TEST(Rp2040TimerAlarmTest, DisarmReleasesAForcedInterrupt) {
+  SimTimerRegs regs{};
+  SimTimer timer(regs);
+  SimAlarm0 alarm(timer);
+
+  set_sim_time(regs, 10'000u);
+  alarm.arm(1u);
+  ASSERT_EQ(regs.intf.read(), 1u << 0);
+  alarm.disarm();
+  EXPECT_EQ(regs.intf.read(), 0u);
+  EXPECT_EQ(regs.armed.read(), 1u << 0);
+}
+
+TEST(Rp2040TimerAlarmTest, EnableUnmasksOnlyItsOwnAlarm) {
+  SimTimerRegs regs{};
+  SimTimer timer(regs);
+  SimAlarm2 alarm(timer);
+
+  alarm.enable();
+  EXPECT_EQ(regs.inte.read(), 1u << 2);
 }

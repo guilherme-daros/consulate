@@ -147,6 +147,18 @@ class Timer {
     regs_.intr.template clear_flags<mmio::FlagField<typename Regs::Intr, AlarmNum>>();
   }
 
+  // Forces (or releases) the alarm interrupt through TIMER INTF regardless of the counter. A forced interrupt stays
+  // pending until force_alarm_irq<N>(false); the usual clear_alarm_irq<N>() does not release it.
+  template <unsigned AlarmNum>
+  void force_alarm_irq(bool forced) noexcept {
+    static_assert(AlarmNum < regs::kNumTimerAlarms, "RP2040 Timer only has alarms 0..3!");
+    if (forced) {
+      regs_.intf.template set<mmio::FlagField<typename Regs::Intf, AlarmNum>>();
+    } else {
+      regs_.intf.template clear<mmio::FlagField<typename Regs::Intf, AlarmNum>>();
+    }
+  }
+
   template <unsigned AlarmNum>
   bool is_alarm_irq_pending() const noexcept {
     static_assert(AlarmNum < regs::kNumTimerAlarms, "RP2040 Timer only has alarms 0..3!");
