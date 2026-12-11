@@ -21,6 +21,12 @@ struct consulate::io::Formatter<RestrictedType> {
   static void format(const RestrictedType&, const consulate::io::FormatSpec&, consulate::io::OutputStream) noexcept {}
 };
 
+#if defined(TEST_FAIL_FMT_BAD_DEFAULT_SINK)
+struct consulate::io::DefaultSink {
+  using type = int;
+};
+#endif
+
 int main() {
   NullSink sink;
 
@@ -50,6 +56,12 @@ int main() {
 #elif defined(TEST_FAIL_FMT_CUSTOM_REJECT)
   RestrictedType r{};
   consulate::io::print(sink, "{:x}", r);
+#elif defined(TEST_FAIL_FMT_NO_DEFAULT_SINK)
+  (void)sink;
+  consulate::io::println("missing default sink");
+#elif defined(TEST_FAIL_FMT_BAD_DEFAULT_SINK)
+  (void)sink;
+  consulate::io::println("invalid default sink");
 #else
 #error "Define a TEST_FAIL_FMT_* macro"
 #endif

@@ -18,6 +18,7 @@ add_executable(consulate-core-tests
   core/TestRingBuffer.cpp
   core/TestAsync.cpp
   core/TestFormat.cpp
+  core/TestDefaultSink.cpp
 )
 target_link_libraries(consulate-core-tests PRIVATE consulate::core gtest_main)
 target_compile_options(consulate-core-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
@@ -83,3 +84,5 @@ add_compile_fail_test(FormatIntPrecision     core/TestFormatCompileFail.cpp TEST
 add_compile_fail_test(FormatStrZeroPad       core/TestFormatCompileFail.cpp TEST_FAIL_FMT_STR_ZERO_PAD        "format_error_zero_pad_not_allowed")
 add_compile_fail_test(FormatRuntimeString    core/TestFormatCompileFail.cpp TEST_FAIL_FMT_RUNTIME_STRING      "not a constant expression|consteval")
 add_compile_fail_test(FormatCustomReject     core/TestFormatCompileFail.cpp TEST_FAIL_FMT_CUSTOM_REJECT       "format_error_custom_formatter_rejected_spec")
+add_compile_fail_test(FormatNoDefaultSink    core/TestFormatCompileFail.cpp TEST_FAIL_FMT_NO_DEFAULT_SINK     "No default sink configured")
+add_compile_fail_test(FormatBadDefaultSink   core/TestFormatCompileFail.cpp TEST_FAIL_FMT_BAD_DEFAULT_SINK    "DefaultSink target must provide static")
