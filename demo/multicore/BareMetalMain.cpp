@@ -1,0 +1,217 @@
+#include <cstdint>
+
+#include "consulate/io/Format.hpp"
+#include "consulate/sync/RingBuffer.hpp"
+#include "rp2040/board/Pico.hpp"
+#include "rp2040/hal/Multicore.hpp"
+#include "rp2040/hal/Nvic.hpp"
+#include "rp2040/hal/SpinLock.hpp"
+#include "rp2040/hal/Timer.hpp"
+#include "rp2040/usb/UsbSerial.hpp"
+
+using namespace consulate;
+
+struct consulate::io::DefaultSink {
+  using type = rp2040::usb::UsbSerial;
+};
+
+// Standalone bare-metal RP2040 dual-core demo (zero pico-sdk, zero newlib, zero printf, zero heap).
+//
+//   Core 0: USB CDC console + SIO_IRQ_PROC0 handler that moves Core 1's replies into a lock-free RingBuffer.
+//   Core 1: owns the onboard LED (blink period set from Core 0), does background number crunching, and answers
+//           pings. Its work counters are shared with Core 0 through a hardware SpinLock<0>.
+//
+// Core -> core traffic uses the 8-deep SIO mailbox FIFOs; each word is `(tag << 24) | 24-bit payload`.
+
+namespace {
+
+enum class Tag : std::uint8_t {
+  SetBlinkPeriodMs = 1,  // Core 0 -> Core 1
+  Ping = 2,              // Core 0 -> Core 1
+  Pong = 3,              // Core 1 -> Core 0, payload = Core 1's CPUID + 1
+};
+
+constexpr std::uint32_t pack(Tag tag, std::uint32_t payload = 0u) {
+  return (static_cast<std::uint32_t>(tag) << 24u) | (payload & 0x00ffffffu);
+}
+constexpr Tag tag_of(std::uint32_t word) { return static_cast<Tag>(word >> 24u); }
+constexpr std::uint32_t payload_of(std::uint32_t word) { return word & 0x00ffffffu; }
+
+struct Core1Stats {
+  std::uint32_t iterations{};
+  std::uint32_t checksum{};
+};
+
+constexpr std::uint32_t kMinBlinkMs = 25u;
+constexpr std::uint32_t kMaxBlinkMs = 2000u;
+
+rp2040::hal::Core1Stack<512> g_core1_stack;
+sync::RingBuffer<std::uint32_t, 16> g_replies;  // producer: SIO_IRQ_PROC0 ISR, consumer: Core 0 main loop
+Core1Stats g_stats;                             // guarded by g_stats_lock
+rp2040::hal::SpinLock<0> g_stats_lock;
+
+// --- Core 1 ---
+
+[[noreturn]] void core1_main() {
+  rp2040::hal::Timer timer;
+  rp2040::hal::SioFifo fifo;
+  rp2040::hal::Multicore multicore;
+  rp2040::board::pico::OnboardLed led;  // pin was configured by Core 0; Core 1 only toggles it
+
+  auto blink_period_us = std::uint64_t{500'000u};
+  auto next_toggle_us = timer.now_us() + blink_period_us;
+  auto iterations = std::uint32_t{0u};
+  auto state = std::uint32_t{0x1badb002u};
+
+  while (true) {
+    while (const auto word = fifo.try_pop()) {
+      switch (tag_of(*word)) {
+        case Tag::SetBlinkPeriodMs:
+          blink_period_us = std::uint64_t{payload_of(*word)} * 1000u;
+          break;
+        case Tag::Ping:
+          fifo.push_blocking(pack(Tag::Pong, multicore.core_num() + 1u));
+          break;
+        default:
+          break;
+      }
+    }
+
+    // A slice of background work: an LCG/xorshift mix that stands in for real number crunching.
+    for (auto i = 0u; i < 20'000u; ++i) {
+      state = state * 1664525u + 1013904223u;
+      state ^= state >> 13u;
+    }
+    ++iterations;
+
+    {
+      const rp2040::hal::SpinLockGuard<0> guard{g_stats_lock};
+      g_stats = Core1Stats{.iterations = iterations, .checksum = state};
+    }
+
+    if (timer.now_us() >= next_toggle_us) {
+      next_toggle_us += blink_period_us;
+      led.toggle();
+    }
+  }
+}
+
+// --- Core 0 ---
+
+void on_fifo_irq() {
+  rp2040::hal::SioFifo fifo;
+  while (const auto word = fifo.try_pop()) {
+    (void)g_replies.try_push(*word);
+  }
+  fifo.clear_status();
+}
+
+[[nodiscard]] bool start_core1(const rp2040::hal::Multicore<>& multicore) {
+  {
+    const rp2040::hal::SpinLockGuard<0> guard{g_stats_lock};
+    g_stats = Core1Stats{};
+  }
+  const auto result = multicore.launch_core1(core1_main, g_core1_stack);
+  if (!result) {
+    io::println("Core 1 launch failed (error {})", static_cast<std::uint32_t>(result.error()));
+  }
+  return result.has_value();
+}
+
+void print_help() {
+  io::println("Commands: [p]ing Core 1, [+]/[-] blink faster/slower, [s]tatus, [r]elaunch Core 1, [h]elp");
+}
+
+void print_banner(const rp2040::hal::Multicore<>& multicore) {
+  io::println();
+  io::println("==========================================");
+  io::println(" Consulate — RP2040 Bare-Metal Dual Core");
+  io::println(" Console on Core {} | worker on Core 1", multicore.core_num());
+  io::println(" SIO FIFO mailbox + SpinLock<0> + RingBuffer");
+  io::println("==========================================");
+  print_help();
+}
+
+}  // namespace
+
+int main() {
+  rp2040::board::pico::OnboardLed led;
+  led.init(/*initial_on=*/false);
+  rp2040::hal::Timer timer;
+  rp2040::hal::Multicore multicore;
+  rp2040::hal::SioFifo fifo;
+  rp2040::usb::UsbSerial usb;
+
+  // Core 0's FIFO IRQ is core-local: install the handler (shared vector table) and enable it on this core.
+  rp2040::hal::Nvic nvic;
+  nvic.set_handler(multicore.fifo_irq(), on_fifo_irq);
+  nvic.enable(multicore.fifo_irq());
+
+  const auto core1_running = start_core1(multicore);
+  auto blink_ms = std::uint32_t{500u};
+  auto was_connected = false;
+  auto next_report_us = timer.now_us() + 2'000'000u;
+
+  while (true) {
+    usb.poll();
+
+    const auto connected = usb.connected();
+    if (connected && !was_connected) {
+      was_connected = true;
+      print_banner(multicore);
+    } else if (!connected) {
+      was_connected = false;
+    }
+
+    while (const auto byte = usb.read_byte()) {
+      switch (static_cast<char>(*byte)) {
+        case 'p':
+        case 'P':
+          if (!fifo.try_push(pack(Tag::Ping))) {
+            io::println("FIFO to Core 1 is full");
+          }
+          break;
+        case '+':
+        case '-': {
+          blink_ms = (*byte == '+') ? blink_ms / 2u : blink_ms * 2u;
+          blink_ms = blink_ms < kMinBlinkMs ? kMinBlinkMs : (blink_ms > kMaxBlinkMs ? kMaxBlinkMs : blink_ms);
+          if (fifo.try_push(pack(Tag::SetBlinkPeriodMs, blink_ms))) {
+            io::println("blink period -> {} ms", blink_ms);
+          }
+          break;
+        }
+        case 's':
+        case 'S': {
+          const rp2040::hal::SpinLockGuard<0> guard{g_stats_lock};
+          io::println("Core 1: iterations={} checksum={:#010x}", g_stats.iterations, g_stats.checksum);
+          break;
+        }
+        case 'r':
+        case 'R':
+          if (start_core1(multicore)) {
+            blink_ms = 500u;
+            io::println("Core 1 relaunched");
+          }
+          break;
+        case 'h':
+        case 'H':
+          print_help();
+          break;
+        default:
+          break;
+      }
+    }
+
+    while (const auto word = g_replies.try_pop()) {
+      if (tag_of(*word) == Tag::Pong) {
+        io::println("pong from Core {}", payload_of(*word) - 1u);
+      }
+    }
+
+    // If Core 1 never launched, nothing else owns the LED: blink it quickly as an error indicator.
+    if (!core1_running && timer.now_us() >= next_report_us) {
+      next_report_us += 100'000u;
+      led.toggle();
+    }
+  }
+}
