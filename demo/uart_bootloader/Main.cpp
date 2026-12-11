@@ -164,15 +164,18 @@ int main() {
   while (true) {
     usb.poll();
 
-    // If a host terminal/flasher opens the USB CDC port during the boot window, stay in bootloader.
-    if (usb.connected()) {
+    // If a host terminal/flasher opens the USB CDC port during the boot window or 
+    // the force pin is not pulled, stay in bootloader.
+    if (usb.connected() || !force_pin.read_in()) {
       stay_in_bootloader = true;
     }
 
     // Drain incoming USB CDC bytes.
     while (const auto byte = usb.read_byte()) {
+      
       transport.set_active(ActiveChannel::Usb);
       engine.feed_byte(*byte);
+      
       if (engine.host_synced()) {
         stay_in_bootloader = true;
       }
@@ -181,9 +184,12 @@ int main() {
     // Drain incoming hardware UART0 bytes.
     while (uart.is_readable()) {
       const rp2040::hal::RxFrame frame = uart.read_frame_blocking();
+      
       if (!frame.has_error()) {
+        
         transport.set_active(ActiveChannel::Uart);
         engine.feed_byte(frame.data);
+        
         if (engine.host_synced()) {
           stay_in_bootloader = true;
         }
