@@ -19,6 +19,7 @@ This document tracks how `consulate`'s standalone bare-metal C++23 RP2040 librar
 | `watchdog` | `hello_watchdog` | `hal::Watchdog` (RP2040-E1 2× scaling, `PSM.WDSEL`, `std::chrono` timeouts, `SCRATCH0..7`, `reboot`/`reboot_to`), `demo/watchdog` |
 | `rtc` | `hello_rtc`, `rtc_alarm`, `rtc_alarm_repeat` | `hal::Rtc` (`DateTime`, `std::optional` repeating/one-shot `RtcAlarm`, tear-free `RTC_0`-first reads, `RTC_IRQ`), `demo/rtc` |
 | `hello_world/usb`, `usb/device` (CDC) | USB CDC-ACM serial | Upstream TinyUSB `0.18.0` + pure C++23 `hal::UsbDeviceController` + `usb::UsbSerial`, `demo/usb_serial` |
+| `multicore` (core launch + FIFO) | `hello_multicore`, `multicore_fifo_irqs` | `hal::Multicore` (`reset_core1`, `launch_core1` handshake, `Core1Stack`) + `hal::SioFifo` (blocking/non-blocking mailbox, status flags, core-local `SIO_IRQ_PROC0/1`), plus `hal::SpinLock`, `demo/multicore` |
 | `clocks` | `hello_48MHz`, `detached_clk_peri` | `hal::Clocks` (`XOSC`, `PLL_SYS`/`PLL_USB`, glitchless muxes, `rtc_clock_hz()`, `FC0` frequency counter) |
 | `reset` | `hello_reset` | `hal::Resets` (compile-time multi-block reset/unreset, `wdsel`) |
 | `flash` (core erase/program) | `program`, `nuke` | `hal::bootrom` ROM table lookups + SRAM-resident `.time_critical.flash` `hal::Flash` (plus `SimulatedFlash`), exercised on silicon by `demo/uart_bootloader` |
@@ -40,6 +41,7 @@ This document tracks how `consulate`'s standalone bare-metal C++23 RP2040 librar
 | `clocks` | Full 125 MHz bring-up, `PLL_SYS`/`PLL_USB`, `CLK_PERI`/`USB`/`ADC`/`RTC`, `FC0` | `CLK_GPOUT0..3` output helpers (`hello_gpout`) and `CLK_SYS_RESUS` handler (`hello_resus`) |
 | `flash` | Bootrom `erase`/`program` + `boot2` Quad XIP re-entry | XIP cache perf counters (`cache_perfctr`), `xip_stream`, `ssi_dma`, QSPI Flash RUID (`unique_board_id`) |
 | `usb` | Full-Speed USB Device DCD + CDC-ACM | Additional USB device classes (HID, MSC, MIDI — descriptor/config only), USB Host HCD (`usb/host`), Dual (`usb/dual`) |
+| `multicore` | Core launch, FIFO mailbox, IRQs, spinlocks | `multicore_lockout` (pause Core 1 for flash writes) and the function-pointer runner queue (`multicore_runner`, `multicore_runner_queue`) |
 | `spi` / `i2c` | Master mode | Slave mode (`spi_master_slave`, `i2c/slave_mem_i2c`) |
 
 ---
@@ -50,7 +52,6 @@ All underlying register maps already exist in `libs/rp2040/include/rp2040/regs/`
 
 | `pico-examples` Category | Examples | What It Needs in Consulate |
 | --- | --- | --- |
-| `multicore` | `hello_multicore`, `multicore_fifo_irqs`, `multicore_runner`, `multicore_runner_queue` | Core 1 boot handshake over `SIO.FIFO_WR`/`FIFO_RD` + `PSM.FRCE_OFF` + Core 1 stack setup (`hal::SpinLock` is already implemented) |
 | `divider` | `hello_divider` | `SIO` hardware 32-bit signed/unsigned divider wrapper (`DIV_UDIVIDEND`, `DIV_QUOTIENT`, etc.) |
 | `interp` | `hello_interp` | `SIO` hardware interpolators (`INTERP0` / `INTERP1` lane config & pop/peek) |
 | `low_power` | Dormant / sleep wake | `XOSC`/`ROSC` dormant helpers + `CLOCKS.SLEEP_EN*` (pin `DORMANT_WAKE_*` is already in `hal::Gpio`) |
