@@ -349,6 +349,9 @@ class WaitList {
 
   [[nodiscard]] bool empty() const noexcept { return head_ == nullptr; }
 
+  // Longest-waiting node without unlinking it (nullptr if none).
+  [[nodiscard]] WaitNode* front() const noexcept { return head_; }
+
  private:
   WaitNode* head_ = nullptr;
 };

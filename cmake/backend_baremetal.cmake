@@ -89,6 +89,7 @@ add_library(rp2040_usb_cdc STATIC
   "${TINYUSB_SOURCE_DIR}/src/device/usbd_control.c"
   "${TINYUSB_SOURCE_DIR}/src/class/cdc/cdc_device.c"
   "${USB_DIR}/TinyUsbDcd.cpp"
+  "${USB_DIR}/AsyncUsbSerial.cpp"
   "${USB_DIR}/UsbCdcDescriptors.cpp"
 )
 target_include_directories(rp2040_usb_cdc PUBLIC "${USB_DIR}/include")

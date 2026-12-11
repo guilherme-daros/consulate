@@ -19,6 +19,7 @@ add_executable(consulate-core-tests
   core/TestAsync.cpp
   core/TestTimerQueue.cpp
   core/TestChannel.cpp
+  core/TestByteStream.cpp
   core/TestFormat.cpp
   core/TestDefaultSink.cpp
   core/TestCommands.cpp
@@ -37,6 +38,7 @@ gtest_discover_tests(consulate-drivers-tests)
 add_executable(consulate-rp2040-tests
   rp2040/TestUart.cpp
   rp2040/TestGpio.cpp
+  rp2040/TestGpioEvents.cpp
   rp2040/TestTimer.cpp
   rp2040/TestPwm.cpp
   rp2040/TestAdc.cpp
@@ -50,8 +52,7 @@ add_executable(consulate-rp2040-tests
   rp2040/TestMulticore.cpp
 )
 target_include_directories(consulate-rp2040-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-# consulate::core is test-only here: it supplies the AlarmHw concept that TimerAlarm is checked against.
-target_link_libraries(consulate-rp2040-tests PRIVATE consulate::rp2040 consulate::core gtest_main)
+target_link_libraries(consulate-rp2040-tests PRIVATE consulate::rp2040 gtest_main)
 target_compile_options(consulate-rp2040-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-rp2040-tests)
 
