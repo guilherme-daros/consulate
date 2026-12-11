@@ -1,7 +1,9 @@
 #include <cstdint>
 
+#include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
 #include "consulate/sync/RingBuffer.hpp"
+#include "consulate/time/Periodic.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/Nvic.hpp"
@@ -9,6 +11,7 @@
 #include "rp2040/usb/UsbSerial.hpp"
 
 using namespace consulate;
+using namespace std::chrono_literals;
 
 struct consulate::io::DefaultSink {
   using type = rp2040::usb::UsbSerial;
@@ -67,18 +70,15 @@ int main() {
 
   rp2040::hal::Timer timer;
   std::uint32_t irq_count = 0u;
-  std::uint64_t next_self_test_us = timer.now_us() + 2'000'000u;
-  bool was_connected = false;
+  auto self_test = time::Periodic{2s, timer.now_us()};
+  auto link = io::EdgeDetector{};
 
   while (true) {
     serial.poll();
 
     const bool connected = serial.connected();
-    if (connected && !was_connected) {
-      was_connected = true;
+    if (link.update(connected) == io::Edge::Rising) {
       print_banner();
-    } else if (!connected && was_connected) {
-      was_connected = false;
     }
 
     while (const auto ch = serial.read_byte()) {
@@ -87,9 +87,7 @@ int main() {
       }
     }
 
-    const std::uint64_t now_us = timer.now_us();
-    if (now_us >= next_self_test_us) {
-      next_self_test_us = now_us + 2'000'000u;
+    if (self_test.due(timer.now_us())) {
       button.force_irq(rp2040::hal::IrqEvent::EdgeFall, true);
     }
 

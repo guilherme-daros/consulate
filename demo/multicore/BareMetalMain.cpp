@@ -1,8 +1,10 @@
 #include <cstdint>
 
 #include "consulate/io/Commands.hpp"
+#include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
 #include "consulate/sync/RingBuffer.hpp"
+#include "consulate/time/Periodic.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Multicore.hpp"
 #include "rp2040/hal/Nvic.hpp"
@@ -11,6 +13,7 @@
 #include "rp2040/usb/UsbSerial.hpp"
 
 using namespace consulate;
+using namespace std::chrono_literals;
 
 struct consulate::io::DefaultSink {
   using type = rp2040::usb::UsbSerial;
@@ -63,8 +66,7 @@ rp2040::hal::SpinLock<0> g_stats_lock;
   rp2040::hal::Multicore multicore;
   rp2040::board::pico::OnboardLed led;  // pin was configured by Core 0; Core 1 only toggles it
 
-  auto blink_period_us = std::uint64_t{500'000u};
-  auto next_toggle_us = timer.now_us() + blink_period_us;
+  auto blink = time::Periodic{500ms, timer.now_us()};
   auto iterations = std::uint32_t{0u};
   auto state = std::uint32_t{0x1badb002u};
 
@@ -72,7 +74,7 @@ rp2040::hal::SpinLock<0> g_stats_lock;
     while (const auto word = fifo.try_pop()) {
       switch (tag_of(*word)) {
         case Tag::SetBlinkPeriodMs:
-          blink_period_us = std::uint64_t{payload_of(*word)} * 1000u;
+          blink.set_period(std::chrono::milliseconds{payload_of(*word)});
           break;
         case Tag::Ping:
           fifo.push_blocking(pack(Tag::Pong, multicore.core_num() + 1u));
@@ -94,8 +96,7 @@ rp2040::hal::SpinLock<0> g_stats_lock;
       g_stats = Core1Stats{.iterations = iterations, .checksum = state};
     }
 
-    if (timer.now_us() >= next_toggle_us) {
-      next_toggle_us += blink_period_us;
+    if (blink.due(timer.now_us())) {
       led.toggle();
     }
   }
@@ -149,7 +150,7 @@ int main() {
 
   const auto core1_running = start_core1(multicore);
   auto blink_ms = std::uint32_t{500u};
-  auto was_connected = false;
+  auto link = io::EdgeDetector{};
 
   auto commands = io::CommandTable{
       io::Command{"p", "ping Core 1",
@@ -181,18 +182,15 @@ int main() {
       io::HelpCommand{"h"},
   };
 
-  auto next_report_us = timer.now_us() + 2'000'000u;
+  auto error_blink = time::Periodic{100ms, timer.now_us()};
 
   while (true) {
     usb.poll();
 
     const auto connected = usb.connected();
-    if (connected && !was_connected) {
-      was_connected = true;
+    if (link.update(connected) == io::Edge::Rising) {
       print_banner(multicore);
       commands.print_help();
-    } else if (!connected) {
-      was_connected = false;
     }
 
     commands.poll();
@@ -204,8 +202,7 @@ int main() {
     }
 
     // If Core 1 never launched, nothing else owns the LED: blink it quickly as an error indicator.
-    if (!core1_running && timer.now_us() >= next_report_us) {
-      next_report_us += 100'000u;
+    if (!core1_running && error_blink.due(timer.now_us())) {
       led.toggle();
     }
   }

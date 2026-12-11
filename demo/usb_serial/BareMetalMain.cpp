@@ -1,7 +1,9 @@
 #include <cstdint>
 
 #include "consulate/io/Commands.hpp"
+#include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
+#include "consulate/time/Periodic.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Adc.hpp"
 #include "rp2040/hal/Resets.hpp"
@@ -10,6 +12,7 @@
 #include "rp2040/usb/UsbSerial.hpp"
 
 using namespace consulate;
+using namespace std::chrono_literals;
 
 struct consulate::io::DefaultSink {
   using type = rp2040::usb::UsbSerial;
@@ -78,9 +81,9 @@ int main() {
       io::Command{"\r\n", "", [] { io::println(); }},
   };
 
-  bool was_connected = false;
-  std::uint64_t last_heartbeat_us = timer.now_us();
-  std::uint64_t last_blink_us = timer.now_us();
+  auto link = io::EdgeDetector{};
+  auto heartbeat = time::Periodic{2s, timer.now_us()};
+  auto waiting_blink = time::Periodic{500ms, timer.now_us()};
   std::uint32_t tick = 0u;
 
   while (true) {
@@ -89,18 +92,14 @@ int main() {
     const std::uint64_t now = timer.now_us();
     const bool connected = usb.connected();
 
-    if (connected && !was_connected) {
-      was_connected = true;
+    if (link.update(connected) == io::Edge::Rising) {
       print_banner();
       commands.print_help();
-      last_heartbeat_us = now;
-    } else if (!connected && was_connected) {
-      was_connected = false;
+      heartbeat.restart(now);
     }
 
     // Slow LED heartbeat while waiting for a host terminal to connect.
-    if (!connected && (now - last_blink_us) >= 500'000u) {
-      last_blink_us = now;
+    if (!connected && waiting_blink.due(now)) {
       led.toggle();
     }
 
@@ -108,8 +107,7 @@ int main() {
     commands.poll([](char ch) { io::println("echo: '{}' ({:#04x})", ch, static_cast<std::uint8_t>(ch)); });
 
     // Print a status heartbeat every 2 seconds while a terminal is connected.
-    if (connected && (now - last_heartbeat_us) >= 2'000'000u) {
-      last_heartbeat_us = now;
+    if (connected && heartbeat.due(now)) {
       ++tick;
       led.toggle();
       io::print("[#{} uptime={}s] ", tick, static_cast<std::uint32_t>(now / 1'000'000u));
