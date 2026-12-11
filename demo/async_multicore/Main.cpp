@@ -50,12 +50,16 @@ struct Result {
   std::uint32_t core{};
 };
 
+// When a terminal attaches, the host's tty can still have ECHO on for a moment and bounce everything we print straight
+// back at us. Ignore input for this long after a connect, and print the banner only once it is over.
+constexpr auto kSettleTime = 300ms;
+
 enum class PoolId { Core0, Core1 };
 
 using Runtime0 = async::Runtime<4, 128, PoolId::Core0>;
-// Slot sizes come from the real coroutine frames: Core 0 tasks need 52..76 bytes; the worker needs more than 128 (it
-// keeps a Job, a Result and two awaiters alive across suspension points) and fits in 144. A frame that does not fit
-// makes spawn() fail, which this demo shows as a fast LED blink.
+// Slot sizes come from the real coroutine frames: Core 0 tasks need up to about 104 bytes; the worker needs more than
+// 128 (it keeps a Job, a Result and two awaiters alive across suspension points) and fits in 144. A frame that does not
+// fit makes spawn() fail, which this demo shows as a fast LED blink.
 using Runtime1 = async::Runtime<3, 160, PoolId::Core1>;
 
 rp2040::hal::Core1Stack<512> g_core1_stack;
@@ -68,12 +72,15 @@ Doorbell g_bell1;
 
 auto g_led = rp2040::board::pico::OnboardLed{};
 auto g_timer = rp2040::hal::Timer{};
+auto g_alarm0 = rp2040::hal::TimerAlarm<0>{g_timer};  // Core 0's sleep timer
+auto g_sleeper0 = async::TimerQueue{g_alarm0};
 auto g_alarm1 = rp2040::hal::TimerAlarm<1>{g_timer};  // Core 1's private sleep timer
 auto g_sleeper1 = async::TimerQueue{g_alarm1};
 
-std::uint32_t g_next_job_id = 1u;  // Core 0 only
-std::uint32_t g_jobs_sent = 0u;    // Core 0 only
-std::uint32_t g_jobs_done = 0u;    // Core 0 only
+std::uint32_t g_next_job_id = 1u;                  // Core 0 only
+std::uint32_t g_jobs_sent = 0u;                    // Core 0 only
+std::uint32_t g_jobs_done = 0u;                    // Core 0 only
+auto g_ignore_input_until_us = std::uint64_t{0u};  // Core 0 only
 
 // --- Core 1 ---
 
@@ -140,6 +147,10 @@ void on_core1_timer_irq() {
 // --- Core 0 ---
 
 void on_core0_fifo_irq() { g_bell0.on_irq(); }
+void on_core0_timer_irq() {
+  g_alarm0.acknowledge();
+  g_sleeper0.on_alarm();
+}
 
 void print_banner() {
   io::println();
@@ -179,6 +190,9 @@ Runtime0::Task console_task() {
   auto& usb = rp2040::usb::usb_stream();
   while (true) {
     const auto key = static_cast<char>(co_await usb.read_byte());
+    if (g_sleeper0.now_us() < g_ignore_input_until_us) {
+      continue;  // Probably our own output echoed back by the host.
+    }
     if (!g_commands.dispatch(key)) {
       io::println("unknown key '{}' (press h for help)", key);
     }
@@ -187,15 +201,17 @@ Runtime0::Task console_task() {
 
 Runtime0::Task link_task() {
   auto& usb = rp2040::usb::usb_stream();
-  if (usb.backend().connected()) {
-    print_banner();
-    g_commands.print_help();
-  }
+  auto connected = usb.backend().connected();
   while (true) {
-    if (co_await usb.connection_changed()) {
-      print_banner();
-      g_commands.print_help();
+    if (connected) {
+      g_ignore_input_until_us = g_sleeper0.now_us() + std::chrono::microseconds{kSettleTime}.count();
+      co_await g_sleeper0.sleep_for(kSettleTime);
+      if (usb.backend().connected()) {
+        print_banner();
+        g_commands.print_help();
+      }
     }
+    connected = co_await usb.connection_changed();
   }
 }
 
@@ -222,8 +238,11 @@ int main() {
   auto nvic = rp2040::hal::Nvic{};
   nvic.set_handler<rp2040::hal::Irq::SioProc0>(on_core0_fifo_irq);
   nvic.set_handler<rp2040::hal::Irq::SioProc1>(on_core1_fifo_irq);
+  nvic.set_handler<rp2040::hal::Irq::Timer0>(on_core0_timer_irq);
   nvic.set_handler<rp2040::hal::Irq::Timer1>(on_core1_timer_irq);
   nvic.enable<rp2040::hal::Irq::SioProc0>();
+  g_alarm0.enable();
+  nvic.enable<rp2040::hal::Irq::Timer0>();
 
   const auto launched = multicore.launch_core1(core1_main, g_core1_stack);
 
