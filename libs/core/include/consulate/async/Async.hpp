@@ -274,6 +274,87 @@ struct CurrentWakerAwaiter {
 
 [[nodiscard]] constexpr CurrentWakerAwaiter current_waker() noexcept { return {}; }
 
+namespace detail {
+
+// A task suspended on some awaitable. The node lives inside the awaiter, i.e. in the suspended coroutine's frame.
+struct WaitNode {
+  WaitNode* next = nullptr;
+  TaskHeader* task = nullptr;
+  bool linked = false;
+};
+
+// FIFO of suspended tasks, shared by every awaitable (Signal, ValueSignal, EventFlags, Channel). Unless noted, callers
+// hold an IrqLock: the lists are touched from ISRs.
+class WaitList {
+ public:
+  void push_back(WaitNode& node, TaskHeader* task) noexcept {
+    node.task = task;
+    node.next = nullptr;
+    node.linked = true;
+    WaitNode** link = &head_;
+    while (*link != nullptr) {
+      link = &(*link)->next;
+    }
+    *link = &node;
+  }
+
+  // Unlinks and returns the longest-waiting node (nullptr if none). The caller wakes `node->task`.
+  [[nodiscard]] WaitNode* pop_front() noexcept {
+    WaitNode* node = head_;
+    if (node == nullptr) {
+      return nullptr;
+    }
+    head_ = node->next;
+    node->next = nullptr;
+    node->linked = false;
+    return node;
+  }
+
+  // Walks the list in arrival order; every node for which `deliver(node)` returns true is unlinked and its task woken.
+  template <typename Deliver>
+  void release_if(Deliver&& deliver) noexcept {
+    WaitNode** link = &head_;
+    while (*link != nullptr) {
+      WaitNode* node = *link;
+      if (deliver(*node)) {
+        *link = node->next;
+        node->next = nullptr;
+        node->linked = false;
+        node->task->wake();
+      } else {
+        link = &node->next;
+      }
+    }
+  }
+
+  // Takes the lock itself; for awaiter destructors. A task destroyed while waiting must not stay in the list.
+  void cancel(WaitNode& node) noexcept {
+    if (!node.linked) {
+      return;
+    }
+    const IrqLock lock;
+    if (!node.linked) {
+      return;
+    }
+    WaitNode** link = &head_;
+    while (*link != nullptr && *link != &node) {
+      link = &(*link)->next;
+    }
+    if (*link == &node) {
+      *link = node.next;
+    }
+    node.next = nullptr;
+    node.linked = false;
+  }
+
+  [[nodiscard]] bool empty() const noexcept { return head_ == nullptr; }
+
+ private:
+  WaitNode* head_ = nullptr;
+};
+
+}  // namespace detail
+
 class SignalAwaiter;
 
 // ISR-safe notification. Two ways to consume it:
@@ -289,7 +370,14 @@ class Signal {
   Signal& operator=(const Signal&) = delete;
 
   // Callable from an ISR or another coroutine.
-  inline void notify() noexcept;
+  void notify() noexcept {
+    const IrqLock lock;
+    if (detail::WaitNode* waiter = waiters_.pop_front()) {
+      waiter->task->wake();
+      return;
+    }
+    signaled_.store(true, std::memory_order_relaxed);
+  }
 
   void reset() noexcept { signaled_.store(false, std::memory_order_release); }
 
@@ -310,35 +398,19 @@ class Signal {
   friend class SignalAwaiter;
 
   std::atomic<bool> signaled_{false};
-  SignalAwaiter* waiters_ = nullptr;
+  detail::WaitList waiters_{};
 };
 
 // Lives in the awaiting coroutine's frame. If that coroutine is destroyed while waiting, the destructor unlinks it so
 // a later notify() can never touch a dead task.
-class SignalAwaiter {
+class SignalAwaiter : detail::WaitNode {
  public:
   explicit SignalAwaiter(Signal& signal) noexcept : signal_(signal) {}
 
   SignalAwaiter(const SignalAwaiter&) = delete;
   SignalAwaiter& operator=(const SignalAwaiter&) = delete;
 
-  ~SignalAwaiter() noexcept {
-    if (!linked_) {
-      return;
-    }
-    const IrqLock lock;
-    if (!linked_) {
-      return;
-    }
-    SignalAwaiter** link = &signal_.waiters_;
-    while (*link != nullptr && *link != this) {
-      link = &(*link)->next_;
-    }
-    if (*link == this) {
-      *link = next_;
-    }
-    linked_ = false;
-  }
+  ~SignalAwaiter() noexcept { signal_.waiters_.cancel(*this); }
 
   [[nodiscard]] bool await_ready() noexcept { return signal_.consume(); }
 
@@ -351,39 +423,15 @@ class SignalAwaiter {
       signal_.signaled_.store(false, std::memory_order_relaxed);
       return false;
     }
-    task_ = task;
-    next_ = nullptr;
-    SignalAwaiter** link = &signal_.waiters_;
-    while (*link != nullptr) {
-      link = &(*link)->next_;
-    }
-    *link = this;
-    linked_ = true;
+    signal_.waiters_.push_back(*this, task);
     return true;
   }
 
   constexpr void await_resume() const noexcept {}
 
  private:
-  friend class Signal;
-
   Signal& signal_;
-  SignalAwaiter* next_ = nullptr;
-  TaskHeader* task_ = nullptr;
-  bool linked_ = false;
 };
-
-inline void Signal::notify() noexcept {
-  const IrqLock lock;
-  if (SignalAwaiter* waiter = waiters_) {
-    waiters_ = waiter->next_;
-    waiter->next_ = nullptr;
-    waiter->linked_ = false;
-    waiter->task_->wake();
-    return;
-  }
-  signaled_.store(true, std::memory_order_relaxed);
-}
 
 inline SignalAwaiter Signal::operator co_await() noexcept { return SignalAwaiter{*this}; }
 

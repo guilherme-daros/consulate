@@ -18,6 +18,7 @@ add_executable(consulate-core-tests
   core/TestRingBuffer.cpp
   core/TestAsync.cpp
   core/TestTimerQueue.cpp
+  core/TestChannel.cpp
   core/TestFormat.cpp
   core/TestDefaultSink.cpp
   core/TestCommands.cpp
