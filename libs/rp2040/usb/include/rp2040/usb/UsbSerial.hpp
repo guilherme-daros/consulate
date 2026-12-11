@@ -173,7 +173,7 @@ class UsbSerial {
     return static_cast<std::size_t>(tud_cdc_read(out.data(), static_cast<std::uint32_t>(out.size())));
   }
 
-  [[nodiscard]] std::optional<std::uint8_t> read_byte() const noexcept {
+  [[nodiscard]] static std::optional<std::uint8_t> read_byte() noexcept {
     if (available() == 0u) {
       return std::nullopt;
     }

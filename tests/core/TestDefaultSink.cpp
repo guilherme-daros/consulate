@@ -1,9 +1,11 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
+#include "consulate/io/Commands.hpp"
 #include "consulate/io/Format.hpp"
 
 using namespace consulate;
@@ -23,10 +25,31 @@ struct CaptureSerial {
   static void write_all(std::string_view sv) noexcept { buffer().append(sv); }
 };
 
+struct ScriptedInput {
+  static std::string& pending() {
+    static std::string bytes;
+    return bytes;
+  }
+
+  static std::optional<std::uint8_t> read_byte() noexcept {
+    auto& bytes = pending();
+    if (bytes.empty()) {
+      return std::nullopt;
+    }
+    const auto byte = static_cast<std::uint8_t>(bytes.front());
+    bytes.erase(bytes.begin());
+    return byte;
+  }
+};
+
 }  // namespace
 
 struct consulate::io::DefaultSink {
   using type = CaptureSerial;
+};
+
+struct consulate::io::DefaultSource {
+  using type = ScriptedInput;
 };
 
 TEST(DefaultSinkTest, PrintAndPrintlnUseCompileTimeDefaultSink) {
@@ -49,4 +72,42 @@ TEST(DefaultSinkTest, ExplicitSinkCoexistsWithDefaultSink) {
 
   EXPECT_EQ(local.view(), "local=99\n");
   EXPECT_EQ(CaptureSerial::buffer(), "default=7\r\n");
+}
+
+TEST(DefaultSinkTest, CommandTableHelpAndHelpCommandUseDefaultSink) {
+  CaptureSerial::clear();
+
+  auto commands = io::CommandTable{
+      io::Command{"t", "toggle LED", [] {}},
+      io::HelpCommand{"?"},
+  };
+
+  commands.print_help();
+  EXPECT_EQ(CaptureSerial::buffer(), "Commands: [t] toggle LED, [?] help\r\n");
+
+  CaptureSerial::clear();
+  EXPECT_TRUE(commands.dispatch('?'));
+  EXPECT_EQ(CaptureSerial::buffer(), "Commands: [t] toggle LED, [?] help\r\n");
+}
+
+TEST(DefaultSinkTest, CommandTablePollReadsFromDefaultSource) {
+  auto log = std::string{};
+  auto commands = io::CommandTable{
+      io::Command{"a", "", [&] { log += 'A'; }},
+      io::Command{"b", "", [&] { log += 'B'; }},
+  };
+
+  ScriptedInput::pending() = "abxB";
+  EXPECT_EQ(commands.poll(), 3u);
+  EXPECT_EQ(log, "ABB");
+  EXPECT_TRUE(ScriptedInput::pending().empty());
+}
+
+TEST(DefaultSinkTest, CommandTablePollWithFallbackReadsFromDefaultSource) {
+  auto unmatched = std::string{};
+  auto commands = io::CommandTable{io::Command{"a", "", [] {}}};
+
+  ScriptedInput::pending() = "xay";
+  EXPECT_EQ(commands.poll([&](char key) { unmatched.push_back(key); }), 1u);
+  EXPECT_EQ(unmatched, "xy");
 }

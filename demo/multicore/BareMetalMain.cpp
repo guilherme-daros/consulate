@@ -1,5 +1,6 @@
 #include <cstdint>
 
+#include "consulate/io/Commands.hpp"
 #include "consulate/io/Format.hpp"
 #include "consulate/sync/RingBuffer.hpp"
 #include "rp2040/board/Pico.hpp"
@@ -12,6 +13,10 @@
 using namespace consulate;
 
 struct consulate::io::DefaultSink {
+  using type = rp2040::usb::UsbSerial;
+};
+
+struct consulate::io::DefaultSource {
   using type = rp2040::usb::UsbSerial;
 };
 
@@ -118,10 +123,6 @@ void on_fifo_irq() {
   return result.has_value();
 }
 
-void print_help() {
-  io::println("Commands: [p]ing Core 1, [+]/[-] blink faster/slower, [s]tatus, [r]elaunch Core 1, [h]elp");
-}
-
 void print_banner(const auto& multicore) {
   io::println();
   io::println("==========================================");
@@ -129,7 +130,6 @@ void print_banner(const auto& multicore) {
   io::println(" Console on Core {} | worker on Core 1", multicore.core_num());
   io::println(" SIO FIFO mailbox + SpinLock<0> + RingBuffer");
   io::println("==========================================");
-  print_help();
 }
 
 }  // namespace
@@ -150,6 +150,37 @@ int main() {
   const auto core1_running = start_core1(multicore);
   auto blink_ms = std::uint32_t{500u};
   auto was_connected = false;
+
+  auto commands = io::CommandTable{
+      io::Command{"p", "ping Core 1",
+                  [&] {
+                    if (!fifo.try_push(pack(Tag::Ping))) {
+                      io::println("FIFO to Core 1 is full");
+                    }
+                  }},
+      io::Command{"+-", "blink faster/slower",
+                  [&](char key) {
+                    blink_ms = (key == '+') ? blink_ms / 2u : blink_ms * 2u;
+                    blink_ms = blink_ms < kMinBlinkMs ? kMinBlinkMs : (blink_ms > kMaxBlinkMs ? kMaxBlinkMs : blink_ms);
+                    if (fifo.try_push(pack(Tag::SetBlinkPeriodMs, blink_ms))) {
+                      io::println("blink period -> {} ms", blink_ms);
+                    }
+                  }},
+      io::Command{"s", "status",
+                  [&] {
+                    const rp2040::hal::SpinLockGuard<0> guard{g_stats_lock};
+                    io::println("Core 1: iterations={} checksum={:#010x}", g_stats.iterations, g_stats.checksum);
+                  }},
+      io::Command{"r", "relaunch Core 1",
+                  [&] {
+                    if (start_core1(multicore)) {
+                      blink_ms = 500u;
+                      io::println("Core 1 relaunched");
+                    }
+                  }},
+      io::HelpCommand{"h"},
+  };
+
   auto next_report_us = timer.now_us() + 2'000'000u;
 
   while (true) {
@@ -159,48 +190,12 @@ int main() {
     if (connected && !was_connected) {
       was_connected = true;
       print_banner(multicore);
+      commands.print_help();
     } else if (!connected) {
       was_connected = false;
     }
 
-    while (const auto byte = usb.read_byte()) {
-      switch (static_cast<char>(*byte)) {
-        case 'p':
-        case 'P':
-          if (!fifo.try_push(pack(Tag::Ping))) {
-            io::println("FIFO to Core 1 is full");
-          }
-          break;
-        case '+':
-        case '-': {
-          blink_ms = (*byte == '+') ? blink_ms / 2u : blink_ms * 2u;
-          blink_ms = blink_ms < kMinBlinkMs ? kMinBlinkMs : (blink_ms > kMaxBlinkMs ? kMaxBlinkMs : blink_ms);
-          if (fifo.try_push(pack(Tag::SetBlinkPeriodMs, blink_ms))) {
-            io::println("blink period -> {} ms", blink_ms);
-          }
-          break;
-        }
-        case 's':
-        case 'S': {
-          const rp2040::hal::SpinLockGuard<0> guard{g_stats_lock};
-          io::println("Core 1: iterations={} checksum={:#010x}", g_stats.iterations, g_stats.checksum);
-          break;
-        }
-        case 'r':
-        case 'R':
-          if (start_core1(multicore)) {
-            blink_ms = 500u;
-            io::println("Core 1 relaunched");
-          }
-          break;
-        case 'h':
-        case 'H':
-          print_help();
-          break;
-        default:
-          break;
-      }
-    }
+    commands.poll();
 
     while (const auto word = g_replies.try_pop()) {
       if (tag_of(*word) == Tag::Pong) {

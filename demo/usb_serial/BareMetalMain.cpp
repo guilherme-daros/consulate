@@ -1,5 +1,6 @@
 #include <cstdint>
 
+#include "consulate/io/Commands.hpp"
 #include "consulate/io/Format.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Adc.hpp"
@@ -11,6 +12,10 @@
 using namespace consulate;
 
 struct consulate::io::DefaultSink {
+  using type = rp2040::usb::UsbSerial;
+};
+
+struct consulate::io::DefaultSource {
   using type = rp2040::usb::UsbSerial;
 };
 
@@ -38,7 +43,6 @@ void print_banner() {
   io::println(" Upstream TinyUSB + C++23 RP2040 DCD");
   io::println(" Zero pico-sdk | Zero malloc | Zero printf");
   io::println(" Silicon: RP2040 B{} @ 125 MHz (USB 48 MHz)", rev);
-  io::println(" Commands: [t]oggle LED, [r]ead temp, [i]nfo, [h]elp");
   io::println("==========================================");
 }
 
@@ -58,6 +62,22 @@ int main() {
 
   rp2040::usb::UsbSerial usb;
 
+  auto commands = io::CommandTable{
+      io::Command{"t", "toggle LED",
+                  [&] {
+                    led.toggle();
+                    io::println("LED -> {}", led.is_on() ? "ON" : "OFF");
+                  }},
+      io::Command{"r", "read temp",
+                  [&] {
+                    print_temp(adc);
+                    io::println();
+                  }},
+      io::Command{"i", "info", [] { print_banner(); }},
+      io::HelpCommand{"h"},
+      io::Command{"\r\n", "", [] { io::println(); }},
+  };
+
   bool was_connected = false;
   std::uint64_t last_heartbeat_us = timer.now_us();
   std::uint64_t last_blink_us = timer.now_us();
@@ -72,6 +92,7 @@ int main() {
     if (connected && !was_connected) {
       was_connected = true;
       print_banner();
+      commands.print_help();
       last_heartbeat_us = now;
     } else if (!connected && was_connected) {
       was_connected = false;
@@ -83,37 +104,8 @@ int main() {
       led.toggle();
     }
 
-    // Service incoming interactive commands or echo characters.
-    while (const auto byte = usb.read_byte()) {
-      const char ch = static_cast<char>(*byte);
-      switch (ch) {
-        case 't':
-        case 'T':
-          led.toggle();
-          io::println("LED -> {}", led.is_on() ? "ON" : "OFF");
-          break;
-        case 'r':
-        case 'R':
-          print_temp(adc);
-          io::println();
-          break;
-        case 'i':
-        case 'I':
-          print_banner();
-          break;
-        case 'h':
-        case 'H':
-          io::println("Commands: [t]oggle LED, [r]ead temp, [i]nfo, [h]elp (any other key echoes)");
-          break;
-        case '\r':
-        case '\n':
-          io::println();
-          break;
-        default:
-          io::println("echo: '{}' ({:#04x})", ch, *byte);
-          break;
-      }
-    }
+    // Run interactive commands; any other key is echoed back.
+    commands.poll([](char ch) { io::println("echo: '{}' ({:#04x})", ch, static_cast<std::uint8_t>(ch)); });
 
     // Print a status heartbeat every 2 seconds while a terminal is connected.
     if (connected && (now - last_heartbeat_us) >= 2'000'000u) {
