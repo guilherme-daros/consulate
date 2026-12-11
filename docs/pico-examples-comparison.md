@@ -25,7 +25,7 @@ This document tracks how `consulate`'s standalone bare-metal C++23 RP2040 librar
 | `flash` (core erase/program) | `program`, `nuke` | `hal::bootrom` ROM table lookups + SRAM-resident `.time_critical.flash` `hal::Flash` (plus `SimulatedFlash`), exercised on silicon by `demo/uart_bootloader` |
 | `spi` | `bme280`, `max7219`, `mpu9250`, `ssd1309`, `spi_flash` | PL022 Master `hal::Spi<0..1>` (`drivers::SpiBus`, `std::expected` + `std::span`); external chip drivers not yet written |
 | `i2c` | `bus_scan`, `bmp280`, `lcd_1602`, `lis3dh`, `ina2xx`, etc. | DW_apb_i2c Master `hal::I2c<0..1>` (`drivers::I2cBus`, abort decoding); external chip drivers not yet written |
-| `async_context` | `simple_at_time_worker` | Zero-heap C++23 coroutine `consulate::async::Executor` + `Signal` + `WFI`, `demo/async_blink` |
+| `async_context` | `simple_at_time_worker` | Zero-heap C++23 coroutine `consulate::async::Executor` (waker-driven) + awaitable `Signal` + `WFI`, `demo/async_blink` |
 | Custom RP2040 Serial Bootloader | Software counterpart to RP2350 `bootloaders/uart` | Dual USB CDC + `UART0` CRC32 bootloader (`0x10000000..0x10007FFF`) + `rp2040_app.ld` (`0x10008000`) + `scripts/flash-uart`, `demo/uart_bootloader` |
 
 ---
