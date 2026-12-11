@@ -106,7 +106,7 @@ void on_fifo_irq() {
   fifo.clear_status();
 }
 
-[[nodiscard]] bool start_core1(const rp2040::hal::Multicore<>& multicore) {
+[[nodiscard]] bool start_core1(const auto& multicore) {
   {
     const rp2040::hal::SpinLockGuard<0> guard{g_stats_lock};
     g_stats = Core1Stats{};
@@ -122,7 +122,7 @@ void print_help() {
   io::println("Commands: [p]ing Core 1, [+]/[-] blink faster/slower, [s]tatus, [r]elaunch Core 1, [h]elp");
 }
 
-void print_banner(const rp2040::hal::Multicore<>& multicore) {
+void print_banner(const auto& multicore) {
   io::println();
   io::println("==========================================");
   io::println(" Consulate — RP2040 Bare-Metal Dual Core");
