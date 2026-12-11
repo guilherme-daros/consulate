@@ -441,3 +441,44 @@ TEST(CoreAsyncTest, StaticallyAllocatedSignalWorks) {
   g_static_signal.notify();
   EXPECT_TRUE(g_static_signal.consume());
 }
+
+TEST(CoreAsyncTest, SpawnsChainAndTheResultReportsSuccess) {
+  async::Signal sig;
+  Exec exec;
+  std::vector<int> log;
+
+  const auto spawned =
+      exec.spawn(ordered_waiter(sig, log, 1)).spawn(ordered_waiter(sig, log, 2)).spawn(ordered_waiter(sig, log, 3));
+  EXPECT_TRUE(spawned);
+  EXPECT_EQ(exec.active_tasks(), 3u);
+  EXPECT_EQ(exec.ready_tasks(), 3u);
+}
+
+TEST(CoreAsyncTest, AChainStopsAtTheFirstFailureAndDestroysTheRestUnstarted) {
+  async::Signal sig;
+  Exec exec;
+  std::vector<int> log;
+  const auto slots_before = Rt::Pool::active_slots();
+
+  const auto spawned = exec.spawn(ordered_waiter(sig, log, 1)).spawn(Task{}).spawn(ordered_waiter(sig, log, 3));
+  EXPECT_FALSE(spawned);
+  EXPECT_EQ(exec.active_tasks(), 1u) << "the spawn before the failure keeps running; the one after was skipped";
+  EXPECT_EQ(Rt::Pool::active_slots(), slots_before + 1u) << "the skipped task's frame must be released, not leaked";
+
+  (void)exec.poll_once();
+  sig.notify();
+  (void)exec.poll_once();
+  EXPECT_EQ(log, (std::vector<int>{1}));
+}
+
+TEST(CoreAsyncTest, AChainAlsoFailsWhenTheExecutorIsFull) {
+  async::Signal sig;
+  Exec exec;
+  std::vector<int> log;
+  auto spawned = exec.spawn(ordered_waiter(sig, log, 1));
+  for (auto i = 2; i <= 16 && spawned; ++i) {
+    spawned = spawned.spawn(ordered_waiter(sig, log, i));
+  }
+  EXPECT_FALSE(spawned);
+  EXPECT_EQ(exec.active_tasks(), 4u) << "Runtime<4, ...> holds four tasks";
+}

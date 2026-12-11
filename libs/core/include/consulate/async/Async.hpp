@@ -524,22 +524,31 @@ class Executor {
   Executor(const Executor&) = delete;
   Executor& operator=(const Executor&) = delete;
 
+  // Outcome of spawn(), and the handle that lets spawns chain:
+  //
+  //   const auto spawned = executor.spawn(a()).spawn(b()).spawn(c());
+  //   if (!spawned) { ... }                  // some task was invalid or there was no free slot
+  //
+  // Once one spawn fails, the rest of the chain is skipped: their tasks are destroyed unstarted, so the result is
+  // all-or-"stopped at the first failure". Tasks spawned before the failure keep running. Converts to bool explicitly,
+  // so `if (!executor.spawn(t))`, `ASSERT_TRUE(executor.spawn(t))` and `a.spawn(x) && b.spawn(y)` all still work.
+  class [[nodiscard]] Spawned {
+   public:
+    // Spawns `task` unless an earlier spawn in this chain already failed.
+    Spawned spawn(Task task) noexcept { return ok_ ? executor_->spawn(std::move(task)) : *this; }
+
+    [[nodiscard]] explicit operator bool() const noexcept { return ok_; }
+
+   private:
+    friend class Executor;
+    constexpr Spawned(Executor& executor, bool ok) noexcept : executor_(&executor), ok_(ok) {}
+
+    Executor* executor_;
+    bool ok_;
+  };
+
   // Takes ownership of `task` and marks it ready; it first runs on the next poll_once().
-  [[nodiscard]] bool spawn(Task task) noexcept {
-    if (!task.valid()) {
-      return false;
-    }
-    for (auto& slot : tasks_) {
-      if (!slot.valid()) {
-        slot = std::move(task);
-        TaskHeader* header = slot.header();
-        header->attach(queue_);
-        queue_.push(header);
-        return true;
-      }
-    }
-    return false;
-  }
+  Spawned spawn(Task task) noexcept { return Spawned{*this, try_spawn(std::move(task))}; }
 
   // Polls the tasks that are ready *now* (each at most once; tasks woken meanwhile wait for the next pass) and
   // reclaims finished task frames. Returns how many tasks were polled.
@@ -602,6 +611,21 @@ class Executor {
   [[nodiscard]] std::size_t ready_tasks() const noexcept { return queue_.size(); }
 
  private:
+  bool try_spawn(Task task) noexcept {
+    if (!task.valid()) {
+      return false;
+    }
+    for (auto& slot : tasks_) {
+      if (!slot.valid()) {
+        slot = std::move(task);
+        TaskHeader* header = slot.header();
+        header->attach(queue_);
+        queue_.push(header);
+        return true;
+      }
+    }
+    return false;
+  }
   template <typename IdleFn>
   void idle_if_nothing_ready(IdleFn& on_idle) noexcept {
     const IrqLock lock;

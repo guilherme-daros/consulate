@@ -127,16 +127,6 @@ Runtime::Task heartbeat_task() {
   }
 }
 
-// A task that does not fit its frame slot cannot run; make that obvious instead of silently losing a feature.
-void spawn_or_blink(Runtime::Executor& executor, Runtime::Task task) {
-  if (!executor.spawn(std::move(task))) {
-    while (true) {
-      g_led.toggle();
-      g_timer.busy_wait(50ms);
-    }
-  }
-}
-
 }  // namespace
 
 int main() {
@@ -156,11 +146,16 @@ int main() {
   nvic.enable<rp2040::hal::Irq::Timer0>();
 
   auto executor = Runtime::Executor{};
-  spawn_or_blink(executor, rp2040::usb::usb_service_task<Runtime::Task>());
-  spawn_or_blink(executor, console_task());
-  spawn_or_blink(executor, link_task());
-  spawn_or_blink(executor, button_task());
-  spawn_or_blink(executor, heartbeat_task());
+  // A task that does not fit its frame slot cannot run; make that obvious instead of silently losing a feature.
+  const auto spawned = executor.spawn(rp2040::usb::usb_service_task<Runtime::Task>())
+                           .spawn(console_task())
+                           .spawn(link_task())
+                           .spawn(button_task())
+                           .spawn(heartbeat_task());
+  while (!spawned) {
+    g_led.toggle();
+    g_timer.busy_wait(50ms);
+  }
 
   // Runs only when no task is ready, with interrupts masked; WFI still wakes on a pending interrupt.
   executor.run_forever([] { asm volatile("wfi"); });
