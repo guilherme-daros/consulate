@@ -16,6 +16,25 @@ if(CONSULATE_IS_TOP_LEVEL)
   set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.bin")
 endif()
 
+include(FetchContent)
+
+set(SML_DIR "" CACHE PATH "Optional path to a local boost-ext/sml checkout")
+if(SML_DIR)
+  set(SML_SOURCE_DIR "${SML_DIR}")
+else()
+  FetchContent_Declare(
+    sml
+    URL https://github.com/boost-ext/sml/archive/refs/tags/v1.2.0.tar.gz
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  )
+  FetchContent_MakeAvailable(sml)
+  set(SML_SOURCE_DIR "${sml_SOURCE_DIR}")
+endif()
+
+add_library(boost-sml INTERFACE)
+target_include_directories(boost-sml SYSTEM INTERFACE "${SML_SOURCE_DIR}/include")
+add_library(boost::sml ALIAS boost-sml)
+
 # --- Header-only libraries ---
 
 # consulate::mmio
@@ -52,7 +71,7 @@ target_include_directories(consulate-rp2040 INTERFACE
   $<INSTALL_INTERFACE:include>
 )
 target_compile_features(consulate-rp2040 INTERFACE cxx_std_23)
-target_link_libraries(consulate-rp2040 INTERFACE consulate::mmio consulate::drivers)
+target_link_libraries(consulate-rp2040 INTERFACE consulate::mmio consulate::drivers boost::sml)
 add_library(consulate::rp2040 ALIAS consulate-rp2040)
 
 # Umbrella target: consulate::all
