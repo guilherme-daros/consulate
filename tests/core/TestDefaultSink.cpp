@@ -90,6 +90,20 @@ TEST(DefaultSinkTest, CommandTableHelpAndHelpCommandUseDefaultSink) {
   EXPECT_EQ(CaptureSerial::buffer(), "Commands: [t] toggle LED, [?] help\r\n");
 }
 
+TEST(DefaultSinkTest, HelpCommandParticipatesInExactFirstMatching) {
+  CaptureSerial::clear();
+  auto upper = 0;
+  auto commands = io::CommandTable{io::HelpCommand{"h"}, io::Command{"H", "", [&] { ++upper; }}};
+
+  EXPECT_TRUE(commands.dispatch('H'));
+  EXPECT_EQ(upper, 1) << "'H' is registered exactly, so it must not fall through to the help command";
+  EXPECT_TRUE(CaptureSerial::buffer().empty());
+
+  EXPECT_TRUE(commands.dispatch('h'));
+  EXPECT_EQ(upper, 1);
+  EXPECT_FALSE(CaptureSerial::buffer().empty()) << "'h' matches the help command exactly";
+}
+
 TEST(DefaultSinkTest, CommandTablePollReadsFromDefaultSource) {
   auto log = std::string{};
   auto commands = io::CommandTable{
