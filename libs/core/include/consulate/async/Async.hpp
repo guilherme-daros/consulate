@@ -6,19 +6,54 @@
 #include <coroutine>
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 #include <utility>
 
-// Zero-heap-allocation C++23 coroutine runtime & cooperative WFI executor.
+// Zero-heap-allocation C++23 coroutine runtime & waker-driven WFI executor.
 //
 // Designed for bare-metal ARM Cortex-M0+ (-nostdlib -fno-exceptions):
 //   - Coroutine frames are allocated out of a fixed-size static slot pool
-//     (StaticFramePool<SlotBytes, MaxSlots>) — never calls malloc or global new.
-//   - Signal uses single-copy atomic load/store (lock-free on ARMv6-M, ISR-safe).
-//   - Executor polls ready tasks and invokes an idle hook (e.g. WFI or host step).
+//     (StaticFramePool<SlotBytes, MaxSlots, PoolId>) - never calls malloc or global new.
+//     `PoolId` (any structural NTTP, e.g. an enum) keeps pools of otherwise identical shape apart, so two executors
+//     (e.g. one per core) never share allocation state. Use Runtime<...> to keep Task and Executor in sync.
+//   - Event driven: every task owns a TaskHeader (embedded in its coroutine promise). A suspended task is only polled
+//     after something *woke* it: Signal::notify() (callable from an ISR), a Waker, or yield(). Tasks nobody woke are
+//     not touched, and when no task is ready the executor sleeps (WFI) instead of spinning.
+//   - Cortex-M0+ (ARMv6-M) has no atomic read-modify-write instructions, so the run queue and waiter lists are guarded
+//     by a PRIMASK critical section (IrqLock) rather than std::atomic RMW (which would need libatomic).
+//   - One executor per core. Waking a task from another *core* is not supported here (route it through an interrupt
+//     into a local Signal); waking from an ISR on the same core is.
 
 namespace consulate::async {
 
-template <std::size_t SlotBytes, std::size_t MaxSlots>
+// RAII PRIMASK critical section; nests safely (restores the previous PRIMASK, not "enabled").
+class IrqLock {
+ public:
+  IrqLock() noexcept {
+#if defined(__arm__) || defined(__thumb__)
+    asm volatile("mrs %0, primask\n\tcpsid i" : "=r"(saved_)::"memory");
+#else
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+#endif
+  }
+
+  ~IrqLock() noexcept {
+#if defined(__arm__) || defined(__thumb__)
+    asm volatile("msr primask, %0" ::"r"(saved_) : "memory");
+#else
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+#endif
+  }
+
+  IrqLock(const IrqLock&) = delete;
+  IrqLock& operator=(const IrqLock&) = delete;
+
+ private:
+  [[maybe_unused]] std::uint32_t saved_ = 0u;
+};
+
+// Pool memory is touched from thread context only (coroutine creation/destruction), never from an ISR.
+template <std::size_t SlotBytes, std::size_t MaxSlots, auto PoolId = 0>
 class StaticFramePool {
  public:
   static void* allocate(std::size_t bytes) noexcept {
@@ -66,46 +101,299 @@ class StaticFramePool {
   inline static std::array<bool, MaxSlots> used_{};
 };
 
-// Cooperative yield awaiter: suspends once and resumes on the next executor poll.
+class RunQueue;
+
+// Per-task scheduling state, embedded in the coroutine promise (so it lives and dies with the coroutine frame).
+class TaskHeader {
+ public:
+  TaskHeader() noexcept = default;
+  inline ~TaskHeader() noexcept;  // Unlinks itself from the run queue if destroyed while still queued.
+
+  TaskHeader(const TaskHeader&) = delete;
+  TaskHeader& operator=(const TaskHeader&) = delete;
+
+  // Marks the task ready to run. Idempotent while already queued; ignored before the task is spawned.
+  // Safe from an ISR or another coroutine on the same core.
+  inline void wake() noexcept;
+
+  // Executor plumbing: binds the task to the run queue it is woken onto.
+  void attach(RunQueue& queue) noexcept { queue_ = &queue; }
+
+ private:
+  friend class RunQueue;
+
+  TaskHeader* next_ = nullptr;
+  RunQueue* queue_ = nullptr;
+  bool queued_ = false;
+};
+
+// Intrusive FIFO of ready tasks. All mutation happens inside an IrqLock, so push() is ISR-safe.
+class RunQueue {
+ public:
+  void push(TaskHeader* task) noexcept {
+    const IrqLock lock;
+    if (task->queued_) {
+      return;
+    }
+    task->queued_ = true;
+    task->next_ = nullptr;
+    if (tail_ != nullptr) {
+      tail_->next_ = task;
+    } else {
+      head_ = task;
+    }
+    tail_ = task;
+    ++size_;
+  }
+
+  [[nodiscard]] TaskHeader* pop() noexcept {
+    const IrqLock lock;
+    TaskHeader* task = head_;
+    if (task == nullptr) {
+      return nullptr;
+    }
+    head_ = task->next_;
+    if (head_ == nullptr) {
+      tail_ = nullptr;
+    }
+    task->next_ = nullptr;
+    task->queued_ = false;
+    --size_;
+    return task;
+  }
+
+  void remove(TaskHeader* task) noexcept {
+    const IrqLock lock;
+    if (!task->queued_) {
+      return;
+    }
+    TaskHeader* prev = nullptr;
+    for (TaskHeader* cur = head_; cur != nullptr; prev = cur, cur = cur->next_) {
+      if (cur != task) {
+        continue;
+      }
+      if (prev != nullptr) {
+        prev->next_ = cur->next_;
+      } else {
+        head_ = cur->next_;
+      }
+      if (tail_ == cur) {
+        tail_ = prev;
+      }
+      cur->next_ = nullptr;
+      cur->queued_ = false;
+      --size_;
+      return;
+    }
+  }
+
+  [[nodiscard]] std::size_t size() const noexcept {
+    const IrqLock lock;
+    return size_;
+  }
+
+  // Caller must already hold an IrqLock (used for the "sleep only if nothing is ready" check).
+  [[nodiscard]] bool empty_locked() const noexcept { return head_ == nullptr; }
+
+ private:
+  TaskHeader* head_ = nullptr;
+  TaskHeader* tail_ = nullptr;
+  std::size_t size_ = 0u;
+};
+
+inline TaskHeader::~TaskHeader() noexcept {
+  if (queue_ != nullptr) {
+    queue_->remove(this);
+  }
+}
+
+inline void TaskHeader::wake() noexcept {
+  if (queue_ != nullptr) {
+    queue_->push(this);
+  }
+}
+
+// Handle that wakes one task. Valid only while that task's coroutine is alive.
+class Waker {
+ public:
+  constexpr Waker() noexcept = default;
+  explicit constexpr Waker(TaskHeader* task) noexcept : task_(task) {}
+
+  void wake() const noexcept {
+    if (task_ != nullptr) {
+      task_->wake();
+    }
+  }
+
+  [[nodiscard]] explicit constexpr operator bool() const noexcept { return task_ != nullptr; }
+
+ private:
+  TaskHeader* task_ = nullptr;
+};
+
+namespace detail {
+
+// Awaiters get the *typed* coroutine handle so they can reach the task's header.
+template <typename Promise>
+[[nodiscard]] TaskHeader* header_of(std::coroutine_handle<Promise> handle) noexcept {
+  static_assert(std::is_base_of_v<TaskHeader, Promise>, "co_await on an async awaitable needs an async::StaticTask");
+  return &handle.promise();
+}
+
+}  // namespace detail
+
+// Cooperative yield: re-queues the task behind everything already ready, so it runs again on the next executor pass.
+// A task that loops on yield() never lets the executor sleep; prefer awaiting a Signal.
 struct YieldAwaiter {
   [[nodiscard]] constexpr bool await_ready() const noexcept { return false; }
-  constexpr void await_suspend(std::coroutine_handle<void>) const noexcept {}
+
+  template <typename Promise>
+  void await_suspend(std::coroutine_handle<Promise> handle) const noexcept {
+    detail::header_of(handle)->wake();
+  }
+
   constexpr void await_resume() const noexcept {}
 };
 
 [[nodiscard]] constexpr YieldAwaiter yield() noexcept { return {}; }
 
-// ISR-safe single-producer / single-consumer async notification signal.
+// `Waker w = co_await async::current_waker();` - the calling task's waker, e.g. to hand to an ISR.
+struct CurrentWakerAwaiter {
+  Waker waker{};
+
+  [[nodiscard]] constexpr bool await_ready() const noexcept { return false; }
+
+  template <typename Promise>
+  bool await_suspend(std::coroutine_handle<Promise> handle) noexcept {
+    waker = Waker{detail::header_of(handle)};
+    return false;  // Do not actually suspend.
+  }
+
+  [[nodiscard]] Waker await_resume() const noexcept { return waker; }
+};
+
+[[nodiscard]] constexpr CurrentWakerAwaiter current_waker() noexcept { return {}; }
+
+class SignalAwaiter;
+
+// ISR-safe notification. Two ways to consume it:
+//   co_await signal;                 // suspends until notify(); the task is woken, not polled
+//   while (!signal.consume()) {...}  // legacy polling
+// notify() with no waiter latches a single pending event (it does not count). With waiters, each notify() wakes
+// exactly one, in the order they started waiting, and leaves nothing latched.
 class Signal {
  public:
   constexpr Signal() noexcept = default;
 
+  Signal(const Signal&) = delete;
+  Signal& operator=(const Signal&) = delete;
+
   // Callable from an ISR or another coroutine.
-  void notify() noexcept { signaled_.store(true, std::memory_order_release); }
+  inline void notify() noexcept;
 
   void reset() noexcept { signaled_.store(false, std::memory_order_release); }
 
   [[nodiscard]] bool is_signaled() const noexcept { return signaled_.load(std::memory_order_acquire); }
 
   [[nodiscard]] bool consume() noexcept {
-    if (!signaled_.load(std::memory_order_acquire)) {
+    const IrqLock lock;
+    if (!signaled_.load(std::memory_order_relaxed)) {
       return false;
     }
-    signaled_.store(false, std::memory_order_release);
+    signaled_.store(false, std::memory_order_relaxed);
     return true;
   }
 
+  [[nodiscard]] inline SignalAwaiter operator co_await() noexcept;
+
  private:
+  friend class SignalAwaiter;
+
   std::atomic<bool> signaled_{false};
+  SignalAwaiter* waiters_ = nullptr;
 };
 
-// Move-only zero-heap coroutine task backed by StaticFramePool<FrameBytes, MaxSlots>.
-template <std::size_t FrameBytes = 128u, std::size_t MaxSlots = 8u>
+// Lives in the awaiting coroutine's frame. If that coroutine is destroyed while waiting, the destructor unlinks it so
+// a later notify() can never touch a dead task.
+class SignalAwaiter {
+ public:
+  explicit SignalAwaiter(Signal& signal) noexcept : signal_(signal) {}
+
+  SignalAwaiter(const SignalAwaiter&) = delete;
+  SignalAwaiter& operator=(const SignalAwaiter&) = delete;
+
+  ~SignalAwaiter() noexcept {
+    if (!linked_) {
+      return;
+    }
+    const IrqLock lock;
+    if (!linked_) {
+      return;
+    }
+    SignalAwaiter** link = &signal_.waiters_;
+    while (*link != nullptr && *link != this) {
+      link = &(*link)->next_;
+    }
+    if (*link == this) {
+      *link = next_;
+    }
+    linked_ = false;
+  }
+
+  [[nodiscard]] bool await_ready() noexcept { return signal_.consume(); }
+
+  template <typename Promise>
+  bool await_suspend(std::coroutine_handle<Promise> handle) noexcept {
+    TaskHeader* task = detail::header_of(handle);
+    const IrqLock lock;
+    // An ISR may have notified between await_ready() and now: take that event instead of suspending.
+    if (signal_.signaled_.load(std::memory_order_relaxed)) {
+      signal_.signaled_.store(false, std::memory_order_relaxed);
+      return false;
+    }
+    task_ = task;
+    next_ = nullptr;
+    SignalAwaiter** link = &signal_.waiters_;
+    while (*link != nullptr) {
+      link = &(*link)->next_;
+    }
+    *link = this;
+    linked_ = true;
+    return true;
+  }
+
+  constexpr void await_resume() const noexcept {}
+
+ private:
+  friend class Signal;
+
+  Signal& signal_;
+  SignalAwaiter* next_ = nullptr;
+  TaskHeader* task_ = nullptr;
+  bool linked_ = false;
+};
+
+inline void Signal::notify() noexcept {
+  const IrqLock lock;
+  if (SignalAwaiter* waiter = waiters_) {
+    waiters_ = waiter->next_;
+    waiter->next_ = nullptr;
+    waiter->linked_ = false;
+    waiter->task_->wake();
+    return;
+  }
+  signaled_.store(true, std::memory_order_relaxed);
+}
+
+inline SignalAwaiter Signal::operator co_await() noexcept { return SignalAwaiter{*this}; }
+
+// Move-only zero-heap coroutine task backed by StaticFramePool<FrameBytes, MaxSlots, PoolId>.
+template <std::size_t FrameBytes = 128u, std::size_t MaxSlots = 8u, auto PoolId = 0>
 class StaticTask {
  public:
-  using Pool = StaticFramePool<FrameBytes, MaxSlots>;
+  using Pool = StaticFramePool<FrameBytes, MaxSlots, PoolId>;
 
-  struct promise_type {
+  struct promise_type : TaskHeader {
     StaticTask get_return_object() noexcept {
       return StaticTask{std::coroutine_handle<promise_type>::from_promise(*this)};
     }
@@ -152,6 +440,8 @@ class StaticTask {
 
   [[nodiscard]] bool done() const noexcept { return !handle_ || handle_.done(); }
 
+  [[nodiscard]] TaskHeader* header() const noexcept { return handle_ ? &handle_.promise() : nullptr; }
+
   // Resumes the coroutine once if not done; returns true once finished.
   bool poll() noexcept {
     if (done()) {
@@ -172,38 +462,18 @@ class StaticTask {
   Handle handle_{};
 };
 
-// Cooperative deadline sleep helper for use inside StaticTask coroutines:
-//   co_await async::sleep_us(now_us_fn, 500'000u);
-// Implemented as a helper function returning a StaticTask or an inline polling loop.
-// For zero extra frame overhead, coroutines can directly await `until_ready(pred)`:
-template <typename ReadyPred>
-struct PollUntilAwaiter {
-  ReadyPred pred;
-
-  [[nodiscard]] bool await_ready() noexcept { return pred(); }
-  constexpr void await_suspend(std::coroutine_handle<void>) const noexcept {}
-  constexpr void await_resume() const noexcept {}
-};
-
-// Helper coroutine-friendly macros/patterns: wait until a predicate becomes true,
-// yielding cooperatively to sibling tasks on every poll.
-// Usage inside a StaticTask:
-//   const uint64_t deadline = timer.now_us() + 500'000u;
-//   while (timer.now_us() < deadline) { co_await async::yield(); }
-// Or wait on an ISR Signal:
-//   while (!sig.consume()) { co_await async::yield(); }
-
-// Fixed-capacity cooperative executor for zero-allocation StaticTasks.
-template <std::size_t MaxTasks = 8u, std::size_t FrameBytes = 128u>
+// Fixed-capacity, event-driven executor for zero-allocation StaticTasks. One executor per core.
+template <std::size_t MaxTasks = 8u, std::size_t FrameBytes = 128u, auto PoolId = 0>
 class Executor {
  public:
-  using Task = StaticTask<FrameBytes, MaxTasks>;
+  using Task = StaticTask<FrameBytes, MaxTasks, PoolId>;
 
   constexpr Executor() noexcept = default;
 
   Executor(const Executor&) = delete;
   Executor& operator=(const Executor&) = delete;
 
+  // Takes ownership of `task` and marks it ready; it first runs on the next poll_once().
   [[nodiscard]] bool spawn(Task task) noexcept {
     if (!task.valid()) {
       return false;
@@ -211,33 +481,44 @@ class Executor {
     for (auto& slot : tasks_) {
       if (!slot.valid()) {
         slot = std::move(task);
+        TaskHeader* header = slot.header();
+        header->attach(queue_);
+        queue_.push(header);
         return true;
       }
     }
     return false;
   }
 
-  // Polls every active task once and reclaims finished task frames.
-  // Returns the number of tasks still active.
+  // Polls the tasks that are ready *now* (each at most once; tasks woken meanwhile wait for the next pass) and
+  // reclaims finished task frames. Returns how many tasks were polled.
   std::size_t poll_once() noexcept {
-    std::size_t active = 0;
-    for (auto& slot : tasks_) {
-      if (!slot.valid()) {
-        continue;
+    const std::size_t ready = queue_.size();
+    std::size_t polled = 0;
+    while (polled < ready) {
+      TaskHeader* header = queue_.pop();
+      if (header == nullptr) {
+        break;
       }
-      if (slot.poll()) {
-        slot.destroy();
-      } else {
-        ++active;
+      ++polled;
+      if (auto* slot = find_slot(header)) {
+        if (slot->poll()) {
+          slot->destroy();
+        }
       }
     }
-    return active;
+    return polled;
   }
 
+  // Runs until every task has finished. `on_idle` runs (with interrupts masked) whenever nothing is ready.
   template <typename IdleFn>
   void run_until_complete(IdleFn&& on_idle) noexcept {
-    while (poll_once() > 0u) {
-      on_idle();
+    while (true) {
+      (void)poll_once();
+      if (active_tasks() == 0u) {
+        return;
+      }
+      idle_if_nothing_ready(on_idle);
     }
   }
 
@@ -245,11 +526,14 @@ class Executor {
     run_until_complete([] {});
   }
 
+  // `on_idle` runs only when no task is ready, with interrupts masked (PRIMASK), so a wake can never slip between
+  // the check and the sleep. On Cortex-M it should be `asm volatile("wfi")`: WFI still wakes on a pending interrupt
+  // while PRIMASK is set, and the interrupt is taken right after the lock is released.
   template <typename IdleFn>
   [[noreturn]] void run_forever(IdleFn&& on_idle) noexcept {
     while (true) {
       (void)poll_once();
-      on_idle();
+      idle_if_nothing_ready(on_idle);
     }
   }
 
@@ -263,8 +547,40 @@ class Executor {
     return count;
   }
 
+  // Tasks currently queued to run.
+  [[nodiscard]] std::size_t ready_tasks() const noexcept { return queue_.size(); }
+
  private:
+  template <typename IdleFn>
+  void idle_if_nothing_ready(IdleFn& on_idle) noexcept {
+    const IrqLock lock;
+    if (queue_.empty_locked()) {
+      on_idle();
+    }
+  }
+
+  Task* find_slot(const TaskHeader* header) noexcept {
+    for (auto& slot : tasks_) {
+      if (slot.header() == header) {
+        return &slot;
+      }
+    }
+    return nullptr;
+  }
+
+  // Declared before tasks_: members are destroyed in reverse order, and a task's destructor unlinks itself here.
+  RunQueue queue_{};
   std::array<Task, MaxTasks> tasks_{};
+};
+
+// Keeps Task, Pool and Executor on the same (size, count, id) triple:
+//   using Core1 = async::Runtime<4, 256, Pools::Core1>;
+//   Core1::Task blink() { ... }      Core1::Executor exec;
+template <std::size_t MaxTasks = 8u, std::size_t FrameBytes = 128u, auto PoolId = 0>
+struct Runtime {
+  using Task = StaticTask<FrameBytes, MaxTasks, PoolId>;
+  using Pool = typename Task::Pool;
+  using Executor = async::Executor<MaxTasks, FrameBytes, PoolId>;
 };
 
 }  // namespace consulate::async
