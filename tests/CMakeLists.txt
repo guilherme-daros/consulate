@@ -39,6 +39,7 @@ add_executable(consulate-rp2040-tests
   rp2040/TestUart.cpp
   rp2040/TestGpio.cpp
   rp2040/TestGpioEvents.cpp
+  rp2040/TestFifoDoorbell.cpp
   rp2040/TestTimer.cpp
   rp2040/TestPwm.cpp
   rp2040/TestAdc.cpp
