@@ -1,10 +1,12 @@
 #ifndef CONSULATE_IO_COMMANDS_HPP
 #define CONSULATE_IO_COMMANDS_HPP
 
+#include <array>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <tuple>
 #include <type_traits>
@@ -27,7 +29,9 @@
 //
 //   - Handlers are stored by value in a std::tuple (no heap, no type erasure, no dangling references).
 //   - A handler is either `void()` or `void(char key)`; the latter lets one command own several keys.
-//   - ASCII letters match case-insensitively; every other key matches exactly.
+//   - A key matches exactly first. If no command lists it as typed, ASCII letters then match in either case. So with
+//     only "j" registered, 'J' also runs it (Caps Lock is harmless), while registering both "j" and "J" gives two
+//     distinct commands. Every other key matches exactly.
 //   - The help line is generated from the table, so it can never drift from the real key bindings.
 //   - Works with any byte source exposing `std::optional<std::uint8_t> read_byte()` (e.g. rp2040::usb::UsbSerial).
 
@@ -39,14 +43,29 @@ namespace detail {
   return (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch + ('a' - 'A')) : ch;
 }
 
-[[nodiscard]] constexpr bool command_accepts(std::string_view keys, char key) noexcept {
+// `exact`: the key must appear as typed. Otherwise ASCII letters match in either case.
+[[nodiscard]] constexpr bool command_accepts(std::string_view keys, char key, bool exact) noexcept {
   const char folded = fold_ascii_lower(key);
   for (const char candidate : keys) {
-    if (fold_ascii_lower(candidate) == folded) {
+    if (exact ? candidate == key : fold_ascii_lower(candidate) == folded) {
       return true;
     }
   }
   return false;
+}
+
+// Index in `tables` of the command that should handle `key`, or tables.size() if none does: the first one that lists
+// the key exactly as typed, failing that the first one that accepts it ignoring ASCII case. Deliberately a plain
+// function, not a template, so every CommandTable in the firmware shares one copy of the matching code.
+[[nodiscard]] inline std::size_t select_command(std::span<const std::string_view> key_lists, char key) noexcept {
+  for (const bool exact : {true, false}) {
+    for (auto i = std::size_t{0u}; i < key_lists.size(); ++i) {
+      if (command_accepts(key_lists[i], key, exact)) {
+        return i;
+      }
+    }
+  }
+  return key_lists.size();
 }
 
 // Writes one help entry ("[k] text", prefixed by "Commands: " or ", ") to `out`. Deliberately a plain function, not a
@@ -87,7 +106,8 @@ concept StaticByteSource = requires {
 };
 
 // One console command bound to one or more keys.
-//   keys:    accepted keys, e.g. "t" or "+-" (a letter matches in either case)
+//   keys:    accepted keys, e.g. "t" or "+-" (a letter also matches in the other case unless another command
+//            lists that case)
 //   help:    description for print_help(); leave empty to hide the command from the help line
 //   handler: `void()` or `void(char key)`
 template <typename Handler>
@@ -112,9 +132,16 @@ class CommandTable {
 
   [[nodiscard]] static constexpr std::size_t size() noexcept { return sizeof...(Commands); }
 
-  // Runs the first command that accepts `key`. Returns false when no command matched.
+  // Runs the first command that lists `key` exactly as typed; failing that, the first one that accepts it ignoring
+  // ASCII case. Returns false when no command matched.
   bool dispatch(char key) {
-    return std::apply([&](auto&... command) { return (run(command, key) || ...); }, commands_);
+    const auto selected = select(key);
+    if (selected == size()) {
+      return false;
+    }
+    auto index = std::size_t{0u};
+    std::apply([&](auto&... command) { ((index++ == selected ? execute(command, key) : void()), ...); }, commands_);
+    return true;
   }
 
   // Drains `source`, dispatching every byte. Returns the number of bytes that matched a command.
@@ -193,26 +220,26 @@ class CommandTable {
     return matched;
   }
 
+  // The command that should handle `key`, or size() if none does. See detail::select_command.
+  [[nodiscard]] std::size_t select(char key) const {
+    const auto key_lists = std::apply(
+        [](const auto&... command) {
+          return std::array<std::string_view, sizeof...(Commands) + 1u>{command.keys..., {}};
+        },
+        commands_);
+    return detail::select_command(std::span{key_lists.data(), sizeof...(Commands)}, key);
+  }
+
   template <typename Handler>
-  static bool run(Command<Handler>& command, char key) {
-    if (!detail::command_accepts(command.keys, key)) {
-      return false;
-    }
+  static void execute(Command<Handler>& command, char key) {
     if constexpr (std::invocable<Handler&, char>) {
       command.handler(key);
     } else {
       command.handler();
     }
-    return true;
   }
 
-  bool run(HelpCommand& command, char key) {
-    if (!detail::command_accepts(command.keys, key)) {
-      return false;
-    }
-    print_help();
-    return true;
-  }
+  void execute(HelpCommand&, char) { print_help(); }
 
   // Streams the help line body to `out` (no line ending); returns whether anything was written.
   bool write_help(OutputStream out) const {

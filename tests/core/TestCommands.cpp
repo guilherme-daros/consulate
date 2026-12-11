@@ -67,6 +67,49 @@ TEST(CommandTableTest, LettersMatchCaseInsensitivelyButSymbolsMatchExactly) {
   EXPECT_EQ(hits, 3);
 }
 
+TEST(CommandTableTest, AnExactKeyBeatsACaseFoldedOneSoJAndLowerJCanBeDifferentCommands) {
+  auto short_jobs = 0;
+  auto long_jobs = 0;
+  auto commands =
+      io::CommandTable{io::Command{"j", "", [&] { ++short_jobs; }}, io::Command{"J", "", [&] { ++long_jobs; }}};
+
+  EXPECT_TRUE(commands.dispatch('j'));
+  EXPECT_TRUE(commands.dispatch('J'));
+  EXPECT_TRUE(commands.dispatch('J'));
+  EXPECT_EQ(short_jobs, 1);
+  EXPECT_EQ(long_jobs, 2);
+}
+
+TEST(CommandTableTest, ExactBeatsFoldedRegardlessOfTableOrder) {
+  auto upper = 0;
+  auto lower = 0;
+  auto commands = io::CommandTable{io::Command{"J", "", [&] { ++upper; }}, io::Command{"j", "", [&] { ++lower; }}};
+
+  EXPECT_TRUE(commands.dispatch('j'));
+  EXPECT_EQ(lower, 1);
+  EXPECT_EQ(upper, 0) << "the earlier entry only matches 'j' case-insensitively, the later one matches it exactly";
+}
+
+TEST(CommandTableTest, ALoneCommandStillAcceptsEitherCaseWhenItsOtherCaseIsFree) {
+  auto jobs = 0;
+  auto other = 0;
+  auto commands = io::CommandTable{io::Command{"j", "", [&] { ++jobs; }}, io::Command{"k", "", [&] { ++other; }}};
+
+  EXPECT_TRUE(commands.dispatch('J'));
+  EXPECT_EQ(jobs, 1);
+  EXPECT_EQ(other, 0);
+}
+
+TEST(CommandTableTest, FoldedMatchTakesTheFirstCommandWhenSeveralAcceptTheKey) {
+  auto first = 0;
+  auto second = 0;
+  auto commands = io::CommandTable{io::Command{"j", "", [&] { ++first; }}, io::Command{"j", "", [&] { ++second; }}};
+
+  EXPECT_TRUE(commands.dispatch('J'));
+  EXPECT_EQ(first, 1);
+  EXPECT_EQ(second, 0);
+}
+
 TEST(CommandTableTest, UppercaseKeyInTableAlsoMatchesLowercaseInput) {
   auto hits = 0;
   auto commands = io::CommandTable{io::Command{"Q", "", [&] { ++hits; }}};
