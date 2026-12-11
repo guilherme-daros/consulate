@@ -2,6 +2,7 @@
 #define CONSULATE_RP2040_BOOT_UART_BOOT_PROTOCOL_HPP
 
 #include <array>
+#include <boost/sml.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -151,7 +152,7 @@ struct HardwareBootActions {
   [[noreturn]] void enter_bootsel() const noexcept { hal::bootrom::reset_usb_boot(); }
 };
 
-// Streaming UART bootloader protocol state machine.
+// Streaming UART bootloader protocol state machine (powered by boost::ext::sml).
 // Parameterized over:
 //   - Transport: provides `void write_bytes(std::span<const std::uint8_t>)` and `void flush()`
 //   - FlashBackend: provides `erase(offset, size)`, `program(offset, span)`, `read_view(offset, size)`, `kTotalSize`
@@ -161,76 +162,53 @@ class UartBootloaderEngine {
  public:
   UartBootloaderEngine(Transport& transport, FlashBackend& flash, Actions& actions,
                        std::uint32_t app_flash_offset = kAppFlashOffset) noexcept
-      : transport_(transport),
-        flash_(flash),
-        actions_(actions),
-        app_offset_(app_flash_offset),
-        app_max_size_((FlashBackend::kTotalSize > app_flash_offset) ? (FlashBackend::kTotalSize - app_flash_offset)
-                                                                    : 0u) {}
+      : ctx_{transport, flash, actions, app_flash_offset,
+             (FlashBackend::kTotalSize > app_flash_offset) ? (FlashBackend::kTotalSize - app_flash_offset) : 0u},
+        sm_{ctx_} {}
 
   [[nodiscard]] bool has_valid_app() const noexcept {
-    const auto hdr = flash_.read_view(app_offset_, 8u);
+    const auto hdr = ctx_.flash.read_view(ctx_.app_offset, 8u);
     if (hdr.size() < 8u) {
       return false;
     }
-    const std::uint32_t sp = read_u32_le(&hdr[0]);
-    const std::uint32_t reset_vec = read_u32_le(&hdr[4]);
-    return is_valid_app_header(sp, reset_vec, hal::kFlashXipBase + app_offset_, app_max_size_);
+    const auto sp = read_u32_le(&hdr[0]);
+    const auto reset_vec = read_u32_le(&hdr[4]);
+    return is_valid_app_header(sp, reset_vec, hal::kFlashXipBase + ctx_.app_offset, ctx_.app_max_size);
   }
 
   // True once at least one valid authenticated frame has been received from the host.
-  [[nodiscard]] bool host_synced() const noexcept { return host_synced_; }
+  [[nodiscard]] bool host_synced() const noexcept { return ctx_.host_synced; }
 
   // Feeds one received UART byte into the frame parser. Returns true when a full frame was processed.
   bool feed_byte(std::uint8_t byte) noexcept {
-    switch (rx_state_) {
-      case RxState::WaitMagic0:
-        if (byte == kFrameMagic0) {
-          rx_state_ = RxState::WaitMagic1;
-        }
-        return false;
-
-      case RxState::WaitMagic1:
-        if (byte == kFrameMagic1) {
-          rx_pos_ = 0u;
-          rx_state_ = RxState::ReadHeader;
-        } else if (byte != kFrameMagic0) {
-          rx_state_ = RxState::WaitMagic0;
-        }
-        return false;
-
-      case RxState::ReadHeader:
-        rx_body_[rx_pos_++] = byte;
-        if (rx_pos_ == 4u) {
-          rx_payload_len_ = read_u16_le(&rx_body_[2]);
-          if (rx_payload_len_ > kMaxPayloadSize) {
-            send_response(Status::InvalidLength, rx_body_[1], {});
-            rx_state_ = RxState::WaitMagic0;
-            return true;
-          }
-          rx_expected_total_ = 4u + static_cast<std::size_t>(rx_payload_len_) + 4u;
-          rx_state_ = RxState::ReadBodyAndCrc;
-        }
-        return false;
-
-      case RxState::ReadBodyAndCrc:
-        rx_body_[rx_pos_++] = byte;
-        if (rx_pos_ == rx_expected_total_) {
-          process_frame();
-          rx_state_ = RxState::WaitMagic0;
-          return true;
-        }
-        return false;
-    }
-    return false;
+    ctx_.frame_done = false;
+    sm_.process_event(RxByte{byte});
+    return ctx_.frame_done;
   }
 
  private:
-  enum class RxState : std::uint8_t {
-    WaitMagic0,
-    WaitMagic1,
-    ReadHeader,
-    ReadBodyAndCrc,
+  struct WaitMagic0 {};
+  struct WaitMagic1 {};
+  struct ReadHeader {};
+  struct ReadBodyAndCrc {};
+
+  struct RxByte {
+    std::uint8_t byte = 0u;
+  };
+
+  struct Context {
+    Transport& transport;
+    FlashBackend& flash;
+    Actions& actions;
+    std::uint32_t app_offset = kAppFlashOffset;
+    std::uint32_t app_max_size = kAppMaxSize;
+
+    bool host_synced = false;
+    bool frame_done = false;
+    std::uint16_t rx_payload_len = 0u;
+    std::size_t rx_expected_total = 0u;
+    std::size_t rx_pos = 0u;
+    std::array<std::uint8_t, 4u + kMaxPayloadSize + 4u> rx_body{};
   };
 
   static Status map_flash_error(hal::FlashError err) noexcept {
@@ -246,9 +224,10 @@ class UartBootloaderEngine {
     return Status::FlashFailed;
   }
 
-  void send_response(Status status, std::uint8_t seq, std::span<const std::uint8_t> payload) noexcept {
-    std::array<std::uint8_t, 2u + 4u + 32u + 4u> frame{};
-    const std::size_t len = payload.size();
+  static void send_response(Context& ctx, Status status, std::uint8_t seq,
+                            std::span<const std::uint8_t> payload) noexcept {
+    auto frame = std::array<std::uint8_t, 2u + 4u + 32u + 4u>{};
+    const auto len = payload.size();
     frame[0] = kFrameMagic0;
     frame[1] = kFrameMagic1;
     frame[2] = static_cast<std::uint8_t>(status);
@@ -257,159 +236,219 @@ class UartBootloaderEngine {
     for (std::size_t i = 0u; i < len; ++i) {
       frame[6u + i] = payload[i];
     }
-    const std::uint32_t computed_crc = crc32({&frame[2], 4u + len});
+    const auto computed_crc = crc32({&frame[2], 4u + len});
     write_u32_le(&frame[6u + len], computed_crc);
-    transport_.write_bytes({frame.data(), 10u + len});
+    ctx.transport.write_bytes({frame.data(), 10u + len});
   }
 
-  void process_frame() noexcept {
-    const std::size_t data_len = 4u + static_cast<std::size_t>(rx_payload_len_);
-    const std::uint32_t expected_crc = read_u32_le(&rx_body_[data_len]);
-    const std::uint32_t actual_crc = crc32({rx_body_.data(), data_len});
-    const std::uint8_t seq = rx_body_[1];
+  static void process_frame(Context& ctx) noexcept {
+    const auto data_len = 4u + static_cast<std::size_t>(ctx.rx_payload_len);
+    const auto expected_crc = read_u32_le(&ctx.rx_body[data_len]);
+    const auto actual_crc = crc32({ctx.rx_body.data(), data_len});
+    const auto seq = ctx.rx_body[1];
 
     if (actual_crc != expected_crc) {
-      send_response(Status::BadCrc, seq, {});
+      send_response(ctx, Status::BadCrc, seq, {});
       return;
     }
 
-    host_synced_ = true;
-    const auto cmd = static_cast<Command>(rx_body_[0]);
-    const std::span<const std::uint8_t> payload{&rx_body_[4], rx_payload_len_};
+    ctx.host_synced = true;
+    const auto cmd = static_cast<Command>(ctx.rx_body[0]);
+    const auto payload = std::span<const std::uint8_t>{&ctx.rx_body[4], ctx.rx_payload_len};
 
     switch (cmd) {
       case Command::Ping:
-        handle_ping(seq);
+        handle_ping(ctx, seq);
         return;
       case Command::Erase:
-        handle_erase(seq, payload);
+        handle_erase(ctx, seq, payload);
         return;
       case Command::Write:
-        handle_write(seq, payload);
+        handle_write(ctx, seq, payload);
         return;
       case Command::Verify:
-        handle_verify(seq, payload);
+        handle_verify(ctx, seq, payload);
         return;
       case Command::Boot:
-        handle_boot(seq);
+        handle_boot(ctx, seq);
         return;
       case Command::Bootsel:
-        handle_bootsel(seq);
+        handle_bootsel(ctx, seq);
         return;
     }
-    send_response(Status::UnknownCommand, seq, {});
+    send_response(ctx, Status::UnknownCommand, seq, {});
   }
 
-  void handle_ping(std::uint8_t seq) noexcept {
-    std::array<std::uint8_t, 20> info{};
+  static void handle_ping(Context& ctx, std::uint8_t seq) noexcept {
+    auto info = std::array<std::uint8_t, 20>{};
     write_u32_le(&info[0], kProtocolVersion);
-    write_u32_le(&info[4], static_cast<std::uint32_t>(hal::kFlashXipBase + app_offset_));
-    write_u32_le(&info[8], app_max_size_);
+    write_u32_le(&info[4], static_cast<std::uint32_t>(hal::kFlashXipBase + ctx.app_offset));
+    write_u32_le(&info[8], ctx.app_max_size);
     write_u32_le(&info[12], hal::kFlashPageSize);
     write_u32_le(&info[16], hal::kFlashSectorSize);
-    send_response(Status::Ok, seq, info);
+    send_response(ctx, Status::Ok, seq, info);
   }
 
-  void handle_erase(std::uint8_t seq, std::span<const std::uint8_t> payload) noexcept {
+  static void handle_erase(Context& ctx, std::uint8_t seq, std::span<const std::uint8_t> payload) noexcept {
     if (payload.size() != 8u) {
-      send_response(Status::InvalidLength, seq, {});
+      send_response(ctx, Status::InvalidLength, seq, {});
       return;
     }
-    const std::uint32_t rel_offset = read_u32_le(&payload[0]);
-    const std::uint32_t size = read_u32_le(&payload[4]);
-    if (rel_offset > app_max_size_ || size > (app_max_size_ - rel_offset)) {
-      send_response(Status::OutOfBounds, seq, {});
+    const auto rel_offset = read_u32_le(&payload[0]);
+    const auto size = read_u32_le(&payload[4]);
+    if (rel_offset > ctx.app_max_size || size > (ctx.app_max_size - rel_offset)) {
+      send_response(ctx, Status::OutOfBounds, seq, {});
       return;
     }
-    const auto res = flash_.erase(app_offset_ + rel_offset, size);
+    const auto res = ctx.flash.erase(ctx.app_offset + rel_offset, size);
     if (!res) {
-      send_response(map_flash_error(res.error()), seq, {});
+      send_response(ctx, map_flash_error(res.error()), seq, {});
       return;
     }
-    send_response(Status::Ok, seq, {});
+    send_response(ctx, Status::Ok, seq, {});
   }
 
-  void handle_write(std::uint8_t seq, std::span<const std::uint8_t> payload) noexcept {
+  static void handle_write(Context& ctx, std::uint8_t seq, std::span<const std::uint8_t> payload) noexcept {
     if (payload.size() < 5u || payload.size() > (4u + hal::kFlashPageSize)) {
-      send_response(Status::InvalidLength, seq, {});
+      send_response(ctx, Status::InvalidLength, seq, {});
       return;
     }
-    const std::uint32_t rel_offset = read_u32_le(&payload[0]);
-    const std::size_t chunk_len = payload.size() - 4u;
+    const auto rel_offset = read_u32_le(&payload[0]);
+    const auto chunk_len = payload.size() - 4u;
     if ((rel_offset & (hal::kFlashPageSize - 1u)) != 0u) {
-      send_response(Status::InvalidAlignment, seq, {});
+      send_response(ctx, Status::InvalidAlignment, seq, {});
       return;
     }
-    if (rel_offset > app_max_size_ || hal::kFlashPageSize > (app_max_size_ - rel_offset)) {
-      send_response(Status::OutOfBounds, seq, {});
+    if (rel_offset > ctx.app_max_size || hal::kFlashPageSize > (ctx.app_max_size - rel_offset)) {
+      send_response(ctx, Status::OutOfBounds, seq, {});
       return;
     }
 
     // Copy into an SRAM page buffer padded with 0xFF (unprogrammed NOR flash state).
-    std::array<std::uint8_t, hal::kFlashPageSize> page{};
+    auto page = std::array<std::uint8_t, hal::kFlashPageSize>{};
     page.fill(0xFFu);
     for (std::size_t i = 0u; i < chunk_len; ++i) {
       page[i] = payload[4u + i];
     }
 
-    const auto res = flash_.program(app_offset_ + rel_offset, page);
+    const auto res = ctx.flash.program(ctx.app_offset + rel_offset, page);
     if (!res) {
-      send_response(map_flash_error(res.error()), seq, {});
+      send_response(ctx, map_flash_error(res.error()), seq, {});
       return;
     }
-    send_response(Status::Ok, seq, {});
+    send_response(ctx, Status::Ok, seq, {});
   }
 
-  void handle_verify(std::uint8_t seq, std::span<const std::uint8_t> payload) noexcept {
+  static void handle_verify(Context& ctx, std::uint8_t seq, std::span<const std::uint8_t> payload) noexcept {
     if (payload.size() != 8u) {
-      send_response(Status::InvalidLength, seq, {});
+      send_response(ctx, Status::InvalidLength, seq, {});
       return;
     }
-    const std::uint32_t size = read_u32_le(&payload[0]);
-    const std::uint32_t expected_crc = read_u32_le(&payload[4]);
-    if (size == 0u || size > app_max_size_) {
-      send_response(Status::OutOfBounds, seq, {});
+    const auto size = read_u32_le(&payload[0]);
+    const auto expected_crc = read_u32_le(&payload[4]);
+    if (size == 0u || size > ctx.app_max_size) {
+      send_response(ctx, Status::OutOfBounds, seq, {});
       return;
     }
-    const auto view = flash_.read_view(app_offset_, size);
-    const std::uint32_t actual_crc = crc32(view);
-    std::array<std::uint8_t, 4> crc_reply{};
+    const auto view = ctx.flash.read_view(ctx.app_offset, size);
+    const auto actual_crc = crc32(view);
+    auto crc_reply = std::array<std::uint8_t, 4>{};
     write_u32_le(crc_reply.data(), actual_crc);
     if (actual_crc != expected_crc) {
-      send_response(Status::CrcMismatch, seq, crc_reply);
+      send_response(ctx, Status::CrcMismatch, seq, crc_reply);
       return;
     }
-    send_response(Status::Ok, seq, crc_reply);
+    send_response(ctx, Status::Ok, seq, crc_reply);
   }
 
-  void handle_boot(std::uint8_t seq) noexcept {
-    if (!has_valid_app()) {
-      send_response(Status::InvalidApp, seq, {});
+  static void handle_boot(Context& ctx, std::uint8_t seq) noexcept {
+    if (!has_valid_app_in(ctx)) {
+      send_response(ctx, Status::InvalidApp, seq, {});
       return;
     }
-    send_response(Status::Ok, seq, {});
-    transport_.flush();
-    actions_.boot_app();
+    send_response(ctx, Status::Ok, seq, {});
+    ctx.transport.flush();
+    ctx.actions.boot_app();
   }
 
-  void handle_bootsel(std::uint8_t seq) noexcept {
-    send_response(Status::Ok, seq, {});
-    transport_.flush();
-    actions_.enter_bootsel();
+  static void handle_bootsel(Context& ctx, std::uint8_t seq) noexcept {
+    send_response(ctx, Status::Ok, seq, {});
+    ctx.transport.flush();
+    ctx.actions.enter_bootsel();
   }
 
-  Transport& transport_;
-  FlashBackend& flash_;
-  Actions& actions_;
-  std::uint32_t app_offset_ = kAppFlashOffset;
-  std::uint32_t app_max_size_ = kAppMaxSize;
+  [[nodiscard]] static bool has_valid_app_in(const Context& ctx) noexcept {
+    const auto hdr = ctx.flash.read_view(ctx.app_offset, 8u);
+    if (hdr.size() < 8u) {
+      return false;
+    }
+    const auto sp = read_u32_le(&hdr[0]);
+    const auto reset_vec = read_u32_le(&hdr[4]);
+    return is_valid_app_header(sp, reset_vec, hal::kFlashXipBase + ctx.app_offset, ctx.app_max_size);
+  }
 
-  RxState rx_state_ = RxState::WaitMagic0;
-  bool host_synced_ = false;
-  std::uint16_t rx_payload_len_ = 0u;
-  std::size_t rx_expected_total_ = 0u;
-  std::size_t rx_pos_ = 0u;
-  std::array<std::uint8_t, 4u + kMaxPayloadSize + 4u> rx_body_{};
+  struct RxTransitionTable {
+    auto operator()() const noexcept {
+      using namespace boost::sml;
+
+      constexpr auto wait_magic0 = state<WaitMagic0>;
+      constexpr auto wait_magic1 = state<WaitMagic1>;
+      constexpr auto read_header = state<ReadHeader>;
+      constexpr auto read_body = state<ReadBodyAndCrc>;
+
+      constexpr auto is_magic0 = [](const RxByte& ev) noexcept { return ev.byte == kFrameMagic0; };
+      constexpr auto is_magic1 = [](const RxByte& ev) noexcept { return ev.byte == kFrameMagic1; };
+      constexpr auto need_more_header = [](const Context& ctx) noexcept { return ctx.rx_pos < 3u; };
+      constexpr auto header_len_invalid = [](const Context& ctx, const RxByte& ev) noexcept {
+        if (ctx.rx_pos != 3u) {
+          return false;
+        }
+        const auto len = static_cast<std::size_t>(ctx.rx_body[2]) | (static_cast<std::size_t>(ev.byte) << 8u);
+        return len > kMaxPayloadSize;
+      };
+      constexpr auto need_more_body = [](const Context& ctx) noexcept {
+        return (ctx.rx_pos + 1u) < ctx.rx_expected_total;
+      };
+
+      constexpr auto start_frame = [](Context& ctx) noexcept { ctx.rx_pos = 0u; };
+      constexpr auto append_byte = [](Context& ctx, const RxByte& ev) noexcept { ctx.rx_body[ctx.rx_pos++] = ev.byte; };
+      constexpr auto reject_invalid_len = [](Context& ctx, const RxByte& ev) noexcept {
+        ctx.rx_body[ctx.rx_pos++] = ev.byte;
+        send_response(ctx, Status::InvalidLength, ctx.rx_body[1], {});
+        ctx.frame_done = true;
+      };
+      constexpr auto prepare_body = [](Context& ctx, const RxByte& ev) noexcept {
+        ctx.rx_body[ctx.rx_pos++] = ev.byte;
+        ctx.rx_payload_len = read_u16_le(&ctx.rx_body[2]);
+        ctx.rx_expected_total = 4u + static_cast<std::size_t>(ctx.rx_payload_len) + 4u;
+      };
+      constexpr auto finish_frame = [](Context& ctx, const RxByte& ev) noexcept {
+        ctx.rx_body[ctx.rx_pos++] = ev.byte;
+        process_frame(ctx);
+        ctx.frame_done = true;
+      };
+
+      // clang-format off
+      return make_transition_table(
+          *wait_magic0 + event<RxByte> [is_magic0]                                   = wait_magic1,
+
+           wait_magic1 + event<RxByte> [is_magic1]             / start_frame         = read_header,
+           wait_magic1 + event<RxByte> [is_magic0]                                   = wait_magic1,
+           wait_magic1 + event<RxByte> [!is_magic0 && !is_magic1]                    = wait_magic0,
+
+           read_header + event<RxByte> [need_more_header]      / append_byte,
+           read_header + event<RxByte> [header_len_invalid]    / reject_invalid_len  = wait_magic0,
+           read_header + event<RxByte>                         / prepare_body        = read_body,
+
+           read_body   + event<RxByte> [need_more_body]        / append_byte,
+           read_body   + event<RxByte>                         / finish_frame        = wait_magic0
+      );
+      // clang-format on
+    }
+  };
+
+  Context ctx_;
+  boost::sml::sm<RxTransitionTable> sm_;
 };
 
 }  // namespace rp2040::boot

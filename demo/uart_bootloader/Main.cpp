@@ -1,3 +1,4 @@
+#include <boost/sml.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -70,9 +71,9 @@ class DualSerialTransport {
     }
 
     // Queue all bytes into TinyUSB TX FIFO and pump tud_task() with a bounded timeout.
-    const std::span<const std::byte> bytes{reinterpret_cast<const std::byte*>(data.data()), data.size()};
-    std::size_t offset = 0u;
-    const std::uint64_t deadline = timer_.now_us() + 250'000u;
+    const auto bytes = std::span<const std::byte>{reinterpret_cast<const std::byte*>(data.data()), data.size()};
+    auto offset = std::size_t{0u};
+    const auto deadline = timer_.now_us() + 250'000u;
     while (offset < bytes.size() && usb_.mounted() && timer_.now_us() < deadline) {
       offset += usb_.write(bytes.subspan(offset));
       usb_.flush();
@@ -88,7 +89,7 @@ class DualSerialTransport {
 
     // Give TinyUSB ~30 ms to finish transmitting the final ACK IN packet to the host
     // before we disconnect USB and jump to the application or ROM BOOTSEL.
-    const std::uint64_t deadline = timer_.now_us() + 30'000u;
+    const auto deadline = timer_.now_us() + 30'000u;
     while (timer_.now_us() < deadline) {
       usb_.flush();
       usb_.poll();
@@ -123,90 +124,141 @@ struct BootloaderActions {
   }
 };
 
+template <typename TimerT, typename LedT, typename ForcePinT, typename EngineT>
+struct BootloaderStateMachine {
+  struct Startup {};
+  struct AutoBootWait {};
+  struct FlashMode {};
+
+  struct Start {};
+  struct UsbByte {
+    std::uint8_t byte = 0u;
+  };
+  struct UartByte {
+    std::uint8_t byte = 0u;
+  };
+  struct Tick {
+    std::uint64_t now_us = 0u;
+  };
+
+  struct Context {
+    rp2040::usb::UsbSerial& usb;
+    DualSerialTransport<TimerT>& transport;
+    EngineT& engine;
+    BootloaderActions<LedT>& actions;
+    LedT& led;
+    ForcePinT& force_pin;
+    std::uint64_t boot_deadline_us = 0u;
+    std::uint64_t last_blink_us = 0u;
+  };
+
+  auto operator()() const noexcept {
+    using namespace boost::sml;
+
+    constexpr auto startup = state<Startup>;
+    constexpr auto auto_boot_wait = state<AutoBootWait>;
+    constexpr auto flash_mode = state<FlashMode>;
+
+    constexpr auto stay_requested = [](const Context& ctx) noexcept {
+      return !ctx.force_pin.read_in() || !ctx.engine.has_valid_app();
+    };
+    constexpr auto enter_flash_requested = [](const Context& ctx) noexcept {
+      return ctx.usb.connected() || !ctx.force_pin.read_in() || ctx.engine.host_synced();
+    };
+    constexpr auto boot_window_expired = [](const Context& ctx, const Tick& ev) noexcept {
+      return ev.now_us >= ctx.boot_deadline_us;
+    };
+    constexpr auto blink_due = [](const Context& ctx, const Tick& ev) noexcept {
+      return (ev.now_us - ctx.last_blink_us) >= 100'000u;
+    };
+    constexpr auto host_synced = [](const Context& ctx) noexcept { return ctx.engine.host_synced(); };
+
+    constexpr auto feed_usb = [](Context& ctx, const UsbByte& ev) noexcept {
+      ctx.transport.set_active(ActiveChannel::Usb);
+      ctx.engine.feed_byte(ev.byte);
+    };
+    constexpr auto feed_uart = [](Context& ctx, const UartByte& ev) noexcept {
+      ctx.transport.set_active(ActiveChannel::Uart);
+      ctx.engine.feed_byte(ev.byte);
+    };
+    constexpr auto boot_app = [](const Context& ctx) noexcept { ctx.actions.boot_app(); };
+    constexpr auto toggle_led = [](Context& ctx, const Tick& ev) noexcept {
+      ctx.last_blink_us = ev.now_us;
+      ctx.led.toggle();
+    };
+
+    // clang-format off
+    return make_transition_table(
+        *startup       + event<Start>    [stay_requested]                         = flash_mode,
+         startup       + event<Start>                                             = auto_boot_wait,
+
+        auto_boot_wait + event<UsbByte>                         / feed_usb,
+        auto_boot_wait + event<UartByte>                        / feed_uart,
+        auto_boot_wait + event<Tick>     [enter_flash_requested]                  = flash_mode,
+        auto_boot_wait + event<Tick>     [boot_window_expired]  / boot_app,
+        auto_boot_wait                   [host_synced]                            = flash_mode,
+
+        flash_mode     + event<UsbByte>                         / feed_usb,
+        flash_mode     + event<UartByte>                        / feed_uart,
+        flash_mode     + event<Tick>     [blink_due]            / toggle_led
+    );
+    // clang-format on
+  }
+};
+
 }  // namespace
 
 int main() {
-  rp2040::board::pico::OnboardLed led;
+  auto led = rp2040::board::pico::OnboardLed{};
   led.init(/*initial_on=*/true);
 
   // GP14 with internal pull-up: short to GND to hold in bootloader mode indefinitely.
-  rp2040::hal::GpioPin<kForceBootPin> force_pin;
+  auto force_pin = rp2040::hal::GpioPin<kForceBootPin>{};
   force_pin.init_input(rp2040::hal::Pull::Up);
   force_pin.set_hysteresis(true);
 
   // Bring up USB CDC-ACM (enumerates as 2e8a:000a -> /dev/ttyACM0 over normal USB cable).
-  rp2040::usb::UsbSerial usb;
+  auto usb = rp2040::usb::UsbSerial{};
 
   // Also configure hardware UART0 on GP0 (TX) / GP1 (RX) at 115200 8N1.
-  rp2040::board::pico::Uart0TxPin uart0_tx;
-  rp2040::board::pico::Uart0RxPin uart0_rx;
+  auto uart0_tx = rp2040::board::pico::Uart0TxPin{};
+  auto uart0_rx = rp2040::board::pico::Uart0RxPin{};
   uart0_tx.set_function(rp2040::hal::GpioFunction::Uart);
   uart0_rx.set_function(rp2040::hal::GpioFunction::Uart);
   uart0_rx.set_pulls(rp2040::hal::Pull::Up);
 
-  BootUartPlatform platform{};
-  BootUart uart(rp2040::regs::uart<0>(), platform);
+  auto platform = BootUartPlatform{};
+  auto uart = BootUart{rp2040::regs::uart<0>(), platform};
   (void)uart.init({.baudrate = kBaudRate});
 
-  rp2040::hal::Timer timer;
-  DualSerialTransport transport(usb, uart, timer);
-  rp2040::hal::Flash flash;
-  BootloaderActions actions{led};
-  rp2040::boot::UartBootloaderEngine engine(transport, flash, actions);
+  auto timer = rp2040::hal::Timer{};
+  auto transport = DualSerialTransport{usb, uart, timer};
+  auto flash = rp2040::hal::Flash{};
+  auto actions = BootloaderActions{led};
+  auto engine = rp2040::boot::UartBootloaderEngine{transport, flash, actions};
 
-  const std::uint64_t boot_deadline_us = timer.now_us() + kAutoBootWindowUs;
-  const bool forced_by_pin = !force_pin.read_in();
-  const bool valid_app_at_start = engine.has_valid_app();
-  bool stay_in_bootloader = forced_by_pin || !valid_app_at_start;
+  const auto boot_deadline_us = timer.now_us() + kAutoBootWindowUs;
+  const auto now_us = timer.now_us();
 
-  std::uint64_t last_blink_us = timer.now_us();
+  using SmDef = BootloaderStateMachine<decltype(timer), decltype(led), decltype(force_pin), decltype(engine)>;
+  auto ctx = SmDef::Context{usb, transport, engine, actions, led, force_pin, boot_deadline_us, now_us};
+  auto sm = boost::sml::sm<SmDef>{ctx};
+  sm.process_event(SmDef::Start{});
 
   while (true) {
     usb.poll();
 
-    // If a host terminal/flasher opens the USB CDC port during the boot window or 
-    // the force pin is not pulled, stay in bootloader.
-    if (usb.connected() || !force_pin.read_in()) {
-      stay_in_bootloader = true;
-    }
-
-    // Drain incoming USB CDC bytes.
     while (const auto byte = usb.read_byte()) {
-      
-      transport.set_active(ActiveChannel::Usb);
-      engine.feed_byte(*byte);
-      
-      if (engine.host_synced()) {
-        stay_in_bootloader = true;
-      }
+      sm.process_event(SmDef::UsbByte{*byte});
     }
 
-    // Drain incoming hardware UART0 bytes.
     while (uart.is_readable()) {
-      const rp2040::hal::RxFrame frame = uart.read_frame_blocking();
-      
+      const auto frame = uart.read_frame_blocking();
       if (!frame.has_error()) {
-        
-        transport.set_active(ActiveChannel::Uart);
-        engine.feed_byte(frame.data);
-        
-        if (engine.host_synced()) {
-          stay_in_bootloader = true;
-        }
+        sm.process_event(SmDef::UartByte{frame.data});
       }
     }
 
-    const std::uint64_t now_us = timer.now_us();
-
-    // Auto-boot into the application once the boot window expires without host contact.
-    if (!stay_in_bootloader && now_us >= boot_deadline_us) {
-      actions.boot_app();
-    }
-
-    // Visual status: solid ON during the initial auto-boot window, fast 5 Hz blink in flash mode.
-    if (stay_in_bootloader && (now_us - last_blink_us) >= 100'000u) {
-      last_blink_us = now_us;
-      led.toggle();
-    }
+    sm.process_event(SmDef::Tick{timer.now_us()});
   }
 }

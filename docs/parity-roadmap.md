@@ -87,7 +87,7 @@ All external chip drivers live in `consulate::drivers`, constrained strictly by 
 
 - **SPI & I2C Slave Modes:**
   - Add `Spi::init_slave(...)` + IRQ/DMA helpers (`spi/spi_master_slave`, `spi/spi_dma`).
-  - Add `I2c::init_slave(addr, ...)` + IRQ handler (`i2c/slave_mem_i2c`) and an `i2c/bus_scan` demo.
+  - Add `I2c::init_slave(addr, ...)` + `boost::sml` slave transaction state machine (`Idle` → `AddressedWrite` / `AddressedRead` → `Data` → `Stop`/`Restart`) in IRQ handlers (`i2c/slave_mem_i2c`), plus an `i2c/bus_scan` demo.
 - **Portable Device Drivers (`libs/drivers/include/drivers/`):**
   - Environmental & motion sensors: `Bme280` / `Bmp280` (I2C/SPI), `Mpu6050`, `Lis3dh`, `Ina219`, `Dht` (GPIO timing).
   - Displays & indicators: `Ssd1306` / `Ssd1309` OLED, `St7789` TFT LCD, `Lcd1602` (I2C), `Max7219` LED matrix/7-segment, `Ws2812` RGB LED strip.
@@ -107,7 +107,7 @@ Our `hal::UsbDeviceController` + upstream TinyUSB `0.18.0` foundation already ha
 ### 4.2 RP2040 USB Host Controller Driver (`hal/UsbHost.hpp`, `TinyUsbHcd.cpp`)
 - **Covers:** `usb/host` (HID keyboard/mouse, CDC host, MSC host), `usb/dual`
 - **Implementation:**
-  - Implement pure C++23 `rp2040::hal::UsbHostController` on `regs::svd::Usb` (`MAIN_CTRL.HOST_NDEVICE = 1`, `SIE_CTRL` `StartTrans`/`SendSetup`/`SendData`/`ReceiveData`, `ADDR_ENDP1..15` interrupt polling, `SOF_EN`, DPRAM host layout).
+  - Implement pure C++23 `rp2040::hal::UsbHostController` on `regs::svd::Usb` (`MAIN_CTRL.HOST_NDEVICE = 1`, `SIE_CTRL` `StartTrans`/`SendSetup`/`SendData`/`ReceiveData`, `ADDR_ENDP1..15` interrupt polling, `SOF_EN`, DPRAM host layout), modeling port attach/reset/enumeration/transfer lifecycles with `boost::sml`.
   - Bridge TinyUSB's `device/hcd.h` C ABI in `libs/rp2040/usb/TinyUsbHcd.cpp` — zero `pico-sdk`.
 
 ---
@@ -135,14 +135,14 @@ Brings full Wi-Fi and Bluetooth LE support to your **Pico W** board with the sam
 - **Implementation:**
   - Fetch upstream `lwip` (raw `NO_SYS=1` callback API, zero RTOS required) and bind `cyw43-driver`'s Ethernet frames to an `lwip` `netif`.
   - Drive `cyw43_poll()` + `sys_check_timeouts()` from either the main loop or a `consulate::async::Executor` coroutine woken by the CYW43 GPIO IRQ (`GP24`).
-  - Provide thin C++23 `TcpSocket` / `UdpSocket` / `WifiClient` wrappers using `std::span<const std::byte>` and `std::expected`.
+  - Provide thin C++23 `TcpSocket` / `UdpSocket` / `WifiClient` wrappers using `std::span<const std::byte>` and `std::expected`, with `boost::sml` managing Wi-Fi/DHCP/socket connection lifecycles (`Init` → `Scanning` → `Connecting` → `Connected` → `Reconnecting`).
   - Optionally link upstream `mbedtls` for HTTPS / TLS client demos.
 
 ### 5.4 Bluetooth LE (`BTstack`)
 - **Covers:** `bluetooth/{ble_temp_sensor,ble_doorbell,ble_pointer,ble_wifi_provisioner,btstack_examples}`
 - **Implementation:**
   - Fetch upstream `bluekitchen/btstack` and wire its HCI transport to `cyw43-driver`'s Bluetooth HCI channel (shared over the same PIO gSPI bus).
-  - Run `btstack_run_loop` on top of our `hal::Timer` + `consulate::async::Executor` and build a standalone `demo/ble_temp_sensor/` reading the RP2040 ADC temperature sensor over BLE GATT.
+  - Run `btstack_run_loop` on top of our `hal::Timer` + `consulate::async::Executor`, model BLE advertising/GATT connection states with `boost::sml`, and build a standalone `demo/ble_temp_sensor/` reading the RP2040 ADC temperature sensor over BLE GATT.
 
 ---
 
