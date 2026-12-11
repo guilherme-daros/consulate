@@ -241,6 +241,10 @@ def print_devices(devices: list[UsbDevice]) -> None:
 
 
 def launch_monitor(tty: str, baud: int) -> None:
+    # A fresh tty has ECHO on, so the kernel bounces whatever the board prints before the monitor switches the port to
+    # raw mode straight back at the board (it then reads its own banner as keystrokes). Make it raw first.
+    if shutil.which("stty"):
+        subprocess.run(["stty", "-F", tty, "raw", "-echo"], check=False)
     if shutil.which("tio"):
         os.execvp("tio", ["tio", "--no-reconnect", "-b", str(baud), tty])
     if shutil.which("picocom"):
