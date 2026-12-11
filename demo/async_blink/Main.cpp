@@ -2,51 +2,43 @@
 #include <cstdint>
 
 #include "consulate/async/Async.hpp"
+#include "consulate/async/TimerQueue.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/hal/Timer.hpp"
+#include "rp2040/hal/TimerAlarm.hpp"
 
 using namespace consulate;
 using namespace std::chrono_literals;
 
 // Zero-allocation C++23 coroutine WFI blink demo - 100% standalone bare-metal (zero pico-sdk, zero malloc).
-// RP2040 Hardware Alarm 0 fires every 250 ms -> its ISR notifies an async::Signal -> the executor wakes exactly the
-// task awaiting it. Nothing is polled: when no task is ready the executor puts Cortex-M0+ into WFI.
+// Tasks `co_await sleeper.sleep_for(...)`. A sorted queue of sleepers drives ONE hardware alarm (TIMER alarm 0) armed
+// for the earliest deadline; its ISR wakes exactly the tasks that are due. Nothing is polled: when no task is ready
+// the executor puts Cortex-M0+ into WFI until the next deadline.
 
 namespace {
 
-constexpr auto kTickPeriod = 250ms;
-
 using Runtime = async::Runtime<4, 128>;
 
-async::Signal g_alarm0_signal;
-async::Signal g_led_toggle_signal;
+auto g_timer = rp2040::hal::Timer{};
+auto g_alarm = rp2040::hal::TimerAlarm<0>{g_timer};
+auto g_sleeper = async::TimerQueue{g_alarm};
 
-void on_timer0_irq() {
-  auto timer = rp2040::hal::Timer{};
-  timer.clear_alarm_irq<0>();
-  timer.arm_alarm_in<0>(kTickPeriod);
-  g_alarm0_signal.notify();
+void on_timer_irq() {
+  g_alarm.acknowledge();
+  g_sleeper.on_alarm();
 }
 
-// Coroutine 1: divides 250 ms timer alarm ticks into 500 ms LED toggle notifications.
-Runtime::Task divider_task() {
-  auto half_ticks = std::uint32_t{0};
-  while (true) {
-    co_await g_alarm0_signal;
-    if ((++half_ticks & 1u) == 0u) {
-      g_led_toggle_signal.notify();
-    }
-  }
-}
-
-// Coroutine 2: toggles the onboard GP25 LED whenever notified.
-Runtime::Task led_task() {
+// Toggles the onboard GP25 LED every 500 ms. sleep_until(next += period) keeps the rate fixed even when a wakeup is
+// serviced late; sleep_for(500ms) would add that latency to every period.
+Runtime::Task blink_task() {
   auto led = rp2040::board::pico::OnboardLed{};
   led.init(/*initial_on=*/false);
 
+  auto next_us = g_sleeper.now_us();
   while (true) {
-    co_await g_led_toggle_signal;
+    next_us += std::chrono::microseconds{500ms}.count();
+    co_await g_sleeper.sleep_until(next_us);
     led.toggle();
   }
 }
@@ -54,18 +46,15 @@ Runtime::Task led_task() {
 }  // namespace
 
 int main() {
-  auto timer = rp2040::hal::Timer{};
   auto nvic = rp2040::hal::Nvic{};
 
-  // Wire RP2040 TIMER_IRQ_0 into our SRAM vector table and arm Alarm 0 for 250 ms.
-  nvic.set_handler<rp2040::hal::Irq::Timer0>(on_timer0_irq);
-  timer.enable_alarm_irq<0>();
-  timer.arm_alarm_in<0>(kTickPeriod);
+  // Wire TIMER_IRQ_0 into our SRAM vector table; the queue arms the alarm itself when the first task sleeps.
+  nvic.set_handler<rp2040::hal::Irq::Timer0>(on_timer_irq);
+  g_alarm.enable();
   nvic.enable<rp2040::hal::Irq::Timer0>();
 
   auto executor = Runtime::Executor{};
-  (void)executor.spawn(divider_task());
-  (void)executor.spawn(led_task());
+  (void)executor.spawn(blink_task());
 
   // The idle hook runs only when no task is ready, with interrupts masked: WFI still wakes on a pending interrupt, so
   // an alarm that fires right before the sleep is never lost.
