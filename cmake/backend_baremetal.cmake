@@ -100,7 +100,7 @@ target_compile_options(rp2040_usb_cdc PRIVATE
 
 # Defines <BaseName>DemoBareMetal -> output/<BaseName>DemoBareMetal.uf2.
 function(add_rp2040_demo BASE_NAME)
-  cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY" "BAREMETAL;PICOSDK" "SOURCES" ${ARGN})
+  cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY" "BAREMETAL;PICOSDK" "SOURCES;PICO_LIBS" ${ARGN})
 
   set(TARGET_NAME "${BASE_NAME}DemoBareMetal")
   set(DEMO_SRCS ${DEMO_SOURCES})

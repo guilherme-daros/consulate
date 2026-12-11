@@ -32,7 +32,7 @@ consulate/
 ├── demo/                      # Unified RP2040 demos (both baremetal & pico-sdk backends)
 │   ├── CMakeLists.txt
 │   ├── {blink,pwm,async_blink}/Main.cpp
-│   ├── {usb_serial,uart,irq,adc,watchdog,rtc}/{BareMetalMain.cpp,PicoSdkMain.cpp}
+│   ├── {usb_serial,uart,irq,adc,watchdog,rtc,multicore}/{BareMetalMain.cpp,PicoSdkMain.cpp}
 │   └── uart_bootloader/Main.cpp  # Standalone RP2040 USB+UART Bootloader (0x10000000..0x10007FFF)
 ├── scripts/
 │   ├── build
@@ -48,7 +48,7 @@ consulate/
 │       ├── include/rp2040/
 │       │   ├── AddressMap.hpp, PinMap.hpp
 │       │   ├── regs/          # Hand-written + 31 SVD-generated peripheral maps
-│       │   ├── hal/           # Adc, Bootrom, Clocks, Dma, Flash, Gpio, I2c, Nvic, Pio, Pwm, Resets, Rtc, Spi, SpinLock, Timer, Uart, UsbDevice, Watchdog
+│       │   ├── hal/           # Adc, Bootrom, Clocks, Dma, Flash, Gpio, I2c, Multicore, Nvic, Pio, Pwm, Resets, Rtc, Spi, SpinLock, Timer, Uart, UsbDevice, Watchdog
 │       │   ├── boot/          # UartBootProtocol.hpp
 │       │   └── board/         # Pico.hpp
 │       ├── boot/, runtime/    # boot2_w25q080.S, rp2040.ld, rp2040_app.ld, Startup.cpp, Freestanding.cpp

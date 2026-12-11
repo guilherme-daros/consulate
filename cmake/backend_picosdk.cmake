@@ -7,7 +7,7 @@ set(UF2_OUTPUT_DIR "${CONSULATE_ROOT}/output")
 
 # Defines <BaseName>DemoPicoSdk -> output/<BaseName>DemoPicoSdk.uf2.
 function(add_rp2040_demo BASE_NAME)
-  cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY" "BAREMETAL;PICOSDK" "SOURCES" ${ARGN})
+  cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY" "BAREMETAL;PICOSDK" "SOURCES;PICO_LIBS" ${ARGN})
   if(DEMO_BAREMETAL_ONLY)
     return()
   endif()
@@ -26,6 +26,10 @@ function(add_rp2040_demo BASE_NAME)
     pico_enable_stdio_uart(${TARGET_NAME} 0)
   else()
     target_link_libraries(${TARGET_NAME} PRIVATE consulate::rp2040 consulate::core pico_runtime)
+  endif()
+
+  if(DEMO_PICO_LIBS)
+    target_link_libraries(${TARGET_NAME} PRIVATE ${DEMO_PICO_LIBS})
   endif()
 
   target_compile_options(${TARGET_NAME} PRIVATE
