@@ -1,7 +1,9 @@
 #include <cstdint>
 
+#include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
 #include "consulate/sync/RingBuffer.hpp"
+#include "consulate/time/Periodic.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Clocks.hpp"
 #include "rp2040/hal/Nvic.hpp"
@@ -10,6 +12,7 @@
 #include "rp2040/usb/UsbSerial.hpp"
 
 using namespace consulate;
+using namespace std::chrono_literals;
 
 struct consulate::io::DefaultSink {
   using type = rp2040::usb::UsbSerial;
@@ -71,23 +74,19 @@ int main() {
   (void)rtc.set_alarm(rp2040::hal::RtcAlarm{.sec = 0u});
   nvic.enable<rp2040::hal::Irq::Rtc>();
 
-  bool was_connected = false;
+  auto link = io::EdgeDetector{};
   std::uint32_t alarm_count = 0u;
-  std::uint64_t last_print_us = timer.now_us();
+  auto status = time::Periodic{1s, timer.now_us()};
 
   while (true) {
     usb.poll();
 
-    const std::uint64_t now_us = timer.now_us();
     const bool connected = usb.connected();
 
-    if (connected && !was_connected) {
-      was_connected = true;
+    if (link.update(connected) == io::Edge::Rising) {
       io::println();
       io::println("=== Consulate Bare-Metal RP2040 RTC + Alarm IRQ Demo ===");
       io::println("Repeating alarm armed at :00 every minute. Press [a] to set an alarm +5s from now.");
-    } else if (!connected && was_connected) {
-      was_connected = false;
     }
 
     while (const auto ch = usb.read_byte()) {
@@ -109,8 +108,7 @@ int main() {
       }
     }
 
-    if (connected && (now_us - last_print_us) >= 1'000'000u) {
-      last_print_us = now_us;
+    if (connected && status.due(timer.now_us())) {
       if (const auto dt = rtc.get_datetime()) {
         io::print("RTC: ");
         write_datetime(*dt);

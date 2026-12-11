@@ -2,7 +2,9 @@
 #include <cstdint>
 
 #include "consulate/io/Commands.hpp"
+#include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
+#include "consulate/time/Periodic.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Watchdog.hpp"
@@ -63,7 +65,7 @@ int main() {
   // Arm watchdog for 3 seconds (long enough to observe countdown cleanly).
   watchdog.enable(3000ms, /*pause_on_debug=*/true);
 
-  bool was_connected = false;
+  auto link = io::EdgeDetector{};
   bool simulate_hang = false;
 
   auto commands = io::CommandTable{
@@ -84,8 +86,8 @@ int main() {
                   }},
       io::HelpCommand{"?"},
   };
-  std::uint64_t last_feed_us = timer.now_us();
-  std::uint64_t last_log_us = timer.now_us();
+  auto feed = time::Periodic{500ms, timer.now_us()};
+  auto log = time::Periodic{1s, timer.now_us()};
 
   while (true) {
     usb.poll();
@@ -93,24 +95,19 @@ int main() {
     const std::uint64_t now = timer.now_us();
     const bool connected = usb.connected();
 
-    if (connected && !was_connected) {
-      was_connected = true;
+    if (link.update(connected) == io::Edge::Rising) {
       print_banner(watchdog, boot_count);
       commands.print_help();
-    } else if (!connected && was_connected) {
-      was_connected = false;
     }
 
     commands.poll();
 
-    if (!simulate_hang && (now - last_feed_us) >= 500'000u) {
-      last_feed_us = now;
+    if (!simulate_hang && feed.due(now)) {
       watchdog.update();
       led.toggle();
     }
 
-    if (connected && (now - last_log_us) >= 1'000'000u) {
-      last_log_us = now;
+    if (connected && log.due(now)) {
       io::println("[boot #{}] remaining={} ms | state={}", boot_count, watchdog.time_remaining_ms(),
                   simulate_hang ? "STARVING" : "FED");
     }

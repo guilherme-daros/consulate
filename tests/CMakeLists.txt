@@ -20,6 +20,8 @@ add_executable(consulate-core-tests
   core/TestFormat.cpp
   core/TestDefaultSink.cpp
   core/TestCommands.cpp
+  core/TestPeriodic.cpp
+  core/TestEdgeDetector.cpp
 )
 target_link_libraries(consulate-core-tests PRIVATE consulate::core gtest_main)
 target_compile_options(consulate-core-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
