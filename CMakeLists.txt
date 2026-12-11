@@ -71,7 +71,8 @@ target_include_directories(consulate-rp2040 INTERFACE
   $<INSTALL_INTERFACE:include>
 )
 target_compile_features(consulate-rp2040 INTERFACE cxx_std_23)
-target_link_libraries(consulate-rp2040 INTERFACE consulate::mmio consulate::drivers boost::sml)
+# core is a dependency: the async GPIO/USB glue builds on consulate::async (EventFlags, ByteStream).
+target_link_libraries(consulate-rp2040 INTERFACE consulate::mmio consulate::core consulate::drivers boost::sml)
 add_library(consulate::rp2040 ALIAS consulate-rp2040)
 
 # Umbrella target: consulate::all
