@@ -10,6 +10,10 @@
 
 using namespace consulate;
 
+struct consulate::io::DefaultSink {
+  using type = rp2040::usb::UsbSerial;
+};
+
 // Standalone bare-metal 12-bit SAR ADC (On-Chip Temp + GP26/ADC0) + USB CDC demo.
 // Zero pico-sdk, zero newlib, zero printf, zero heap allocation.
 
@@ -41,8 +45,8 @@ int main() {
     const bool connected = usb.connected();
     if (connected && !was_connected) {
       was_connected = true;
-      io::println(usb);
-      io::println(usb, "=== Consulate Bare-Metal 12-bit ADC Demo (On-Chip Temp + GP26/ADC0) ===");
+      io::println();
+      io::println("=== Consulate Bare-Metal 12-bit ADC Demo (On-Chip Temp + GP26/ADC0) ===");
     } else if (!connected && was_connected) {
       was_connected = false;
     }
@@ -60,7 +64,7 @@ int main() {
       ++sample;
 
       if (connected) {
-        io::println(usb, "sample #{} | temp={} C (raw={}) | GP26/ADC0={} mV (raw={})", sample, io::Fixed<1>{temp_c_x10},
+        io::println("sample #{} | temp={} C (raw={}) | GP26/ADC0={} mV (raw={})", sample, io::Fixed<1>{temp_c_x10},
                     temp_raw, ch0_mv, ch0_raw);
       }
     }

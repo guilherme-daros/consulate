@@ -48,31 +48,31 @@ class UsbSerial {
   }
 
   // Must be called regularly from the main loop (or a coroutine) to service USB events.
-  void poll() const noexcept { tud_task(); }
+  static void poll() noexcept { tud_task(); }
 
   [[nodiscard]] bool ok() const noexcept { return active_; }
 
   // True once the USB host has enumerated the device (SET_CONFIGURATION received).
-  [[nodiscard]] bool mounted() const noexcept { return tud_mounted(); }
+  [[nodiscard]] static bool mounted() noexcept { return tud_mounted(); }
 
   // True once a host serial terminal (tio, picocom, etc.) asserts DTR.
-  [[nodiscard]] bool connected() const noexcept { return tud_cdc_connected(); }
+  [[nodiscard]] static bool connected() noexcept { return tud_cdc_connected(); }
 
-  [[nodiscard]] std::uint32_t available() const noexcept { return tud_cdc_available(); }
+  [[nodiscard]] static std::uint32_t available() noexcept { return tud_cdc_available(); }
 
-  [[nodiscard]] std::uint32_t write_available() const noexcept { return tud_cdc_write_available(); }
+  [[nodiscard]] static std::uint32_t write_available() noexcept { return tud_cdc_write_available(); }
 
-  void flush() const noexcept { (void)tud_cdc_write_flush(); }
+  static void flush() noexcept { (void)tud_cdc_write_flush(); }
 
   // Non-blocking byte write; returns number of bytes enqueued into the TinyUSB TX FIFO.
-  std::size_t write(std::span<const std::byte> data) const noexcept {
+  static std::size_t write(std::span<const std::byte> data) noexcept {
     if (data.empty()) {
       return 0u;
     }
     return static_cast<std::size_t>(tud_cdc_write(data.data(), static_cast<std::uint32_t>(data.size())));
   }
 
-  std::size_t write(std::string_view text) const noexcept {
+  static std::size_t write(std::string_view text) noexcept {
     if (text.empty()) {
       return 0u;
     }
@@ -81,10 +81,10 @@ class UsbSerial {
 
   // Blocking-until-queued write that pumps tud_task() while the host is connected.
   // Returns immediately if the host disconnects so firmware never hangs.
-  void write_all(std::string_view text) const noexcept {
+  static void write_all(std::string_view text) noexcept {
     std::size_t offset = 0u;
     while (offset < text.size() && connected()) {
-      const std::size_t written = write(text.substr(offset));
+      const std::size_t written = write(std::string_view(text.data() + offset, text.size() - offset));
       offset += written;
       flush();
       poll();

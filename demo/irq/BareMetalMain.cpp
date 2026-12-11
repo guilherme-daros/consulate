@@ -10,6 +10,10 @@
 
 using namespace consulate;
 
+struct consulate::io::DefaultSink {
+  using type = rp2040::usb::UsbSerial;
+};
+
 // Standalone bare-metal GPIO IRQ + NVIC + lock-free RingBuffer + USB CDC demo.
 // Zero pico-sdk, zero newlib, zero printf, zero heap allocation.
 
@@ -36,11 +40,11 @@ void on_io_bank0_irq() {
   });
 }
 
-void print_banner(const rp2040::usb::UsbSerial& usb) {
-  io::println(usb);
-  io::println(usb, "=== Consulate Bare-Metal GPIO IRQ Demo ===");
-  io::println(usb, "Watching GP{} falling edge (short to GND), or press 'f' to force IRQ.", kButtonPin);
-  io::println(usb, "Also auto-forcing a test IRQ every 2s via IO_BANK0.INTF.");
+void print_banner() {
+  io::println();
+  io::println("=== Consulate Bare-Metal GPIO IRQ Demo ===");
+  io::println("Watching GP{} falling edge (short to GND), or press 'f' to force IRQ.", kButtonPin);
+  io::println("Also auto-forcing a test IRQ every 2s via IO_BANK0.INTF.");
 }
 
 }  // namespace
@@ -72,7 +76,7 @@ int main() {
     const bool connected = serial.connected();
     if (connected && !was_connected) {
       was_connected = true;
-      print_banner(serial);
+      print_banner();
     } else if (!connected && was_connected) {
       was_connected = false;
     }
@@ -92,7 +96,7 @@ int main() {
     while (const auto ev = g_irq_events.try_pop()) {
       ++irq_count;
       if (connected) {
-        io::println(serial, "IRQ #{} | pin=GP{} | events={:#x} | LED={}", irq_count, ev->pin,
+        io::println("IRQ #{} | pin=GP{} | events={:#x} | LED={}", irq_count, ev->pin,
                     static_cast<std::uint32_t>(ev->events), led.is_on() ? "ON " : "OFF");
       }
     }

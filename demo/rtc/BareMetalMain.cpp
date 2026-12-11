@@ -11,6 +11,10 @@
 
 using namespace consulate;
 
+struct consulate::io::DefaultSink {
+  using type = rp2040::usb::UsbSerial;
+};
+
 // Standalone bare-metal RP2040 Real-Time Clock (RTC) + Hardware Alarm IRQ demo.
 // Zero pico-sdk, zero newlib, zero printf, zero heap allocation.
 
@@ -31,8 +35,8 @@ void on_rtc_irq() {
   led.toggle();
 }
 
-void write_datetime(const rp2040::usb::UsbSerial& usb, const rp2040::hal::DateTime& dt) {
-  io::print(usb, "{:04}-{:02}-{:02} {} {:02}:{:02}:{:02}", dt.year, dt.month, dt.day, kDayNames[dt.dotw % 7u], dt.hour,
+void write_datetime(const rp2040::hal::DateTime& dt) {
+  io::print("{:04}-{:02}-{:02} {} {:02}:{:02}:{:02}", dt.year, dt.month, dt.day, kDayNames[dt.dotw % 7u], dt.hour,
             dt.min, dt.sec);
 }
 
@@ -79,9 +83,9 @@ int main() {
 
     if (connected && !was_connected) {
       was_connected = true;
-      io::println(usb);
-      io::println(usb, "=== Consulate Bare-Metal RP2040 RTC + Alarm IRQ Demo ===");
-      io::println(usb, "Repeating alarm armed at :00 every minute. Press [a] to set an alarm +5s from now.");
+      io::println();
+      io::println("=== Consulate Bare-Metal RP2040 RTC + Alarm IRQ Demo ===");
+      io::println("Repeating alarm armed at :00 every minute. Press [a] to set an alarm +5s from now.");
     } else if (!connected && was_connected) {
       was_connected = false;
     }
@@ -91,7 +95,7 @@ int main() {
         if (const auto cur = rtc.get_datetime()) {
           const std::uint8_t target_sec = static_cast<std::uint8_t>((cur->sec + 5u) % 60u);
           (void)rtc.set_alarm(rp2040::hal::RtcAlarm{.sec = target_sec});
-          io::println(usb, "Armed repeating alarm at sec=:{:02}", target_sec);
+          io::println("Armed repeating alarm at sec=:{:02}", target_sec);
         }
       }
     }
@@ -99,18 +103,18 @@ int main() {
     while (const auto ev = g_alarm_events.try_pop()) {
       ++alarm_count;
       if (connected) {
-        io::print(usb, "*** RTC ALARM #{} FIRED at ", alarm_count);
-        write_datetime(usb, *ev);
-        io::println(usb, " ***");
+        io::print("*** RTC ALARM #{} FIRED at ", alarm_count);
+        write_datetime(*ev);
+        io::println(" ***");
       }
     }
 
     if (connected && (now_us - last_print_us) >= 1'000'000u) {
       last_print_us = now_us;
       if (const auto dt = rtc.get_datetime()) {
-        io::print(usb, "RTC: ");
-        write_datetime(usb, *dt);
-        io::println(usb, " | alarms={} | LED={}", alarm_count, led.is_on() ? "ON" : "OFF");
+        io::print("RTC: ");
+        write_datetime(*dt);
+        io::println(" | alarms={} | LED={}", alarm_count, led.is_on() ? "ON" : "OFF");
       }
     }
   }

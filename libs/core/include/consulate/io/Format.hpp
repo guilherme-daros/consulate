@@ -83,6 +83,19 @@ struct OutputStream {
 template <typename T, typename Enable = void>
 struct Formatter;
 
+// Forward declaration of the optional compile-time default sink.
+// Define once at the top of a translation unit to enable sink-less io::print / io::println:
+//
+//   struct consulate::io::DefaultSink { using type = rp2040::usb::UsbSerial; };
+//   // or:
+//   struct consulate::io::DefaultSink : rp2040::usb::UsbSerial {};
+//   // or for a custom/stateful sink:
+//   struct consulate::io::DefaultSink {
+//     static constexpr std::string_view kLineEnding = "\r\n";
+//     static void write(std::string_view sv) noexcept { ... }
+//   };
+struct DefaultSink;
+
 // Any sink supporting write_all(sv), puts(sv), write(sv), or operator()(sv).
 template <typename Sink>
 concept WriteSink = requires(Sink& s, std::string_view sv) { s.write_all(sv); } ||
@@ -915,6 +928,47 @@ OutputStream make_output_stream(Sink& sink) noexcept {
   return OutputStream{thunk, static_cast<void*>(const_cast<std::remove_const_t<Sink>*>(&sink))};
 }
 
+template <typename S>
+struct ResolveStaticSink {
+  using type = S;
+};
+
+template <typename S>
+  requires requires { typename S::type; }
+struct ResolveStaticSink<S> {
+  using type = typename S::type;
+};
+
+template <typename S>
+concept StaticWriteSink = requires(std::string_view sv) { S::write_all(sv); } || requires(std::string_view sv) {
+  S::puts(sv);
+} || requires(std::string_view sv) { S::write(sv); };
+
+template <StaticWriteSink Target>
+OutputStream make_static_output_stream() noexcept {
+  auto thunk = [](void*, std::string_view sv) noexcept {
+    if constexpr (requires { Target::write_all(sv); }) {
+      Target::write_all(sv);
+    } else if constexpr (requires { Target::puts(sv); }) {
+      Target::puts(sv);
+    } else {
+      (void)Target::write(sv);
+    }
+  };
+  return OutputStream{thunk, nullptr};
+}
+
+template <StaticWriteSink Target, typename... Args>
+void vprint_static(std::string_view fmt, const Args&... args) noexcept {
+  const OutputStream out = make_static_output_stream<Target>();
+  if constexpr (sizeof...(Args) == 0u) {
+    vprint(out, fmt, std::span<const FormatArg>{});
+  } else {
+    const std::array<FormatArg, sizeof...(Args)> table{make_format_arg(args)...};
+    vprint(out, fmt, table);
+  }
+}
+
 template <typename Sink>
 constexpr std::string_view line_ending_for() noexcept {
   using S = std::remove_cvref_t<Sink>;
@@ -967,6 +1021,57 @@ void println(Sink&& sink, FormatString<Args...> fmt, const Args&... args) noexce
 template <WriteSink Sink>
 void println(Sink&& sink) noexcept {
   detail::make_output_stream(sink).write(detail::line_ending_for<Sink>());
+}
+
+// Formats and writes to the compile-time consulate::io::DefaultSink without newline.
+template <typename... Args, typename Sink = DefaultSink>
+  requires(detail::Formattable<Args> && ...)
+void print(FormatString<Args...> fmt, const Args&... args) noexcept {
+  static_assert(
+      requires { sizeof(Sink); },
+      "No default sink configured. Define: struct consulate::io::DefaultSink { using type = YourSink; };");
+  if constexpr (requires { sizeof(Sink); }) {
+    using Target = typename detail::ResolveStaticSink<Sink>::type;
+    static_assert(detail::StaticWriteSink<Target>,
+                  "consulate::io::DefaultSink target must provide static write_all(sv), puts(sv), or write(sv).");
+    if constexpr (detail::StaticWriteSink<Target>) {
+      detail::vprint_static<Target>(fmt.str, args...);
+    }
+  }
+}
+
+// Formats and writes to the compile-time consulate::io::DefaultSink followed by its line ending.
+template <typename... Args, typename Sink = DefaultSink>
+  requires(detail::Formattable<Args> && ...)
+void println(FormatString<Args...> fmt, const Args&... args) noexcept {
+  static_assert(
+      requires { sizeof(Sink); },
+      "No default sink configured. Define: struct consulate::io::DefaultSink { using type = YourSink; };");
+  if constexpr (requires { sizeof(Sink); }) {
+    using Target = typename detail::ResolveStaticSink<Sink>::type;
+    static_assert(detail::StaticWriteSink<Target>,
+                  "consulate::io::DefaultSink target must provide static write_all(sv), puts(sv), or write(sv).");
+    if constexpr (detail::StaticWriteSink<Target>) {
+      detail::vprint_static<Target>(fmt.str, args...);
+      detail::make_static_output_stream<Target>().write(detail::line_ending_for<Target>());
+    }
+  }
+}
+
+// Emits just the compile-time consulate::io::DefaultSink's line ending.
+template <typename Sink = DefaultSink>
+void println() noexcept {
+  static_assert(
+      requires { sizeof(Sink); },
+      "No default sink configured. Define: struct consulate::io::DefaultSink { using type = YourSink; };");
+  if constexpr (requires { sizeof(Sink); }) {
+    using Target = typename detail::ResolveStaticSink<Sink>::type;
+    static_assert(detail::StaticWriteSink<Target>,
+                  "consulate::io::DefaultSink target must provide static write_all(sv), puts(sv), or write(sv).");
+    if constexpr (detail::StaticWriteSink<Target>) {
+      detail::make_static_output_stream<Target>().write(detail::line_ending_for<Target>());
+    }
+  }
 }
 
 // Formats into a caller-provided span<char> (zero heap, truncates safely) and returns the written slice.

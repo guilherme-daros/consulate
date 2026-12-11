@@ -11,6 +11,10 @@
 
 using namespace consulate;
 
+struct consulate::io::DefaultSink {
+  using type = rp2040::usb::UsbSerial;
+};
+
 // Standalone bare-metal PL011 UART0 internal hardware loopback + USB CDC console.
 // Zero pico-sdk, zero newlib, zero printf, zero heap allocation.
 
@@ -24,13 +28,13 @@ struct NativeUart0Platform {
   void tight_loop() const noexcept { asm volatile("" ::: "memory"); }
 };
 
-void print_banner(const rp2040::usb::UsbSerial& usb, std::uint32_t actual_baud,
+void print_banner(std::uint32_t actual_baud,
                   const rp2040::hal::Uart<mmio::Rp2040AtomicOps, NativeUart0Platform>& uart) {
-  io::println(usb);
-  io::println(usb, "=== Consulate Bare-Metal C++23 Demo (USB CDC + PL011 UART0 Loopback + SIO LED) ===");
-  io::println(usb, "UART0 baud={} Hz | IBRD={} FBRD={} LCR_H={:#04x} CR={:#06x}", actual_baud, uart.regs().ibrd.read(),
+  io::println();
+  io::println("=== Consulate Bare-Metal C++23 Demo (USB CDC + PL011 UART0 Loopback + SIO LED) ===");
+  io::println("UART0 baud={} Hz | IBRD={} FBRD={} LCR_H={:#04x} CR={:#06x}", actual_baud, uart.regs().ibrd.read(),
               uart.regs().fbrd.read(), uart.regs().lcr_h.read(), uart.regs().cr.read());
-  io::println(usb, "Type any character to round-trip it through real UART0 hardware loopback.");
+  io::println("Type any character to round-trip it through real UART0 hardware loopback.");
 }
 
 }  // namespace
@@ -65,7 +69,7 @@ int main() {
     const bool connected = usb.connected();
     if (connected && !was_connected) {
       was_connected = true;
-      print_banner(usb, actual_baud, uart);
+      print_banner(actual_baud, uart);
     } else if (!connected && was_connected) {
       was_connected = false;
     }
@@ -74,11 +78,11 @@ int main() {
       uart.putc_raw(*ch);
       const rp2040::hal::RxFrame frame = uart.read_frame_blocking();
       if (frame.has_error()) {
-        io::println(usb, "[uart0 loopback] rx error (fe={:d} pe={:d} be={:d} oe={:d})", frame.framing_error,
+        io::println("[uart0 loopback] rx error (fe={:d} pe={:d} be={:d} oe={:d})", frame.framing_error,
                     frame.parity_error, frame.break_error, frame.overrun_error);
       } else {
         const char printable = (frame.data >= 32u && frame.data < 127u) ? static_cast<char>(frame.data) : '.';
-        io::println(usb, "[uart0 loopback] '{}' ({:#04x})", printable, frame.data);
+        io::println("[uart0 loopback] '{}' ({:#04x})", printable, frame.data);
       }
     }
 
@@ -94,7 +98,7 @@ int main() {
       ++tick;
 
       if (connected) {
-        io::println(usb, "heartbeat #{} | LED={} | UART0 loopback '{}'->'{}' ({})", tick, led.is_on() ? "ON " : "OFF",
+        io::println("heartbeat #{} | LED={} | UART0 loopback '{}'->'{}' ({})", tick, led.is_on() ? "ON " : "OFF",
                     static_cast<char>(probe), static_cast<char>(rx.data), ok ? "OK" : "FAIL");
       }
     }

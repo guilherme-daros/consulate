@@ -9,6 +9,10 @@
 
 using namespace consulate;
 
+struct consulate::io::DefaultSink {
+  using type = rp2040::usb::UsbSerial;
+};
+
 // Standalone bare-metal RP2040 Watchdog demo (zero pico-sdk, zero newlib).
 // Demonstrates persistent SCRATCH0 boot counting across watchdog resets,
 // timeout vs software reboot detection, and live countdown readout.
@@ -19,18 +23,18 @@ namespace {
 
 inline constexpr std::uint32_t kScratchMagic = 0xC0501A7Eu;
 
-void print_banner(const rp2040::usb::UsbSerial& usb, const auto& wdt, std::uint32_t boot_count) {
+void print_banner(const auto& wdt, std::uint32_t boot_count) {
   const char* cause = "POWER-ON / RUN RESET";
   if (wdt.enable_caused_reboot()) {
     cause = "WATCHDOG TIMEOUT (unfed!)";
   } else if (wdt.caused_reboot()) {
     cause = "SOFTWARE WATCHDOG REBOOT";
   }
-  io::println(usb);
-  io::println(usb, "=== Consulate Bare-Metal RP2040 Watchdog Demo ===");
-  io::println(usb, "Boot #{} | reboot_cause={}", boot_count, cause);
-  io::println(usb, "Watchdog armed for 3000 ms (fed every 500 ms).");
-  io::println(usb, "Commands: [h]ang (starve watchdog), [r]eboot now, [s]tatus");
+  io::println();
+  io::println("=== Consulate Bare-Metal RP2040 Watchdog Demo ===");
+  io::println("Boot #{} | reboot_cause={}", boot_count, cause);
+  io::println("Watchdog armed for 3000 ms (fed every 500 ms).");
+  io::println("Commands: [h]ang (starve watchdog), [r]eboot now, [s]tatus");
 }
 
 }  // namespace
@@ -68,7 +72,7 @@ int main() {
 
     if (connected && !was_connected) {
       was_connected = true;
-      print_banner(usb, watchdog, boot_count);
+      print_banner(watchdog, boot_count);
     } else if (!connected && was_connected) {
       was_connected = false;
     }
@@ -78,16 +82,16 @@ int main() {
         case 'h':
         case 'H':
           simulate_hang = true;
-          io::println(usb, "Simulating hang — stopped feeding watchdog! Expect reboot in ~3s...");
+          io::println("Simulating hang — stopped feeding watchdog! Expect reboot in ~3s...");
           break;
         case 'r':
         case 'R':
-          io::println(usb, "Triggering clean software watchdog reboot in 100 ms...");
+          io::println("Triggering clean software watchdog reboot in 100 ms...");
           watchdog.reboot(100u);
           break;
         case 's':
         case 'S':
-          io::println(usb, "boot=#{} remaining={} ms | hanging={}", boot_count, watchdog.time_remaining_ms(),
+          io::println("boot=#{} remaining={} ms | hanging={}", boot_count, watchdog.time_remaining_ms(),
                       simulate_hang ? "YES" : "NO");
           break;
         default:
@@ -103,7 +107,7 @@ int main() {
 
     if (connected && (now - last_log_us) >= 1'000'000u) {
       last_log_us = now;
-      io::println(usb, "[boot #{}] remaining={} ms | state={}", boot_count, watchdog.time_remaining_ms(),
+      io::println("[boot #{}] remaining={} ms | state={}", boot_count, watchdog.time_remaining_ms(),
                   simulate_hang ? "STARVING" : "FED");
     }
   }
