@@ -134,8 +134,8 @@ void on_core1_timer_irq() {
   nvic.enable<rp2040::hal::Irq::SioProc1>();
 
   auto executor = Runtime1::Executor{};
-  const auto ok = executor.spawn(worker_task()) && executor.spawn(blink_task());
-  if (!ok) {
+  const auto spawned = executor.spawn(worker_task()).spawn(blink_task());
+  if (!spawned) {
     while (true) {
       g_led.toggle();
       g_timer.busy_wait(50ms);
@@ -247,9 +247,11 @@ int main() {
   const auto launched = multicore.launch_core1(core1_main, g_core1_stack);
 
   auto executor = Runtime0::Executor{};
-  const auto ok = launched.has_value() && executor.spawn(rp2040::usb::usb_service_task<Runtime0::Task>()) &&
-                  executor.spawn(console_task()) && executor.spawn(link_task()) && executor.spawn(results_task());
-  if (!ok) {
+  const auto spawned = executor.spawn(rp2040::usb::usb_service_task<Runtime0::Task>())
+                           .spawn(console_task())
+                           .spawn(link_task())
+                           .spawn(results_task());
+  if (!launched.has_value() || !spawned) {
     while (true) {  // Core 1 failed to start, or a task does not fit its slot.
       g_led.toggle();
       g_timer.busy_wait(50ms);
