@@ -69,6 +69,6 @@ The codebase is organized into four header-only C++23 libraries plus standalone 
   - `scripts/build`: Unified wrapper for host tests (`-t`), standalone bare-metal demos (`-b`), and `pico-sdk` demos (`-f` / `--picosdk`).
   - `scripts/internal/svd2mmio`: CMSIS-SVD → `consulate::mmio` C++23 register map generator.
   - `scripts/internal/pad_boot2` & `scripts/internal/elf2uf2`: Zero-dependency RP2040 boot2 CRC32 padder and ELF32 → UF2 converter (invoked by CMake).
-  - `scripts/flash-uf2`: Auto-detects a BOOTSEL `RPI-RP2` drive from WSL2 via `drvfs` and flashes a `.uf2` image.
+  - `scripts/flash-uf2`: Auto-detects a BOOTSEL `RPI-RP2` drive from WSL2 and flashes a `.uf2` image by copying through Windows PowerShell (no sudo); `--mount` selects the legacy `sudo mount -t drvfs` path.
   - `scripts/flash-uart`: Uploads, CRC32-verifies, and boots `*App.bin` images via the standalone USB/UART bootloader (`UartBootloaderDemoBareMetal`).
   - `scripts/attach-serial`: Forwards the Pico's USB CDC serial device from Windows into WSL2 via `usbipd-win` and optionally launches `tio --no-reconnect`.

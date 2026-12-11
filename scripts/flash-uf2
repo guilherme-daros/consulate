@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Flash a .uf2 firmware image to a Raspberry Pi Pico from WSL2 via drvfs."""
+"""Flash a .uf2 firmware image to a Raspberry Pi Pico from WSL2.
+
+By default the image is copied through Windows PowerShell (no sudo, no mount). Pass --mount to use the legacy
+`sudo mount -t drvfs` + `cp` path instead.
+"""
 
 import argparse
 import os
@@ -110,17 +114,70 @@ def wait_for_drive(explicit_drive: str | None, timeout_s: float) -> tuple[str, s
     sys.exit(1)
 
 
+def run_powershell(script: str, env_extra: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    """Run a PowerShell snippet; values are passed via environment variables so no quoting is needed."""
+    ps = find_powershell()
+    if not ps:
+        print("Error: powershell.exe not found; use --mount for the drvfs path.", file=sys.stderr)
+        sys.exit(1)
+    env = dict(os.environ)
+    env.update(env_extra)
+    # WSLENV forwards the listed variables from WSL into the Windows process.
+    env["WSLENV"] = ":".join(filter(None, [env.get("WSLENV", ""), *env_extra.keys()]))
+    return subprocess.run(
+        [ps, "-NoProfile", "-NonInteractive", "-Command", script],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+
+
+def flash_via_powershell(uf2_path: Path, drive_letter: str, force: bool) -> None:
+    env = {"PICO_DRIVE": drive_letter, "UF2_SRC": subprocess.check_output(["wslpath", "-w", str(uf2_path)], text=True).strip()}
+
+    info = run_powershell(
+        "$p = $env:PICO_DRIVE + ':\\INFO_UF2.TXT'; "
+        "if (Test-Path -LiteralPath $p) { Get-Content -LiteralPath $p -TotalCount 1; exit 0 } else { exit 3 }",
+        env,
+    )
+    if info.returncode == 0:
+        print(f"Bootloader: {info.stdout.strip()}")
+    elif not force:
+        print(
+            f"Error: INFO_UF2.TXT not found on {drive_letter}:. Refusing to flash an unrecognized drive "
+            "(pass --force to override).",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    print(f"Copying {uf2_path.name} ({uf2_path.stat().st_size} bytes) -> {drive_letter}:\\ via PowerShell...")
+    # The Pico reboots as soon as the last block lands, so Copy-Item can fail while the drive vanishes.
+    # That is success; only a failure while the drive is still present is a real error.
+    copy = run_powershell(
+        "$ErrorActionPreference = 'Stop'; $dst = $env:PICO_DRIVE + ':\\'; "
+        "try { Copy-Item -LiteralPath $env:UF2_SRC -Destination $dst -Force } "
+        "catch { if (Test-Path -LiteralPath $dst) { Write-Error $_; exit 1 } }",
+        env,
+    )
+    if copy.returncode != 0:
+        print(f"Error: PowerShell copy failed:\n{copy.stderr.strip()}", file=sys.stderr)
+        sys.exit(copy.returncode)
+    print("Flash complete! The Pico should now reboot into the new firmware.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Mount a Pico BOOTSEL drive in WSL2 via drvfs and flash a .uf2 file."
+        description="Flash a .uf2 file to a Pico in BOOTSEL mode from WSL2 (PowerShell copy by default)."
     )
     parser.add_argument("uf2", type=Path, help="Path to the .uf2 file to flash.")
     parser.add_argument("-d", "--drive", type=str, default=None, help="Windows drive letter (e.g. E or E:).")
-    parser.add_argument("-m", "--mount-point", type=Path, default=Path("/mnt/pico"), help="WSL mount directory.")
+    parser.add_argument("--mount", action="store_true", help="Use the legacy `sudo mount -t drvfs` + cp path.")
+    parser.add_argument("-m", "--mount-point", type=Path, default=Path("/mnt/pico"), help="WSL mount directory (with --mount).")
     parser.add_argument("-w", "--wait", action="store_true", help="Wait for RPI-RP2 / RP2350 drive to appear.")
     parser.add_argument("--timeout", type=float, default=30.0, help="Seconds to wait when --wait is set (default: 30).")
     parser.add_argument("--force", action="store_true", help="Skip INFO_UF2.TXT safety check.")
-    parser.add_argument("--keep-mounted", action="store_true", help="Do not unmount after flashing.")
+    parser.add_argument("--keep-mounted", action="store_true", help="Do not unmount after flashing (with --mount).")
     args = parser.parse_args()
 
     uf2_path: Path = args.uf2.resolve()
@@ -136,6 +193,10 @@ def main() -> None:
     mount_point: Path = args.mount_point
 
     print(f"Found target drive {drive_letter}: ({label})")
+
+    if not args.mount:
+        flash_via_powershell(uf2_path, drive_letter, args.force)
+        return
 
     if not mount_point.exists():
         run_cmd(["sudo", "mkdir", "-p", str(mount_point)])
