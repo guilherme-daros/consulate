@@ -175,7 +175,7 @@ auto g_commands = io::CommandTable{
                     io::println("job queue is full");
                   }
                 }},
-    io::Command{"J", "run a long job on Core 1",
+    io::Command{"l", "run a long job on Core 1",
                 [] {
                   if (!submit_job(2'000'000u)) {
                     io::println("job queue is full");
