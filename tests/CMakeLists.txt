@@ -19,6 +19,7 @@ add_executable(consulate-core-tests
   core/TestAsync.cpp
   core/TestFormat.cpp
   core/TestDefaultSink.cpp
+  core/TestCommands.cpp
 )
 target_link_libraries(consulate-core-tests PRIVATE consulate::core gtest_main)
 target_compile_options(consulate-core-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
@@ -87,3 +88,7 @@ add_compile_fail_test(FormatRuntimeString    core/TestFormatCompileFail.cpp TEST
 add_compile_fail_test(FormatCustomReject     core/TestFormatCompileFail.cpp TEST_FAIL_FMT_CUSTOM_REJECT       "format_error_custom_formatter_rejected_spec")
 add_compile_fail_test(FormatNoDefaultSink    core/TestFormatCompileFail.cpp TEST_FAIL_FMT_NO_DEFAULT_SINK     "No default sink configured")
 add_compile_fail_test(FormatBadDefaultSink   core/TestFormatCompileFail.cpp TEST_FAIL_FMT_BAD_DEFAULT_SINK    "DefaultSink target must provide static")
+
+add_compile_fail_test(CommandsNoDefaultSource      core/TestCommandsCompileFail.cpp TEST_FAIL_CMD_NO_DEFAULT_SOURCE      "No default source configured")
+add_compile_fail_test(CommandsBadDefaultSource     core/TestCommandsCompileFail.cpp TEST_FAIL_CMD_BAD_DEFAULT_SOURCE     "DefaultSource target must provide a static read_byte")
+add_compile_fail_test(CommandsHandlerNotInvocable  core/TestCommandsCompileFail.cpp TEST_FAIL_CMD_HANDLER_NOT_INVOCABLE  "constraints not satisfied|constraint|no matching|deduction")

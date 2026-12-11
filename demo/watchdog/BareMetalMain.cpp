@@ -1,6 +1,7 @@
 #include <chrono>
 #include <cstdint>
 
+#include "consulate/io/Commands.hpp"
 #include "consulate/io/Format.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Timer.hpp"
@@ -10,6 +11,10 @@
 using namespace consulate;
 
 struct consulate::io::DefaultSink {
+  using type = rp2040::usb::UsbSerial;
+};
+
+struct consulate::io::DefaultSource {
   using type = rp2040::usb::UsbSerial;
 };
 
@@ -34,7 +39,6 @@ void print_banner(const auto& wdt, std::uint32_t boot_count) {
   io::println("=== Consulate Bare-Metal RP2040 Watchdog Demo ===");
   io::println("Boot #{} | reboot_cause={}", boot_count, cause);
   io::println("Watchdog armed for 3000 ms (fed every 500 ms).");
-  io::println("Commands: [h]ang (starve watchdog), [r]eboot now, [s]tatus");
 }
 
 }  // namespace
@@ -61,6 +65,25 @@ int main() {
 
   bool was_connected = false;
   bool simulate_hang = false;
+
+  auto commands = io::CommandTable{
+      io::Command{"h", "hang (starve watchdog)",
+                  [&] {
+                    simulate_hang = true;
+                    io::println("Simulating hang — stopped feeding watchdog! Expect reboot in ~3s...");
+                  }},
+      io::Command{"r", "reboot now",
+                  [&] {
+                    io::println("Triggering clean software watchdog reboot in 100 ms...");
+                    watchdog.reboot(100u);
+                  }},
+      io::Command{"s", "status",
+                  [&] {
+                    io::println("boot=#{} remaining={} ms | hanging={}", boot_count, watchdog.time_remaining_ms(),
+                                simulate_hang ? "YES" : "NO");
+                  }},
+      io::HelpCommand{"?"},
+  };
   std::uint64_t last_feed_us = timer.now_us();
   std::uint64_t last_log_us = timer.now_us();
 
@@ -73,31 +96,12 @@ int main() {
     if (connected && !was_connected) {
       was_connected = true;
       print_banner(watchdog, boot_count);
+      commands.print_help();
     } else if (!connected && was_connected) {
       was_connected = false;
     }
 
-    while (const auto byte = usb.read_byte()) {
-      switch (*byte) {
-        case 'h':
-        case 'H':
-          simulate_hang = true;
-          io::println("Simulating hang — stopped feeding watchdog! Expect reboot in ~3s...");
-          break;
-        case 'r':
-        case 'R':
-          io::println("Triggering clean software watchdog reboot in 100 ms...");
-          watchdog.reboot(100u);
-          break;
-        case 's':
-        case 'S':
-          io::println("boot=#{} remaining={} ms | hanging={}", boot_count, watchdog.time_remaining_ms(),
-                      simulate_hang ? "YES" : "NO");
-          break;
-        default:
-          break;
-      }
-    }
+    commands.poll();
 
     if (!simulate_hang && (now - last_feed_us) >= 500'000u) {
       last_feed_us = now;

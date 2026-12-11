@@ -42,7 +42,7 @@ consulate/
 │   └── internal/              # pad_boot2, elf2uf2, svd2mmio (toolchain & codegen helpers)
 ├── libs/
 │   ├── mmio/include/mmio/     # Access.hpp, AtomicOps.hpp, Field.hpp, Register.hpp
-│   ├── core/include/consulate/ # io/Format.hpp, sync/RingBuffer.hpp, async/Async.hpp
+│   ├── core/include/consulate/ # io/{Format,Commands}.hpp, sync/RingBuffer.hpp, async/Async.hpp
 │   ├── drivers/include/drivers/ # Concepts.hpp, Led.hpp
 │   └── rp2040/
 │       ├── include/rp2040/
