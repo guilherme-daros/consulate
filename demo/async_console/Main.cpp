@@ -32,6 +32,10 @@ namespace {
 
 constexpr unsigned kButtonPin = 14u;  // GP14 (pull-up; short to GND to press)
 
+// When a terminal attaches, the host's tty can still have ECHO on for a moment and bounce everything we print straight
+// back at us. Ignore input for this long after a connect, and print the banner only once it is over.
+constexpr auto kSettleTime = 300ms;
+
 // Coroutine frames here are 52..96 bytes (read from the allocate() calls in the ELF), so 128-byte slots fit with
 // headroom.
 using Runtime = async::Runtime<6, 128>;
@@ -43,6 +47,7 @@ auto g_sleeper = async::TimerQueue{g_alarm};
 auto g_port = rp2040::hal::GpioPort{};
 auto g_gpio_events = rp2040::hal::GpioEvents{g_port};
 auto g_presses = std::uint32_t{0u};
+auto g_ignore_input_until_us = std::uint64_t{0u};
 
 auto g_commands = io::CommandTable{
     io::Command{"t", "toggle LED",
@@ -75,6 +80,9 @@ Runtime::Task console_task() {
   auto& usb = rp2040::usb::usb_stream();
   while (true) {
     const auto key = static_cast<char>(co_await usb.read_byte());
+    if (g_sleeper.now_us() < g_ignore_input_until_us) {
+      continue;  // Probably our own output echoed back by the host.
+    }
     if (!g_commands.dispatch(key)) {
       io::println("unknown key '{}' (press h for help)", key);
     }
@@ -83,13 +91,16 @@ Runtime::Task console_task() {
 
 Runtime::Task link_task() {
   auto& usb = rp2040::usb::usb_stream();
-  if (usb.backend().connected()) {
-    print_banner();
-  }
+  auto connected = usb.backend().connected();
   while (true) {
-    if (co_await usb.connection_changed()) {
-      print_banner();
+    if (connected) {
+      g_ignore_input_until_us = g_sleeper.now_us() + std::chrono::microseconds{kSettleTime}.count();
+      co_await g_sleeper.sleep_for(kSettleTime);
+      if (usb.backend().connected()) {
+        print_banner();
+      }
     }
+    connected = co_await usb.connection_changed();
   }
 }
 
