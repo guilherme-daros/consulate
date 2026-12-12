@@ -199,3 +199,19 @@ TEST(Rp2040RtcTest, AlarmWildcardsRepeatAndAcknowledgeRearms) {
 }
 
 }  // namespace
+
+TEST(Rp2040WatchdogTest, EnableUpdateAndScratchWritesChain) {
+  SimWatchdogRegs wdt_regs{};
+  SimPsmRegs psm_regs{};
+  rp2040::hal::Watchdog<SimOps> wdt(wdt_regs, psm_regs);
+
+  EXPECT_EQ(&wdt.enable(1500ms), &wdt);
+  EXPECT_TRUE(wdt.is_enabled());
+
+  wdt.update().write_scratch<0>(0x11u).write_scratch<1>(0x22u);
+  EXPECT_EQ(wdt.read_scratch<0>(), 0x11u);
+  EXPECT_EQ(wdt.read_scratch<1>(), 0x22u);
+
+  wdt.disable().update();
+  EXPECT_FALSE(wdt.is_enabled());
+}

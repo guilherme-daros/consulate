@@ -47,7 +47,7 @@ class PwmSlice {
   PwmSlice(const PwmSlice&) = delete;
   PwmSlice& operator=(const PwmSlice&) = delete;
 
-  void configure(const PwmConfig& cfg = {}) noexcept {
+  PwmSlice& configure(const PwmConfig& cfg = {}) noexcept {
     auto& s = slice();
     s.csr.template clear<typename SliceRegs::Csr::En>();
     s.ctr.write(SliceRegs::Ctr::Value::value(0u));
@@ -57,33 +57,40 @@ class PwmSlice {
     s.csr.write(SliceRegs::Csr::PhCorrect::value(cfg.phase_correct), SliceRegs::Csr::AInv::value(cfg.invert_a),
                 SliceRegs::Csr::BInv::value(cfg.invert_b), SliceRegs::Csr::DivMode::value(cfg.div_mode),
                 SliceRegs::Csr::En::value(cfg.enable));
+    return *this;
   }
 
-  void set_enabled(bool enabled) noexcept {
+  PwmSlice& set_enabled(bool enabled) noexcept {
     if (enabled) {
       slice().csr.template set<typename SliceRegs::Csr::En>();
     } else {
       slice().csr.template clear<typename SliceRegs::Csr::En>();
     }
+    return *this;
   }
 
   bool is_enabled() const noexcept { return slice().csr.template read<typename SliceRegs::Csr::En>(); }
 
-  void set_wrap(std::uint16_t wrap) noexcept { slice().top.write(SliceRegs::Top::Value::value(wrap)); }
+  PwmSlice& set_wrap(std::uint16_t wrap) noexcept {
+    slice().top.write(SliceRegs::Top::Value::value(wrap));
+    return *this;
+  }
   std::uint16_t wrap() const noexcept {
     return static_cast<std::uint16_t>(slice().top.template read<typename SliceRegs::Top::Value>());
   }
 
-  void set_clkdiv(std::uint8_t div_int, std::uint8_t div_frac = 0u) noexcept {
+  PwmSlice& set_clkdiv(std::uint8_t div_int, std::uint8_t div_frac = 0u) noexcept {
     slice().div.write(SliceRegs::Div::Int::value(div_int), SliceRegs::Div::Frac::value(div_frac));
+    return *this;
   }
 
-  void set_level(PwmChannel ch, std::uint16_t level) noexcept {
+  PwmSlice& set_level(PwmChannel ch, std::uint16_t level) noexcept {
     if (ch == PwmChannel::A) {
       slice().cc.modify(SliceRegs::Cc::A::value(level));
     } else {
       slice().cc.modify(SliceRegs::Cc::B::value(level));
     }
+    return *this;
   }
 
   std::uint16_t level(PwmChannel ch) const noexcept {
@@ -93,15 +100,19 @@ class PwmSlice {
     return static_cast<std::uint16_t>(slice().cc.template read<typename SliceRegs::Cc::B>());
   }
 
-  void set_irq_enabled(bool enabled) noexcept {
+  PwmSlice& set_irq_enabled(bool enabled) noexcept {
     if (enabled) {
       regs_.inte.set_mask(kMask);
     } else {
       regs_.inte.clear_mask(kMask);
     }
+    return *this;
   }
 
-  void clear_irq() noexcept { regs_.intr.clear_flags_mask(kMask); }
+  PwmSlice& clear_irq() noexcept {
+    regs_.intr.clear_flags_mask(kMask);
+    return *this;
+  }
   bool is_irq_pending() const noexcept { return (regs_.ints.read() & kMask) != 0u; }
 
   SliceRegs& slice() noexcept { return regs_.slice[SliceNum]; }
@@ -136,15 +147,22 @@ class PwmOutput {
   PwmOutput(const PwmOutput&) = delete;
   PwmOutput& operator=(const PwmOutput&) = delete;
 
-  void init(const PwmConfig& cfg = {}) noexcept {
+  PwmOutput& init(const PwmConfig& cfg = {}) noexcept {
     pin_.set_function(GpioFunction::Pwm);
     slice_.configure(cfg);
+    return *this;
   }
 
-  void set_level(std::uint16_t level) noexcept { slice_.set_level(kChannel, level); }
+  PwmOutput& set_level(std::uint16_t level) noexcept {
+    slice_.set_level(kChannel, level);
+    return *this;
+  }
   std::uint16_t level() const noexcept { return slice_.level(kChannel); }
 
-  void set_enabled(bool enabled) noexcept { slice_.set_enabled(enabled); }
+  PwmOutput& set_enabled(bool enabled) noexcept {
+    slice_.set_enabled(enabled);
+    return *this;
+  }
   Slice& slice() noexcept { return slice_; }
   Pin& pin() noexcept { return pin_; }
 

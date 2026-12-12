@@ -37,22 +37,27 @@ class Adc {
   // Power on ADC and wait until internal staging completes (CS.READY == 1).
   // Caller must ensure RESET_ADC has been unreset beforehand.
   template <typename OnWait = adc_detail::NoOpWait>
-  void enable(OnWait&& on_wait = {}) noexcept {
+  Adc& enable(OnWait&& on_wait = {}) noexcept {
     regs_.cs.write(Regs::Cs::En::enable());
     while (!regs_.cs.template read<typename Regs::Cs::Ready>()) {
       on_wait();
     }
+    return *this;
   }
 
-  void set_temp_sensor_enabled(bool enabled) noexcept {
+  Adc& set_temp_sensor_enabled(bool enabled) noexcept {
     if (enabled) {
       regs_.cs.template set<typename Regs::Cs::TsEn>();
     } else {
       regs_.cs.template clear<typename Regs::Cs::TsEn>();
     }
+    return *this;
   }
 
-  void select_input(AdcInput input) noexcept { regs_.cs.modify(Regs::Cs::AinSel::value(input)); }
+  Adc& select_input(AdcInput input) noexcept {
+    regs_.cs.modify(Regs::Cs::AinSel::value(input));
+    return *this;
+  }
 
   AdcInput selected_input() const noexcept { return regs_.cs.template read<typename Regs::Cs::AinSel>(); }
 

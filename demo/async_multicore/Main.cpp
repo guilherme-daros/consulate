@@ -130,8 +130,7 @@ void on_core1_timer_irq() {
   // by Core 0 before launch.
   auto nvic = rp2040::hal::Nvic{};
   g_alarm1.enable();
-  nvic.enable<rp2040::hal::Irq::Timer1>();
-  nvic.enable<rp2040::hal::Irq::SioProc1>();
+  nvic.enable<rp2040::hal::Irq::Timer1>().enable<rp2040::hal::Irq::SioProc1>();
 
   auto executor = Runtime1::Executor{};
   const auto spawned = executor.spawn(worker_task()).spawn(blink_task());
@@ -236,13 +235,11 @@ int main() {
 
   // Handlers go into the shared vector table now; each core enables its own line.
   auto nvic = rp2040::hal::Nvic{};
-  nvic.set_handler<rp2040::hal::Irq::SioProc0>(on_core0_fifo_irq);
-  nvic.set_handler<rp2040::hal::Irq::SioProc1>(on_core1_fifo_irq);
-  nvic.set_handler<rp2040::hal::Irq::Timer0>(on_core0_timer_irq);
-  nvic.set_handler<rp2040::hal::Irq::Timer1>(on_core1_timer_irq);
-  nvic.enable<rp2040::hal::Irq::SioProc0>();
   g_alarm0.enable();
-  nvic.enable<rp2040::hal::Irq::Timer0>();
+  nvic.set_handler<rp2040::hal::Irq::SioProc1>(on_core1_fifo_irq)
+      .set_handler<rp2040::hal::Irq::Timer1>(on_core1_timer_irq)
+      .attach<rp2040::hal::Irq::SioProc0>(on_core0_fifo_irq)
+      .attach<rp2040::hal::Irq::Timer0>(on_core0_timer_irq);
 
   const auto launched = multicore.launch_core1(core1_main, g_core1_stack);
 

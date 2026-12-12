@@ -111,3 +111,44 @@ TEST(Rp2040NvicTest, VectorTableHandlerInstallAndDispatch) {
   }
   EXPECT_EQ(g_handler_calls, 11);
 }
+
+TEST(Rp2040NvicTest, SettersReturnTheNvicSoSeveralLinesCanBeWiredInOneExpression) {
+  SimNvicRegs regs{};
+  std::array<rp2040::hal::IrqHandler, rp2040::regs::kVtableEntryCount> vtable{};
+  rp2040::hal::Nvic<SimOps> nvic(regs, vtable);
+  using rp2040::hal::Irq;
+
+  EXPECT_EQ(&nvic.enable(Irq::Uart0), &nvic);
+
+  nvic.set_handler<Irq::IoBank0>(dummy_handler_a)
+      .set_handler(Irq::Uart1, dummy_handler_b)
+      .enable<Irq::IoBank0>()
+      .disable<Irq::Uart0>()
+      .set_pending<Irq::Uart1>();
+  EXPECT_EQ(nvic.handler<Irq::IoBank0>(), dummy_handler_a);
+  EXPECT_EQ(nvic.handler(Irq::Uart1), dummy_handler_b);
+  EXPECT_TRUE(nvic.is_enabled<Irq::IoBank0>());
+  EXPECT_FALSE(nvic.is_enabled<Irq::Uart0>());
+  EXPECT_TRUE(nvic.is_pending<Irq::Uart1>());
+}
+
+TEST(Rp2040NvicTest, AttachInstallsTheHandlerAndUnmasksTheLine) {
+  SimNvicRegs regs{};
+  std::array<rp2040::hal::IrqHandler, rp2040::regs::kVtableEntryCount> vtable{};
+  rp2040::hal::Nvic<SimOps> nvic(regs, vtable);
+  using rp2040::hal::Irq;
+
+  nvic.attach<Irq::IoBank0>(dummy_handler_a).attach(Irq::Uart0, dummy_handler_b);
+
+  EXPECT_EQ(nvic.handler<Irq::IoBank0>(), dummy_handler_a);
+  EXPECT_EQ(nvic.handler(Irq::Uart0), dummy_handler_b);
+  EXPECT_TRUE(nvic.is_enabled<Irq::IoBank0>());
+  EXPECT_TRUE(nvic.is_enabled(Irq::Uart0));
+}
+
+TEST(Rp2040NvicTest, WithoutAVectorTableSetHandlerStillReturnsTheNvic) {
+  SimNvicRegs regs{};
+  rp2040::hal::Nvic<SimOps> nvic(regs);
+
+  EXPECT_EQ(&nvic.set_handler(rp2040::hal::Irq::Uart0, dummy_handler_a), &nvic);
+}

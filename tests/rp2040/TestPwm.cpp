@@ -72,3 +72,21 @@ TEST(Rp2040PwmTest, PwmOutputDeducesSliceAndChannelForGp25) {
   EXPECT_EQ(pwm_regs.slice[4].cc.read<SimPwmRegs::Slice::Cc::B>(), 32768u);
   EXPECT_EQ(pwm_regs.slice[4].cc.read<SimPwmRegs::Slice::Cc::A>(), 0u);
 }
+
+TEST(Rp2040PwmTest, SliceSettersChain) {
+  SimPwmRegs regs{};
+  rp2040::hal::PwmSlice<4, SimOps> slice(regs);
+
+  EXPECT_EQ(&slice.set_wrap(500u), &slice);
+
+  slice.set_wrap(1000u)
+      .set_clkdiv(12u, 8u)
+      .set_level(rp2040::hal::PwmChannel::A, 250u)
+      .set_level(rp2040::hal::PwmChannel::B, 750u)
+      .set_enabled(true);
+  EXPECT_EQ(slice.wrap(), 1000u);
+  EXPECT_EQ(regs.slice[4].div.read<SimPwmRegs::Slice::Div::Int>(), 12u);
+  EXPECT_EQ(slice.level(rp2040::hal::PwmChannel::A), 250u);
+  EXPECT_EQ(slice.level(rp2040::hal::PwmChannel::B), 750u);
+  EXPECT_TRUE(slice.is_enabled());
+}

@@ -214,8 +214,7 @@ int main() {
 
   // GP14 with internal pull-up: short to GND to hold in bootloader mode indefinitely.
   auto force_pin = rp2040::hal::GpioPin<kForceBootPin>{};
-  force_pin.init_input(rp2040::hal::Pull::Up);
-  force_pin.set_hysteresis(true);
+  force_pin.init_input(rp2040::hal::Pull::Up).set_hysteresis(true);
 
   // Bring up USB CDC-ACM (enumerates as 2e8a:000a -> /dev/ttyACM0 over normal USB cable).
   auto usb = rp2040::usb::UsbSerial{};

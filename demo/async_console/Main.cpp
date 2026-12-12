@@ -134,16 +134,11 @@ int main() {
   g_led.init(/*initial_on=*/false);
 
   auto button = rp2040::hal::GpioPin<kButtonPin>{};
-  button.init_input(rp2040::hal::Pull::Up);
-  button.set_hysteresis(true);
-  button.set_irq_enabled(rp2040::hal::IrqEvent::EdgeFall, true);
+  button.init_input(rp2040::hal::Pull::Up).set_hysteresis(true).set_irq_enabled(rp2040::hal::IrqEvent::EdgeFall, true);
 
   auto nvic = rp2040::hal::Nvic{};
-  nvic.set_handler<rp2040::hal::Irq::IoBank0>(on_io_bank0_irq);
-  nvic.enable<rp2040::hal::Irq::IoBank0>();
-  nvic.set_handler<rp2040::hal::Irq::Timer0>(on_timer_irq);
   g_alarm.enable();
-  nvic.enable<rp2040::hal::Irq::Timer0>();
+  nvic.attach<rp2040::hal::Irq::IoBank0>(on_io_bank0_irq).attach<rp2040::hal::Irq::Timer0>(on_timer_irq);
 
   auto executor = Runtime::Executor{};
   // A task that does not fit its frame slot cannot run; make that obvious instead of silently losing a feature.

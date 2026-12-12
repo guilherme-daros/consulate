@@ -59,8 +59,7 @@ int main() {
   led.init(/*initial_on=*/false);
 
   rp2040::hal::GpioPin<kButtonPin> button;
-  button.init_input(rp2040::hal::Pull::Up);
-  button.set_hysteresis(true);
+  button.init_input(rp2040::hal::Pull::Up).set_hysteresis(true);
 
   // Hook NVIC IO_IRQ_BANK0 to our zero-allocation GpioPort::dispatch_irqs().
   rp2040::hal::Nvic nvic;

@@ -243,3 +243,32 @@ TEST(Rp2040BoardPicoTest, OnboardLedIntegratesWithGpioRegs) {
   led.toggle();
   EXPECT_FALSE(led.is_on());
 }
+
+TEST(Rp2040GpioTest, SettersReturnThePinSoSetupCanBeChained) {
+  MockGpioHardware hw;
+  rp2040::hal::GpioPin<14, SimOps> pin(hw.io, hw.pads, hw.sio);
+
+  EXPECT_EQ(&pin.init_input(rp2040::hal::Pull::Up), &pin);
+
+  pin.init_input(rp2040::hal::Pull::Down)
+      .set_hysteresis(true)
+      .set_drive_strength(rp2040::hal::DriveStrength::Ma12)
+      .set_slew_rate(rp2040::hal::SlewRate::Fast)
+      .set_irq_enabled(rp2040::hal::IrqEvent::EdgeFall, true);
+  EXPECT_EQ(pin.pull(), rp2040::hal::Pull::Down);
+  EXPECT_TRUE(pin.hysteresis_enabled());
+  EXPECT_EQ(pin.drive_strength(), rp2040::hal::DriveStrength::Ma12);
+  EXPECT_EQ(pin.slew_rate(), rp2040::hal::SlewRate::Fast);
+  EXPECT_FALSE(pin.is_output());
+}
+
+TEST(Rp2040GpioTest, OutputOperationsChainToo) {
+  MockGpioHardware hw;
+  rp2040::hal::GpioPin<14, SimOps> pin(hw.io, hw.pads, hw.sio);
+
+  pin.init_output(false).set_high().toggle().write(true);
+  EXPECT_TRUE(pin.is_output());
+  EXPECT_EQ(&pin.set_low(), &pin);
+  EXPECT_EQ(&pin.deinit(), &pin);
+  EXPECT_FALSE(pin.is_output());
+}
