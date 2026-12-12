@@ -145,8 +145,7 @@ int main() {
 
   // Core 0's FIFO IRQ is core-local: install the handler (shared vector table) and enable it on this core.
   rp2040::hal::Nvic nvic;
-  nvic.set_handler(multicore.fifo_irq(), on_fifo_irq);
-  nvic.enable(multicore.fifo_irq());
+  nvic.attach(multicore.fifo_irq(), on_fifo_irq);
 
   const auto core1_running = start_core1(multicore);
   auto blink_ms = std::uint32_t{500u};

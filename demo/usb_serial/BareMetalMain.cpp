@@ -60,8 +60,7 @@ int main() {
   rp2040::hal::Resets resets;
   resets.reset_unreset_block_blocking<rp2040::hal::ResetBlock::Adc>();
   rp2040::hal::Adc adc;
-  adc.enable();
-  adc.set_temp_sensor_enabled(true);
+  adc.enable().set_temp_sensor_enabled(true);
 
   rp2040::usb::UsbSerial usb;
 

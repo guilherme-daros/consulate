@@ -58,31 +58,41 @@ class Nvic {
       : nvic_(nvic_regs), scb_(nullptr), vtable_override_(vtable.data()) {}
 
   // Clears any stale pending state before enabling, matching pico-sdk's irq_set_enabled().
-  void enable(Irq irq) const noexcept { enable_mask(detail::irq_bit(irq)); }
+  const Nvic& enable(Irq irq) const noexcept {
+    enable_mask(detail::irq_bit(irq));
+    return *this;
+  }
 
   template <Irq I>
-  void enable() const noexcept {
+  const Nvic& enable() const noexcept {
     enable(I);
+    return *this;
   }
 
-  void disable(Irq irq) const noexcept { disable_mask(detail::irq_bit(irq)); }
+  const Nvic& disable(Irq irq) const noexcept {
+    disable_mask(detail::irq_bit(irq));
+    return *this;
+  }
 
   template <Irq I>
-  void disable() const noexcept {
+  const Nvic& disable() const noexcept {
     disable(I);
+    return *this;
   }
 
-  void set_enabled(Irq irq, bool enabled) const noexcept {
+  const Nvic& set_enabled(Irq irq, bool enabled) const noexcept {
     if (enabled) {
       enable(irq);
     } else {
       disable(irq);
     }
+    return *this;
   }
 
   template <Irq I>
-  void set_enabled(bool enabled) const noexcept {
+  const Nvic& set_enabled(bool enabled) const noexcept {
     set_enabled(I, enabled);
+    return *this;
   }
 
   [[nodiscard]] bool is_enabled(Irq irq) const noexcept { return (nvic_.iser.read() & detail::irq_bit(irq)) != 0u; }
@@ -92,27 +102,39 @@ class Nvic {
     return is_enabled(I);
   }
 
-  void enable_mask(std::uint32_t mask) const noexcept {
+  const Nvic& enable_mask(std::uint32_t mask) const noexcept {
     nvic_.clear_pending_mask(mask);
     nvic_.set_enable_mask(mask);
+    return *this;
   }
 
-  void disable_mask(std::uint32_t mask) const noexcept { nvic_.clear_enable_mask(mask); }
+  const Nvic& disable_mask(std::uint32_t mask) const noexcept {
+    nvic_.clear_enable_mask(mask);
+    return *this;
+  }
 
   [[nodiscard]] std::uint32_t enabled_mask() const noexcept { return nvic_.iser.read(); }
 
-  void set_pending(Irq irq) const noexcept { nvic_.set_pending_mask(detail::irq_bit(irq)); }
-
-  template <Irq I>
-  void set_pending() const noexcept {
-    set_pending(I);
+  const Nvic& set_pending(Irq irq) const noexcept {
+    nvic_.set_pending_mask(detail::irq_bit(irq));
+    return *this;
   }
 
-  void clear_pending(Irq irq) const noexcept { nvic_.clear_pending_mask(detail::irq_bit(irq)); }
+  template <Irq I>
+  const Nvic& set_pending() const noexcept {
+    set_pending(I);
+    return *this;
+  }
+
+  const Nvic& clear_pending(Irq irq) const noexcept {
+    nvic_.clear_pending_mask(detail::irq_bit(irq));
+    return *this;
+  }
 
   template <Irq I>
-  void clear_pending() const noexcept {
+  const Nvic& clear_pending() const noexcept {
     clear_pending(I);
+    return *this;
   }
 
   [[nodiscard]] bool is_pending(Irq irq) const noexcept { return (nvic_.ispr.read() & detail::irq_bit(irq)) != 0u; }
@@ -123,7 +145,7 @@ class Nvic {
   }
 
   // Cortex-M0+ IPR registers only support 32-bit word accesses; bits [7:6] of each byte hold the 2-bit priority.
-  void set_priority(Irq irq, IrqPriority priority) const noexcept {
+  const Nvic& set_priority(Irq irq, IrqPriority priority) const noexcept {
     const std::uint32_t idx = detail::irq_index(irq);
     const std::uint32_t word = idx >> 2u;
     const std::uint32_t shift = (idx & 3u) * 8u;
@@ -131,11 +153,13 @@ class Nvic {
     const std::uint32_t current = nvic_.ipr[word].read();
     const std::uint32_t updated = (current & ~(0xffu << shift)) | (encoded << shift);
     nvic_.ipr[word].write_raw(updated);
+    return *this;
   }
 
   template <Irq I>
-  void set_priority(IrqPriority priority) const noexcept {
+  const Nvic& set_priority(IrqPriority priority) const noexcept {
     set_priority(I, priority);
+    return *this;
   }
 
   [[nodiscard]] IrqPriority priority(Irq irq) const noexcept {
@@ -152,18 +176,30 @@ class Nvic {
   }
 
   // Installs a handler directly into the active RAM vector table pointed to by SCB.VTOR.
-  void set_handler(Irq irq, IrqHandler handler) const noexcept {
+  const Nvic& set_handler(Irq irq, IrqHandler handler) const noexcept {
     IrqHandler volatile* const table = vtable_ptr();
     if (table == nullptr) {
-      return;
+      return *this;
     }
     table[regs::kVtableFirstIrq + detail::irq_index(irq)] = handler;
     detail::data_memory_barrier();
+    return *this;
   }
 
   template <Irq I>
-  void set_handler(IrqHandler handler) const noexcept {
+  const Nvic& set_handler(IrqHandler handler) const noexcept {
     set_handler(I, handler);
+    return *this;
+  }
+
+  // Installs `handler`, then unmasks the line, so the interrupt can never fire before its handler exists. Like every
+  // other setter here it returns the Nvic, so several lines can be wired in one expression:
+  //   nvic.attach<Irq::Timer0>(on_timer).attach<Irq::IoBank0>(on_gpio);
+  const Nvic& attach(Irq irq, IrqHandler handler) const noexcept { return set_handler(irq, handler).enable(irq); }
+
+  template <Irq I>
+  const Nvic& attach(IrqHandler handler) const noexcept {
+    return attach(I, handler);
   }
 
   [[nodiscard]] IrqHandler handler(Irq irq) const noexcept {

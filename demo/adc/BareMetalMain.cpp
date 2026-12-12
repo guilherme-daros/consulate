@@ -30,8 +30,7 @@ int main() {
   rp2040::hal::Resets{}.reset_unreset_block_blocking<rp2040::hal::ResetBlock::Adc>();
 
   rp2040::hal::Adc adc;
-  adc.enable();
-  adc.set_temp_sensor_enabled(true);
+  adc.enable().set_temp_sensor_enabled(true);
 
   // Prepare GP26 (ADC0) as an analog input (disables digital IE & pulls).
   rp2040::hal::GpioPin<26> adc0_pin;

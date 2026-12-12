@@ -55,18 +55,20 @@ class Watchdog {
 
   // Arms the watchdog with a timeout in microseconds (clamped to kWatchdogMaxDelayUs).
   // Passing 0 immediately triggers a watchdog reset.
-  void enable_us(std::uint32_t delay_us, bool pause_on_debug = true) noexcept {
+  Watchdog& enable_us(std::uint32_t delay_us, bool pause_on_debug = true) noexcept {
     regs_.scratch[4].write_raw(kWatchdogEnableMagic);
     enable_impl(delay_us, pause_on_debug);
+    return *this;
   }
 
-  void enable(std::uint32_t delay_ms, bool pause_on_debug = true) noexcept {
+  Watchdog& enable(std::uint32_t delay_ms, bool pause_on_debug = true) noexcept {
     const std::uint32_t clamped_ms = (delay_ms > kWatchdogMaxDelayMs) ? kWatchdogMaxDelayMs : delay_ms;
     enable_us(clamped_ms * 1000u, pause_on_debug);
+    return *this;
   }
 
   template <typename Rep, typename Period>
-  void enable(std::chrono::duration<Rep, Period> timeout, bool pause_on_debug = true) noexcept {
+  Watchdog& enable(std::chrono::duration<Rep, Period> timeout, bool pause_on_debug = true) noexcept {
     const auto us = std::chrono::duration_cast<std::chrono::microseconds>(timeout).count();
     if (us <= 0) {
       enable_us(0u, pause_on_debug);
@@ -75,13 +77,20 @@ class Watchdog {
     } else {
       enable_us(static_cast<std::uint32_t>(us), pause_on_debug);
     }
+    return *this;
   }
 
   // Reloads ("pets" / "feeds") the watchdog countdown with the last enabled timeout.
-  void update() const noexcept { regs_.load.write(Regs::Load::Value::value(load_value_)); }
+  const Watchdog& update() const noexcept {
+    regs_.load.write(Regs::Load::Value::value(load_value_));
+    return *this;
+  }
 
   // Disables the watchdog countdown without altering scratch registers.
-  void disable() const noexcept { regs_.ctrl.template clear<typename Regs::Ctrl::Enable>(); }
+  const Watchdog& disable() const noexcept {
+    regs_.ctrl.template clear<typename Regs::Ctrl::Enable>();
+    return *this;
+  }
 
   // Schedules a clean full-chip reboot through Flash after `delay_ms` (0 = immediate).
   void reboot(std::uint32_t delay_ms = 0u) noexcept {
@@ -136,9 +145,10 @@ class Watchdog {
   }
 
   template <unsigned Index>
-  void write_scratch(std::uint32_t value) const noexcept {
+  const Watchdog& write_scratch(std::uint32_t value) const noexcept {
     static_assert(Index < 8u, "RP2040 Watchdog only has 8 scratch registers (0..7)");
     regs_.scratch[Index].write_raw(value);
+    return *this;
   }
 
   [[nodiscard]] std::uint32_t load_value() const noexcept { return load_value_; }

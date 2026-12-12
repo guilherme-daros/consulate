@@ -49,9 +49,8 @@ int main() {
   auto nvic = rp2040::hal::Nvic{};
 
   // Wire TIMER_IRQ_0 into our SRAM vector table; the queue arms the alarm itself when the first task sleeps.
-  nvic.set_handler<rp2040::hal::Irq::Timer0>(on_timer_irq);
   g_alarm.enable();
-  nvic.enable<rp2040::hal::Irq::Timer0>();
+  nvic.attach<rp2040::hal::Irq::Timer0>(on_timer_irq);
 
   auto executor = Runtime::Executor{};
   (void)executor.spawn(blink_task());

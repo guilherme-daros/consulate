@@ -103,16 +103,17 @@ class GpioPin {
 
   // Mirrors pico-sdk gpio_set_function(): enables input & clears output disable
   // on the pad, then sets FUNCSEL (clearing all signal overrides).
-  void set_function(GpioFunction fn) noexcept {
+  GpioPin& set_function(GpioFunction fn) noexcept {
     pads_.io[PinNum].modify(PadsRegs::PadCtrl::Ie::enable(), PadsRegs::PadCtrl::Od::disable());
     io_.io[PinNum].ctrl.write(IoRegs::Ctrl::FuncSel::value(fn));
+    return *this;
   }
 
   GpioFunction function() const noexcept { return io_.io[PinNum].ctrl.template read<typename IoRegs::Ctrl::FuncSel>(); }
 
   // Glitch-free SIO output initialization: disables OE, sets initial output
   // level, muxes pin to SIO, then enables OE.
-  void init_output(bool initial_high = false) noexcept {
+  GpioPin& init_output(bool initial_high = false) noexcept {
     sio_.clr_oe_mask(kMask);
     if (initial_high) {
       sio_.set_out_mask(kMask);
@@ -121,48 +122,64 @@ class GpioPin {
     }
     set_function(GpioFunction::Sio);
     sio_.set_oe_mask(kMask);
+    return *this;
   }
 
-  void init_input(Pull pull = Pull::None) noexcept {
+  GpioPin& init_input(Pull pull = Pull::None) noexcept {
     sio_.clr_oe_mask(kMask);
     set_pulls(pull);
     set_function(GpioFunction::Sio);
+    return *this;
   }
 
   // Disconnects pin from peripherals (mirrors pico-sdk gpio_deinit()).
-  void deinit() noexcept {
+  GpioPin& deinit() noexcept {
     sio_.clr_oe_mask(kMask);
     set_function(GpioFunction::Null);
+    return *this;
   }
 
   // --- Signal overrides (IO_BANK0 CTRL) ---
 
-  void set_out_override(SignalOverride ov) noexcept { io_.io[PinNum].ctrl.modify(IoRegs::Ctrl::OutOver::value(ov)); }
+  GpioPin& set_out_override(SignalOverride ov) noexcept {
+    io_.io[PinNum].ctrl.modify(IoRegs::Ctrl::OutOver::value(ov));
+    return *this;
+  }
   SignalOverride out_override() const noexcept {
     return io_.io[PinNum].ctrl.template read<typename IoRegs::Ctrl::OutOver>();
   }
 
-  void set_oe_override(SignalOverride ov) noexcept { io_.io[PinNum].ctrl.modify(IoRegs::Ctrl::OeOver::value(ov)); }
+  GpioPin& set_oe_override(SignalOverride ov) noexcept {
+    io_.io[PinNum].ctrl.modify(IoRegs::Ctrl::OeOver::value(ov));
+    return *this;
+  }
   SignalOverride oe_override() const noexcept {
     return io_.io[PinNum].ctrl.template read<typename IoRegs::Ctrl::OeOver>();
   }
 
-  void set_in_override(SignalOverride ov) noexcept { io_.io[PinNum].ctrl.modify(IoRegs::Ctrl::InOver::value(ov)); }
+  GpioPin& set_in_override(SignalOverride ov) noexcept {
+    io_.io[PinNum].ctrl.modify(IoRegs::Ctrl::InOver::value(ov));
+    return *this;
+  }
   SignalOverride in_override() const noexcept {
     return io_.io[PinNum].ctrl.template read<typename IoRegs::Ctrl::InOver>();
   }
 
-  void set_irq_override(SignalOverride ov) noexcept { io_.io[PinNum].ctrl.modify(IoRegs::Ctrl::IrqOver::value(ov)); }
+  GpioPin& set_irq_override(SignalOverride ov) noexcept {
+    io_.io[PinNum].ctrl.modify(IoRegs::Ctrl::IrqOver::value(ov));
+    return *this;
+  }
   SignalOverride irq_override() const noexcept {
     return io_.io[PinNum].ctrl.template read<typename IoRegs::Ctrl::IrqOver>();
   }
 
   // --- Pad electrical controls (PADS_BANK0) ---
 
-  void set_pulls(Pull pull) noexcept {
+  GpioPin& set_pulls(Pull pull) noexcept {
     const bool up = (pull == Pull::Up || pull == Pull::BusKeep);
     const bool down = (pull == Pull::Down || pull == Pull::BusKeep);
     pads_.io[PinNum].modify(PadsRegs::PadCtrl::Pue::value(up), PadsRegs::PadCtrl::Pde::value(down));
+    return *this;
   }
 
   Pull pull() const noexcept {
@@ -174,37 +191,68 @@ class GpioPin {
     return Pull::None;
   }
 
-  void set_drive_strength(DriveStrength drive) noexcept {
+  GpioPin& set_drive_strength(DriveStrength drive) noexcept {
     pads_.io[PinNum].modify(PadsRegs::PadCtrl::Drive::value(drive));
+    return *this;
   }
   DriveStrength drive_strength() const noexcept {
     return pads_.io[PinNum].template read<typename PadsRegs::PadCtrl::Drive>();
   }
 
-  void set_slew_rate(SlewRate slew) noexcept { pads_.io[PinNum].modify(PadsRegs::PadCtrl::SlewFast::value(slew)); }
+  GpioPin& set_slew_rate(SlewRate slew) noexcept {
+    pads_.io[PinNum].modify(PadsRegs::PadCtrl::SlewFast::value(slew));
+    return *this;
+  }
   SlewRate slew_rate() const noexcept { return pads_.io[PinNum].template read<typename PadsRegs::PadCtrl::SlewFast>(); }
 
-  void set_hysteresis(bool enabled) noexcept { pads_.io[PinNum].modify(PadsRegs::PadCtrl::Schmitt::value(enabled)); }
+  GpioPin& set_hysteresis(bool enabled) noexcept {
+    pads_.io[PinNum].modify(PadsRegs::PadCtrl::Schmitt::value(enabled));
+    return *this;
+  }
   bool hysteresis_enabled() const noexcept {
     return pads_.io[PinNum].template read<typename PadsRegs::PadCtrl::Schmitt>();
   }
 
-  void set_input_enabled(bool enabled) noexcept { pads_.io[PinNum].modify(PadsRegs::PadCtrl::Ie::value(enabled)); }
+  GpioPin& set_input_enabled(bool enabled) noexcept {
+    pads_.io[PinNum].modify(PadsRegs::PadCtrl::Ie::value(enabled));
+    return *this;
+  }
   bool input_enabled() const noexcept { return pads_.io[PinNum].template read<typename PadsRegs::PadCtrl::Ie>(); }
 
-  void set_output_disabled(bool disabled) noexcept { pads_.io[PinNum].modify(PadsRegs::PadCtrl::Od::value(disabled)); }
+  GpioPin& set_output_disabled(bool disabled) noexcept {
+    pads_.io[PinNum].modify(PadsRegs::PadCtrl::Od::value(disabled));
+    return *this;
+  }
   bool output_disabled() const noexcept { return pads_.io[PinNum].template read<typename PadsRegs::PadCtrl::Od>(); }
 
   // --- SIO digital I/O & status ---
 
-  void set_dir_output() noexcept { sio_.set_oe_mask(kMask); }
-  void set_dir_input() noexcept { sio_.clr_oe_mask(kMask); }
+  GpioPin& set_dir_output() noexcept {
+    sio_.set_oe_mask(kMask);
+    return *this;
+  }
+  GpioPin& set_dir_input() noexcept {
+    sio_.clr_oe_mask(kMask);
+    return *this;
+  }
   bool is_output() const noexcept { return (sio_.gpio_oe.read() & kMask) != 0u; }
 
-  void set_high() noexcept { sio_.set_out_mask(kMask); }
-  void set_low() noexcept { sio_.clr_out_mask(kMask); }
-  void write(bool high) noexcept { high ? set_high() : set_low(); }
-  void toggle() noexcept { sio_.xor_out_mask(kMask); }
+  GpioPin& set_high() noexcept {
+    sio_.set_out_mask(kMask);
+    return *this;
+  }
+  GpioPin& set_low() noexcept {
+    sio_.clr_out_mask(kMask);
+    return *this;
+  }
+  GpioPin& write(bool high) noexcept {
+    high ? set_high() : set_low();
+    return *this;
+  }
+  GpioPin& toggle() noexcept {
+    sio_.xor_out_mask(kMask);
+    return *this;
+  }
 
   bool read_out() const noexcept { return (sio_.gpio_out.read() & kMask) != 0u; }
   bool read_in() const noexcept { return (sio_.gpio_in.read() & kMask) != 0u; }
@@ -227,12 +275,13 @@ class GpioPin {
 
   // --- Per-pin interrupts & dormant wake (IO_BANK0 INTR/INTE/INTF/INTS) ---
 
-  void acknowledge_irq(IrqEvent events) noexcept {
+  GpioPin& acknowledge_irq(IrqEvent events) noexcept {
     const std::uint32_t bits = (static_cast<std::uint32_t>(events) & 0xfu) << kIrqShift;
     io_.intr[kIrqWord].clear_flags_mask(bits);
+    return *this;
   }
 
-  void set_irq_enabled(IrqEvent events, bool enabled, IrqTarget target = IrqTarget::CurrentCore) noexcept {
+  GpioPin& set_irq_enabled(IrqEvent events, bool enabled, IrqTarget target = IrqTarget::CurrentCore) noexcept {
     // Clear stale edge events before enabling to avoid spurious IRQ entry.
     acknowledge_irq(events);
     const std::uint32_t bits = (static_cast<std::uint32_t>(events) & 0xfu) << kIrqShift;
@@ -242,9 +291,10 @@ class GpioPin {
     } else {
       ctrl.inte[kIrqWord].clear_mask(bits);
     }
+    return *this;
   }
 
-  void force_irq(IrqEvent events, bool forced, IrqTarget target = IrqTarget::CurrentCore) noexcept {
+  GpioPin& force_irq(IrqEvent events, bool forced, IrqTarget target = IrqTarget::CurrentCore) noexcept {
     const std::uint32_t bits = (static_cast<std::uint32_t>(events) & 0xfu) << kIrqShift;
     auto& ctrl = irq_ctrl(target);
     if (forced) {
@@ -252,6 +302,7 @@ class GpioPin {
     } else {
       ctrl.intf[kIrqWord].clear_mask(bits);
     }
+    return *this;
   }
 
   IrqEvent irq_events_raw() const noexcept {
