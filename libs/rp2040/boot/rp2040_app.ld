@@ -61,8 +61,15 @@ SECTIONS {
     _ebss = .;
   } > RAM
 
-  /* Top of striped 256 KB SRAM (8-byte aligned per ARM AAPCS) */
-  _estack = ORIGIN(RAM) + LENGTH(RAM);
+  /* HardFault record (rp2040/boot/FaultReport.hpp): a fixed 64-byte block at the top of the RAM this script uses
+   * (0x2003FE00), outside .data/.bss, so it survives the watchdog reset that follows a fault and every image (bootloader
+   * and apps) finds it at the same address. The bootrom's boot2 area is higher up (0x20041F00). The stack grows down
+   * from just below the record. */
+  __fault_slot = ORIGIN(RAM) + LENGTH(RAM) - 0x200;  /* 0x2003FE00 */
+  ASSERT(_ebss <= __fault_slot, "RAM is full: .data/.bss run into the fault record")
+
+  /* Top of the stack (8-byte aligned per ARM AAPCS) */
+  _estack = __fault_slot;
 
   /DISCARD/ : {
     *(.ARM.exidx*)

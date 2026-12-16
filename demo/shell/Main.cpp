@@ -87,40 +87,13 @@ constexpr shell::Node reset_node{"reset", "reboot the chip", "", 0, 0, &shell::i
 
 }  // namespace
 
-// ---- HardFault handling ---------------------------------------------------------------------------------------------
-
-namespace {
-
-// Runs on the faulting context's stack frame: r0, r1, r2, r3, r12, lr, pc, xPSR. Saves the PC and LR where the next
-// boot can find them and reboots through the watchdog. It does not touch USB, which may be what faulted.
-[[noreturn]] void report_fault_and_reboot(const std::uint32_t* frame) {
-  auto watchdog = rp2040::hal::Watchdog{};
-  rp2040::boot::record_fault(watchdog, {.pc = frame[6], .lr = frame[5]});
-  watchdog.reboot(0u);
-  while (true) {
-    asm volatile("wfi");
-  }
-}
-
-}  // namespace
-
-// Overrides the weak HardFault_Handler of the startup code. A Cortex-M0+ pushes r0-r3, r12, lr, pc and xPSR on entry;
-// bit 2 of EXC_RETURN (in lr) says whether that frame is on the main or the process stack. The trampoline passes the
-// frame to the C++ function above.
-extern "C" [[gnu::naked, gnu::used]] void HardFault_Handler() {
-  asm volatile(
-      "movs r0, #4\n"
-      "mov r1, lr\n"
-      "tst r0, r1\n"
-      "bne 1f\n"
-      "mrs r0, msp\n"
-      "b 2f\n"
-      "1:\n"
-      "mrs r0, psp\n"
-      "2:\n"
-      "bl %c0\n"
-      :
-      : "i"(&report_fault_and_reboot));
+// What the HardFault handler recorded: enough to find the faulting line (`arm-none-eabi-addr2line -e <elf> <pc>`) and
+// to see which register held the bad address.
+static void print_fault(const rp2040::boot::FaultReport& fault) {
+  io::println("*** HardFault; the board was rebooted");
+  io::println("    pc=0x{:08x} lr=0x{:08x} sp=0x{:08x} xpsr=0x{:08x}", fault.pc, fault.lr, fault.sp, fault.xpsr);
+  io::println("    r0=0x{:08x} r1=0x{:08x} r2=0x{:08x} r3=0x{:08x} r12=0x{:08x}", fault.r0, fault.r1, fault.r2,
+              fault.r3, fault.r12);
 }
 
 int main() {
@@ -167,8 +140,9 @@ int main() {
   auto sh = shell::Shell{board, section};
   sh.set_prompt("pico> ");
 
-  // A HardFault ends in a watchdog reboot; say so once a terminal is listening.
-  auto fault = rp2040::boot::take_fault(rp2040::hal::Watchdog{});
+  // A HardFault ends in a watchdog reboot (the FAULT_REPORT handler in rp2040/boot/FaultHandler.cpp); say so once a
+  // terminal is listening.
+  auto fault = rp2040::boot::take_fault(rp2040::boot::__fault_slot);
 
   // Terminals (and tools such as ModemManager that probe new serial ports) often send noise just as they attach, and a
   // previous session may have left a half-typed line behind. So for a moment after the link comes up the input is
@@ -205,7 +179,7 @@ int main() {
         io::println();
         io::println("Consulate RP2040 shell - type 'help' (Tab completes, Up/Down browse history)");
         if (fault.has_value()) {
-          io::println("*** HardFault at pc=0x{:08x} lr=0x{:08x}; the board was rebooted", fault->pc, fault->lr);
+          print_fault(*fault);
           fault.reset();
         }
         sh.print_prompt();

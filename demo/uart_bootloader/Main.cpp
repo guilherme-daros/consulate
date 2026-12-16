@@ -1,6 +1,7 @@
 #include <boost/sml.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 #include "mmio/AtomicOps.hpp"
@@ -122,6 +123,13 @@ struct BootloaderActions {
     rp2040::hal::Resets{}.reset_block<rp2040::hal::ResetBlock::UsbCtrl, rp2040::hal::ResetBlock::Uart0>();
     rp2040::hal::bootrom::reset_usb_boot();
   }
+
+  // The HardFault the previous application ended in (the bootloader itself opts into the fault handler, and so can
+  // apps): the host reads it with the Fault command. A new image makes it stale, so an erase clears it.
+  [[nodiscard]] std::optional<rp2040::boot::FaultReport> fault_report() const noexcept {
+    return rp2040::boot::peek_fault(rp2040::boot::__fault_slot);
+  }
+  void clear_fault() const noexcept { rp2040::boot::clear_fault(rp2040::boot::__fault_slot); }
 };
 
 template <typename TimerT, typename LedT, typename ForcePinT, typename EngineT>

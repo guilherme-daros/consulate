@@ -58,6 +58,7 @@ add_executable(consulate-rp2040-tests
   rp2040/TestUsbDevice.cpp
   rp2040/TestUartBootloader.cpp
   rp2040/TestWatchdogAndRtc.cpp
+  rp2040/TestFaultReport.cpp
   rp2040/TestMulticore.cpp
 )
 target_include_directories(consulate-rp2040-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

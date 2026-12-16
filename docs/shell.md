@@ -39,10 +39,28 @@ Usage: md <addr> [count]
 
 The text is stored in the map object (a namespace-scope `constexpr`), and `MemoryMap<N, UsageBytes>` fails to compile if
 it does not fit (the default 384 bytes holds about eight regions). Regions are coarse, so a hole inside a peripheral
-block can still fault. The demo therefore also overrides `HardFault_Handler`: it saves the faulting PC and LR in the
-watchdog scratch registers (`rp2040/boot/FaultReport.hpp`), reboots, and prints
-`*** HardFault at pc=... lr=...; the board was rebooted` when the terminal reconnects. Look the PC up with
-`arm-none-eabi-addr2line -e ShellDemoBareMetal.elf <pc>`.
+block can still fault. The demo therefore opts into the library's HardFault handler (see "HardFault reports" below).
+
+## HardFault reports
+
+Any RP2040 image can opt into a HardFault handler by adding `FAULT_REPORT` to `add_rp2040_demo(...)` or
+`add_rp2040_bootloaded_app(...)` in `demo/CMakeLists.txt` (it links `libs/rp2040/boot/FaultHandler.cpp`; without it a
+fault spins in the startup code's default handler). The handler stores the stacked `r0-r3`, `r12`, `lr`, `pc`, `xpsr`
+and the stack pointer in a 64-byte SRAM block at a fixed address (`__fault_slot`, 0x2003FE00, reserved by both linker
+scripts), then reboots through the watchdog. It touches neither USB nor UART, which may be what faulted. SRAM survives a
+watchdog reset but not a power cycle, and a magic value plus a check word keep leftover garbage from being reported.
+
+The next image to run reports it:
+
+- The shell demo prints it when a terminal connects (`*** HardFault; the board was rebooted`, then the registers).
+- The UART bootloader (`UartBootloaderDemoBareMetal`, which opts in too) serves it to the host with the `Fault` command
+  (0x07), and `scripts/flash-uart` prints it on connect, so an app that crashes and reboots into the bootloader shows
+  up at the next flash. Erasing the app slot clears it, since it described the old image. An app that does not read the
+  record leaves it for the next image, so a stale report can show again until it is erased or read.
+
+To find the line, run `arm-none-eabi-addr2line -f -e <image>.elf <pc>`; the other registers show which one held the bad
+address. The M0+ has no fault-address register. A fault inside the handler, or a stack too broken to push the frame,
+locks the core up without running it, and a hang is not a fault (that needs a watchdog).
 
 ## Putting a shell together
 
