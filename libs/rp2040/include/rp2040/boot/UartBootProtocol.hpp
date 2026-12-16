@@ -205,6 +205,7 @@ class UartBootloaderEngine {
   // address to boot. A table that cannot be written does not stop the boot.
   [[nodiscard]] std::uintptr_t commit_auto_boot() noexcept {
     if (ctx_.table != nullptr && ctx_.plan_applies && ctx_.plan.changed) {
+      // If the record cannot be written the boot goes ahead anyway: refusing would turn a flash fault into a brick.
       (void)ctx_.table->commit(ctx_.plan.next);
       ctx_.plan.changed = false;
     }
@@ -456,9 +457,18 @@ class UartBootloaderEngine {
       send_response(ctx, Status::OutOfBounds, seq, {});
       return;
     }
-    if (ctx.table != nullptr && is_protected(ctx.table->record(), static_cast<std::uint8_t>(ctx.target))) {
-      send_response(ctx, Status::SlotBusy, seq, {});
-      return;
+    if (ctx.table != nullptr) {
+      // Programming over a slot that holds an image would AND the new bits into it while the table still calls it
+      // Written / Confirmed: the slot becomes Empty first (a normal install erases first, so this is already so).
+      auto next = ctx.table->record();
+      if (const auto err = begin_rewrite(next, static_cast<std::uint8_t>(ctx.target), false); err != TableError::None) {
+        send_response(ctx, map_table_error(err), seq, {});
+        return;
+      }
+      if (!(next == ctx.table->record()) && !ctx.table->commit(next)) {
+        send_response(ctx, Status::TableFailed, seq, {});
+        return;
+      }
     }
 
     // Copy into an SRAM page buffer padded with 0xFF (unprogrammed NOR flash state).
@@ -561,8 +571,12 @@ class UartBootloaderEngine {
         send_table(ctx, seq);
         return;
       case Command::Activate:
-        if (payload.size() != 2u || payload[1] > 1u) {
+        if (payload.size() != 2u) {
           send_response(ctx, Status::InvalidLength, seq, {});
+          return;
+        }
+        if (payload[1] > 1u) {
+          send_response(ctx, Status::BadState, seq, {});
           return;
         }
         if (!image_ok(ctx, payload[0])) {

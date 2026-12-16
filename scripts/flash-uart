@@ -66,6 +66,7 @@ STATUS_HINTS = {
     0x09: "that slot is the running image (or the only way back from a trial); add --force to overwrite it anyway",
     0x0A: "the slot is not in a state that allows this (see --status)",
     0x0B: "there is no confirmed slot to go back to (see --status)",
+    0x0C: "the bootloader could not write its slot table (flash fault?); power-cycle and retry",
 }
 
 SLOT_STATES = ("empty", "written", "trial", "confirmed", "bad")
@@ -291,7 +292,12 @@ def list_slots(port: PosixSerial) -> list[tuple[int, int]]:
 
 def read_table(port: PosixSerial) -> dict | None:
     """The bootloader's slot table, or None for a bootloader without one (it answers UnknownCommand)."""
-    status, payload = send_command(port, CMD_TABLE, 1, b"")
+    try:
+        status, payload = send_command(port, CMD_TABLE, 1, b"")
+    except (TimeoutError, RuntimeError):
+        time.sleep(0.2)  # a late reply must not be taken for the answer to the next command
+        port.flush_input()
+        return None
     if status != 0 or len(payload) < 8:
         return None
     active, fallback, count, _, seq = struct.unpack_from("<BBBBI", payload, 0)
@@ -319,16 +325,17 @@ def print_table(table: dict) -> None:
         extra = f" ({slot['boots_left']} boots left)" if slot["state"] == "trial" else ""
         image = f", image {slot['image_size']} B crc 0x{slot['image_crc']:08x}" if slot["image_size"] else ""
         marks = (" <- active" if i == table["active"] else "") + (" <- fallback" if i == table["fallback"] else "")
-        print(
-            f"  {slot_name(i)}  0x{slot['base']:08x}  {slot['size'] // 1024:4d} KB  {slot['state']}{extra}{image}{marks}"
-        )
+        size_kb = slot["size"] // 1024
+        print(f"  {slot_name(i)}  0x{slot['base']:08x}  {size_kb:4d} KB  {slot['state']}{extra}{image}{marks}")
 
 
 def slot_letter(value: str) -> int:
     return SLOT_NAMES.lower().index(value.lower())
 
 
-def choose_slot(port: PosixSerial, image: bytes, wanted: str | None, fallback: tuple[int, int]) -> tuple[int, int, str, int]:
+def choose_slot(
+    port: PosixSerial, image: bytes, wanted: str | None, fallback: tuple[int, int]
+) -> tuple[int, int, str, int]:
     """Targets the slot the image was linked for, found from its reset vector (apps run in place from flash, so an
     image only works in the slot it was linked at). Returns (base, size, label). `wanted` ("a"/"b") only checks that
     the image really belongs there."""
@@ -454,7 +461,7 @@ def main() -> None:
     args.binary = binary
     table_commands = args.status or args.activate or args.confirm or args.rollback
     if not args.ping and not args.bootsel and not table_commands and not args.binary:
-        parser.error("Provide a binary file path, or pass --ping / --bootsel / --status / --activate / --confirm / --rollback")
+        parser.error("Provide a binary, or pass --ping / --bootsel / --status / --activate / --confirm / --rollback")
     if table_commands and args.binary:
         parser.error("--status / --activate / --confirm / --rollback do not take a binary; flash it in a separate run")
     if args.trial and not args.binary and not args.activate:
@@ -561,6 +568,8 @@ def main() -> None:
         print(f"Verified CRC32: 0x{device_crc:08x} (MATCH)")
         seq = (seq + 1) & 0xFF
 
+        if args.trial and (table is None or args.no_activate):
+            raise RuntimeError("--trial needs a bootloader with a slot table and cannot be combined with --no-activate")
         if table is not None and slot_index >= 0 and not args.no_activate:
             status, _ = send_command(port, CMD_ACTIVATE, seq, bytes([slot_index, 1 if args.trial else 0]))
             check_ok(status, "ACTIVATE")
@@ -597,7 +606,7 @@ def run_table_command(port: PosixSerial, args: argparse.Namespace, table: dict) 
     after = read_table(port)
     if after:
         print_table(after)
-    print("It takes effect at the next boot: reset the board (or let the bootloader time out).")
+    print("It takes effect at the next boot: reset the board.")
 
 
 def open_monitor(args: argparse.Namespace, port_path: str, attach, usbipd: str) -> None:

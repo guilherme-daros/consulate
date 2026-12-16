@@ -461,6 +461,7 @@ TableView read_table(TableRig& rig, EngineT& engine) {
   return view;
 }
 
+std::array<std::uint8_t, 2> activate_payload_free(std::uint8_t slot) { return {slot, 0u}; }
 std::array<std::uint8_t, 2> activate_payload(std::uint8_t slot, bool trial) {
   return {slot, static_cast<std::uint8_t>(trial ? 1u : 0u)};
 }
@@ -521,6 +522,56 @@ TEST(UartBootloaderTable, TheRunningSlotCannotBeErasedOrWrittenWithoutForce) {
     EXPECT_EQ(read_table(rig, engine).slots[0].state, SlotState::Empty);
     EXPECT_EQ(rig.send(engine, Command::Write, page).status, Status::Ok);  // Empty slots are writable again
   });
+}
+
+TEST(UartBootloaderTable, ForceErasingTheRunningSlotDoesNotExposeTheFallback) {
+  auto rig = TableRig{};
+  rig.reboot([&](auto& engine) {
+    install(rig, engine, 0x10000u);
+    ASSERT_EQ(rig.send(engine, Command::Activate, activate_payload(0u, false)).status, Status::Ok);
+    pick_slot(rig, engine, 1u);
+    install(rig, engine, 0x20000u);
+    ASSERT_EQ(rig.send(engine, Command::Activate, activate_payload(1u, true)).status, Status::Ok);
+
+    auto forced = std::array<std::uint8_t, 9>{};
+    write_u32_le(&forced[4], 4096u);
+    forced[8] = 0x01u;
+    ASSERT_EQ(rig.send(engine, Command::Erase, forced).status, Status::Ok);  // the running trial slot, forced
+    pick_slot(rig, engine, 0u);
+    auto erase = std::array<std::uint8_t, 8>{};
+    write_u32_le(&erase[4], 4096u);
+    EXPECT_EQ(rig.send(engine, Command::Erase, erase).status, Status::SlotBusy);  // slot 0 is all that can boot
+    EXPECT_EQ(rig.send(engine, Command::Write, std::vector<std::uint8_t>(260u, 0u)).status, Status::SlotBusy);
+  });
+  rig.reboot([&](auto& engine) { EXPECT_EQ(engine.commit_auto_boot(), kFlashXipBase + 0x10000u); });
+}
+
+TEST(UartBootloaderTable, WritingOverAnInstalledImageEmptiesTheSlotFirst) {
+  auto rig = TableRig{};
+  rig.reboot([&](auto& engine) {
+    install(rig, engine, 0x10000u);
+    ASSERT_EQ(read_table(rig, engine).slots[0].state, SlotState::Written);
+    // A host that skips the erase: the table must stop calling the slot Written before its bytes change.
+    auto page = std::vector<std::uint8_t>(4u + 256u, 0x5Au);
+    write_u32_le(&page[0], 0u);
+    ASSERT_EQ(rig.send(engine, Command::Write, page).status, Status::Ok);
+    EXPECT_EQ(read_table(rig, engine).slots[0].state, SlotState::Empty);
+    EXPECT_EQ(rig.send(engine, Command::Activate, activate_payload(0u, false)).status, Status::InvalidApp);
+  });
+}
+
+TEST(UartBootloaderTable, EngineOnAnUnformattedTableRefusesInsteadOfGuessing) {
+  MockTransport transport;
+  TableFlash flash;
+  SlotBootActions actions;
+  auto store = SlotTableStore<TableFlash>{flash};  // never loaded or formatted: no slots
+  UartBootloaderEngine engine(transport, flash, actions, store, /*boot_other=*/true);
+  EXPECT_FALSE(engine.auto_boot_ready());
+  auto erase = std::array<std::uint8_t, 8>{};
+  write_u32_le(&erase[4], 4096u);
+  EXPECT_NE(send_and_recv(engine, transport, Command::Erase, 1u, erase).status, Status::Ok);
+  EXPECT_NE(send_and_recv(engine, transport, Command::Activate, 2u, activate_payload_free(0u)).status, Status::Ok);
+  EXPECT_EQ(flash.erase_count(), 0u);
 }
 
 TEST(UartBootloaderTable, TrialUpdateOfTheOtherSlotConfirmsOrRollsBack) {

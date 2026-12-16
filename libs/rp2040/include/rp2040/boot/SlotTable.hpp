@@ -196,7 +196,9 @@ static_assert(kSlotsOffset + kTableMaxSlots * kSlotEntryBytes <= kRecordCrcOffse
   if (slot == rec.active && is_runnable(rec.slots[slot].state)) {
     return true;
   }
-  return rec.slots[rec.active].state == SlotState::Trial && slot == rec.fallback;
+  // The fallback is what plan_boot falls back to whenever the active slot is not a Confirmed image (a trial, or a
+  // running slot that was force-erased), so it is the only bootable image then.
+  return slot == rec.fallback && rec.slots[rec.active].state != SlotState::Confirmed;
 }
 
 // The slot is about to be rewritten: its old image is gone, so it becomes Empty (and stops being a rollback target).
@@ -254,6 +256,9 @@ static_assert(kSlotsOffset + kTableMaxSlots * kSlotEntryBytes <= kRecordCrcOffse
   }
   if (trial && boots == 0u) {
     return TableError::BadState;
+  }
+  if (trial && slot == rec.active && target.state == SlotState::Confirmed) {
+    return TableError::BadState;  // a trial of the one good image would leave nothing to fall back to
   }
   if (slot != rec.active) {
     auto& old = rec.slots[rec.active];
@@ -366,6 +371,7 @@ class SlotTableStore {
   // Reads the newest valid record. False if there is none (blank or damaged table).
   [[nodiscard]] bool load() noexcept {
     valid_ = false;
+    last_seq_ = 0u;
     auto best_sector = std::uint32_t{0u};
     auto best_index = std::uint32_t{0u};
     for (auto sector = std::uint32_t{0u}; sector < kTableSectors; ++sector) {
@@ -376,6 +382,9 @@ class SlotTableStore {
           best_sector = sector;
           best_index = index;
           valid_ = true;
+        }
+        if (decoded.has_value() && decoded->seq > last_seq_) {
+          last_seq_ = decoded->seq;
         }
       }
     }
@@ -407,6 +416,7 @@ class SlotTableStore {
       return false;
     }
     record_ = rec;
+    last_seq_ = rec.seq;
     sector_ = 0u;
     next_ = 1u;
     valid_ = true;
@@ -421,7 +431,7 @@ class SlotTableStore {
     if (!valid_) {
       return false;
     }
-    next.seq = record_.seq + 1u;
+    next.seq = ++last_seq_;  // grows on every attempt: a cell that failed to write must never share a seq
     auto sector = sector_;
     auto index = next_;
     if (index >= kRecordsPerSector) {
@@ -485,6 +495,7 @@ class SlotTableStore {
   FlashBackend& flash_;
   std::uint32_t offset_;
   TableRecord record_{};
+  std::uint32_t last_seq_ = 0u;  // highest seq ever seen or attempted
   bool valid_ = false;
   std::uint32_t sector_ = 0u;  // sector holding the newest record
   std::uint32_t next_ = 0u;    // next blank cell in that sector (kRecordsPerSector: full)
