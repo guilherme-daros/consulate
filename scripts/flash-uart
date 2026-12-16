@@ -464,6 +464,8 @@ def main() -> None:
         parser.error("Provide a binary, or pass --ping / --bootsel / --status / --activate / --confirm / --rollback")
     if table_commands and args.binary:
         parser.error("--status / --activate / --confirm / --rollback do not take a binary; flash it in a separate run")
+    if args.trial and args.no_activate:
+        parser.error("--trial cannot be combined with --no-activate")
     if args.trial and not args.binary and not args.activate:
         parser.error("--trial goes with a binary or --activate")
     if (args.monitor or args.monitor_uart) and (args.ping or args.bootsel or table_commands):
@@ -525,6 +527,11 @@ def main() -> None:
             print("Pico rebooted into USB BOOTSEL mode.")
             return
 
+        if table is None and list_slots(port):
+            print("Warning: this bootloader has slots but its slot table did not answer; the image will not be "
+                  "activated for power-up.")
+        if args.trial and table is None:
+            raise RuntimeError("--trial needs a bootloader with a slot table")
         bin_path = Path(args.binary)
         image = bin_path.read_bytes()
         if not image:
@@ -568,8 +575,6 @@ def main() -> None:
         print(f"Verified CRC32: 0x{device_crc:08x} (MATCH)")
         seq = (seq + 1) & 0xFF
 
-        if args.trial and (table is None or args.no_activate):
-            raise RuntimeError("--trial needs a bootloader with a slot table and cannot be combined with --no-activate")
         if table is not None and slot_index >= 0 and not args.no_activate:
             status, _ = send_command(port, CMD_ACTIVATE, seq, bytes([slot_index, 1 if args.trial else 0]))
             check_ok(status, "ACTIVATE")

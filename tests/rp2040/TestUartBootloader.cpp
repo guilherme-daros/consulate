@@ -461,7 +461,6 @@ TableView read_table(TableRig& rig, EngineT& engine) {
   return view;
 }
 
-std::array<std::uint8_t, 2> activate_payload_free(std::uint8_t slot) { return {slot, 0u}; }
 std::array<std::uint8_t, 2> activate_payload(std::uint8_t slot, bool trial) {
   return {slot, static_cast<std::uint8_t>(trial ? 1u : 0u)};
 }
@@ -546,6 +545,22 @@ TEST(UartBootloaderTable, ForceErasingTheRunningSlotDoesNotExposeTheFallback) {
   rig.reboot([&](auto& engine) { EXPECT_EQ(engine.commit_auto_boot(), kFlashXipBase + 0x10000u); });
 }
 
+TEST(UartBootloaderTable, ANormalInstallCommitsNoTableRecordPerPage) {
+  auto rig = TableRig{};
+  rig.reboot([&](auto& engine) {
+    auto erase = std::array<std::uint8_t, 8>{};
+    write_u32_le(&erase[4], 8192u);
+    ASSERT_EQ(rig.send(engine, Command::Erase, erase).status, Status::Ok);
+    const auto seq = rig.store->record().seq;
+    for (auto page_index = 0u; page_index < 4u; ++page_index) {
+      auto page = std::vector<std::uint8_t>(4u + 256u, 0x11u);
+      write_u32_le(&page[0], page_index * 256u);
+      ASSERT_EQ(rig.send(engine, Command::Write, page).status, Status::Ok);
+    }
+    EXPECT_EQ(rig.store->record().seq, seq);
+  });
+}
+
 TEST(UartBootloaderTable, WritingOverAnInstalledImageEmptiesTheSlotFirst) {
   auto rig = TableRig{};
   rig.reboot([&](auto& engine) {
@@ -570,7 +585,7 @@ TEST(UartBootloaderTable, EngineOnAnUnformattedTableRefusesInsteadOfGuessing) {
   auto erase = std::array<std::uint8_t, 8>{};
   write_u32_le(&erase[4], 4096u);
   EXPECT_NE(send_and_recv(engine, transport, Command::Erase, 1u, erase).status, Status::Ok);
-  EXPECT_NE(send_and_recv(engine, transport, Command::Activate, 2u, activate_payload_free(0u)).status, Status::Ok);
+  EXPECT_NE(send_and_recv(engine, transport, Command::Activate, 2u, activate_payload(0u, false)).status, Status::Ok);
   EXPECT_EQ(flash.erase_count(), 0u);
 }
 
