@@ -29,6 +29,7 @@ add_executable(consulate-core-tests
   core/TestLineEditor.cpp
   core/TestShell.cpp
   core/TestShellSection.cpp
+  core/TestMemoryDump.cpp
   core/TestShellSectionOther.cpp
   core/TestPeriodic.cpp
   core/TestEdgeDetector.cpp

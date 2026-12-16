@@ -1,9 +1,9 @@
-#include <array>
 #include <chrono>
 #include <cstdint>
 
 #include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
+#include "consulate/shell/MemoryDump.hpp"
 #include "consulate/shell/Section.hpp"
 #include "consulate/shell/Shell.hpp"
 #include "consulate/time/Periodic.hpp"
@@ -44,69 +44,13 @@ namespace {
 
 // The RP2040 address ranges that answer a read. Anything else (for example 0x4000, just past the 16 KB boot ROM)
 // raises a bus fault. The ranges are coarse: a few gaps inside the peripheral blocks can still fault, which the
-// HardFault handler below turns into a report and a reboot.
-struct Region {
-  std::uint32_t begin;
-  std::uint32_t end;  // exclusive
+// HardFault handler below turns into a report and a reboot. `help md` lists them.
+constexpr auto kReadableMemory = shell::MemoryMap{
+    shell::MemoryRegion{"rom", 0x0000'0000u, 0x0000'3fffu},  shell::MemoryRegion{"xip", 0x1000'0000u, 0x15ff'ffffu},
+    shell::MemoryRegion{"sram", 0x2000'0000u, 0x2004'1fffu}, shell::MemoryRegion{"apb", 0x4000'0000u, 0x4007'ffffu},
+    shell::MemoryRegion{"ahb", 0x5000'0000u, 0x503f'ffffu},  shell::MemoryRegion{"sio", 0xd000'0000u, 0xd000'01ffu},
+    shell::MemoryRegion{"ppb", 0xe000'0000u, 0xe00f'ffffu},
 };
-
-constexpr auto kReadableRegions = std::array{
-    Region{0x0000'0000u, 0x0000'4000u},  // boot ROM
-    Region{0x1000'0000u, 0x1600'0000u},  // XIP flash windows and XIP/SSI registers
-    Region{0x2000'0000u, 0x2004'2000u},  // SRAM
-    Region{0x4000'0000u, 0x4008'0000u},  // APB peripherals
-    Region{0x5000'0000u, 0x5040'0000u},  // AHB peripherals (DMA, USB, PIO, ...)
-    Region{0xd000'0000u, 0xd000'0200u},  // SIO
-    Region{0xe000'0000u, 0xe010'0000u},  // Cortex-M0+ private peripherals
-};
-
-// Returns the region holding `address`, or nullptr.
-const Region* region_of(std::uint32_t address) {
-  for (const auto& region : kReadableRegions) {
-    if (address >= region.begin && address < region.end) {
-      return &region;
-    }
-  }
-  return nullptr;
-}
-
-// md <addr> [count]: dump `count` 32-bit words, four per line. Like U-Boot's `md`, it reads what it is given, but only
-// inside the readable regions above, so a typo does not fault the chip. Reading a peripheral FIFO or clear-on-read
-// register (UART DR, SIO FIFO) has its usual side effects.
-int cmd_md(shell::Args args, io::OutputStream out) {
-  const auto address = shell::parse_integer<std::uint32_t>(args[0]);
-  if (!address.has_value() || (*address % 4u) != 0u) {
-    return shell::invalid_value(out, "addr", args[0], "a 4-byte aligned address, e.g. 0x10000000");
-  }
-  const auto* region = region_of(*address);
-  if (region == nullptr) {
-    return shell::invalid_value(out, "addr", args[0], "an address in ROM, flash, SRAM or a peripheral block");
-  }
-  auto count = std::uint32_t{16u};
-  if (args.size() > 1u) {
-    const auto parsed = shell::parse_integer<std::uint32_t>(args[1], 1u, 256u);
-    if (!parsed.has_value()) {
-      return shell::invalid_value(out, "count", args[1], "1..256");
-    }
-    count = *parsed;
-  }
-  if (std::uint64_t{*address} + std::uint64_t{count} * 4u > std::uint64_t{region->end}) {
-    return shell::invalid_value(out, args.size() > 1u ? "count" : "addr", args[args.size() - 1u],
-                                "a range that stays inside one memory region");
-  }
-  for (auto index = std::uint32_t{0u}; index < count; ++index) {
-    const auto word_address = *address + index * 4u;
-    if (index % 4u == 0u) {
-      io::print(out, "{:08x}:", word_address);
-    }
-    const auto value = *reinterpret_cast<const volatile std::uint32_t*>(word_address);
-    io::print(out, " {:08x}", value);
-    if (index % 4u == 3u || index + 1u == count) {
-      out.write("\r\n");
-    }
-  }
-  return shell::kOk;
-}
 
 int cmd_uptime(shell::Args, io::OutputStream out) {
   const auto seconds = rp2040::hal::Timer{}.now_us() / 1'000'000u;
@@ -123,8 +67,14 @@ int cmd_reset(shell::Args, io::OutputStream out) {
 // Each node is a `constexpr` object in the `consulate_cmds` section (see consulate/shell/Section.hpp for what each
 // attribute does).
 [[gnu::used, gnu::section("consulate_cmds"), gnu::aligned(alignof(shell::Node))]]
-constexpr shell::Node md_node{"md", "memory display (32-bit words)", "<addr> [count]", 1,
-                              2,    &shell::invoke_function<cmd_md>, nullptr,          nullptr,
+constexpr shell::Node md_node{"md",
+                              "memory display (32-bit words)",
+                              kReadableMemory.usage(),
+                              1,
+                              2,
+                              &shell::invoke_function<shell::memory_display<kReadableMemory>>,
+                              nullptr,
+                              nullptr,
                               0u};
 
 [[gnu::used, gnu::section("consulate_cmds"), gnu::aligned(alignof(shell::Node))]]

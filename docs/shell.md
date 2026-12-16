@@ -21,10 +21,26 @@ pico> md 0x10000000 8
 Headers live in `libs/core/include/consulate/shell/`. The demo is `demo/shell/Main.cpp` (target `ShellDemoBareMetal`, or
 `ShellApp` for the UART-bootloaded slot).
 
-The demo's `md` only reads the RP2040's readable regions (boot ROM, flash, SRAM, peripheral blocks) and refuses other
-addresses, because a read of an unmapped one (say `0x4000`, just past the ROM) is a bus fault. The ranges are coarse, so
-a gap inside a peripheral block can still fault. The demo therefore also overrides `HardFault_Handler`: it saves the
-faulting PC and LR in the watchdog scratch registers (`rp2040/boot/FaultReport.hpp`), reboots, and prints
+The demo's `md` comes from `consulate/shell/MemoryDump.hpp`, which is not tied to any board. The board lists the regions
+that answer a read as a `constexpr shell::MemoryMap` (name, first and last address); `md` refuses everything else,
+because on most MCUs a read of an unmapped address (say `0x4000`, just past the RP2040's boot ROM) is a bus fault. The
+map also builds the command's usage text at compile time, so `help md` prints the regions:
+
+```
+pico> help md
+md - memory display (32-bit words)
+Usage: md <addr> [count]
+  readable memory:
+    rom  0x00000000-0x00003fff
+    xip  0x10000000-0x15ffffff
+    sram 0x20000000-0x20041fff
+    ...
+```
+
+The text is stored in the map object (a namespace-scope `constexpr`), and `MemoryMap<N, UsageBytes>` fails to compile if
+it does not fit (the default 384 bytes holds about eight regions). Regions are coarse, so a hole inside a peripheral block
+can still fault. The demo therefore also overrides `HardFault_Handler`: it saves the faulting PC and LR in the watchdog
+scratch registers (`rp2040/boot/FaultReport.hpp`), reboots, and prints
 `*** HardFault at pc=... lr=...; the board was rebooted` when the terminal reconnects. Look the PC up with
 `arm-none-eabi-addr2line -e ShellDemoBareMetal.elf <pc>`.
 
