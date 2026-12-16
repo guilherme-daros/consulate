@@ -4,9 +4,8 @@
   mkimage output/ShellApp.elf output/ShellAppB.elf -o output/ShellApp.rpimg [--version N] [--build-id N]
 
 The two ELFs are the same program linked at slot A and at slot B. Every word that differs by exactly the distance
-between
-the slots is an address that has to move with the image; any other difference is an error. The file is linked for the
-first ELF's slot; the bootloader adds (slot base - link base) to the listed words when it installs it.
+between the slots is an address that has to move with the image; any other difference is an error. The file is
+linked for the first ELF's slot; the bootloader adds (slot base - link base) to the listed words when it installs it.
 """
 
 import argparse

@@ -2,8 +2,7 @@
 
 An .rpimg holds one application linked for a nominal slot address plus the list of words that contain absolute flash
 addresses, so the same file can be installed in either slot: the loader adds (slot base - link base) to every
-listed word.
-The list comes from linking the program for two slots and comparing (see build_image).
+listed word. The list comes from linking the program for two slots and comparing (see build_image).
 
 File layout (little-endian):
     header, 160 bytes
