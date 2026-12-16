@@ -38,9 +38,9 @@ Usage: md <addr> [count]
 ```
 
 The text is stored in the map object (a namespace-scope `constexpr`), and `MemoryMap<N, UsageBytes>` fails to compile if
-it does not fit (the default 384 bytes holds about eight regions). Regions are coarse, so a hole inside a peripheral block
-can still fault. The demo therefore also overrides `HardFault_Handler`: it saves the faulting PC and LR in the watchdog
-scratch registers (`rp2040/boot/FaultReport.hpp`), reboots, and prints
+it does not fit (the default 384 bytes holds about eight regions). Regions are coarse, so a hole inside a peripheral
+block can still fault. The demo therefore also overrides `HardFault_Handler`: it saves the faulting PC and LR in the
+watchdog scratch registers (`rp2040/boot/FaultReport.hpp`), reboots, and prints
 `*** HardFault at pc=... lr=...; the board was rebooted` when the terminal reconnects. Look the PC up with
 `arm-none-eabi-addr2line -e ShellDemoBareMetal.elf <pc>`.
 
@@ -192,9 +192,9 @@ figure). The built image links with no `malloc`, `printf`, `operator new` or unr
 - **Section nodes.** A node needs `gnu::section("consulate_cmds")` and an explicit `gnu::aligned(alignof(shell::Node))`.
   Without the alignment GCC on x86-64 rounds each object up to 32 bytes and the registry's view of the section as an
   array of `Node` breaks (it usually reports no commands if the section is not a whole number of nodes long; this is
-  a heuristic, not a guarantee). `gnu::used`
-  only stops the compiler discarding the object; what keeps the section through `--gc-sections` is `KEEP` in the
-  RP2040 linker scripts, or GNU ld's default of keeping a section that a `__start_` symbol refers to. A host link with
+  a heuristic, not a guarantee). `gnu::used` only stops the compiler discarding the object; what keeps the section
+  through `--gc-sections` is `KEEP` in the RP2040 linker scripts, or GNU ld's default of keeping a section that a
+  `__start_` symbol refers to. A host link with
   `-Wl,-z,start-stop-gc` would drop it. Declare nodes `constexpr` (read-only on firmware; a position-independent host
   executable may still place the section in a writable segment, which is harmless).
 - **Not interrupt-safe.** Call `poll()` / `feed()` from the main loop (or one task), not from an ISR.
