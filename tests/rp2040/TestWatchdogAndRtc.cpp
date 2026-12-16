@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "mmio/AtomicOps.hpp"
+#include "rp2040/boot/FaultReport.hpp"
 #include "rp2040/hal/Rtc.hpp"
 #include "rp2040/hal/Watchdog.hpp"
 
@@ -214,4 +215,35 @@ TEST(Rp2040WatchdogTest, EnableUpdateAndScratchWritesChain) {
 
   wdt.disable().update();
   EXPECT_FALSE(wdt.is_enabled());
+}
+
+// --- Fault report (survives a watchdog reset in SCRATCH0..3) ---
+
+TEST(Rp2040FaultReportTest, RecordedFaultIsReturnedOnceThenForgotten) {
+  SimWatchdogRegs wdt_regs{};
+  SimPsmRegs psm_regs{};
+  rp2040::hal::Watchdog<SimOps> wdt(wdt_regs, psm_regs);
+
+  EXPECT_FALSE(rp2040::boot::take_fault(wdt).has_value());
+
+  rp2040::boot::record_fault(wdt, {.pc = 0x1000'1234u, .lr = 0x1000'0abdu});
+  const auto report = rp2040::boot::take_fault(wdt);
+  ASSERT_TRUE(report.has_value());
+  EXPECT_EQ(report->pc, 0x1000'1234u);
+  EXPECT_EQ(report->lr, 0x1000'0abdu);
+  EXPECT_FALSE(rp2040::boot::take_fault(wdt).has_value());
+}
+
+TEST(Rp2040FaultReportTest, GarbageScratchRegistersAreNotMistakenForAFault) {
+  SimWatchdogRegs wdt_regs{};
+  SimPsmRegs psm_regs{};
+  rp2040::hal::Watchdog<SimOps> wdt(wdt_regs, psm_regs);
+
+  // The magic is present but the check word is wrong (a torn or stale write).
+  wdt.write_scratch<0>(rp2040::boot::kFaultReportMagic);
+  wdt.write_scratch<1>(0x1000'0000u);
+  wdt.write_scratch<2>(0x1000'0001u);
+  wdt.write_scratch<3>(0u);
+  EXPECT_FALSE(rp2040::boot::take_fault(wdt).has_value());
+  EXPECT_EQ(wdt.read_scratch<0>(), 0u);
 }
