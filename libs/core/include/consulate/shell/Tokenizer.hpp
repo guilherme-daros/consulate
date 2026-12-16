@@ -94,6 +94,11 @@ inline constexpr auto kNotFound = ~std::size_t{0u};
   return std::string_view{text.data() + from, length};
 }
 
+// `text.starts_with(prefix)` goes through `substr`, which can reference a throwing libstdc++ helper at -O0.
+[[nodiscard]] constexpr bool starts_with(std::string_view text, std::string_view prefix) noexcept {
+  return text.size() >= prefix.size() && slice(text, 0u, prefix.size()) == prefix;
+}
+
 [[nodiscard]] constexpr bool is_blank(char ch) noexcept { return ch == ' ' || ch == '\t'; }
 
 [[nodiscard]] constexpr bool is_name_char(char ch) noexcept {

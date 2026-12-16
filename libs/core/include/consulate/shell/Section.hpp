@@ -30,7 +30,8 @@
 //   - `section("consulate_cmds")` is how the linker gathers the nodes into one array.
 //   - `aligned(alignof(Node))` keeps the entries exactly `sizeof(Node)` apart. The registry reads the section as an
 //     array, and without an explicit alignment GCC on x86-64 rounds each object up to 32 bytes, which breaks that.
-//     `SectionRegistry` reports an empty list if the section is not a whole number of nodes long.
+//     `SectionRegistry` usually reports an empty list if the section is not a whole number of nodes long (a heuristic:
+//     a misaligned section whose size happens to be a multiple of `sizeof(Node)` is not detected).
 //   - `used` stops the compiler discarding the object, which nothing refers to and which has internal linkage. It does
 //     NOT make the linker keep the section: under `--gc-sections` that is done by `KEEP(*(consulate_cmds))` in the
 //     RP2040 linker scripts, and on a host by GNU ld's default of keeping a section that a `__start_` symbol refers

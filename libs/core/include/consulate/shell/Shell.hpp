@@ -403,7 +403,7 @@ class ShellBase {
     auto first = std::string_view{};
     auto common = std::size_t{0u};
     const auto offers_names = for_each_candidate(Args{words.data(), word_count}, [&](const Node& node) {
-      if (!node.name.starts_with(current)) {
+      if (!detail::starts_with(node.name, current)) {
         return;
       }
       common = count == 0u ? node.name.size()
@@ -431,14 +431,14 @@ class ShellBase {
     // Ambiguous and nothing more can be added: show the candidates, then redraw the prompt and line.
     auto width = std::size_t{0u};
     (void)for_each_candidate(Args{words.data(), word_count}, [&](const Node& node) {
-      if (node.name.starts_with(current) && node.name.size() > width) {
+      if (detail::starts_with(node.name, current) && node.name.size() > width) {
         width = node.name.size();
       }
     });
     out.write("\r\n");
     auto column = std::size_t{0u};
     (void)for_each_candidate(Args{words.data(), word_count}, [&](const Node& node) {
-      if (!node.name.starts_with(current)) {
+      if (!detail::starts_with(node.name, current)) {
         return;
       }
       if (column != 0u && column + width + 2u > kListColumnLimit) {
@@ -559,8 +559,8 @@ struct ShellStorage {
 // A shell with storage sized by `C` that searches `Registries` (in order) before its built-in commands.
 //
 // The registries are held by reference and must outlive the shell, so they must be named objects: passing a temporary
-// (`Shell{TupleRegistry{...}}`) is rejected at compile time because it would be destroyed while the shell still points
-// into it. That includes a temporary `SectionRegistry`; give it a name.
+// (`Shell{TupleRegistry{...}}`, alone or next to named registries) is rejected at compile time because it would be
+// destroyed while the shell still points into it. That includes a temporary `SectionRegistry`; give it a name.
 template <Config C, NodeRegistry... Registries>
 class Shell final : private ShellStorage<C>, public ShellBase {
   static_assert(C.max_args >= 1u, "Config::max_args must allow at least the command name");
@@ -574,9 +574,10 @@ class Shell final : private ShellStorage<C>, public ShellBase {
     attach_tables(registry_tables_);
   }
 
-  Shell(Registries&&...)
-    requires(sizeof...(Registries) > 0u)
-  = delete;  // a temporary registry would dangle
+  // Rejects any call that passes a temporary (alone or next to named registries): it would dangle.
+  template <typename... Args>
+    requires(sizeof...(Args) > 0u && ((!std::is_lvalue_reference_v<Args>) || ...))
+  Shell(Args&&...) = delete;
 
  private:
   std::array<std::span<const Node>, sizeof...(Registries) + 1u> registry_tables_;

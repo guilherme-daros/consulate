@@ -219,3 +219,15 @@ TEST(EnvTest, ViewsThatStraddleTheValueBeingReplacedAreRefusedUntouched) {
   EXPECT_EQ(dump(env), (Lines{"a=12345", "b=67890"}));
   EXPECT_EQ(shell::to_string(shell::EnvError::Aliased), "value overlaps the environment's own storage");
 }
+
+TEST(EnvTest, ViewsIntoTheUnusedPartOfThePoolAreRefused) {
+  auto env = shell::Env<4, 16>{};
+  ASSERT_EQ(env.set("a", "x"), shell::EnvError::None);
+  ASSERT_EQ(env.set("b", "hello"), shell::EnvError::None);
+  const auto stale = *env.get("b");
+  ASSERT_TRUE(env.unset("b"));
+
+  EXPECT_EQ(env.set("a", stale), shell::EnvError::Aliased);
+  EXPECT_EQ(env.set("cc", stale), shell::EnvError::Aliased);
+  EXPECT_EQ(dump(env), (Lines{"a=x"}));
+}

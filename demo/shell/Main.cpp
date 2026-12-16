@@ -58,7 +58,8 @@ int cmd_md(shell::Args args, io::OutputStream out) {
     count = *parsed;
   }
   if (std::uint64_t{*address} + std::uint64_t{count} * 4u > std::uint64_t{0x1'0000'0000u}) {
-    return shell::invalid_value(out, "count", args[args.size() - 1u], "a range that stays below 0xFFFFFFFF");
+    return shell::invalid_value(out, args.size() > 1u ? "count" : "address", args[args.size() - 1u],
+                                "a range ending at or below 0xFFFFFFFF");
   }
   for (auto index = std::uint32_t{0u}; index < count; ++index) {
     const auto word_address = *address + index * 4u;
@@ -86,8 +87,8 @@ int cmd_reset(shell::Args, io::OutputStream out) {
   return shell::kOk;
 }
 
-// Each node is a `constexpr` object in the `consulate_cmds` section (see consulate/shell/Section.hpp for why all three
-// attributes are needed).
+// Each node is a `constexpr` object in the `consulate_cmds` section (see consulate/shell/Section.hpp for what each
+// attribute does).
 [[gnu::used, gnu::section("consulate_cmds"), gnu::aligned(alignof(shell::Node))]]
 constexpr shell::Node md_node{"md", "memory display (32-bit words)", "<addr> [count]", 1,
                               2,    &shell::invoke_function<cmd_md>, nullptr,          nullptr,
