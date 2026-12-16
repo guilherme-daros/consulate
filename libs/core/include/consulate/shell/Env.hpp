@@ -27,6 +27,7 @@ enum class EnvError {
   InvalidName,  // empty, longer than 255 bytes, or containing characters other than [A-Za-z0-9_]
   NoSlot,       // all variable slots are in use
   NoSpace,      // the text pool is full
+  Aliased,      // `value` points into the environment's own storage in a way that cannot be copied safely
 };
 
 [[nodiscard]] constexpr std::string_view to_string(EnvError error) noexcept {
@@ -39,6 +40,8 @@ enum class EnvError {
       return "environment is full (no free variable slot)";
     case EnvError::NoSpace:
       return "environment is full (out of text space)";
+    case EnvError::Aliased:
+      return "value overlaps the environment's own storage";
   }
   return "unknown error";
 }
@@ -178,30 +181,67 @@ class EnvBase {
     }
   }
 
+  // Moves `length` bytes inside the pool from `source` to `destination`; the ranges may overlap.
+  void move_bytes(std::size_t destination, std::size_t source, std::size_t length) noexcept {
+    if (destination < source) {
+      for (auto i = std::size_t{0u}; i < length; ++i) {
+        pool_[destination + i] = pool_[source + i];
+      }
+    } else if (destination > source) {
+      for (auto i = length; i > 0u; --i) {
+        pool_[destination + i - 1u] = pool_[source + i - 1u];
+      }
+    }
+  }
+
+  // Replaces the value of entry `index`, shifting the entries stored after it. `value` may point into the pool (for
+  // example `set("a", *get("b"))`) as long as it lies wholly before the value being replaced, inside it, or wholly
+  // after it; a view that straddles those regions is refused with `Aliased` before anything changes.
   [[nodiscard]] EnvError replace_value(std::size_t index, std::string_view value) noexcept {
-    const auto old_len = std::size_t{slots_[index].value_len};
-    if (value.size() > old_len && value.size() - old_len > pool_.size() - used_) {
+    const auto old_length = std::size_t{slots_[index].value_len};
+    if (value.size() > old_length && value.size() - old_length > pool_.size() - used_) {
       return EnvError::NoSpace;
     }
     const auto value_offset = std::size_t{slots_[index].offset} + slots_[index].key_len;
-    const auto tail_start = value_offset + old_len;
-    if (value.size() > old_len) {
-      const auto grow = value.size() - old_len;
-      for (auto i = used_; i > tail_start; --i) {
-        pool_[i - 1u + grow] = pool_[i - 1u];
+    const auto tail_start = value_offset + old_length;
+
+    const auto pool_begin = reinterpret_cast<std::uintptr_t>(pool_.data());
+    const auto text_begin = reinterpret_cast<std::uintptr_t>(value.data());
+    const auto inside = !value.empty() && text_begin >= pool_begin && text_begin < pool_begin + pool_.size();
+    auto source = inside ? static_cast<std::size_t>(text_begin - pool_begin) : std::size_t{0u};
+    if (inside) {
+      const auto source_end = source + value.size();
+      const auto before = source_end <= value_offset;
+      const auto within = source >= value_offset && source_end <= tail_start;
+      const auto after = source >= tail_start;
+      if (!before && !within && !after) {
+        return EnvError::Aliased;
       }
-      used_ += grow;
-    } else if (value.size() < old_len) {
-      const auto shrink = old_len - value.size();
-      for (auto i = tail_start; i < used_; ++i) {
-        pool_[i - shrink] = pool_[i];
-      }
-      used_ -= shrink;
     }
-    copy_into(value_offset, value);
+
+    if (value.size() > old_length) {
+      // Open a gap first; text that was in the shifted tail moves with it.
+      const auto growth = value.size() - old_length;
+      move_bytes(tail_start + growth, tail_start, used_ - tail_start);
+      used_ += growth;
+      if (inside && source >= tail_start) {
+        source += growth;
+      }
+    }
+    if (inside) {
+      move_bytes(value_offset, source, value.size());
+    } else {
+      copy_into(value_offset, value);
+    }
+    if (value.size() < old_length) {
+      // Close the gap only after the new text has been copied, since it may have come from the tail.
+      move_bytes(value_offset + value.size(), tail_start, used_ - tail_start);
+      used_ -= old_length - value.size();
+    }
+
     for (auto i = std::size_t{0u}; i < count_; ++i) {
       if (slots_[i].offset > slots_[index].offset) {
-        slots_[i].offset = static_cast<std::uint16_t>(slots_[i].offset + value.size() - old_len);
+        slots_[i].offset = static_cast<std::uint16_t>(slots_[i].offset + value.size() - old_length);
       }
     }
     slots_[index].value_len = static_cast<std::uint16_t>(value.size());
@@ -214,17 +254,21 @@ class EnvBase {
   std::size_t used_ = 0u;
 };
 
+// The arrays live in a base class listed before `EnvBase`, so they exist (and their lifetime has begun) by the time
+// `EnvBase` takes spans of them.
 template <std::size_t Slots, std::size_t Bytes>
-class Env final : public EnvBase {
+struct EnvStorage {
+  std::array<char, Bytes> text{};
+  std::array<EnvBase::Slot, Slots> entries{};
+};
+
+template <std::size_t Slots, std::size_t Bytes>
+class Env final : private EnvStorage<Slots, Bytes>, public EnvBase {
   static_assert(Slots > 0u, "Env needs at least one slot");
   static_assert(Bytes > 0u && Bytes <= 65535u, "Env text pool must be 1..65535 bytes");
 
  public:
-  constexpr Env() noexcept : EnvBase(pool_, slots_) {}
-
- private:
-  std::array<char, Bytes> pool_{};
-  std::array<Slot, Slots> slots_{};
+  constexpr Env() noexcept : EnvBase(this->text, this->entries) {}
 };
 
 }  // namespace consulate::shell

@@ -428,3 +428,13 @@ TEST(LineEditorTest, ResetClearsWithoutEcho) {
   EXPECT_EQ(rig.editor.line(), "");
   EXPECT_EQ(rig.editor.cursor(), 0u);
 }
+
+TEST(LineEditorTest, CanBeConstructedInAConstantExpression) {
+  constexpr auto constructed = [] {
+    auto editor = shell::LineEditor<8>{};
+    (void)editor;
+    return true;
+  }();
+  static_assert(constructed);
+  EXPECT_TRUE(constructed);
+}

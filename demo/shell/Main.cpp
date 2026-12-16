@@ -41,7 +41,9 @@ namespace {
 // ---- Section commands (no captured state) ---------------------------------------------------------------------------
 
 // md <addr> [count]: dump `count` 32-bit words, four per line. Like U-Boot's `md`, it reads whatever address it is
-// given, so an unmapped address ends in a bus fault.
+// given. An unmapped address ends in a bus fault, and this demo has no fault handler or watchdog, so the board then
+// stays stuck until it is reset or power-cycled. Reading a peripheral FIFO or clear-on-read register (UART DR, SIO
+// FIFO) has its usual side effects.
 int cmd_md(shell::Args args, io::OutputStream out) {
   const auto address = shell::parse_integer<std::uint32_t>(args[0]);
   if (!address.has_value() || (*address % 4u) != 0u) {
@@ -54,6 +56,9 @@ int cmd_md(shell::Args args, io::OutputStream out) {
       return shell::invalid_value(out, "count", args[1], "1..256");
     }
     count = *parsed;
+  }
+  if (std::uint64_t{*address} + std::uint64_t{count} * 4u > std::uint64_t{0x1'0000'0000u}) {
+    return shell::invalid_value(out, "count", args[args.size() - 1u], "a range that stays below 0xFFFFFFFF");
   }
   for (auto index = std::uint32_t{0u}; index < count; ++index) {
     const auto word_address = *address + index * 4u;
@@ -99,16 +104,16 @@ constexpr shell::Node reset_node{"reset", "reboot the chip", "", 0, 0, &shell::i
 }  // namespace
 
 int main() {
-  rp2040::board::pico::OnboardLed led;
+  auto led = rp2040::board::pico::OnboardLed{};
   led.init(/*initial_on=*/false);
-  rp2040::hal::Timer timer;
+  auto timer = rp2040::hal::Timer{};
 
-  rp2040::hal::Resets resets;
+  auto resets = rp2040::hal::Resets{};
   resets.reset_unreset_block_blocking<rp2040::hal::ResetBlock::Adc>();
-  rp2040::hal::Adc adc;
+  auto adc = rp2040::hal::Adc{};
   adc.enable().set_temp_sensor_enabled(true);
 
-  rp2040::usb::UsbSerial usb;
+  auto usb = rp2040::usb::UsbSerial{};
 
   // ---- Commands that need the LED / ADC (captured by reference) ----
   auto board = shell::TupleRegistry{
@@ -134,7 +139,7 @@ int main() {
                      }},
       shell::Command{"temp", "read the die temperature", "", 0, 0,
                      [&](shell::Args, io::OutputStream out) {
-                       const std::uint16_t raw = adc.read_input(rp2040::hal::AdcInput::TempSensor);
+                       const auto raw = adc.read_input(rp2040::hal::AdcInput::TempSensor);
                        io::print(out, "temp={:.2f} C (raw={})\r\n", io::Fixed<1>{adc.raw_to_temp_c_x10(raw)}, raw);
                      }},
   };
@@ -147,7 +152,7 @@ int main() {
 
   while (true) {
     usb.poll();
-    const bool connected = usb.connected();
+    const auto connected = usb.connected();
 
     if (link.update(connected) == io::Edge::Rising) {
       io::println();

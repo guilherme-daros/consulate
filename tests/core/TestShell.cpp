@@ -543,3 +543,92 @@ TEST(ShellConfigTest, MakeShellAppliesTheConfiguration) {
   EXPECT_EQ(sh.execute("echo a b", session.stream()), shell::kFail);  // max_args = 2: "echo a b" has three words
   EXPECT_TRUE(session.terminal().contains("too many arguments"));
 }
+
+// ---- Regressions found in review ------------------------------------------------------------------------------------
+
+TEST(ShellInteractiveTest, CtrlCWhileBrowsingHistoryEndsTheBrowsing) {
+  auto sh = shell::Shell{};
+  auto session = Session{sh};
+  session.line("echo 1");
+  session.line("echo 2");
+
+  session.type(kUp);
+  EXPECT_EQ(sh.editor().line(), "echo 2");
+  session.type("\x03");  // Ctrl-C: the line is abandoned and so is the browsing
+  EXPECT_FALSE(sh.history().browsing());
+
+  session.type("xyz");
+  session.type(kUp);
+  EXPECT_EQ(sh.editor().line(), "echo 2");  // the newest entry, not the one before it
+  session.type(kDown);
+  EXPECT_EQ(sh.editor().line(), "xyz");  // and what was typed comes back
+}
+
+TEST(ShellTest, AHandlerCannotRunAnotherLine) {
+  auto sh_ptr = static_cast<shell::ShellBase*>(nullptr);
+  auto inner_status = 0;
+  auto inner_args = std::vector<std::string>{};
+  auto commands =
+      shell::TupleRegistry{shell::Command{"outer", "", "", 0, 3, [&](shell::Args args, io::OutputStream out) {
+                                            inner_status =
+                                                sh_ptr->execute("echo nested", out);  // refused: would reuse our tokens
+                                            for (const auto arg : args) {
+                                              inner_args.emplace_back(arg);  // still intact afterwards
+                                            }
+                                          }}};
+  auto sh = shell::Shell{commands};
+  sh_ptr = &sh;
+  auto session = Session{sh};
+
+  EXPECT_EQ(sh.execute("outer one two three", session.stream()), shell::kOk);
+  EXPECT_EQ(inner_status, shell::kFail);
+  EXPECT_EQ(inner_args, (std::vector<std::string>{"one", "two", "three"}));
+  EXPECT_TRUE(session.terminal().contains("cannot run another line"));
+
+  // The guard is released afterwards.
+  session.terminal().clear();
+  EXPECT_EQ(sh.execute("echo ok", session.stream()), shell::kOk);
+  EXPECT_EQ(session.terminal().text(), "ok\r\n");
+}
+
+TEST(ShellTest, AnUnsetVariableAsAWholeWordIsDropped) {
+  auto got = std::vector<std::string>{};
+  auto commands = shell::TupleRegistry{shell::Command{"take", "", "", 0, 8, [&](shell::Args args) {
+                                                        for (const auto arg : args) {
+                                                          got.emplace_back(arg);
+                                                        }
+                                                      }}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+  EXPECT_EQ(sh.execute("take a $NOPE b \"$NOPE\"", session.stream()), shell::kOk);
+  EXPECT_EQ(got, (std::vector<std::string>{"a", "b", ""}));
+
+  // `$NOPE` as the command word leaves nothing to run.
+  EXPECT_EQ(sh.execute("$NOPE", session.stream()), shell::kOk);
+}
+
+TEST(ShellInteractiveTest, TabInsideAWordInsertsAtTheCursorAndKeepsTheRest) {
+  auto sh = shell::Shell{};  // the built-in `printenv` is the only command starting with "prin"
+  auto session = Session{sh};
+  session.type("printenv");
+  for (auto i = 0; i < 4; ++i) {
+    session.type(kLeft);  // cursor between "prin" and "tenv"
+  }
+  session.type("\t");
+  // Completion works on the text before the cursor ("prin"); the text after it is left alone, as readline does.
+  EXPECT_EQ(sh.editor().line(), "printenv tenv");
+}
+
+TEST(ShellConfigTest, DefaultShellFitsTheDocumentedFootprint) {
+  // The numbers in docs/shell.md are for a 32-bit target; here only check the storage scales with the Config.
+  constexpr auto small = shell::Config{.line_bytes = 16,
+                                       .scratch_bytes = 32,
+                                       .max_args = 4,
+                                       .history_bytes = 32,
+                                       .history_entries = 2,
+                                       .env_slots = 2,
+                                       .env_bytes = 32};
+  auto a = shell::make_shell<small>();
+  auto b = shell::Shell{};
+  EXPECT_LT(sizeof(a), sizeof(b));
+}

@@ -45,8 +45,8 @@ inline constexpr int kOk = 0;
 inline constexpr int kFail = 1;
 inline constexpr int kUsage = -1;  // "print my usage line", as U-Boot's CMD_RET_USAGE
 
-// Uniform, type-erased description of a command or group. `Node`s of plain functions can live in flash (see
-// a `constexpr` node in the `consulate_cmds` section, see Section.hpp); nodes of lambdas with state are built at run
+// Uniform, type-erased description of a command or group. `Node`s of plain functions can live in flash (as a
+// `constexpr` node in the `consulate_cmds` section, see Section.hpp); nodes of lambdas with state are built at run
 // time by `TupleRegistry`.
 struct Node {
   using InvokeFn = int (*)(void* ctx, Args args, io::OutputStream out);
@@ -73,12 +73,10 @@ namespace detail {
 
 template <typename Result>
 constexpr int to_status(Result&& result) noexcept {
-  if constexpr (std::is_void_v<std::remove_cvref_t<Result>>) {
-    return kOk;
-  } else {
-    static_assert(std::convertible_to<Result, int>, "a shell handler must return void or something convertible to int");
-    return static_cast<int>(result);
-  }
+  static_assert(!std::is_same_v<std::remove_cvref_t<Result>, bool>,
+                "a shell handler must return void or an int status (0 = ok), not bool: true would read as failure");
+  static_assert(std::convertible_to<Result, int>, "a shell handler must return void or something convertible to int");
+  return static_cast<int>(result);
 }
 
 // Calls `handler` as `R(Args, OutputStream)`, `R(Args)` or `R()`, whichever it accepts, and turns R into a status.
