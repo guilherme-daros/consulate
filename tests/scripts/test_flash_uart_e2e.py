@@ -32,10 +32,15 @@ def program(base: int, size: int = 1500) -> bytes:
 
 
 class FlashUartEndToEnd(unittest.TestCase):
+    def sim_env(self):
+        return {}
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.sim = subprocess.Popen([str(SIM)], stdout=subprocess.PIPE, text=True, bufsize=1)
+        self.sim = subprocess.Popen(
+            [str(SIM)], stdout=subprocess.PIPE, text=True, bufsize=1, env={**os.environ, **self.sim_env()}
+        )
         self.addCleanup(self.stop_sim)
         self.port = self.sim.stdout.readline().strip()
         self.assertTrue(self.port.startswith("/dev/"), self.port)
@@ -144,6 +149,82 @@ class FlashUartEndToEnd(unittest.TestCase):
         refused = self.flash(self.bin_a, ok=False)
         self.assertIn("--force", refused.stderr)
         self.flash(self.bin_a, "--force")
+
+
+SEED = bytes(range(32))
+OTHER_SEED = bytes(range(100, 132))
+PUBLIC = rpimg.ed25519.public_key(SEED)
+
+
+def signed(image, seed=SEED, sign_digest=None):
+    """The .rpimg bytes of `image`, signed by `seed` (or with a signature over `sign_digest`, to forge one)."""
+    key_id = rpimg.key_id_of(rpimg.ed25519.public_key(seed))
+    return rpimg.pack_rpimg(
+        image, build_id=0xABCD, key_id=key_id, sign=lambda digest: rpimg.ed25519.sign(seed, sign_digest or digest)
+    )
+
+
+class SignedInstalls(FlashUartEndToEnd):
+    """The same bootloader, built with a public key (and optionally refusing everything unsigned)."""
+
+    require = False
+
+    def sim_env(self):
+        return {"BOOTLOADER_SIM_KEY": PUBLIC.hex(), "BOOTLOADER_SIM_REQUIRE_SIGNED": "1" if self.require else "0"}
+
+    def write(self, name, blob):
+        path = Path(self.tmp.name) / name
+        path.write_bytes(blob)
+        return path
+
+    def image(self):
+        return rpimg.build_image((BASE_A, program(BASE_A)), (BASE_B, program(BASE_B)))
+
+    def test_a_signed_image_installs_into_either_slot_and_matches_the_unsigned_one(self):
+        good = self.write("signed.rpimg", signed(self.image()))
+        self.flash(good)
+        self.flash(good)
+        t = self.table()
+        self.assertEqual((t["A"]["crc"], t["B"]["crc"]), (self.crc_a, self.crc_b))
+
+    def test_a_signature_that_does_not_verify_leaves_the_slot_empty(self):
+        forged = self.write("forged.rpimg", signed(self.image(), sign_digest=bytes(32)))
+        result = self.flash(forged, ok=False)
+        self.assertIn("BadSignature", result.stderr + result.stdout)
+        self.assertEqual(self.table()["A"]["state"], "empty")
+
+    def test_an_image_signed_by_another_key_is_refused(self):
+        other = self.write("other.rpimg", signed(self.image(), seed=OTHER_SEED))
+        self.assertIn("BadSignature", self.flash(other, ok=False).stderr)
+        self.assertEqual(self.table()["A"]["state"], "empty")
+
+    def test_a_flipped_signature_bit_is_refused(self):
+        blob = bytearray(signed(self.image()))
+        blob[96 + 40] ^= 0x04  # inside the signature field of the header
+        self.assertIn("BadSignature", self.flash(self.write("flip.rpimg", bytes(blob)), ok=False).stderr)
+        self.assertEqual(self.table()["A"]["state"], "empty")
+
+
+class RequireSigned(SignedInstalls):
+    require = True
+
+    def test_unsigned_images_are_refused_and_signed_ones_install(self):
+        for refused in (self.rpimg, self.bin_a):
+            result = self.flash(refused, ok=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("NotSigned", result.stderr + result.stdout)
+        self.assertEqual(self.table()["A"]["state"], "empty")
+        self.flash(self.write("signed.rpimg", signed(self.image())))
+        self.assertEqual(self.table()["A"]["state"], "confirmed")
+
+    # The unsigned flows of the base class cannot run against this bootloader.
+    test_first_install_goes_to_the_active_empty_slot_unrelocated = None
+    test_second_install_lands_relocated_in_the_other_slot = None
+    test_alternates_slots_and_old_images_stay_until_replaced = None
+    test_explicit_slot_and_bin_images = None
+    test_trial_that_never_confirms_rolls_back_to_the_old_slot = None
+    test_confirm_and_rollback_commands = None
+    test_running_slot_needs_force = None
 
 
 if __name__ == "__main__":

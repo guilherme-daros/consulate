@@ -12,7 +12,10 @@
 
 #include <array>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <memory>
+#include <optional>
 
 #include "rp2040/boot/UartBootProtocol.hpp"
 
@@ -36,6 +39,21 @@ struct Actions {
   }
   void enter_bootsel() {}
 };
+
+// BOOTLOADER_SIM_KEY: 64 hex digits, the public key signed images are checked against;
+// BOOTLOADER_SIM_REQUIRE_SIGNED=1: refuse to install anything else.
+auto signing_key_from_environment() -> std::optional<std::array<std::uint8_t, 32>> {
+  const auto* text = std::getenv("BOOTLOADER_SIM_KEY");
+  if (text == nullptr || std::strlen(text) != 64u) {
+    return std::nullopt;
+  }
+  auto key = std::array<std::uint8_t, 32>{};
+  for (auto i = std::size_t{0}; i < key.size(); ++i) {
+    const char pair[3] = {text[2u * i], text[2u * i + 1u], '\0'};
+    key[i] = static_cast<std::uint8_t>(std::strtoul(pair, nullptr, 16));
+  }
+  return key;
+}
 
 }  // namespace
 
@@ -65,6 +83,10 @@ int main() {
       return 2;
     }
     auto engine = UartBootloaderEngine{transport, *flash, actions, store, false};
+    if (const auto key = signing_key_from_environment(); key.has_value()) {
+      const auto* require = std::getenv("BOOTLOADER_SIM_REQUIRE_SIGNED");
+      engine.set_signing_key(*key, require != nullptr && require[0] == '1');
+    }
     std::printf("POWERUP auto_boot=%d target=0x%08lx\n", engine.auto_boot_ready(),
                 static_cast<unsigned long>(engine.target_base()));
     if (engine.auto_boot_ready()) {

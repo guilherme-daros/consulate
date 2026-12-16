@@ -16,6 +16,10 @@
 #include "rp2040/hal/Uart.hpp"
 #include "rp2040/usb/UsbSerial.hpp"
 
+#if defined(CONSULATE_BOOT_SIGNING)
+#include "BootPublicKey.hpp"  // generated from CONSULATE_BOOT_PUBLIC_KEY by CMake
+#endif
+
 // Standalone bare-metal RP2040 Serial Bootloader (zero pico-sdk, zero newlib).
 //
 // Lives in the first 48 KB of Flash (0x10000000..0x1000BFFF) and programs/boots applications in two slots:
@@ -265,6 +269,9 @@ int main() {
   auto table = rp2040::boot::SlotTableStore{flash};
   (void)table.load_or_format(rp2040::boot::kDefaultSlots);
   auto engine = rp2040::boot::UartBootloaderEngine{transport, flash, actions, table, boot_other_slot};
+#if defined(CONSULATE_BOOT_SIGNING)
+  engine.set_signing_key(kBootPublicKey, CONSULATE_BOOT_REQUIRE_SIGNED != 0);
+#endif
 
   const auto boot_deadline_us = timer.now_us() + kAutoBootWindowUs;
   const auto now_us = timer.now_us();

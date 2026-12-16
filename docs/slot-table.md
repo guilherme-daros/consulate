@@ -12,7 +12,7 @@ journal), `UartBootProtocol.hpp` (host commands), `AppSlot.hpp` (what an applica
 
 | Region | Address | Size |
 | --- | --- | --- |
-| Bootloader (boot2 + code) | `0x10000000` | 48 KB (about 18 KB used; headroom for signature code) |
+| Bootloader (boot2 + code) | `0x10000000` | 48 KB (about 26 KB used, 8 KB of it the signature check) |
 | Slot table (two sectors) | `0x1000C000` | 8 KB |
 | Spare | `0x1000E000` | 8 KB |
 | Slot A (`<Name>App`) | `0x10010000` | 992 KB |
@@ -86,14 +86,43 @@ nothing to copy afterwards and the OTA server can serve a single file.
   obvious alternative, `--emit-relocs`, is not enough: the linker writes absolute addresses of its own, such as the veneers
   RAM-resident code uses to call flash functions, and gives them no relocation record.)
 - **File format**: see `scripts/internal/rpimg.py` — a 160-byte header (magic, hash and signature ids, key id, link base, sizes,
-  version, build id, SHA-256 digest, 64-byte signature field), the image, the sorted relocation list. The header is final;
-  the digest is filled in, signing comes next.
+  version, build id, SHA-256 digest, 64-byte signature field), the image, the sorted relocation list. The header is final.
+  The digest is `SHA-256(header[0:64] || SHA-256(image) || SHA-256(relocation offsets))`: the image and the offsets are hashed
+  separately so a device can check them while they stream in, page by page, with each page's offsets interleaved.
 - **Protocol**: `Relocs` (0x0D) sends the in-page offsets for the next `Write`; `Verify` takes an optional link base and
   build id, which the table keeps. The CRC the table stores is that of the *relocated* image as it sits in flash.
 - **`flash-uart app.rpimg`** installs into the slot that is not running (or `--slot`); `rpimg-inspect` prints and checks a
   file (`--verify-only` for CI, `--json`, `--dump-relocs`, `--rebase ADDR -o out.bin`).
 - **Tests**: `tests/scripts/` (format and inspector; `flash-uart` against the real engine over a pty) and the
   `Relocate*` / `Relocs` engine tests. The strongest check is in the build itself: both slot builds must agree.
+
+## Signed images
+
+`mkimage --key K` signs the digest with Ed25519 (RFC 8032; `scripts/internal/ed25519.py` is a pure-Python implementation,
+checked against the RFC vectors and the `cryptography` package). The bootloader carries the matching public key and
+checks it before a slot can become Written.
+
+- **Keys.** `scripts/internal/mkkey NAME` writes `NAME.key` (private, mode 600) and `NAME.pub`. The key id stored in the image
+  is the first four bytes of SHA-256(public key). The repository holds a development pair, `scripts/keys/dev.key` and
+  `libs/rp2040/boot/keys/dev.pub`, **marked INSECURE: the private half is public.** CMake signs every application with it
+  and builds it into the bootloader by default (`CONSULATE_SIGNING_KEY`, `CONSULATE_BOOT_PUBLIC_KEY`; an empty value
+  leaves signing out). Use your own pair for anything that matters.
+- **Install flow.** `flash-uart` sends `SignedBegin` (the 64 header bytes the digest covers), then the pages as usual (each
+  page's `Relocs` too, even when the slot is the link base), then `Signature`, then `Verify`. The bootloader hashes what it
+  receives (the page as sent, before relocation; the relocation offsets as absolute image offsets), insists on
+  pages in order, whole except the last, the link base and counts the header named, and only a good signature lets
+  `Verify` make the slot Written, with the size, link base and build id of the signed header. Any `Write`, `Erase` or slot
+  change after the signature ends the session.
+- **`CONSULATE_BOOT_REQUIRE_SIGNED`** (default off) makes the bootloader refuse every `Write` that is not part of a signed
+  install. Without it, unsigned images still install (the development loop), but a signed image that does not verify is
+  rejected with `BadSignature`.
+- **What it protects.** The UART/USB (and later OTA) channel: nobody without the private key can put code in a slot through the
+  bootloader. It does not stop someone with physical access: the RP2040 has no secure boot, so BOOTSEL and the SWD pins
+  can still write flash. The RP2350 has a hardware root of trust for that (see `rp2350-notes.md`).
+- **Cost.** About 8 KB of bootloader code and a verification of roughly a second at 125 MHz (two 256-bit scalar
+  multiplications on a core with no 64-bit multiply; not yet timed on hardware). `Signature` waits that long for its
+  reply, and the install is not complete before it.
+- `rpimg-inspect --pubkey K file.rpimg` verifies a file against a public key; the exit status says whether it does.
 
 ## Notes
 

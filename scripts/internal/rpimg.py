@@ -18,7 +18,7 @@ File layout (little-endian):
         28  4   build id
         32  4   flags         (0)
         36  28  reserved       (0)
-        64  32  digest         SHA-256 of header[0:64] || image || relocation list
+        64  32  digest         SHA-256(header[0:64] || SHA-256(image) || SHA-256(relocation list))
         96  64  signature      over the digest (zeros when unsigned)
     image            image-size bytes, exactly what `objcopy -O binary` makes of the ELF
     relocation list  count x u32, ascending: byte offsets inside the image of the words to relocate
@@ -30,8 +30,13 @@ from __future__ import annotations
 
 import hashlib
 import struct
+import sys
 import zlib
 from dataclasses import dataclass, field
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ed25519  # noqa: E402
 
 MAGIC = b"RPIM"
 HEADER_VERSION = 1
@@ -50,6 +55,29 @@ assert struct.calcsize(HEADER_FMT) == HEADER_SIZE
 
 # ELF constants
 PT_LOAD = 1
+
+
+def key_id_of(public_key: bytes) -> int:
+    """The key id stored in a signed image: the first four bytes of SHA-256(public key), little-endian."""
+    return struct.unpack_from("<I", hashlib.sha256(public_key).digest())[0]
+
+
+def read_key_file(path) -> bytes:
+    """A key file is text: `#` comment lines and one line of 64 hex digits (a 32-byte seed or public key)."""
+    words = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line:
+            words.append(line)
+    if len(words) != 1:
+        raise ImageError(f"{path}: expected exactly one line of hex")
+    try:
+        key = bytes.fromhex(words[0])
+    except ValueError as exc:
+        raise ImageError(f"{path}: not hex ({exc})") from exc
+    if len(key) != 32:
+        raise ImageError(f"{path}: a key is 32 bytes (64 hex digits), this one is {len(key)}")
+    return key
 
 
 class ImageError(Exception):
@@ -200,11 +228,14 @@ class Header:
 
 
 def compute_digest(header_prefix: bytes, image: bytes, relocs: list[int]) -> bytes:
-    h = hashlib.sha256()
-    h.update(header_prefix[:SIGNED_PREFIX])
-    h.update(image)
-    h.update(b"".join(struct.pack("<I", r) for r in relocs))
-    return h.digest()
+    """SHA-256(header[0:64] || SHA-256(image) || SHA-256(relocation offsets as u32)). The image and the offsets are
+    hashed separately so a device can check them as they arrive, one flash page at a time, with the relocation offsets
+    of each page interleaved with its data."""
+    return hashlib.sha256(
+        header_prefix[:SIGNED_PREFIX]
+        + hashlib.sha256(image).digest()
+        + hashlib.sha256(b"".join(struct.pack("<I", r) for r in relocs)).digest()
+    ).digest()
 
 
 def pack_rpimg(img: Image, app_version: int = 0, build_id: int = 0, sign=None, key_id: int = 0) -> bytes:
@@ -249,8 +280,9 @@ def parse_rpimg(blob: bytes) -> Parsed:
     return Parsed(header, image, relocs, blob[:HEADER_SIZE])
 
 
-def check_image(parsed: Parsed) -> list[str]:
-    """Structural problems of a parsed file (empty list: fine)."""
+def check_image(parsed: Parsed, public_key: bytes | None = None) -> list[str]:
+    """Problems of a parsed file (empty list: fine). With `public_key`, an unsigned file or a signature that does not
+    verify under it is a problem too."""
     h, problems = parsed.header, []
     if h.version != HEADER_VERSION:
         problems.append(f"unknown header version {h.version}")
@@ -274,6 +306,13 @@ def check_image(parsed: Parsed) -> list[str]:
             problems.append(f"reset vector 0x{reset:08x} has no Thumb bit")
         if not h.link_base <= (reset & ~1) < h.link_base + len(parsed.image):
             problems.append(f"reset vector 0x{reset:08x} is outside the image")
+    if public_key is not None:
+        if h.sig_id != SIG_ED25519:
+            problems.append("the file is not signed")
+        elif h.key_id != key_id_of(public_key):
+            problems.append(f"signed with key id 0x{h.key_id:08x}, not the given key (0x{key_id_of(public_key):08x})")
+        elif not ed25519.verify(public_key, h.digest, h.signature):
+            problems.append("the signature does not verify")
     previous = -1
     for r in parsed.relocs:
         if r % 4 or r + 4 > len(parsed.image):

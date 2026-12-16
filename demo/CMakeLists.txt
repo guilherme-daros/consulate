@@ -56,6 +56,12 @@ add_rp2040_demo(Multicore      BAREMETAL multicore/BareMetalMain.cpp  PICOSDK mu
 
 # The bootloader owns the first 48 KB (0xC000); the slot table starts right after it.
 add_rp2040_demo(UartBootloader SOURCES   uart_bootloader/Main.cpp     USB_STDIO BAREMETAL_ONLY FAULT_REPORT IMAGE_LIMIT 0xC000)
+if(TARGET UartBootloaderDemoBareMetal AND CONSULATE_BOOT_PUBLIC_KEY)
+  consulate_boot_public_key_header("${CONSULATE_BOOT_PUBLIC_KEY}" "${CMAKE_CURRENT_BINARY_DIR}/uart_bootloader")
+  target_include_directories(UartBootloaderDemoBareMetal PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/uart_bootloader")
+  target_compile_definitions(UartBootloaderDemoBareMetal PRIVATE CONSULATE_BOOT_SIGNING=1
+                             CONSULATE_BOOT_REQUIRE_SIGNED=$<BOOL:${CONSULATE_BOOT_REQUIRE_SIGNED}>)
+endif()
 add_rp2040_demo(AsyncConsole   SOURCES   async_console/Main.cpp       USB_STDIO BAREMETAL_ONLY)
 add_rp2040_demo(AsyncMulticore SOURCES   async_multicore/Main.cpp     USB_STDIO BAREMETAL_ONLY)
 add_rp2040_demo(Shell          SOURCES   shell/Main.cpp               USB_STDIO BAREMETAL_ONLY FAULT_REPORT)
