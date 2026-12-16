@@ -438,3 +438,32 @@ TEST(LineEditorTest, CanBeConstructedInAConstantExpression) {
   static_assert(constructed);
   EXPECT_TRUE(constructed);
 }
+
+TEST(LineEditorTest, EscapeInsideSequenceRestartsIt) {
+  auto rig = Rig{};
+  rig.type("abc");
+  rig.type("\x1b[1\x1b[D");  // the second ESC abandons "ESC [ 1" and begins a fresh Left-arrow sequence
+  rig.expect_in_sync("abc", 2u);
+}
+
+TEST(LineEditorTest, IntroducerInsideSequenceIsIgnored) {
+  auto rig = Rig{};
+  rig.type("abc");
+  rig.type("\x1b[[D");  // '[' is an unknown final byte; the trailing 'D' is then plain text
+  rig.expect_in_sync("abcD", 4u);
+}
+
+TEST(LineEditorTest, ModifierParametersUseTheLastSet) {
+  auto rig = Rig{};
+  rig.type("abc");
+  rig.type("\x1b[1;5D");  // Ctrl-Left is treated as Left
+  rig.expect_in_sync("abc", 2u);
+}
+
+TEST(LineEditorTest, EscapeBetweenCrAndLfStillEndsThePair) {
+  auto rig = Rig{};
+  rig.type("a\r");
+  rig.type("\x1b");
+  rig.feed('\n');  // ESC interrupts the CR LF pair, so this LF is a second Enter
+  EXPECT_EQ(rig.lines.size(), 2u);
+}
