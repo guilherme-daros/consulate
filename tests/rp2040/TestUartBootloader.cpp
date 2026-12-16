@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -880,6 +881,243 @@ TEST(UartBootloaderTable, VerifyRecordsTheLinkBaseAndBuildIdInTheTable) {
     EXPECT_EQ(rig.store->record().slots[0].link_base, 0x10010000u);
     EXPECT_EQ(rig.store->record().slots[0].build_id, 0xB01DFACEu);
     EXPECT_EQ(rig.send(engine, Command::Verify, std::array<std::uint8_t, 12>{}).status, Status::InvalidLength);
+  });
+}
+
+}  // namespace
+
+// ---- signed installs ----------------------------------------------------------------------------------------------
+
+namespace {
+
+#include "TestSignedFixture.inc"
+
+constexpr auto kSignedPageBytes = std::size_t{256u};
+
+// Drives the host side of a signed install into slot B; `mutate` may break one step. Returns the last reply.
+struct SignedInstall {
+  TableRig& rig;
+  std::vector<std::uint8_t> prefix{kFixturePrefix.begin(), kFixturePrefix.end()};
+  std::vector<std::uint8_t> signature{kFixtureSignature.begin(), kFixtureSignature.end()};
+  std::vector<std::uint8_t> image{kFixtureImage.begin(), kFixtureImage.end()};
+
+  template <typename EngineT>
+  void erase(EngineT& engine) {
+    auto request = std::array<std::uint8_t, 8>{};
+    write_u32_le(&request[4], 4096u);
+    ASSERT_EQ(rig.send(engine, Command::Erase, request).status, Status::Ok);
+  }
+
+  template <typename EngineT>
+  DecodedResponse page(EngineT& engine, std::size_t index, bool with_relocs = true,
+                       std::uint32_t link_base = kFixtureLinkBase) {
+    const auto offset = index * kSignedPageBytes;
+    const auto length = std::min(kSignedPageBytes, image.size() - offset);
+    if (with_relocs) {
+      auto list = std::vector<std::uint8_t>(4u);
+      write_u32_le(list.data(), link_base);
+      for (const auto reloc : kFixtureRelocs) {
+        if (reloc >= offset && reloc < offset + kSignedPageBytes) {
+          list.resize(list.size() + 2u);
+          write_u16_le(&list[list.size() - 2u], static_cast<std::uint16_t>(reloc - offset));
+        }
+      }
+      if (list.size() > 4u) {
+        const auto reply = rig.send(engine, Command::Relocs, list);
+        if (reply.status != Status::Ok) {
+          return reply;
+        }
+      }
+    }
+    auto payload = std::vector<std::uint8_t>(4u + length);
+    write_u32_le(payload.data(), static_cast<std::uint32_t>(offset));
+    std::copy_n(image.begin() + static_cast<std::ptrdiff_t>(offset), length, payload.begin() + 4);
+    return rig.send(engine, Command::Write, payload);
+  }
+
+  template <typename EngineT>
+  DecodedResponse verify(EngineT& engine, std::uint32_t link_base = kFixtureLinkBase,
+                         std::uint32_t build_id = kFixtureBuildId, std::size_t size = kFixtureImage.size()) {
+    auto request = std::array<std::uint8_t, 16>{};
+    write_u32_le(&request[0], static_cast<std::uint32_t>(size));
+    // The slot holds the relocated image: slot B is 0x10000 above the link base.
+    auto relocated = std::vector<std::uint8_t>{};
+    relocated.assign(image.begin(), image.end());
+    for (const auto reloc : kFixtureRelocs) {
+      write_u32_le(&relocated[reloc], read_u32_le(&relocated[reloc]) + 0x10000u);
+    }
+    write_u32_le(&request[4], crc32(relocated));
+    write_u32_le(&request[8], link_base);
+    write_u32_le(&request[12], build_id);
+    return rig.send(engine, Command::Verify, request);
+  }
+
+  template <typename EngineT>
+  void send_all_pages(EngineT& engine) {
+    for (auto i = std::size_t{0u}; i * kSignedPageBytes < image.size(); ++i) {
+      ASSERT_EQ(page(engine, i).status, Status::Ok) << i;
+    }
+  }
+};
+
+template <typename Fn>
+void with_signing_engine(TableRig& rig, bool require, Fn&& body) {
+  rig.reboot([&](auto& engine) {
+    engine.set_signing_key(kFixtureKey, require);
+    pick_slot(rig, engine, 1u);
+    body(engine);
+  });
+}
+
+TEST(UartBootloaderSigned, AGoodSignedInstallBecomesWrittenInTheRelocatedSlot) {
+  auto rig = TableRig{};
+  with_signing_engine(rig, true, [&](auto& engine) {
+    auto job = SignedInstall{rig};
+    job.erase(engine);
+    ASSERT_EQ(rig.send(engine, Command::SignedBegin, job.prefix).status, Status::Ok);
+    job.send_all_pages(engine);
+    ASSERT_EQ(rig.send(engine, Command::Signature, job.signature).status, Status::Ok);
+    ASSERT_EQ(job.verify(engine).status, Status::Ok);
+    const auto reply = rig.send(engine, Command::Table);
+    EXPECT_EQ(reply.payload[kTableReplyHeaderBytes + kTableReplyEntryBytes],
+              static_cast<std::uint8_t>(SlotState::Written));
+    // The reset vector in flash points into slot B, as sent plus the distance between the slots.
+    EXPECT_EQ(read_u32_le(rig.flash.read_view(0x20000u, 8u).data() + 4u), kFlashXipBase + 0x20000u + 0x41u);
+  });
+}
+
+TEST(UartBootloaderSigned, WithoutAKeyTheSignedCommandsDoNotExist) {
+  auto rig = TableRig{};
+  rig.reboot([&](auto& engine) {
+    EXPECT_EQ(rig.send(engine, Command::SignedBegin, std::vector<std::uint8_t>(64u, 0u)).status,
+              Status::UnknownCommand);
+    EXPECT_EQ(rig.send(engine, Command::Signature, std::vector<std::uint8_t>(64u, 0u)).status, Status::UnknownCommand);
+  });
+}
+
+TEST(UartBootloaderSigned, ABootloaderThatRequiresSignaturesWritesNothingElse) {
+  auto rig = TableRig{};
+  with_signing_engine(rig, true, [&](auto& engine) {
+    auto job = SignedInstall{rig};
+    job.erase(engine);
+    EXPECT_EQ(job.page(engine, 0, false).status, Status::NotSigned);  // no SignedBegin
+    auto verify = std::array<std::uint8_t, 8>{};
+    write_u32_le(&verify[0], 256u);
+    EXPECT_EQ(rig.send(engine, Command::Verify, verify).status, Status::NotSigned);
+    ASSERT_EQ(rig.send(engine, Command::SignedBegin, job.prefix).status, Status::Ok);
+    job.send_all_pages(engine);
+    ASSERT_EQ(rig.send(engine, Command::Signature, job.signature).status, Status::Ok);
+    EXPECT_EQ(job.page(engine, 0, false).status, Status::NotSigned);  // the signature no longer vouches for more data
+    EXPECT_EQ(job.verify(engine).status, Status::NotSigned);
+  });
+}
+
+TEST(UartBootloaderSigned, AnImageThatChangedAfterSigningIsRefusedAndNeverBecomesWritten) {
+  for (const auto victim : {std::size_t{0u}, std::size_t{9u}, std::size_t{300u}, std::size_t{599u}}) {
+    auto rig = TableRig{};
+    with_signing_engine(rig, true, [&](auto& engine) {
+      auto job = SignedInstall{rig};
+      job.image[victim] ^= 0x01u;
+      job.erase(engine);
+      ASSERT_EQ(rig.send(engine, Command::SignedBegin, job.prefix).status, Status::Ok);
+      job.send_all_pages(engine);
+      EXPECT_EQ(rig.send(engine, Command::Signature, job.signature).status, Status::BadSignature) << victim;
+      EXPECT_NE(job.verify(engine).status, Status::Ok)
+          << victim;  // Verify then fails: the CRC differs or it is out of sequence
+      const auto reply = rig.send(engine, Command::Table);
+      EXPECT_NE(reply.payload[kTableReplyHeaderBytes + kTableReplyEntryBytes],
+                static_cast<std::uint8_t>(SlotState::Written));
+    });
+  }
+}
+
+TEST(UartBootloaderSigned, TheHeaderMustNameThisBootloadersKeyAndBeWellFormed) {
+  auto rig = TableRig{};
+  with_signing_engine(rig, false, [&](auto& engine) {
+    auto job = SignedInstall{rig};
+    job.erase(engine);
+    for (const auto byte :
+         {std::size_t{8}, std::size_t{0}, std::size_t{4}, std::size_t{6}, std::size_t{7}, std::size_t{40}}) {
+      auto prefix = job.prefix;
+      prefix[byte] ^= 0x01u;
+      EXPECT_EQ(rig.send(engine, Command::SignedBegin, prefix).status, Status::BadSignature) << byte;
+    }
+    auto oversized = job.prefix;
+    write_u32_le(&oversized[12], 0x20000u);  // image larger than the slot
+    EXPECT_EQ(rig.send(engine, Command::SignedBegin, oversized).status, Status::OutOfBounds);
+    EXPECT_EQ(rig.send(engine, Command::SignedBegin, std::vector<std::uint8_t>(63u, 0u)).status, Status::InvalidLength);
+  });
+}
+
+TEST(UartBootloaderSigned, PagesMustArriveInOrderAndWholeExceptTheLast) {
+  auto rig = TableRig{};
+  with_signing_engine(rig, false, [&](auto& engine) {
+    auto job = SignedInstall{rig};
+    job.erase(engine);
+    ASSERT_EQ(rig.send(engine, Command::SignedBegin, job.prefix).status, Status::Ok);
+    EXPECT_EQ(job.page(engine, 1).status, Status::BadState);  // skipping page 0 ends the session
+    EXPECT_EQ(rig.send(engine, Command::Signature, job.signature).status, Status::NotSigned);
+
+    ASSERT_EQ(rig.send(engine, Command::SignedBegin, job.prefix).status, Status::Ok);
+    ASSERT_EQ(job.page(engine, 0).status, Status::Ok);
+    EXPECT_EQ(job.page(engine, 0).status, Status::BadState);  // the same page twice
+
+    ASSERT_EQ(rig.send(engine, Command::SignedBegin, job.prefix).status, Status::Ok);
+    auto short_page = std::vector<std::uint8_t>(4u + 100u, 0u);
+    EXPECT_EQ(rig.send(engine, Command::Write, short_page).status, Status::BadState);  // short but not last
+  });
+}
+
+TEST(UartBootloaderSigned, TheRelocationsThatWereSignedAreTheOnesThatMustBeSent) {
+  auto rig = TableRig{};
+  with_signing_engine(rig, false, [&](auto& engine) {
+    auto job = SignedInstall{rig};
+    job.erase(engine);
+    // Pages sent without their relocation lists: the count does not add up.
+    ASSERT_EQ(rig.send(engine, Command::SignedBegin, job.prefix).status, Status::Ok);
+    for (auto i = std::size_t{0u}; i < 3u; ++i) {
+      ASSERT_EQ(job.page(engine, i, false).status, Status::Ok);
+    }
+    EXPECT_EQ(rig.send(engine, Command::Signature, job.signature).status, Status::NotSigned);
+
+    // A list for another link base is refused when its page arrives.
+    ASSERT_EQ(rig.send(engine, Command::SignedBegin, job.prefix).status, Status::Ok);
+    EXPECT_EQ(job.page(engine, 0, true, kFixtureLinkBase + 0x1000u).status, Status::BadState);
+  });
+}
+
+TEST(UartBootloaderSigned, VerifyMustDescribeTheImageThatWasSigned) {
+  for (auto which = 0; which < 3; ++which) {
+    auto rig = TableRig{};
+    with_signing_engine(rig, true, [&](auto& engine) {
+      auto job = SignedInstall{rig};
+      job.erase(engine);
+      ASSERT_EQ(rig.send(engine, Command::SignedBegin, job.prefix).status, Status::Ok);
+      job.send_all_pages(engine);
+      ASSERT_EQ(rig.send(engine, Command::Signature, job.signature).status, Status::Ok);
+      const auto reply = which == 0   ? job.verify(engine, kFixtureLinkBase + 0x1000u)
+                         : which == 1 ? job.verify(engine, kFixtureLinkBase, kFixtureBuildId + 1u)
+                                      : job.verify(engine, kFixtureLinkBase, kFixtureBuildId, 512u);
+      EXPECT_EQ(reply.status, Status::BadState) << which;
+      EXPECT_EQ(job.verify(engine).status, Status::Ok);  // the right description still works
+    });
+  }
+}
+
+TEST(UartBootloaderSigned, AnEraseOrAnotherSlotEndsTheSession) {
+  auto rig = TableRig{};
+  with_signing_engine(rig, true, [&](auto& engine) {
+    auto job = SignedInstall{rig};
+    job.erase(engine);
+    ASSERT_EQ(rig.send(engine, Command::SignedBegin, job.prefix).status, Status::Ok);
+    job.send_all_pages(engine);
+    pick_slot(rig, engine, 0u);
+    pick_slot(rig, engine, 1u);
+    EXPECT_EQ(rig.send(engine, Command::Signature, job.signature).status, Status::NotSigned);
+
+    ASSERT_EQ(rig.send(engine, Command::SignedBegin, job.prefix).status, Status::Ok);
+    job.erase(engine);
+    EXPECT_EQ(job.page(engine, 0).status, Status::NotSigned);
   });
 }
 

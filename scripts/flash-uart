@@ -52,6 +52,8 @@ CMD_ACTIVATE = 0x0A
 CMD_CONFIRM = 0x0B
 CMD_ROLLBACK = 0x0C
 CMD_RELOCS = 0x0D
+CMD_SIGNED_BEGIN = 0x0E
+CMD_SIGNATURE = 0x0F
 
 STATUS_NAMES = {
     0x00: "Ok",
@@ -67,6 +69,8 @@ STATUS_NAMES = {
     0x0A: "BadState",
     0x0B: "NoFallback",
     0x0C: "TableFailed",
+    0x0D: "NotSigned",
+    0x0E: "BadSignature",
 }
 
 STATUS_HINTS = {
@@ -74,6 +78,8 @@ STATUS_HINTS = {
     0x0A: "the slot is not in a state that allows this (see --status)",
     0x0B: "there is no confirmed slot to go back to (see --status)",
     0x0C: "the bootloader could not write its slot table (flash fault?); power-cycle and retry",
+    0x0D: "this bootloader only installs signed images: build one with mkimage --key (or the install was out of order)",
+    0x0E: "the signature is not valid for the key built into this bootloader (wrong key id, or the file was changed)",
 }
 
 SLOT_STATES = ("empty", "written", "trial", "confirmed", "bad")
@@ -568,12 +574,14 @@ def main() -> None:
             raise RuntimeError(f"Binary file is empty: {bin_path}")
         relocs: list[int] = []
         link_base = build_id = 0
+        signed = False
         if raw[:4] == rpimg.MAGIC:
             packed = rpimg.parse_rpimg(raw)
             problems = rpimg.check_image(packed)
             if problems:
                 raise RuntimeError(f"{bin_path} is not a valid image: " + "; ".join(problems))
             image, relocs = packed.image, packed.relocs
+            signed = packed.header.sig_id == rpimg.SIG_ED25519
             link_base, build_id = packed.header.link_base, packed.header.build_id
             slot_index = inactive_slot(table, args.slot)
             info = select_slot(port, slot_index)
@@ -603,13 +611,18 @@ def main() -> None:
             sys.stdout.write(f"\rErasing 0x{app_base:08x}: {sector_idx + 1}/{total_sectors} sectors")
             sys.stdout.flush()
         print(f" ({erase_size} bytes erased).")
+        if signed:
+            # The bootloader hashes what it receives and checks the signature before the slot can become Written.
+            status, _ = send_command(port, CMD_SIGNED_BEGIN, seq, packed.raw_header[: rpimg.SIGNED_PREFIX])
+            check_ok(status, "SIGNED BEGIN")
+            seq = (seq + 1) & 0xFF
 
         total_pages = (len(image) + page_size - 1) // page_size
         t0 = time.monotonic()
         for page_idx in range(total_pages):
             offset = page_idx * page_size
             chunk = image[offset : offset + page_size]
-            if delta and any(offset <= r < offset + page_size for r in relocs):
+            if (delta or signed) and any(offset <= r < offset + page_size for r in relocs):
                 in_page = [r - offset for r in relocs if offset <= r < offset + page_size]
                 reloc_req = struct.pack("<I", link_base) + b"".join(struct.pack("<H", r) for r in in_page)
                 status, _ = send_command(port, CMD_RELOCS, seq, reloc_req, timeout=2.0)
@@ -624,6 +637,11 @@ def main() -> None:
         elapsed = time.monotonic() - t0
         print(f"\nWrote {len(image)} bytes in {elapsed:.2f}s ({len(image) / max(elapsed, 1e-3) / 1024.0:.1f} KB/s).")
 
+        if signed:
+            print("Checking the signature (the bootloader takes a moment)...")
+            status, _ = send_command(port, CMD_SIGNATURE, seq, packed.header.signature, timeout=30.0)
+            check_ok(status, "SIGNATURE")
+            seq = (seq + 1) & 0xFF
         expected_crc = zlib.crc32(installed) & 0xFFFFFFFF
         verify_req = struct.pack("<II", len(image), expected_crc)
         if table is not None:

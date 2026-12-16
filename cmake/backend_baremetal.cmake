@@ -8,6 +8,33 @@ set(BOOT_DIR "${CONSULATE_ROOT}/libs/rp2040/boot")
 set(RUNTIME_DIR "${CONSULATE_ROOT}/libs/rp2040/runtime")
 set(USB_DIR "${CONSULATE_ROOT}/libs/rp2040/usb")
 set(SCRIPTS_DIR "${CONSULATE_ROOT}/scripts")
+
+# Image signing (docs/slot-table.md, "Signed images"). The bootloader checks signed images against CONSULATE_BOOT_PUBLIC_KEY;
+# every application's .rpimg is signed with CONSULATE_SIGNING_KEY. The defaults are the development key pair, which is
+# INSECURE on purpose (its private half is in the repository): make your own with scripts/internal/mkkey for anything
+# real. Set a variable to the empty string to leave signing out (the bootloader without a key, the images unsigned).
+set(CONSULATE_SIGNING_KEY "${CONSULATE_ROOT}/scripts/keys/dev.key" CACHE FILEPATH
+    "Ed25519 private key (see scripts/internal/mkkey) that signs the application .rpimg files; empty: unsigned")
+set(CONSULATE_BOOT_PUBLIC_KEY "${CONSULATE_ROOT}/libs/rp2040/boot/keys/dev.pub" CACHE FILEPATH
+    "Ed25519 public key built into the bootloader; empty: the bootloader does not check signatures")
+option(CONSULATE_BOOT_REQUIRE_SIGNED "The bootloader refuses to install anything that is not signed with its key" OFF)
+
+# Writes <dir>/BootPublicKey.hpp (kBootPublicKey, 32 bytes) from a key file: `#` comments and one line of 64 hex digits.
+function(consulate_boot_public_key_header KEY_FILE OUT_DIR)
+  file(STRINGS "${KEY_FILE}" KEY_LINES REGEX "^[0-9a-fA-F]+$")
+  list(LENGTH KEY_LINES KEY_LINE_COUNT)
+  list(GET KEY_LINES 0 KEY_HEX)
+  string(LENGTH "${KEY_HEX}" KEY_HEX_LENGTH)
+  if(NOT KEY_LINE_COUNT EQUAL 1 OR NOT KEY_HEX_LENGTH EQUAL 64)
+    message(FATAL_ERROR "${KEY_FILE}: expected one line of 64 hex digits")
+  endif()
+  string(REGEX REPLACE "(..)" "0x\\1, " KEY_BYTES "${KEY_HEX}")
+  file(WRITE "${OUT_DIR}/BootPublicKey.hpp.tmp"
+       "// Generated from ${KEY_FILE}; do not edit.\n#include <array>\n#include <cstdint>\n"
+       "inline constexpr auto kBootPublicKey = std::array<std::uint8_t, 32>{${KEY_BYTES}};\n")
+  configure_file("${OUT_DIR}/BootPublicKey.hpp.tmp" "${OUT_DIR}/BootPublicKey.hpp" COPYONLY)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KEY_FILE}")
+endfunction()
 set(UF2_OUTPUT_DIR "${CONSULATE_ROOT}/output")
 
 # Upstream TinyUSB (hardware-agnostic core + CDC class only — ZERO pico-sdk).
@@ -234,11 +261,18 @@ function(add_rp2040_bootloaded_app BASE_NAME)
 
   # The relocatable image: needs both builds, and stops the build if they differ by more than the slot distance.
   set(RPIMG_FILE "${UF2_OUTPUT_DIR}/${BASE_NAME}App.rpimg")
+  set(SIGN_ARGS "")
+  set(SIGN_DEPS "")
+  if(CONSULATE_SIGNING_KEY)
+    set(SIGN_ARGS --key "${CONSULATE_SIGNING_KEY}")
+    set(SIGN_DEPS "${CONSULATE_SIGNING_KEY}" "${SCRIPTS_DIR}/internal/ed25519.py")
+  endif()
   add_custom_command(
     OUTPUT "${RPIMG_FILE}"
     COMMAND "${Python3_EXECUTABLE}" "${SCRIPTS_DIR}/internal/mkimage"
-            "$<TARGET_FILE:${BASE_NAME}App>" "$<TARGET_FILE:${BASE_NAME}AppB>" -o "${RPIMG_FILE}"
+            "$<TARGET_FILE:${BASE_NAME}App>" "$<TARGET_FILE:${BASE_NAME}AppB>" -o "${RPIMG_FILE}" ${SIGN_ARGS}
     DEPENDS ${BASE_NAME}App ${BASE_NAME}AppB "${SCRIPTS_DIR}/internal/mkimage" "${SCRIPTS_DIR}/internal/rpimg.py"
+            ${SIGN_DEPS}
     COMMENT "Relocatable image ${BASE_NAME}App.rpimg"
     VERBATIM
   )

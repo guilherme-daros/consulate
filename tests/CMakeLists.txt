@@ -57,6 +57,7 @@ add_executable(consulate-rp2040-tests
   rp2040/TestSvdAndPeripherals.cpp
   rp2040/TestUsbDevice.cpp
   rp2040/TestUartBootloader.cpp
+  rp2040/TestSigning.cpp
   rp2040/TestSlotTable.cpp
   rp2040/TestWatchdogAndRtc.cpp
   rp2040/TestFaultReport.cpp
@@ -127,6 +128,7 @@ add_compile_fail_test(ShellConfigSmallScratch     core/TestShellCompileFail.cpp 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
   add_test(NAME scripts.rpimg COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_rpimg.py")
+  add_test(NAME scripts.signing COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_signing.py")
   if(UNIX)
     add_executable(bootloader-sim tools/bootloader_sim.cpp)
     target_link_libraries(bootloader-sim PRIVATE consulate::rp2040)

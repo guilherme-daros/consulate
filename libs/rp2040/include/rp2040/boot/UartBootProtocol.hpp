@@ -8,9 +8,11 @@
 #include <span>
 
 #include "rp2040/boot/Bytes.hpp"
+#include "rp2040/boot/Ed25519.hpp"
 #include "rp2040/boot/FaultReport.hpp"
 #include "rp2040/boot/Layout.hpp"
 #include "rp2040/boot/Relocate.hpp"
+#include "rp2040/boot/Sha256.hpp"
 #include "rp2040/boot/SlotTable.hpp"
 #include "rp2040/hal/Bootrom.hpp"
 #include "rp2040/hal/Flash.hpp"
@@ -72,6 +74,18 @@ enum class Command : std::uint8_t {
   // of the address words inside the NEXT Write's page; that page gets (slot base - link_base) added to each of them
   // before it is programmed. The list applies to one Write only (any other command drops it).
   Relocs = 0x0Du,
+
+  // Signed images (a bootloader given a key with set_signing_key; others answer UnknownCommand). The host sends
+  //   SignedBegin  the first 64 bytes of the .rpimg header (magic, sizes, link base, key id ...)
+  //   Write / Relocs  the image page by page, in order, as for any relocatable install
+  //   Signature    the 64-byte Ed25519 signature
+  //   Verify       as always; it needs the same size, link base and build id as the header
+  // The device hashes what it receives (the pages as sent, the relocation offsets as absolute image offsets) and checks
+  // SHA-256(header prefix || SHA-256(image) || SHA-256(relocation offsets)) against the signature. A slot only becomes
+  // Written through a Verify that follows a good Signature, and a bootloader that requires signatures refuses to write
+  // anything else.
+  SignedBegin = 0x0Eu,
+  Signature = 0x0Fu,
 };
 
 enum class Status : std::uint8_t {
@@ -88,6 +102,8 @@ enum class Status : std::uint8_t {
   BadState = 0x0Au,     // the slot is not in a state that allows this (Activate of an Empty slot, Confirm of a Bad one)
   NoFallback = 0x0Bu,   // Rollback with no Confirmed slot to return to
   TableFailed = 0x0Cu,  // the slot table could not be written
+  NotSigned = 0x0Du,    // this bootloader only installs signed images (or a signed install is out of sequence)
+  BadSignature = 0x0Eu,  // wrong key id, malformed header, or the signature does not verify
 };
 
 // Validates the Cortex-M0+ initial vector table entries [MSP, Reset_Handler] of an app slot.
@@ -202,6 +218,17 @@ class UartBootloaderEngine {
     }
   }
 
+  // Makes this bootloader check signed images (SignedBegin / Signature) against `key`. With `require_signed` it
+  // refuses to write anything that is not signed with it. The key is copied.
+  void set_signing_key(std::span<const std::uint8_t, ed25519::kPublicKeyBytes> key, bool require_signed) noexcept {
+    for (auto i = std::size_t{0u}; i < key.size(); ++i) {
+      ctx_.signing_key[i] = key[i];
+    }
+    ctx_.key_id = key_id_of(key);
+    ctx_.signing = true;
+    ctx_.require_signed = require_signed;
+  }
+
   // Whether power-up should boot on its own: the table's choice has a bootable image (without a table: the target
   // slot has one).
   [[nodiscard]] bool auto_boot_ready() const noexcept {
@@ -271,6 +298,24 @@ class UartBootloaderEngine {
     std::uint32_t reloc_link_base = 0u;
     std::size_t reloc_count = 0u;
     std::array<std::uint16_t, kMaxPageRelocs> relocs{};
+
+    // Signed installs (see Command::SignedBegin).
+    bool signing = false;
+    bool require_signed = false;
+    std::array<std::uint8_t, ed25519::kPublicKeyBytes> signing_key{};
+    std::uint32_t key_id = 0u;
+    enum class Auth : std::uint8_t { None, Hashing, Verified };
+    Auth auth = Auth::None;
+    std::array<std::uint8_t, 64> auth_prefix{};  // the header bytes the digest covers
+    std::uint32_t auth_size = 0u;
+    std::uint32_t auth_reloc_count = 0u;
+    std::uint32_t auth_link_base = 0u;
+    std::uint32_t auth_build_id = 0u;
+    std::uint32_t hashed_bytes = 0u;
+    std::uint32_t hashed_relocs = 0u;
+    std::uint32_t next_reloc_min = 0u;  // the next relocation offset must be at least this (strictly ascending)
+    Sha256 image_hash{};
+    Sha256 reloc_hash{};
   };
 
   static Status map_flash_error(hal::FlashError err) noexcept {
@@ -365,6 +410,18 @@ class UartBootloaderEngine {
       case Command::Relocs:
         handle_relocs(ctx, seq, payload);
         return;
+      case Command::SignedBegin:
+        if (ctx.signing) {
+          handle_signed_begin(ctx, seq, payload);
+          return;
+        }
+        break;
+      case Command::Signature:
+        if (ctx.signing) {
+          handle_signature(ctx, seq, payload);
+          return;
+        }
+        break;
       case Command::Table:
       case Command::Activate:
       case Command::Confirm:
@@ -388,7 +445,14 @@ class UartBootloaderEngine {
     send_response(ctx, Status::Ok, seq, info);
   }
 
+  // The key id a signed image names: the first four bytes of SHA-256(public key), little-endian.
+  [[nodiscard]] static std::uint32_t key_id_of(std::span<const std::uint8_t> key) noexcept {
+    const auto digest = Sha256::hash(key);
+    return read_u32_le(digest.data());
+  }
+
   static void select_slot(Context& ctx, std::size_t index) noexcept {
+    ctx.auth = Context::Auth::None;  // a signed install belongs to the slot it began in
     ctx.target = index;
     ctx.app_offset = ctx.slots[index].offset;
     ctx.app_max_size = ctx.slots[index].size;
@@ -425,6 +489,7 @@ class UartBootloaderEngine {
   }
 
   static void handle_erase(Context& ctx, std::uint8_t seq, std::span<const std::uint8_t> payload) noexcept {
+    ctx.auth = Context::Auth::None;
     if (payload.size() != 8u && payload.size() != 9u) {
       send_response(ctx, Status::InvalidLength, seq, {});
       return;
@@ -481,6 +546,114 @@ class UartBootloaderEngine {
     send_response(ctx, Status::Ok, seq, {});
   }
 
+  // SignedBegin: the first 64 bytes of the .rpimg header. Everything the device will hash and apply is pinned down here
+  // (size, relocation count, link base, build id), so the pages that follow can be checked as they arrive.
+  static void handle_signed_begin(Context& ctx, std::uint8_t seq, std::span<const std::uint8_t> payload) noexcept {
+    ctx.auth = Context::Auth::None;
+    if (payload.size() != ctx.auth_prefix.size()) {
+      send_response(ctx, Status::InvalidLength, seq, {});
+      return;
+    }
+    // magic "RPIM", header version 1, SHA-256, Ed25519, this bootloader's key; reserved bytes and flags zero.
+    const auto size = read_u32_le(&payload[12]);
+    const auto relocs = read_u32_le(&payload[20]);
+    const auto link_base = read_u32_le(&payload[16]);
+    auto reserved_zero = true;
+    for (auto i = std::size_t{32u}; i < 64u; ++i) {
+      reserved_zero = reserved_zero && payload[i] == 0u;
+    }
+    const auto wellformed = read_u32_le(&payload[0]) == 0x4D495052u && read_u16_le(&payload[4]) == 1u &&
+                            payload[6] == 1u && payload[7] == 1u && reserved_zero;
+    if (!wellformed || read_u32_le(&payload[8]) != ctx.key_id) {
+      send_response(ctx, Status::BadSignature, seq, {});
+      return;
+    }
+    if (size == 0u || size > ctx.app_max_size || relocs > size / 4u || (link_base % hal::kFlashSectorSize) != 0u) {
+      send_response(ctx, Status::OutOfBounds, seq, {});
+      return;
+    }
+    for (auto i = std::size_t{0u}; i < payload.size(); ++i) {
+      ctx.auth_prefix[i] = payload[i];
+    }
+    ctx.auth_size = size;
+    ctx.auth_reloc_count = relocs;
+    ctx.auth_link_base = link_base;
+    ctx.auth_build_id = read_u32_le(&payload[28]);
+    ctx.hashed_bytes = 0u;
+    ctx.hashed_relocs = 0u;
+    ctx.next_reloc_min = 0u;
+    ctx.image_hash = Sha256{};
+    ctx.reloc_hash = Sha256{};
+    ctx.auth = Context::Auth::Hashing;
+    send_response(ctx, Status::Ok, seq, {});
+  }
+
+  // Whether a Write fits the signed install in progress: the next page in order, whole unless it is the last, and its
+  // relocations (if any) are for the link base the header names and ascend across the whole image.
+  [[nodiscard]] static bool auth_accepts_write(const Context& ctx, std::uint32_t rel_offset, std::size_t chunk_len,
+                                               bool relocate) noexcept {
+    if (rel_offset != ctx.hashed_bytes || chunk_len > ctx.auth_size - rel_offset) {
+      return false;
+    }
+    if (chunk_len != hal::kFlashPageSize && chunk_len != ctx.auth_size - rel_offset) {
+      return false;  // only the last page may be short
+    }
+    if (!relocate) {
+      return true;
+    }
+    if (ctx.reloc_link_base != ctx.auth_link_base || ctx.reloc_count > ctx.auth_reloc_count - ctx.hashed_relocs) {
+      return false;
+    }
+    auto minimum = static_cast<std::uint64_t>(ctx.next_reloc_min);
+    for (auto i = std::size_t{0u}; i < ctx.reloc_count; ++i) {
+      const auto offset = static_cast<std::uint64_t>(rel_offset) + ctx.relocs[i];
+      if (offset < minimum) {
+        return false;
+      }
+      minimum = offset + 1u;
+    }
+    return true;
+  }
+
+  static void hash_write(Context& ctx, std::uint32_t rel_offset, std::span<const std::uint8_t> chunk,
+                         bool relocate) noexcept {
+    ctx.image_hash.update(chunk);
+    ctx.hashed_bytes += static_cast<std::uint32_t>(chunk.size());
+    if (!relocate) {
+      return;
+    }
+    for (auto i = std::size_t{0u}; i < ctx.reloc_count; ++i) {
+      auto word = std::array<std::uint8_t, 4>{};
+      const auto offset = rel_offset + ctx.relocs[i];
+      write_u32_le(word.data(), offset);
+      ctx.reloc_hash.update(word);
+      ctx.next_reloc_min = offset + 1u;
+    }
+    ctx.hashed_relocs += static_cast<std::uint32_t>(ctx.reloc_count);
+  }
+
+  // Signature: the whole image has arrived; check the signature over what the device hashed on the way.
+  static void handle_signature(Context& ctx, std::uint8_t seq, std::span<const std::uint8_t> payload) noexcept {
+    if (payload.size() != ed25519::kSignatureBytes) {
+      send_response(ctx, Status::InvalidLength, seq, {});
+      return;
+    }
+    if (ctx.auth != Context::Auth::Hashing || ctx.hashed_bytes != ctx.auth_size ||
+        ctx.hashed_relocs != ctx.auth_reloc_count) {
+      ctx.auth = Context::Auth::None;
+      send_response(ctx, Status::NotSigned, seq, {});  // out of sequence, or not all of the image was sent
+      return;
+    }
+    auto outer = Sha256{};
+    outer.update(ctx.auth_prefix);
+    outer.update(ctx.image_hash.finish());
+    outer.update(ctx.reloc_hash.finish());
+    const auto digest = outer.finish();
+    const auto good = ed25519::verify(ctx.signing_key, digest, std::span<const std::uint8_t, 64>{payload});
+    ctx.auth = good ? Context::Auth::Verified : Context::Auth::None;
+    send_response(ctx, good ? Status::Ok : Status::BadSignature, seq, {});
+  }
+
   static void handle_write(Context& ctx, std::uint8_t seq, std::span<const std::uint8_t> payload) noexcept {
     const auto relocate = ctx.relocs_pending;
     ctx.relocs_pending = false;  // the list belongs to this Write, whether or not it succeeds
@@ -496,6 +669,19 @@ class UartBootloaderEngine {
     }
     if (rel_offset > ctx.app_max_size || hal::kFlashPageSize > (ctx.app_max_size - rel_offset)) {
       send_response(ctx, Status::OutOfBounds, seq, {});
+      return;
+    }
+    if (ctx.require_signed && ctx.auth != Context::Auth::Hashing) {
+      ctx.auth = Context::Auth::None;
+      send_response(ctx, Status::NotSigned, seq, {});
+      return;
+    }
+    if (ctx.auth == Context::Auth::Verified) {
+      ctx.auth = Context::Auth::None;  // more data after the signature was checked: it no longer vouches for the slot
+    }
+    if (ctx.auth == Context::Auth::Hashing && !auth_accepts_write(ctx, rel_offset, chunk_len, relocate)) {
+      ctx.auth = Context::Auth::None;
+      send_response(ctx, Status::BadState, seq, {});
       return;
     }
     if (ctx.table != nullptr) {
@@ -522,13 +708,18 @@ class UartBootloaderEngine {
     if (relocate) {
       const auto delta = static_cast<std::uint32_t>(hal::kFlashXipBase + ctx.app_offset) - ctx.reloc_link_base;
       if (!relocate_page(std::span{page}.first(chunk_len), {ctx.relocs.data(), ctx.reloc_count}, delta)) {
+        ctx.auth = Context::Auth::None;
         send_response(ctx, Status::InvalidAlignment, seq, {});
         return;
       }
     }
+    if (ctx.auth == Context::Auth::Hashing) {
+      hash_write(ctx, rel_offset, payload.subspan(4u), relocate);
+    }
 
     const auto res = ctx.flash.program(ctx.app_offset + rel_offset, page);
     if (!res) {
+      ctx.auth = Context::Auth::None;
       send_response(ctx, map_flash_error(res.error()), seq, {});
       return;
     }
@@ -547,6 +738,15 @@ class UartBootloaderEngine {
     const auto build_id = payload.size() == 16u ? read_u32_le(&payload[12]) : 0u;
     if (size == 0u || size > ctx.app_max_size) {
       send_response(ctx, Status::OutOfBounds, seq, {});
+      return;
+    }
+    if (ctx.require_signed && ctx.auth != Context::Auth::Verified) {
+      send_response(ctx, Status::NotSigned, seq, {});
+      return;
+    }
+    if (ctx.auth == Context::Auth::Verified && (payload.size() != 16u || size != ctx.auth_size ||
+                                                link_base != ctx.auth_link_base || build_id != ctx.auth_build_id)) {
+      send_response(ctx, Status::BadState, seq, {});  // not the image that was signed
       return;
     }
     const auto view = ctx.flash.read_view(ctx.app_offset, size);

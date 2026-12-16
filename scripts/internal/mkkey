@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Makes an Ed25519 key pair for signing application images.
+
+  mkkey NAME            writes NAME.key (the private seed, keep it secret) and NAME.pub (the public key)
+  mkkey --show NAME.key prints the public key and key id of an existing private key
+
+Both files are text: `#` comment lines and one line of 64 hex digits. The public key goes into the bootloader
+(libs/rp2040/boot/keys/, see docs/slot-table.md); the private one signs images (`mkimage --key`). Standard library only.
+"""
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rpimg  # noqa: E402
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("name", help="base name of the new key pair, or with --show the private key file")
+    parser.add_argument("--show", action="store_true", help="print the public key of an existing private key")
+    parser.add_argument("--force", action="store_true", help="overwrite existing files")
+    args = parser.parse_args()
+
+    if args.show:
+        pub = rpimg.ed25519.public_key(rpimg.read_key_file(args.name))
+        print(f"public key {pub.hex()}\nkey id     0x{rpimg.key_id_of(pub):08x}")
+        return
+
+    key_path, pub_path = Path(args.name + ".key"), Path(args.name + ".pub")
+    if not args.force and (key_path.exists() or pub_path.exists()):
+        sys.exit(f"mkkey: {key_path} or {pub_path} exists (--force overwrites)")
+    seed = os.urandom(32)
+    pub = rpimg.ed25519.public_key(seed)
+    fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(f"# Ed25519 private key (seed). Keep it secret.\n{seed.hex()}\n")
+    pub_path.write_text(f"# Ed25519 public key, key id 0x{rpimg.key_id_of(pub):08x}\n{pub.hex()}\n")
+    print(f"wrote {key_path} and {pub_path} (key id 0x{rpimg.key_id_of(pub):08x})")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except rpimg.ImageError as exc:
+        sys.exit(f"mkkey: {exc}")

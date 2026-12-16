@@ -23,7 +23,7 @@ HASH_NAMES = {rpimg.HASH_SHA256: "SHA-256"}
 SIG_NAMES = {rpimg.SIG_NONE: "none", rpimg.SIG_ED25519: "Ed25519"}
 
 
-def describe(path: Path) -> dict:
+def describe(path: Path, public_key: bytes | None = None) -> dict:
     blob = path.read_bytes()
     info: dict = {"file": str(path), "size": len(blob), "problems": []}
     try:
@@ -51,9 +51,21 @@ def describe(path: Path) -> dict:
         info.update(initial_sp=f"0x{sp:08x}", reset_vector=f"0x{reset:08x}")
     if parsed.relocs:
         info.update(first_reloc=f"0x{parsed.relocs[0]:x}", last_reloc=f"0x{parsed.relocs[-1]:x}")
-    info["problems"] = rpimg.check_image(parsed)
+    info["problems"] = rpimg.check_image(parsed, public_key)
+    if public_key is not None and h.sig_id == rpimg.SIG_ED25519:
+        info["signature_verified"] = not any("signature" in p or "key id" in p for p in info["problems"])
     info["_parsed"] = parsed
     return info
+
+
+def signature_summary(info):
+    text = f"{info['signature_type']}"
+    if info["key_id"]:
+        text += f" (key id 0x{info['key_id']:08x}"
+        if "signature_verified" in info:
+            text += ", verified" if info["signature_verified"] else ", NOT verified"
+        text += ")"
+    return text
 
 
 def relocation_summary(info):
@@ -71,7 +83,7 @@ def print_report(info: dict) -> None:
     rows = [
         ("header version", info["header_version"]),
         ("hash", info["hash"]),
-        ("signature", f"{info['signature_type']}" + (f" (key id {info['key_id']})" if info["key_id"] else "")),
+        ("signature", signature_summary(info)),
         ("image", f"{info['image_size']} B linked at {info['link_base']}, CRC32 {info['image_crc32']}"),
         ("vectors", f"SP {info.get('initial_sp')}, reset {info.get('reset_vector')}"),
         ("relocations", relocation_summary(info)),
@@ -97,6 +109,7 @@ def main() -> None:
     parser.add_argument(
         "--rebase", type=lambda v: int(v, 0), metavar="ADDR", help="show the image as installed at ADDR"
     )
+    parser.add_argument("--pubkey", type=Path, help="also require a valid signature by this public key file")
     parser.add_argument("-o", "--output", type=Path, help="with --rebase: write the rebased image here")
     args = parser.parse_args()
     if args.output and args.rebase is None:
@@ -104,7 +117,11 @@ def main() -> None:
     if args.rebase is not None and len(args.files) != 1:
         parser.error("--rebase takes exactly one file")
 
-    reports = [describe(path) for path in args.files]
+    try:
+        public_key = rpimg.read_key_file(args.pubkey) if args.pubkey else None
+    except (rpimg.ImageError, OSError) as exc:
+        sys.exit(f"rpimg-inspect: {exc}")
+    reports = [describe(path, public_key) for path in args.files]
     failed = any(r["problems"] for r in reports)
     if args.verify_only:
         sys.exit(1 if failed else 0)
