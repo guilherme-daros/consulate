@@ -107,6 +107,8 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 # Flashing the running slot needs --force (there is no way back while it is being rewritten). The safe update flashes
 # the OTHER slot as a trial: the app has 3 boots to confirm itself, otherwise the bootloader boots the old slot again.
 ./scripts/flash-uart --attach --wait --monitor output/ShellAppB.bin --trial
+./scripts/flash-uart --attach --wait output/ShellApp.rpimg --trial   # one relocatable file: goes to the slot that is not running
+./scripts/rpimg-inspect output/ShellApp.rpimg                        # header, checks, --rebase / --dump-relocs
 ./scripts/flash-uart /dev/ttyACM0 --status      # slot states; also --confirm, --rollback, --activate a|b
 
 # Use a specific host compiler or Release mode

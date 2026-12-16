@@ -225,7 +225,8 @@ static_assert(kSlotsOffset + kTableMaxSlots * kSlotEntryBytes <= kRecordCrcOffse
 // The image in `slot` was written and its CRC verified. Only a slot that is not running changes (a runnable slot keeps
 // its state: verifying it again must not demote it).
 [[nodiscard]] constexpr TableError mark_written(TableRecord& rec, std::uint8_t slot, std::uint32_t image_size,
-                                                std::uint32_t image_crc) noexcept {
+                                                std::uint32_t image_crc, std::uint32_t link_base = 0u,
+                                                std::uint32_t build_id = 0u) noexcept {
   if (slot >= rec.slot_count) {
     return TableError::BadSlot;
   }
@@ -239,6 +240,8 @@ static_assert(kSlotsOffset + kTableMaxSlots * kSlotEntryBytes <= kRecordCrcOffse
   entry.state = SlotState::Written;
   entry.image_size = image_size;
   entry.image_crc = image_crc;
+  entry.link_base = link_base;
+  entry.build_id = build_id;
   entry.boots_left = 0u;
   return TableError::None;
 }

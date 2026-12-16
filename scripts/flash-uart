@@ -11,6 +11,9 @@ Examples:
   ./scripts/flash-uart /dev/ttyUSB0 --bootsel
 
   # Slot table: show it, switch slots, confirm a trial, roll back
+  # A relocatable .rpimg (scripts/internal/mkimage) goes to the slot that is not running, whichever one that is
+  ./scripts/flash-uart /dev/ttyACM0 output/ShellApp.rpimg --trial
+
   ./scripts/flash-uart /dev/ttyACM0 --status
   ./scripts/flash-uart /dev/ttyACM0 app.bin --trial      # activate as a trial: the app must confirm itself
   ./scripts/flash-uart /dev/ttyACM0 --confirm | --rollback | --activate b
@@ -31,6 +34,9 @@ import time
 import zlib
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "internal"))
+import rpimg  # noqa: E402
+
 MAGIC = b"\x52\x50"  # "RP"
 
 CMD_PING = 0x01
@@ -45,6 +51,7 @@ CMD_TABLE = 0x09
 CMD_ACTIVATE = 0x0A
 CMD_CONFIRM = 0x0B
 CMD_ROLLBACK = 0x0C
+CMD_RELOCS = 0x0D
 
 STATUS_NAMES = {
     0x00: "Ok",
@@ -301,11 +308,13 @@ def read_table(port: PosixSerial) -> dict | None:
     if status != 0 or len(payload) < 8:
         return None
     active, fallback, count, _, seq = struct.unpack_from("<BBBBI", payload, 0)
-    if len(payload) != 8 + 20 * count:
+    if len(payload) != 8 + 28 * count:
         return None
     slots = []
     for i in range(count):
-        state, boots, _, _, offset, size, image_size, image_crc = struct.unpack_from("<BBBBIIII", payload, 8 + 20 * i)
+        state, boots, _, _, offset, size, image_size, image_crc, link_base, build_id = struct.unpack_from(
+            "<BBBBIIIIII", payload, 8 + 28 * i
+        )
         slots.append(
             {
                 "state": SLOT_STATES[state] if state < len(SLOT_STATES) else f"?{state}",
@@ -314,6 +323,8 @@ def read_table(port: PosixSerial) -> dict | None:
                 "size": size,
                 "image_size": image_size,
                 "image_crc": image_crc,
+                "link_base": link_base,
+                "build_id": build_id,
             }
         )
     return {"active": active, "fallback": fallback, "seq": seq, "slots": slots}
@@ -331,6 +342,25 @@ def print_table(table: dict) -> None:
 
 def slot_letter(value: str) -> int:
     return SLOT_NAMES.lower().index(value.lower())
+
+
+def inactive_slot(table: dict | None, wanted: str | None) -> int:
+    """Where a relocatable image goes: --slot if given, otherwise the slot that is not running (the active one when
+    nothing runs there yet, e.g. a fresh device)."""
+    if table is None:
+        raise RuntimeError("A relocatable .rpimg needs a bootloader with a slot table; reflash the bootloader")
+    if wanted:
+        index = slot_letter(wanted)
+        if index >= len(table["slots"]):
+            raise RuntimeError(f"There is no slot {wanted.upper()}")
+        return index
+    active = table["active"]
+    if table["slots"][active]["state"] in ("trial", "confirmed"):
+        others = [i for i in range(len(table["slots"])) if i != active]
+        if not others:
+            raise RuntimeError("There is no second slot to install into")
+        return others[0]
+    return active
 
 
 def choose_slot(
@@ -533,10 +563,30 @@ def main() -> None:
         if args.trial and table is None:
             raise RuntimeError("--trial needs a bootloader with a slot table")
         bin_path = Path(args.binary)
-        image = bin_path.read_bytes()
-        if not image:
+        raw = bin_path.read_bytes()
+        if not raw:
             raise RuntimeError(f"Binary file is empty: {bin_path}")
-        app_base, app_max, slot_label, slot_index = choose_slot(port, image, args.slot, (app_base, app_max))
+        relocs: list[int] = []
+        link_base = build_id = 0
+        if raw[:4] == rpimg.MAGIC:
+            packed = rpimg.parse_rpimg(raw)
+            problems = rpimg.check_image(packed)
+            if problems:
+                raise RuntimeError(f"{bin_path} is not a valid image: " + "; ".join(problems))
+            image, relocs = packed.image, packed.relocs
+            link_base, build_id = packed.header.link_base, packed.header.build_id
+            slot_index = inactive_slot(table, args.slot)
+            info = select_slot(port, slot_index)
+            if info is None:
+                raise RuntimeError(f"The bootloader has no slot {slot_name(slot_index)}")
+            _, app_base, app_max = info
+            slot_label = slot_name(slot_index)
+        else:
+            image = raw
+            app_base, app_max, slot_label, slot_index = choose_slot(port, image, args.slot, (app_base, app_max))
+        # What the slot will hold: the bootloader adds (slot base - link base) to each address word as it writes.
+        delta = (app_base - link_base) & 0xFFFFFFFF if relocs else 0
+        installed = rpimg.relocate(image, relocs, delta) if relocs else image
         if slot_label:
             print(f"Flashing slot {slot_label}: 0x{app_base:08x}, {app_max // 1024} KB")
         if len(image) > app_max:
@@ -559,6 +609,12 @@ def main() -> None:
         for page_idx in range(total_pages):
             offset = page_idx * page_size
             chunk = image[offset : offset + page_size]
+            if delta and any(offset <= r < offset + page_size for r in relocs):
+                in_page = [r - offset for r in relocs if offset <= r < offset + page_size]
+                reloc_req = struct.pack("<I", link_base) + b"".join(struct.pack("<H", r) for r in in_page)
+                status, _ = send_command(port, CMD_RELOCS, seq, reloc_req, timeout=2.0)
+                check_ok(status, f"RELOCS @ 0x{offset:06x}")
+                seq = (seq + 1) & 0xFF
             status, _ = send_command(port, CMD_WRITE, seq, struct.pack("<I", offset) + chunk, timeout=2.0)
             check_ok(status, f"WRITE @ 0x{offset:06x}")
             seq = (seq + 1) & 0xFF
@@ -568,8 +624,11 @@ def main() -> None:
         elapsed = time.monotonic() - t0
         print(f"\nWrote {len(image)} bytes in {elapsed:.2f}s ({len(image) / max(elapsed, 1e-3) / 1024.0:.1f} KB/s).")
 
-        expected_crc = zlib.crc32(image) & 0xFFFFFFFF
-        status, payload = send_command(port, CMD_VERIFY, seq, struct.pack("<II", len(image), expected_crc), timeout=5.0)
+        expected_crc = zlib.crc32(installed) & 0xFFFFFFFF
+        verify_req = struct.pack("<II", len(image), expected_crc)
+        if table is not None:
+            verify_req += struct.pack("<II", link_base, build_id)
+        status, payload = send_command(port, CMD_VERIFY, seq, verify_req, timeout=5.0)
         check_ok(status, "VERIFY")
         (device_crc,) = struct.unpack("<I", payload)
         print(f"Verified CRC32: 0x{device_crc:08x} (MATCH)")

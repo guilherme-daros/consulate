@@ -10,6 +10,7 @@
 #include "rp2040/boot/Bytes.hpp"
 #include "rp2040/boot/FaultReport.hpp"
 #include "rp2040/boot/Layout.hpp"
+#include "rp2040/boot/Relocate.hpp"
 #include "rp2040/boot/SlotTable.hpp"
 #include "rp2040/hal/Bootrom.hpp"
 #include "rp2040/hal/Flash.hpp"
@@ -38,7 +39,7 @@ inline constexpr std::uintptr_t kSramEnd = 0x20042000u;
 
 // The Table reply: a fixed header and one entry per table slot.
 inline constexpr std::size_t kTableReplyHeaderBytes = 8u;
-inline constexpr std::size_t kTableReplyEntryBytes = 20u;
+inline constexpr std::size_t kTableReplyEntryBytes = 28u;
 inline constexpr std::size_t kTableReplyBytes = kTableReplyHeaderBytes + kTableMaxSlots * kTableReplyEntryBytes;
 
 // Largest response payload (the Table reply or the fault report).
@@ -60,11 +61,17 @@ enum class Command : std::uint8_t {
                   // [slot count, slot base, slot size] (u32 each); an index past the last slot is OutOfBounds.
 
   // Slot table commands (a bootloader built with a slot table; others answer UnknownCommand).
-  Table = 0x09u,     // reply: [active u8, fallback u8 (0xFF none), slot count u8, 0, seq u32] then per slot
-                     // [state u8, boots_left u8, 0, 0, offset, size, image_size, image_crc (u32 each)]
+  Table =
+      0x09u,  // reply: [active u8, fallback u8 (0xFF none), slot count u8, 0, seq u32] then per slot
+              // [state u8, boots_left u8, 0, 0, offset, size, image_size, image_crc, link_base, build_id (u32 each)]
   Activate = 0x0Au,  // payload: [slot u8, trial u8]. A Written or Confirmed slot becomes the one to boot.
   Confirm = 0x0Bu,   // the active Trial slot becomes Confirmed
   Rollback = 0x0Cu,  // the Confirmed fallback becomes active again
+
+  // Relocatable images (.rpimg): payload [link_base u32][word offsets u16 x n, n <= 64]. The offsets are byte offsets
+  // of the address words inside the NEXT Write's page; that page gets (slot base - link_base) added to each of them
+  // before it is programmed. The list applies to one Write only (any other command drops it).
+  Relocs = 0x0Du,
 };
 
 enum class Status : std::uint8_t {
@@ -258,6 +265,12 @@ class UartBootloaderEngine {
     std::size_t rx_expected_total = 0u;
     std::size_t rx_pos = 0u;
     std::array<std::uint8_t, 4u + kMaxPayloadSize + 4u> rx_body{};
+
+    // Pending relocation list for the next Write (see Command::Relocs).
+    bool relocs_pending = false;
+    std::uint32_t reloc_link_base = 0u;
+    std::size_t reloc_count = 0u;
+    std::array<std::uint16_t, kMaxPageRelocs> relocs{};
   };
 
   static Status map_flash_error(hal::FlashError err) noexcept {
@@ -319,6 +332,9 @@ class UartBootloaderEngine {
 
     ctx.host_synced = true;
     const auto cmd = static_cast<Command>(ctx.rx_body[0]);
+    if (cmd != Command::Relocs && cmd != Command::Write) {
+      ctx.relocs_pending = false;  // a relocation list belongs to the Write that follows it, nothing else
+    }
     const auto payload = std::span<const std::uint8_t>{&ctx.rx_body[4], ctx.rx_payload_len};
 
     switch (cmd) {
@@ -345,6 +361,9 @@ class UartBootloaderEngine {
         return;
       case Command::Slot:
         handle_slot(ctx, seq, payload);
+        return;
+      case Command::Relocs:
+        handle_relocs(ctx, seq, payload);
         return;
       case Command::Table:
       case Command::Activate:
@@ -442,6 +461,26 @@ class UartBootloaderEngine {
     send_response(ctx, Status::Ok, seq, {});
   }
 
+  static void handle_relocs(Context& ctx, std::uint8_t seq, std::span<const std::uint8_t> payload) noexcept {
+    ctx.relocs_pending = false;
+    if (payload.size() < 4u || (payload.size() - 4u) % 2u != 0u || (payload.size() - 4u) / 2u > kMaxPageRelocs) {
+      send_response(ctx, Status::InvalidLength, seq, {});
+      return;
+    }
+    const auto link_base = read_u32_le(&payload[0]);
+    if ((link_base % hal::kFlashSectorSize) != 0u) {
+      send_response(ctx, Status::InvalidAlignment, seq, {});
+      return;
+    }
+    ctx.reloc_link_base = link_base;
+    ctx.reloc_count = (payload.size() - 4u) / 2u;
+    for (auto i = std::size_t{0u}; i < ctx.reloc_count; ++i) {
+      ctx.relocs[i] = read_u16_le(&payload[4u + 2u * i]);
+    }
+    ctx.relocs_pending = true;
+    send_response(ctx, Status::Ok, seq, {});
+  }
+
   static void handle_write(Context& ctx, std::uint8_t seq, std::span<const std::uint8_t> payload) noexcept {
     if (payload.size() < 5u || payload.size() > (4u + hal::kFlashPageSize)) {
       send_response(ctx, Status::InvalidLength, seq, {});
@@ -478,6 +517,15 @@ class UartBootloaderEngine {
       page[i] = payload[4u + i];
     }
 
+    if (ctx.relocs_pending) {
+      ctx.relocs_pending = false;
+      const auto delta = static_cast<std::uint32_t>(hal::kFlashXipBase + ctx.app_offset) - ctx.reloc_link_base;
+      if (!relocate_page(page, {ctx.relocs.data(), ctx.reloc_count}, delta)) {
+        send_response(ctx, Status::InvalidAlignment, seq, {});
+        return;
+      }
+    }
+
     const auto res = ctx.flash.program(ctx.app_offset + rel_offset, page);
     if (!res) {
       send_response(ctx, map_flash_error(res.error()), seq, {});
@@ -487,12 +535,15 @@ class UartBootloaderEngine {
   }
 
   static void handle_verify(Context& ctx, std::uint8_t seq, std::span<const std::uint8_t> payload) noexcept {
-    if (payload.size() != 8u) {
+    // [size, crc] and optionally [link_base, build_id], which the slot table remembers for the image.
+    if (payload.size() != 8u && payload.size() != 16u) {
       send_response(ctx, Status::InvalidLength, seq, {});
       return;
     }
     const auto size = read_u32_le(&payload[0]);
     const auto expected_crc = read_u32_le(&payload[4]);
+    const auto link_base = payload.size() == 16u ? read_u32_le(&payload[8]) : 0u;
+    const auto build_id = payload.size() == 16u ? read_u32_le(&payload[12]) : 0u;
     if (size == 0u || size > ctx.app_max_size) {
       send_response(ctx, Status::OutOfBounds, seq, {});
       return;
@@ -507,7 +558,8 @@ class UartBootloaderEngine {
     }
     if (ctx.table != nullptr) {
       auto next = ctx.table->record();
-      if (mark_written(next, static_cast<std::uint8_t>(ctx.target), size, actual_crc) == TableError::None &&
+      if (mark_written(next, static_cast<std::uint8_t>(ctx.target), size, actual_crc, link_base, build_id) ==
+              TableError::None &&
           !(next == ctx.table->record()) && !ctx.table->commit(next)) {
         send_response(ctx, Status::TableFailed, seq, {});
         return;
@@ -619,6 +671,8 @@ class UartBootloaderEngine {
       write_u32_le(p + 8, slot.size);
       write_u32_le(p + 12, slot.image_size);
       write_u32_le(p + 16, slot.image_crc);
+      write_u32_le(p + 20, slot.link_base);
+      write_u32_le(p + 24, slot.build_id);
     }
     send_response(
         ctx, Status::Ok, seq,

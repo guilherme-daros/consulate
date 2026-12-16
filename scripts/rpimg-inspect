@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Inspect and check relocatable application images (.rpimg, format in scripts/internal/rpimg.py).
+
+  rpimg-inspect output/ShellApp.rpimg                    # header, sizes, checks
+  rpimg-inspect a.rpimg b.rpimg --verify-only            # exit status only (CI, OTA server)
+  rpimg-inspect app.rpimg --json
+  rpimg-inspect app.rpimg --dump-relocs                  # every relocated word: offset, value, value after rebasing
+  rpimg-inspect app.rpimg --rebase 0x10108000 -o B.bin   # the bytes as they would sit in the slot at that address
+
+Exit status: 0 when every file passes every check, 1 otherwise.
+"""
+
+import argparse
+import json
+import struct
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "internal"))
+import rpimg  # noqa: E402
+
+HASH_NAMES = {rpimg.HASH_SHA256: "SHA-256"}
+SIG_NAMES = {rpimg.SIG_NONE: "none", rpimg.SIG_ED25519: "Ed25519"}
+
+
+def describe(path: Path) -> dict:
+    blob = path.read_bytes()
+    info: dict = {"file": str(path), "size": len(blob), "problems": []}
+    try:
+        parsed = rpimg.parse_rpimg(blob)
+    except rpimg.ImageError as exc:
+        info["problems"].append(str(exc))
+        return info
+    h = parsed.header
+    info.update(
+        header_version=h.version,
+        hash=HASH_NAMES.get(h.hash_id, f"unknown ({h.hash_id})"),
+        signature_type=SIG_NAMES.get(h.sig_id, f"unknown ({h.sig_id})"),
+        key_id=h.key_id,
+        image_size=h.image_size,
+        link_base=f"0x{h.link_base:08x}",
+        relocations=h.reloc_count,
+        app_version=h.app_version,
+        build_id=f"0x{h.build_id:08x}",
+        image_crc32=f"0x{rpimg.crc32(parsed.image):08x}",
+        digest=h.digest.hex(),
+        signature=h.signature.hex() if h.sig_id else None,
+    )
+    if len(parsed.image) >= 8:
+        sp, reset = struct.unpack_from("<II", parsed.image, 0)
+        info.update(initial_sp=f"0x{sp:08x}", reset_vector=f"0x{reset:08x}")
+    if parsed.relocs:
+        info.update(first_reloc=f"0x{parsed.relocs[0]:x}", last_reloc=f"0x{parsed.relocs[-1]:x}")
+    info["problems"] = rpimg.check_image(parsed)
+    info["_parsed"] = parsed
+    return info
+
+
+def print_report(info: dict) -> None:
+    print(info["file"])
+    if "header_version" not in info:
+        for problem in info["problems"]:
+            print(f"  PROBLEM: {problem}")
+        return
+    rows = [
+        ("header version", info["header_version"]),
+        ("hash", info["hash"]),
+        ("signature", f"{info['signature_type']}" + (f" (key id {info['key_id']})" if info["key_id"] else "")),
+        ("image", f"{info['image_size']} B linked at {info['link_base']}, CRC32 {info['image_crc32']}"),
+        ("vectors", f"SP {info.get('initial_sp')}, reset {info.get('reset_vector')}"),
+        ("relocations", f"{info['relocations']}" + (f" (offsets {info['first_reloc']}..{info['last_reloc']})" if info["relocations"] else "")),
+        ("app version", info["app_version"]),
+        ("build id", info["build_id"]),
+        ("digest", info["digest"]),
+    ]
+    for name, value in rows:
+        print(f"  {name:<15} {value}")
+    if info["problems"]:
+        for problem in info["problems"]:
+            print(f"  PROBLEM: {problem}")
+    else:
+        print("  checks          all passed")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("files", nargs="+", type=Path, help=".rpimg files")
+    parser.add_argument("--json", action="store_true", help="machine-readable output")
+    parser.add_argument("--verify-only", action="store_true", help="print nothing; the exit status is the result")
+    parser.add_argument("--dump-relocs", action="store_true", help="list every relocated word")
+    parser.add_argument("--rebase", type=lambda v: int(v, 0), metavar="ADDR", help="show the image as installed at ADDR")
+    parser.add_argument("-o", "--output", type=Path, help="with --rebase: write the rebased image here")
+    args = parser.parse_args()
+    if args.output and args.rebase is None:
+        parser.error("-o goes with --rebase")
+    if args.rebase is not None and len(args.files) != 1:
+        parser.error("--rebase takes exactly one file")
+
+    reports = [describe(path) for path in args.files]
+    failed = any(r["problems"] for r in reports)
+    if args.verify_only:
+        sys.exit(1 if failed else 0)
+
+    if args.json:
+        print(json.dumps([{k: v for k, v in r.items() if k != "_parsed"} for r in reports], indent=2))
+    else:
+        for report in reports:
+            print_report(report)
+
+    for report in reports:
+        parsed = report.get("_parsed")
+        if parsed is None:
+            continue
+        delta = None if args.rebase is None else (args.rebase - parsed.header.link_base) & 0xFFFFFFFF
+        if args.dump_relocs:
+            print(f"{report['file']}: relocated words" + ("" if delta is None else f" (rebased by 0x{delta:08x})"))
+            for offset in parsed.relocs:
+                (word,) = struct.unpack_from("<I", parsed.image, offset)
+                after = "" if delta is None else f" -> 0x{(word + delta) & 0xFFFFFFFF:08x}"
+                print(f"  0x{offset:06x}: 0x{word:08x}{after}")
+        if delta is not None:
+            moved = rpimg.relocate(parsed.image, parsed.relocs, delta)
+            if args.output:
+                args.output.write_bytes(moved)
+                print(f"wrote {len(moved)} B for the slot at 0x{args.rebase:08x}: {args.output}")
+            else:
+                print(f"at 0x{args.rebase:08x}: {len(moved)} B, CRC32 0x{rpimg.crc32(moved):08x}")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

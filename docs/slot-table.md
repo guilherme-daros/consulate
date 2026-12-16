@@ -69,11 +69,33 @@ Flashing the *running* slot (the development loop) needs `--force`.
 Manual overrides: GP14 low keeps the bootloader running; GP15 low boots the slot that is **not** active, once, without
 changing the table.
 
+## One image for either slot (`.rpimg`)
+
+Applications run in place from flash and are not position-independent, so a plain `.bin` only runs in the slot it was
+linked for. A relocatable image fixes that: `<Name>App.rpimg` holds the slot A build plus the list of words that contain
+absolute flash addresses (vector table entries, function pointers, literal pools, linker-made veneers). The bootloader
+adds `slot base - link base` to those words in the 256-byte page buffer it already fills before programming, so there is
+nothing to copy afterwards and the OTA server can serve a single file.
+
+- **How the list is made.** Every application is linked twice from the same objects, for slot A and slot B
+  (`<Name>App` and `<Name>AppB`), and `scripts/internal/mkimage` takes as relocations the words that differ by exactly the
+  distance between the slots; any other difference fails the build, so a missed or wrongly moved address cannot ship. (The
+  obvious alternative, `--emit-relocs`, is not enough: the linker writes absolute addresses of its own, such as the veneers
+  RAM-resident code uses to call flash functions, and gives them no relocation record.)
+- **File format**: see `scripts/internal/rpimg.py` — a 160-byte header (magic, hash and signature ids, key id, link base, sizes,
+  version, build id, SHA-256 digest, 64-byte signature field), the image, the sorted relocation list. The header is final;
+  the digest is filled in, signing comes next.
+- **Protocol**: `Relocs` (0x0D) sends the in-page offsets for the next `Write`; `Verify` takes an optional link base and
+  build id, which the table keeps. The CRC the table stores is that of the *relocated* image as it sits in flash.
+- **`flash-uart app.rpimg`** installs into the slot that is not running (or `--slot`); `rpimg-inspect` prints and checks a
+  file (`--verify-only` for CI, `--json`, `--dump-relocs`, `--rebase ADDR -o out.bin`).
+- **Tests**: `tests/scripts/` (format and inspector; `flash-uart` against the real engine over a pty) and the
+  `Relocate*` / `Relocs` engine tests. The strongest check is in the build itself: both slot builds must agree.
+
 ## Notes
 
 - Flash writes from an application (`confirm()`, later the OTA writer) mask interrupts for a few milliseconds per
   erase/program, and the second core must not be executing from flash meanwhile: park it first.
 - The table counts trial boots with one record per boot; flash endurance (100k cycles per sector, spread over 2 sectors of
   32 records) is not a concern for this.
-- Not covered here yet: relocatable images (one file for either slot), signed images, the OTA client (see the plan in
-  the phase 2 and 3 PRs).
+- Not covered here yet: signed images and the OTA client.
