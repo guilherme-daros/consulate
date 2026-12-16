@@ -710,3 +710,142 @@ TEST(UartBootloaderTable, WithoutATableTheNewCommandsAreUnknown) {
 }
 
 }  // namespace
+
+// ---- relocatable images -------------------------------------------------------------------------------------------
+
+namespace {
+
+TEST(Relocate, AddsTheDeltaToEachListedWordAndNothingElse) {
+  auto page = std::array<std::uint8_t, 256>{};
+  write_u32_le(&page[0], 0x10010101u);
+  write_u32_le(&page[8], 0x10010200u);
+  write_u32_le(&page[252], 0x10010FFFu);
+  write_u32_le(&page[4], 0x11111111u);
+  const auto offsets = std::array<std::uint16_t, 3>{0u, 8u, 252u};
+  ASSERT_TRUE(relocate_page(page, offsets, 0x000F8000u));
+  EXPECT_EQ(read_u32_le(&page[0]), 0x10108101u);
+  EXPECT_EQ(read_u32_le(&page[8]), 0x10108200u);
+  EXPECT_EQ(read_u32_le(&page[252]), 0x10108FFFu);
+  EXPECT_EQ(read_u32_le(&page[4]), 0x11111111u);
+}
+
+TEST(Relocate, AnInvalidOffsetChangesNothing) {
+  auto page = std::array<std::uint8_t, 256>{};
+  write_u32_le(&page[0], 5u);
+  for (const auto bad : {std::uint16_t{2u}, std::uint16_t{253u}, std::uint16_t{256u}, std::uint16_t{1000u}}) {
+    const auto offsets = std::array<std::uint16_t, 2>{0u, bad};
+    EXPECT_FALSE(relocate_page(page, offsets, 100u));
+    EXPECT_EQ(read_u32_le(&page[0]), 5u) << bad;
+  }
+}
+
+TEST(Relocate, WrapsLikeThe32BitHardwareAndHandlesNegativeDeltas) {
+  auto page = std::array<std::uint8_t, 256>{};
+  write_u32_le(&page[0], 0x10108000u);
+  ASSERT_TRUE(relocate_page(page, std::array<std::uint16_t, 1>{0u}, static_cast<std::uint32_t>(-0xF8000)));
+  EXPECT_EQ(read_u32_le(&page[0]), 0x10010000u);
+}
+
+// One 256-byte page of "image" linked for slot 0's address: a Thumb pointer, a data pointer and a constant.
+std::vector<std::uint8_t> relocs_request(std::uint32_t link_base, std::initializer_list<std::uint16_t> offsets) {
+  auto payload = std::vector<std::uint8_t>(4u + 2u * offsets.size());
+  write_u32_le(&payload[0], link_base);
+  auto i = std::size_t{0u};
+  for (const auto offset : offsets) {
+    write_u16_le(&payload[4u + 2u * i++], offset);
+  }
+  return payload;
+}
+
+TEST(UartBootloaderTable, ARelocatedInstallLandsInTheOtherSlotWithItsAddressesMoved) {
+  auto rig = TableRig{};
+  rig.reboot([&](auto& engine) {
+    pick_slot(rig, engine, 1u);  // slot B at 0x20000; the image below is linked for slot A at 0x10000
+    constexpr auto kLinkBase = static_cast<std::uint32_t>(kFlashXipBase) + 0x10000u;
+    auto erase = std::array<std::uint8_t, 8>{};
+    write_u32_le(&erase[4], 4096u);
+    ASSERT_EQ(rig.send(engine, Command::Erase, erase).status, Status::Ok);
+
+    auto page = std::vector<std::uint8_t>(4u + 256u, 0x11u);
+    write_u32_le(&page[0], 0u);
+    write_u32_le(&page[4], 0x20040000u);         // initial SP: not an address in flash, not relocated
+    write_u32_le(&page[8], kLinkBase + 0x101u);  // reset vector (Thumb): relocated
+    write_u32_le(&page[12], kLinkBase + 0x80u);  // a pointer into the image: relocated
+    ASSERT_EQ(rig.send(engine, Command::Relocs, relocs_request(kLinkBase, {4u, 8u})).status, Status::Ok);
+    ASSERT_EQ(rig.send(engine, Command::Write, page).status, Status::Ok);
+
+    const auto stored = rig.flash.read_view(0x20000u, 256u);
+    EXPECT_EQ(read_u32_le(&stored[0]), 0x20040000u);
+    EXPECT_EQ(read_u32_le(&stored[4]), kFlashXipBase + 0x20000u + 0x101u);
+    EXPECT_EQ(read_u32_le(&stored[8]), kFlashXipBase + 0x20000u + 0x80u);
+  });
+}
+
+TEST(UartBootloaderTable, TheRelocationListAppliesToTheNextWriteOnly) {
+  auto rig = TableRig{};
+  rig.reboot([&](auto& engine) {
+    pick_slot(rig, engine, 1u);
+    constexpr auto kLinkBase = static_cast<std::uint32_t>(kFlashXipBase) + 0x10000u;
+    auto erase = std::array<std::uint8_t, 8>{};
+    write_u32_le(&erase[4], 4096u);
+    ASSERT_EQ(rig.send(engine, Command::Erase, erase).status, Status::Ok);
+    auto page = std::vector<std::uint8_t>(4u + 256u, 0u);
+    write_u32_le(&page[4], kLinkBase + 0x40u);
+
+    ASSERT_EQ(rig.send(engine, Command::Relocs, relocs_request(kLinkBase, {0u})).status, Status::Ok);
+    ASSERT_EQ(rig.send(engine, Command::Write, page).status, Status::Ok);  // consumes the list
+    write_u32_le(&page[0], 256u);
+    ASSERT_EQ(rig.send(engine, Command::Write, page).status, Status::Ok);  // second page: unrelocated
+    EXPECT_EQ(read_u32_le(rig.flash.read_view(0x20000u + 256u, 4u).data()), kLinkBase + 0x40u);
+
+    // Any other command in between drops the list.
+    write_u32_le(&page[0], 512u);
+    ASSERT_EQ(rig.send(engine, Command::Relocs, relocs_request(kLinkBase, {0u})).status, Status::Ok);
+    ASSERT_EQ(rig.send(engine, Command::Ping).status, Status::Ok);
+    ASSERT_EQ(rig.send(engine, Command::Write, page).status, Status::Ok);
+    EXPECT_EQ(read_u32_le(rig.flash.read_view(0x20000u + 512u, 4u).data()), kLinkBase + 0x40u);
+  });
+}
+
+TEST(UartBootloaderTable, BadRelocationRequestsAreRefusedBeforeAnythingIsProgrammed) {
+  auto rig = TableRig{};
+  rig.reboot([&](auto& engine) {
+    pick_slot(rig, engine, 1u);
+    constexpr auto kLinkBase = static_cast<std::uint32_t>(kFlashXipBase) + 0x10000u;
+    EXPECT_EQ(rig.send(engine, Command::Relocs, std::vector<std::uint8_t>{1u, 2u}).status, Status::InvalidLength);
+    EXPECT_EQ(rig.send(engine, Command::Relocs, std::vector<std::uint8_t>(4u + 3u, 0u)).status,
+              Status::InvalidLength);  // an odd number of offset bytes
+    EXPECT_EQ(rig.send(engine, Command::Relocs, relocs_request(kLinkBase + 4u, {0u})).status,
+              Status::InvalidAlignment);  // a link base that is not sector aligned
+    // An offset outside the page is only noticed at the Write, which then programs nothing.
+    auto erase = std::array<std::uint8_t, 8>{};
+    write_u32_le(&erase[4], 4096u);
+    ASSERT_EQ(rig.send(engine, Command::Erase, erase).status, Status::Ok);
+    ASSERT_EQ(rig.send(engine, Command::Relocs, relocs_request(kLinkBase, {254u})).status, Status::Ok);
+    const auto programs = rig.flash.program_count();
+    EXPECT_EQ(rig.send(engine, Command::Write, std::vector<std::uint8_t>(4u + 256u, 0u)).status,
+              Status::InvalidAlignment);
+    EXPECT_EQ(rig.flash.program_count(), programs);
+  });
+}
+
+TEST(UartBootloaderTable, VerifyRecordsTheLinkBaseAndBuildIdInTheTable) {
+  auto rig = TableRig{};
+  rig.reboot([&](auto& engine) {
+    install(rig, engine, 0x10000u);  // an 8-byte Verify: no link base known
+    EXPECT_EQ(read_table(rig, engine).slots[0].image_size, 256u);
+    EXPECT_EQ(rig.store->record().slots[0].link_base, 0u);
+
+    auto verify = std::array<std::uint8_t, 16>{};
+    write_u32_le(&verify[0], 256u);
+    write_u32_le(&verify[4], crc32(rig.flash.read_view(0x10000u, 256u)));
+    write_u32_le(&verify[8], 0x10010000u);
+    write_u32_le(&verify[12], 0xB01DFACEu);
+    ASSERT_EQ(rig.send(engine, Command::Verify, verify).status, Status::Ok);
+    EXPECT_EQ(rig.store->record().slots[0].link_base, 0x10010000u);
+    EXPECT_EQ(rig.store->record().slots[0].build_id, 0xB01DFACEu);
+    EXPECT_EQ(rig.send(engine, Command::Verify, std::array<std::uint8_t, 12>{}).status, Status::InvalidLength);
+  });
+}
+
+}  // namespace

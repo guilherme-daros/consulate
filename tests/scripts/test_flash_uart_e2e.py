@@ -1,0 +1,148 @@
+"""scripts/flash-uart against the real bootloader engine (tests/tools/bootloader_sim.cpp) over a pseudo-terminal."""
+
+import os
+import re
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "internal"))
+import rpimg  # noqa: E402
+
+FLASH_UART = ROOT / "scripts" / "flash-uart"
+SIM = Path(os.environ.get("BOOTLOADER_SIM", ""))
+BASE_A, BASE_B = 0x10010000, 0x10108000
+
+
+def program(base: int, size: int = 1500) -> bytes:
+    """A program-shaped blob linked at `base`: vectors, Thumb pointers into itself, a RAM pointer, filler."""
+    words = [0x2003FFC0, base + 0x41] + [0] * (size // 4 - 2)
+    for slot, offset in enumerate(range(0x40, size - 4, 0x100)):  # a pointer every 256 bytes, in every page
+        words[offset // 4] = base + 0x80 + slot * 4 + 1
+    words[5] = 0x20000100  # RAM pointer: stays
+    words[6] = 0xC0FFEE  # constant: stays
+    return struct.pack(f"<{len(words)}I", *words)
+
+
+class FlashUartEndToEnd(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.sim = subprocess.Popen([str(SIM)], stdout=subprocess.PIPE, text=True, bufsize=1)
+        self.addCleanup(self.stop_sim)
+        self.port = self.sim.stdout.readline().strip()
+        self.assertTrue(self.port.startswith("/dev/"), self.port)
+        a, b = (BASE_A, program(BASE_A)), (BASE_B, program(BASE_B))
+        self.rpimg = Path(self.tmp.name) / "app.rpimg"
+        self.rpimg.write_bytes(rpimg.pack_rpimg(rpimg.build_image(a, b), build_id=0xABCD))
+        self.bin_a = Path(self.tmp.name) / "a.bin"
+        self.bin_a.write_bytes(a[1])
+        self.bin_b = Path(self.tmp.name) / "b.bin"
+        self.bin_b.write_bytes(b[1])
+        self.crc_a, self.crc_b = (zlib.crc32(a[1]) & 0xFFFFFFFF, zlib.crc32(b[1]) & 0xFFFFFFFF)
+
+    def stop_sim(self):
+        self.sim.kill()
+        self.sim.wait()
+        self.sim.stdout.close()
+
+    def power_cycle(self):
+        os.kill(self.sim.pid, signal.SIGUSR1)
+        time.sleep(0.3)
+
+    def flash(self, *args, ok=True):
+        result = subprocess.run(
+            [sys.executable, str(FLASH_UART), self.port, *map(str, args)], capture_output=True, text=True, timeout=60
+        )
+        if ok:
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result
+
+    def table(self):
+        out = self.flash("--status").stdout
+        rows = {}
+        for line in out.splitlines():
+            m = re.match(r"\s+([AB])\s+0x([0-9a-f]+)\s+\d+ KB\s+(\w+)(?: \((\d+) boots left\))?(?:, image (\d+) B crc 0x([0-9a-f]+))?(.*)", line)
+            if m:
+                rows[m[1]] = dict(state=m[3], boots=m[4], crc=int(m[6], 16) if m[6] else None, marks=m[7])
+        return rows
+
+    def test_first_install_goes_to_the_active_empty_slot_unrelocated(self):
+        self.flash(self.rpimg)
+        t = self.table()
+        self.assertEqual(t["A"]["state"], "confirmed")
+        self.assertEqual(t["A"]["crc"], self.crc_a)  # delta 0: exactly the image as linked
+        self.assertEqual(t["B"]["state"], "empty")
+
+    def test_second_install_lands_relocated_in_the_other_slot(self):
+        self.flash(self.rpimg)
+        self.flash(self.rpimg, "--trial")
+        t = self.table()
+        self.assertEqual(t["B"]["state"], "trial")
+        self.assertEqual(t["B"]["crc"], self.crc_b)  # the device's relocated bytes are the slot-B build, byte for byte
+        self.assertIn("active", t["B"]["marks"])
+        self.assertIn("fallback", t["A"]["marks"])
+
+    def test_alternates_slots_and_old_images_stay_until_replaced(self):
+        self.flash(self.rpimg)
+        self.flash(self.rpimg)  # A is Confirmed and running -> B
+        self.flash(self.rpimg)  # B is Confirmed and running -> A again (A is free: B is confirmed)
+        t = self.table()
+        self.assertEqual((t["A"]["crc"], t["B"]["crc"]), (self.crc_a, self.crc_b))
+        self.assertIn("active", t["A"]["marks"])
+
+    def test_explicit_slot_and_bin_images(self):
+        self.flash(self.rpimg, "--slot", "b")
+        self.assertEqual(self.table()["B"]["crc"], self.crc_b)
+        self.flash(self.bin_a, "--force")  # a plain per-slot build still works
+        self.assertEqual(self.table()["A"]["crc"], self.crc_a)
+        wrong = self.flash(self.bin_b, "--slot", "a", ok=False)
+        self.assertNotEqual(wrong.returncode, 0)
+
+    def test_trial_that_never_confirms_rolls_back_to_the_old_slot(self):
+        self.flash(self.rpimg)
+        self.flash(self.rpimg, "--trial")
+        for _ in range(2):  # flash-uart's own Boot was the first of the three trial boots
+            self.power_cycle()
+        self.assertEqual(self.table()["B"]["state"], "trial")
+        self.power_cycle()
+        t = self.table()
+        self.assertEqual(t["B"]["state"], "bad")
+        self.assertIn("active", t["A"]["marks"])
+
+    def test_confirm_and_rollback_commands(self):
+        self.flash(self.rpimg)
+        self.flash(self.rpimg, "--trial")
+        self.flash("--confirm")
+        self.assertEqual(self.table()["B"]["state"], "confirmed")
+        self.flash("--rollback")
+        self.assertIn("active", self.table()["A"]["marks"])
+        self.assertNotEqual(self.flash("--activate", "a", "--trial", ok=False).returncode, 0)  # the only good image
+
+    def test_a_damaged_image_is_refused_before_anything_is_erased(self):
+        blob = bytearray(self.rpimg.read_bytes())
+        blob[rpimg.HEADER_SIZE + 0x50] ^= 1
+        self.rpimg.write_bytes(bytes(blob))
+        result = self.flash(self.rpimg, ok=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not a valid image", result.stderr)
+        self.assertEqual(self.table()["A"]["state"], "empty")
+
+    def test_running_slot_needs_force(self):
+        self.flash(self.bin_a)
+        refused = self.flash(self.bin_a, ok=False)
+        self.assertIn("--force", refused.stderr)
+        self.flash(self.bin_a, "--force")
+
+
+if __name__ == "__main__":
+    if not SIM.is_file():
+        sys.exit("set BOOTLOADER_SIM to the bootloader_sim executable")
+    unittest.main()

@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Turns one application, linked for two different slots, into a relocatable .rpimg (format: rpimg.py).
+
+  mkimage output/ShellApp.elf output/ShellAppB.elf -o output/ShellApp.rpimg [--version N] [--build-id N]
+
+The two ELFs are the same program linked at slot A and at slot B. Every word that differs by exactly the distance between
+the slots is an address that has to move with the image; any other difference is an error. The file is linked for the
+first ELF's slot; the bootloader adds (slot base - link base) to the listed words when it installs it.
+"""
+
+import argparse
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rpimg  # noqa: E402
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("elf_a", help="the application linked for one slot")
+    parser.add_argument("elf_b", help="the same application linked for the other slot")
+    parser.add_argument("-o", "--output", required=True, help="the .rpimg to write")
+    parser.add_argument("--version", type=lambda v: int(v, 0), default=0, help="application version (u32)")
+    parser.add_argument("--build-id", type=lambda v: int(v, 0), default=0, help="build id (u32, default: image CRC32)")
+    args = parser.parse_args()
+
+    a = rpimg.elf_flat_image(Path(args.elf_a).read_bytes())
+    b = rpimg.elf_flat_image(Path(args.elf_b).read_bytes())
+    if b[0] < a[0]:
+        a, b = b, a  # the file is linked for the lower slot
+    img = rpimg.build_image(a, b)
+    build_id = args.build_id or rpimg.crc32(img.data)
+    Path(args.output).write_bytes(rpimg.pack_rpimg(img, app_version=args.version, build_id=build_id))
+    print(f"{args.output}: {len(img.data)} B linked at 0x{img.link_base:08x}, {len(img.relocs)} address words")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except rpimg.ImageError as exc:
+        print(f"mkimage: {exc}", file=sys.stderr)
+        sys.exit(1)

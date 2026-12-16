@@ -165,57 +165,82 @@ function(add_rp2040_demo BASE_NAME)
   )
 endfunction()
 
-# Defines <BaseName>App -> output/<BaseName>App.bin (linked at slot A, 0x10010000, for UartBootloader), or with SLOT_B
-# <BaseName>AppB -> output/<BaseName>AppB.bin (linked at slot B, 0x10108000).
+# Defines, for one application, from one set of object files:
+#   <BaseName>App   -> output/<BaseName>App.bin   linked for slot A (0x10010000)
+#   <BaseName>AppB  -> output/<BaseName>AppB.bin  linked for slot B (0x10108000)
+#   output/<BaseName>App.rpimg  the relocatable image (scripts/internal/mkimage): slot A's build plus the list of address
+#                               words that differ in slot B's build, so one file installs into either slot.
+# The two .bin files still work on their own; flash-uart picks the slot from the image's reset vector.
 function(add_rp2040_bootloaded_app BASE_NAME)
-  cmake_parse_arguments(APP "USB_STDIO;FAULT_REPORT;SLOT_B" "" "SOURCES" ${ARGN})
+  cmake_parse_arguments(APP "USB_STDIO;FAULT_REPORT" "" "SOURCES" ${ARGN})
 
-  # Slot A (the default in rp2040_app.ld) builds <Name>App; slot B builds <Name>AppB, linked at 0x10108000.
-  set(TARGET_NAME "${BASE_NAME}App")
-  set(SLOT_LINK_OPTIONS "")
-  if(APP_SLOT_B)
-    set(TARGET_NAME "${BASE_NAME}AppB")
-    set(SLOT_LINK_OPTIONS "-Wl,--defsym=__slot_origin=0x10108000" "-Wl,--defsym=__slot_length=992K")
+  set(OBJ_TARGET "${BASE_NAME}AppObjects")
+  add_library(${OBJ_TARGET} OBJECT ${APP_SOURCES})
+  target_link_libraries(${OBJ_TARGET} PRIVATE consulate::rp2040 consulate::core)
+  if(APP_USB_STDIO)
+    target_link_libraries(${OBJ_TARGET} PRIVATE rp2040_usb_cdc)
   endif()
+  target_compile_options(${OBJ_TARGET} PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
+  )
 
   set(FAULT_OBJS "")
   if(APP_FAULT_REPORT)
     set(FAULT_OBJS $<TARGET_OBJECTS:rp2040_fault_handler>)
   endif()
 
-  add_executable(${TARGET_NAME}
-    ${APP_SOURCES}
-    $<TARGET_OBJECTS:rp2040_app_runtime>
-    ${FAULT_OBJS}
-  )
-
   set(EXTRA_LIBS "")
   if(APP_USB_STDIO)
     list(APPEND EXTRA_LIBS rp2040_usb_cdc)
   endif()
 
-  target_link_libraries(${TARGET_NAME} PRIVATE consulate::rp2040 consulate::core ${EXTRA_LIBS} gcc)
-  target_compile_options(${TARGET_NAME} PRIVATE
-    $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
-  )
-  target_link_options(${TARGET_NAME} PRIVATE
-    "-T${BOOT_DIR}/rp2040_app.ld"
-    ${SLOT_LINK_OPTIONS}
-    "-Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}.map"
-    "-Wl,--print-memory-usage"
-  )
-  set_target_properties(${TARGET_NAME} PROPERTIES
-    SUFFIX ".elf"
-    LINK_DEPENDS "${BOOT_DIR}/rp2040_app.ld"
-  )
+  foreach(SLOT A B)
+    if(SLOT STREQUAL "B")
+      set(TARGET_NAME "${BASE_NAME}AppB")
+      set(SLOT_LINK_OPTIONS "-Wl,--defsym=__slot_origin=0x10108000" "-Wl,--defsym=__slot_length=992K")
+    else()
+      set(TARGET_NAME "${BASE_NAME}App")
+      set(SLOT_LINK_OPTIONS "")
+    endif()
 
-  set(BIN_FILE "${UF2_OUTPUT_DIR}/${TARGET_NAME}.bin")
+    add_executable(${TARGET_NAME}
+      $<TARGET_OBJECTS:${OBJ_TARGET}>
+      $<TARGET_OBJECTS:rp2040_app_runtime>
+      ${FAULT_OBJS}
+    )
+    target_link_libraries(${TARGET_NAME} PRIVATE consulate::rp2040 consulate::core ${EXTRA_LIBS} gcc)
+    target_link_options(${TARGET_NAME} PRIVATE
+      "-T${BOOT_DIR}/rp2040_app.ld"
+      ${SLOT_LINK_OPTIONS}
+      "-Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}.map"
+      "-Wl,--print-memory-usage"
+    )
+    set_target_properties(${TARGET_NAME} PROPERTIES
+      SUFFIX ".elf"
+      LINK_DEPENDS "${BOOT_DIR}/rp2040_app.ld"
+      LINKER_LANGUAGE CXX
+    )
+
+    set(BIN_FILE "${UF2_OUTPUT_DIR}/${TARGET_NAME}.bin")
+    add_custom_command(
+      TARGET ${TARGET_NAME} POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E make_directory "${UF2_OUTPUT_DIR}"
+      COMMAND "${CMAKE_OBJCOPY}" -Obinary "$<TARGET_FILE:${TARGET_NAME}>" "${BIN_FILE}"
+      COMMAND "${CMAKE_SIZE}" "$<TARGET_FILE:${TARGET_NAME}>"
+      BYPRODUCTS "${BIN_FILE}"
+      VERBATIM
+    )
+  endforeach()
+
+  # The relocatable image: needs both builds, and stops the build if they differ by more than the slot distance.
+  set(RPIMG_FILE "${UF2_OUTPUT_DIR}/${BASE_NAME}App.rpimg")
   add_custom_command(
-    TARGET ${TARGET_NAME} POST_BUILD
-    COMMAND "${CMAKE_COMMAND}" -E make_directory "${UF2_OUTPUT_DIR}"
-    COMMAND "${CMAKE_OBJCOPY}" -Obinary "$<TARGET_FILE:${TARGET_NAME}>" "${BIN_FILE}"
-    COMMAND "${CMAKE_SIZE}" "$<TARGET_FILE:${TARGET_NAME}>"
-    BYPRODUCTS "${BIN_FILE}"
+    OUTPUT "${RPIMG_FILE}"
+    COMMAND "${Python3_EXECUTABLE}" "${SCRIPTS_DIR}/internal/mkimage"
+            "$<TARGET_FILE:${BASE_NAME}App>" "$<TARGET_FILE:${BASE_NAME}AppB>" -o "${RPIMG_FILE}"
+    DEPENDS ${BASE_NAME}App ${BASE_NAME}AppB "${SCRIPTS_DIR}/internal/mkimage" "${SCRIPTS_DIR}/internal/rpimg.py"
+    COMMENT "Relocatable image ${BASE_NAME}App.rpimg"
     VERBATIM
   )
+  add_custom_target(${BASE_NAME}AppImage ALL DEPENDS "${RPIMG_FILE}")
 endfunction()

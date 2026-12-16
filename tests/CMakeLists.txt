@@ -122,3 +122,17 @@ add_compile_fail_test(ShellTemporaryRegistryMake  core/TestShellCompileFail.cpp 
 add_compile_fail_test(ShellBoolHandler            core/TestShellCompileFail.cpp TEST_FAIL_SHELL_BOOL_HANDLER            "not bool")
 add_compile_fail_test(ShellConfigNoArgs           core/TestShellCompileFail.cpp TEST_FAIL_SHELL_CONFIG_NO_ARGS          "max_args must allow")
 add_compile_fail_test(ShellConfigSmallScratch     core/TestShellCompileFail.cpp TEST_FAIL_SHELL_CONFIG_SMALL_SCRATCH    "scratch_bytes must be at least line_bytes")
+
+# ---- Host scripts: the .rpimg format / inspector, and flash-uart against the real bootloader engine over a pty ----
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+  add_test(NAME scripts.rpimg COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_rpimg.py")
+  if(UNIX)
+    add_executable(bootloader-sim tools/bootloader_sim.cpp)
+    target_link_libraries(bootloader-sim PRIVATE consulate::rp2040)
+    target_compile_options(bootloader-sim PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    add_test(NAME scripts.flash_uart_e2e COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_flash_uart_e2e.py")
+    set_tests_properties(scripts.flash_uart_e2e PROPERTIES ENVIRONMENT "BOOTLOADER_SIM=$<TARGET_FILE:bootloader-sim>")
+  endif()
+endif()
