@@ -21,6 +21,10 @@ RPI_VID = "2e8a"
 BOOTSEL_PIDS = {"0003", "000f"}  # RP2040 / RP2350 BOOTSEL
 
 
+class AttachError(Exception):
+    """A failure with a message meant for the user; `main` prints it and exits 1."""
+
+
 @dataclass
 class UsbDevice:
     busid: str
@@ -55,14 +59,12 @@ def find_exe(name: str, fallback: str) -> str | None:
 def find_usbipd() -> str:
     exe = find_exe("usbipd.exe", USBIPD_FALLBACK)
     if not exe:
-        print(
-            "Error: usbipd.exe not found.\n"
+        raise AttachError(
+            "usbipd.exe not found.\n"
             "Install usbipd-win on Windows (PowerShell as Admin):\n"
             "  winget install --interactive --exact dorssel.usbipd-win\n"
-            "Then open a new terminal and re-run this script.",
-            file=sys.stderr,
+            "Then open a new terminal and re-run this script."
         )
-        sys.exit(1)
     return exe
 
 
@@ -102,8 +104,7 @@ def parse_usbipd_list(usbipd: str) -> list[UsbDevice]:
     """Fallback text parser for `usbipd list` (usbipd-win 3.x/4.x)."""
     res = subprocess.run([usbipd, "list"], capture_output=True, text=True, check=False)
     if res.returncode != 0:
-        print(f"Error: usbipd.exe list failed:\n{res.stderr.strip()}", file=sys.stderr)
-        sys.exit(1)
+        raise AttachError(f"usbipd.exe list failed:\n{res.stderr.strip()}")
 
     devices: list[UsbDevice] = []
     in_connected = False
@@ -182,22 +183,18 @@ def bind_device(usbipd: str, busid: str, allow_uac: bool) -> None:
         return
 
     if not allow_uac:
-        print(
-            f"Error: Binding BUSID {busid} requires Windows Administrator privileges.\n"
+        raise AttachError(
+            f"Binding BUSID {busid} requires Windows Administrator privileges.\n"
             f"Run this once in an elevated Windows PowerShell:\n"
-            f"  usbipd bind --busid {busid}",
-            file=sys.stderr,
+            f"  usbipd bind --busid {busid}"
         )
-        sys.exit(1)
 
     ps = find_exe("powershell.exe", POWERSHELL_FALLBACK)
     if not ps:
-        print(
-            f"Error: Need Admin privileges to bind {busid}, and powershell.exe was not found.\n"
-            f"Run in elevated Windows PowerShell: usbipd bind --busid {busid}",
-            file=sys.stderr,
+        raise AttachError(
+            f"Need Admin privileges to bind {busid}, and powershell.exe was not found.\n"
+            f"Run in elevated Windows PowerShell: usbipd bind --busid {busid}"
         )
-        sys.exit(1)
 
     print("Requesting Windows UAC elevation for one-time `usbipd bind`...")
     # Pass usbipd path via Windows format if needed, or rely on Windows PATH (`usbipd`).
@@ -207,12 +204,10 @@ def bind_device(usbipd: str, busid: str, allow_uac: bool) -> None:
     )
     elev = subprocess.run([ps, "-NoProfile", "-Command", ps_cmd], check=False)
     if elev.returncode != 0:
-        print(
-            f"Error: Elevated bind failed (exit {elev.returncode}).\n"
-            f"Try running manually in an Admin PowerShell: usbipd bind --busid {busid}",
-            file=sys.stderr,
+        raise AttachError(
+            f"Elevated bind failed (exit {elev.returncode}).\n"
+            f"Try running manually in an Admin PowerShell: usbipd bind --busid {busid}"
         )
-        sys.exit(1)
 
 
 def wait_for_tty(before: set[str], timeout_s: float) -> str | None:
@@ -262,6 +257,55 @@ def launch_monitor(tty: str, baud: int) -> None:
     sys.exit(1)
 
 
+def wait_for_device(
+    usbipd: str, busid: str | None, vidpid: str | None, timeout_s: float, quiet: bool = False
+) -> UsbDevice | None:
+    """Polls usbipd until a matching device is listed (or `timeout_s` runs out; 0 means check once)."""
+    deadline = time.monotonic() + timeout_s
+    printed_wait = False
+    while True:
+        dev = select_device(list_devices(usbipd), busid, vidpid)
+        if dev is not None or time.monotonic() >= deadline:
+            return dev
+        if not printed_wait and not quiet:
+            print("Waiting for Raspberry Pi Pico USB serial device on Windows...")
+            printed_wait = True
+        time.sleep(0.5)
+
+
+def attach_device(usbipd: str, dev: UsbDevice, allow_uac: bool = True, tty_timeout_s: float = 8.0) -> str | None:
+    """Binds (once) and attaches `dev` to WSL2 and returns its /dev/tty* node, or None if none appeared."""
+    if not dev.shared:
+        bind_device(usbipd, dev.busid, allow_uac=allow_uac)
+
+    before_ttys = set(glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyUSB*"))
+
+    if not dev.attached:
+        print(f"Attaching {dev.busid} to WSL2...")
+        res = subprocess.run([usbipd, "attach", "--wsl", "--busid", dev.busid], check=False)
+        if res.returncode != 0:
+            raise AttachError(f"usbipd attach failed (exit {res.returncode}).")
+    else:
+        print(f"Device {dev.busid} is already attached to WSL2.")
+
+    tty = wait_for_tty(before_ttys, timeout_s=tty_timeout_s)
+    if not tty:
+        print(
+            "Attached to WSL2, but no /dev/ttyACM* or /dev/ttyUSB* node appeared yet.\n"
+            "Check `dmesg | tail -n 20` and `lsusb` in WSL.",
+            file=sys.stderr,
+        )
+        return None
+    print(f"Ready: {tty}")
+    if not os.access(tty, os.R_OK | os.W_OK):
+        print(
+            f"Note: Current user lacks read/write access to {tty}.\n"
+            f"  Quick fix:     sudo chmod a+rw {tty}\n"
+            f"  Permanent fix: sudo usermod -aG dialout $USER  (then restart WSL)"
+        )
+    return tty
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Forward a Pico USB serial port from Windows to WSL2 via usbipd-win."
@@ -296,34 +340,18 @@ def main() -> None:
         print_devices(list_devices(usbipd))
         return
 
-    deadline = time.monotonic() + (args.timeout if args.wait else 0.0)
-    printed_wait = False
-    dev: UsbDevice | None = None
-
-    while True:
-        devices = list_devices(usbipd)
-        dev = select_device(devices, args.busid, args.vidpid)
-        if dev is not None:
-            break
-        if time.monotonic() >= deadline:
-            break
-        if not printed_wait:
-            print("Waiting for Raspberry Pi Pico USB serial device on Windows...")
-            printed_wait = True
-        time.sleep(0.5)
-
+    dev = wait_for_device(usbipd, args.busid, args.vidpid, args.timeout if args.wait else 0.0)
     if dev is None:
-        print("Error: No matching USB serial device found on Windows.", file=sys.stderr)
+        message = "No matching USB serial device found on Windows."
         bootsel = [d for d in list_devices(usbipd) if d.vid == RPI_VID and d.pid in BOOTSEL_PIDS]
         if bootsel:
-            print(
-                f"Note: Found Pico in BOOTSEL mode ({bootsel[0].busid} {bootsel[0].vidpid}). "
-                "Flash a firmware with USB stdio enabled first, or pass --wait.",
-                file=sys.stderr,
+            message += (
+                f"\nNote: Found Pico in BOOTSEL mode ({bootsel[0].busid} {bootsel[0].vidpid}). "
+                "Flash a firmware with USB stdio enabled first, or pass --wait."
             )
         else:
-            print("Run with --list to inspect connected USB devices, or pass --busid <ID>.", file=sys.stderr)
-        sys.exit(1)
+            message += "\nRun with --list to inspect connected USB devices, or pass --busid <ID>."
+        raise AttachError(message)
 
     print(f"Found {dev.busid} ({dev.vidpid}) [{dev.state_label}]: {dev.description}")
 
@@ -334,10 +362,9 @@ def main() -> None:
         res = subprocess.run([usbipd, "detach", "--busid", dev.busid], check=False)
         sys.exit(res.returncode)
 
-    if not dev.shared:
-        bind_device(usbipd, dev.busid, allow_uac=not args.no_uac)
-
     if args.auto_attach:
+        if not dev.shared:
+            bind_device(usbipd, dev.busid, allow_uac=not args.no_uac)
         print(f"Starting usbipd auto-attach loop for {dev.busid} (Ctrl+C to stop)...")
         try:
             res = subprocess.run([usbipd, "attach", "--wsl", "--auto-attach", "--busid", dev.busid], check=False)
@@ -346,35 +373,14 @@ def main() -> None:
             print("\nStopped auto-attach.")
             return
 
-    before_ttys = set(glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyUSB*"))
-
-    if not dev.attached:
-        print(f"Attaching {dev.busid} to WSL2...")
-        res = subprocess.run([usbipd, "attach", "--wsl", "--busid", dev.busid], check=False)
-        if res.returncode != 0:
-            print(f"Error: usbipd attach failed (exit {res.returncode}).", file=sys.stderr)
-            sys.exit(res.returncode)
-    else:
-        print(f"Device {dev.busid} is already attached to WSL2.")
-
-    tty = wait_for_tty(before_ttys, timeout_s=8.0)
-    if tty:
-        print(f"Ready: {tty}")
-        if not os.access(tty, os.R_OK | os.W_OK):
-            print(
-                f"Note: Current user lacks read/write access to {tty}.\n"
-                f"  Quick fix:     sudo chmod a+rw {tty}\n"
-                f"  Permanent fix: sudo usermod -aG dialout $USER  (then restart WSL)"
-            )
-        if args.monitor:
-            launch_monitor(tty, args.baud)
-    else:
-        print(
-            "Attached to WSL2, but no /dev/ttyACM* or /dev/ttyUSB* node appeared yet.\n"
-            "Check `dmesg | tail -n 20` and `lsusb` in WSL.",
-            file=sys.stderr,
-        )
+    tty = attach_device(usbipd, dev, allow_uac=not args.no_uac)
+    if tty and args.monitor:
+        launch_monitor(tty, args.baud)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except AttachError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)

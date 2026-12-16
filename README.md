@@ -96,6 +96,9 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 ./scripts/attach-serial --wait
 ./scripts/flash-uart /dev/ttyACM0 output/BlinkApp.bin --wait
 
+# WSL2: the same in one command (attach the Pico, flash, re-attach the new app's USB port, open a monitor)
+./scripts/flash-uart --attach --wait --monitor output/ShellApp.bin
+
 # Use a specific host compiler or Release mode
 ./scripts/build --tests --compiler clang++ --release
 
