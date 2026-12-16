@@ -129,6 +129,33 @@ checks it before a slot can become Written.
   reply, and the install is not complete before it.
 - `rpimg-inspect --pubkey K file.rpimg` verifies a file against a public key; the exit status says whether it does.
 
+## Over-the-air updates (the application side)
+
+`rp2040/boot/OtaUpdate.hpp` lets the running application install a signed update into the slot that is not running, with
+the same guarantees as a signed UART install. **There is no network code in the repository yet** (no Wi-Fi driver): the
+library takes bytes from whatever fetches them, so today it is exercised by host tests and by nothing on a device. A Wi-Fi
+(or UART bridge, or USB) client only has to call:
+
+```cpp
+auto update = rp2040::boot::OtaUpdater{flash, public_key, rp2040::boot::running_vector_base()};
+update.begin(header_prefix, relocs);   // first 64 bytes of the .rpimg, and its relocation offsets
+update.write(chunk);                   // the image, any chunk size, in order
+update.finish(signature, /*trial=*/true);  // verify, mark Written, make it the one to boot; then reboot
+```
+
+- **Order of the file.** An `.rpimg` is header, image, relocation offsets, but each page is relocated as it is programmed,
+  so the offsets are needed first. The server serves them separately (or the client fetches them with a range request:
+  `160 + image size`, 4 bytes each) and the caller keeps them alive until `finish` or `abort`.
+- **Same rules as the bootloader.** The key id must match; the target is the slot that is not running and not protected
+  (`SlotBusy` otherwise); the slot is Empty in the table before the first erase; pages are programmed in order and read back;
+  the signature is over `SHA-256(header prefix || SHA-256(image) || SHA-256(offsets))`; only a good signature lets the table
+  call the slot Written and active (as a Trial by default, so the new image must `confirm()` itself). A power cut or lost
+  connection leaves the running image and the table as they were, and the next `begin` starts over.
+- **Things the caller must know.** `begin` erases the whole image area (about 45 ms per 4 KB sector); `finish` spends about a
+  second verifying and does not yield; flash writes mask interrupts and the second core must be parked first, like
+  `confirm()`. Updates are not rate-limited and there is no anti-rollback version check (see "What it protects").
+- **Not done.** The network client, downloading and retrying, version policy, and a demo that triggers an update.
+
 ## Notes
 
 - Flash writes from an application (`confirm()`, later the OTA writer) mask interrupts for a few milliseconds per
