@@ -35,6 +35,10 @@ int main() {
 #elif defined(TEST_FAIL_SHELL_TEMPORARY_REGISTRY)
   auto sh = shell::Shell{shell::TupleRegistry{shell::Command{"a", "", "", 0, 0, [] {}}}};
   (void)sh;
+#elif defined(TEST_FAIL_SHELL_TEMPORARY_REGISTRY_MIXED)
+  auto named = shell::TupleRegistry{shell::Command{"a", "", "", 0, 0, [] {}}};
+  auto sh = shell::Shell{named, shell::TupleRegistry{shell::Command{"b", "", "", 0, 0, [] {}}}};
+  (void)sh;
 #elif defined(TEST_FAIL_SHELL_TEMPORARY_REGISTRY_MAKE)
   auto sh = shell::make_shell<shell::Config{}>(shell::TupleRegistry{shell::Command{"a", "", "", 0, 0, [] {}}});
   (void)sh;

@@ -74,6 +74,9 @@ class EnvBase {
     if (!is_valid_name(name)) {
       return EnvError::InvalidName;
     }
+    if (is_stale_view(name) || is_stale_view(value)) {
+      return EnvError::Aliased;
+    }
     if (const auto index = find(name); index.has_value()) {
       return replace_value(*index, value);
     }
@@ -192,6 +195,17 @@ class EnvBase {
         pool_[destination + i - 1u] = pool_[source + i - 1u];
       }
     }
+  }
+
+  // True when `text` points into the pool at or past the used part, i.e. a view kept across `unset`/`clear` that no
+  // longer refers to live text. Views returned by `get`/`key_at`/`value_at` are invalidated by `unset` and `clear`.
+  [[nodiscard]] bool is_stale_view(std::string_view text) const noexcept {
+    const auto pool_begin = reinterpret_cast<std::uintptr_t>(pool_.data());
+    const auto begin = reinterpret_cast<std::uintptr_t>(text.data());
+    if (text.empty() || begin < pool_begin || begin >= pool_begin + pool_.size()) {
+      return false;
+    }
+    return (begin - pool_begin) + text.size() > used_;
   }
 
   // Replaces the value of entry `index`, shifting the entries stored after it. `value` may point into the pool (for

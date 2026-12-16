@@ -114,6 +114,7 @@ add_compile_fail_test(ShellHandlerWrongSignature core/TestShellCompileFail.cpp T
 add_compile_fail_test(ShellHandlerBadReturn      core/TestShellCompileFail.cpp TEST_FAIL_SHELL_HANDLER_BAD_RETURN      "must return void or something convertible to int")
 add_compile_fail_test(ShellNotARegistry          core/TestShellCompileFail.cpp TEST_FAIL_SHELL_NOT_A_REGISTRY          "constraints not satisfied|constraint|no matching|deduction")
 add_compile_fail_test(ShellTemporaryRegistry     core/TestShellCompileFail.cpp TEST_FAIL_SHELL_TEMPORARY_REGISTRY      "deleted")
+add_compile_fail_test(ShellTemporaryRegistryMixed core/TestShellCompileFail.cpp TEST_FAIL_SHELL_TEMPORARY_REGISTRY_MIXED "deleted")
 add_compile_fail_test(ShellTemporaryRegistryMake core/TestShellCompileFail.cpp TEST_FAIL_SHELL_TEMPORARY_REGISTRY_MAKE "deleted")
 add_compile_fail_test(ShellBoolHandler           core/TestShellCompileFail.cpp TEST_FAIL_SHELL_BOOL_HANDLER            "not bool")
 add_compile_fail_test(ShellConfigNoArgs          core/TestShellCompileFail.cpp TEST_FAIL_SHELL_CONFIG_NO_ARGS          "max_args must allow")
