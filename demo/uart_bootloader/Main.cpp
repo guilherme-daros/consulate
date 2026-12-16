@@ -18,11 +18,16 @@
 
 // Standalone bare-metal RP2040 Serial Bootloader (zero pico-sdk, zero newlib).
 //
-// Lives in the first 32 KB of Flash (0x10000000..0x10007FFF) and programs/boots applications in two slots:
-//   slot A  0x10008000..0x100FFFFF  (992 KB)   built as <Name>App.bin
-//   slot B  0x10100000..0x101FFFFF  (1024 KB)  built as <Name>AppB.bin
+// Lives in the first 48 KB of Flash (0x10000000..0x1000BFFF) and programs/boots applications in two slots:
+//   slot A  0x10010000..0x10107FFF  (992 KB)  built as <Name>App.bin
+//   slot B  0x10108000..0x101FFFFF  (992 KB)  built as <Name>AppB.bin
 // Apps run in place from flash, so an image is linked for exactly one slot; `flash-uart` picks the slot from the
 // image's reset vector.
+//
+// A slot table (two sectors at 0x1000C000, see rp2040/boot/SlotTable.hpp) records which slot is active and each slot's
+// state. An update goes to the inactive slot and is activated as a *trial*: the new app has three boots to confirm
+// itself (rp2040::boot::confirm()); otherwise the bootloader marks it Bad and boots the previous slot again. Nothing is
+// copied, so the rollback is instant. A blank table is formatted on first boot.
 //
 // Accepts the framed CRC32 protocol over EITHER:
 //   - Built-in USB CDC-ACM (2e8a:000a -> /dev/ttyACM0 via regular USB cable)
@@ -30,7 +35,7 @@
 //
 // Controls & LED:
 //   GP14 (Pin 19) -> Optional: pull LOW to force bootloader mode indefinitely
-//   GP15 (Pin 20) -> Slot select at power-up: leave open (pull-up) to boot slot A, pull LOW to boot slot B
+//   GP15 (Pin 20) -> Pull LOW at power-up to boot the slot that is NOT active, once, without changing the table
 //   GP25 (LED)    -> Solid ON during 3s auto-boot window; fast 5 Hz blink in flash mode
 //
 // Host flasher:
@@ -173,7 +178,7 @@ struct BootloaderStateMachine {
     constexpr auto flash_mode = state<FlashMode>;
 
     constexpr auto stay_requested = [](const Context& ctx) noexcept {
-      return !ctx.force_pin.read_in() || !ctx.engine.has_valid_app();
+      return !ctx.force_pin.read_in() || !ctx.engine.auto_boot_ready();
     };
     constexpr auto enter_flash_requested = [](const Context& ctx) noexcept {
       return ctx.usb.connected() || !ctx.force_pin.read_in() || ctx.engine.host_synced();
@@ -194,7 +199,8 @@ struct BootloaderStateMachine {
       ctx.transport.set_active(ActiveChannel::Uart);
       ctx.engine.feed_byte(ev.byte);
     };
-    constexpr auto boot_app = [](const Context& ctx) noexcept { ctx.actions.boot_app(ctx.engine.target_base()); };
+    // Spends a trial boot or records a rollback in the slot table, then starts the slot the table chose.
+    constexpr auto boot_app = [](Context& ctx) noexcept { ctx.actions.boot_app(ctx.engine.commit_auto_boot()); };
     constexpr auto toggle_led = [](Context& ctx, const Tick& ev) noexcept {
       ctx.last_blink_us = ev.now_us;
       ctx.led.toggle();
@@ -229,11 +235,12 @@ int main() {
   auto force_pin = rp2040::hal::GpioPin<kForceBootPin>{};
   force_pin.init_input(rp2040::hal::Pull::Up).set_hysteresis(true);
 
-  // GP15 with internal pull-up: short to GND to boot slot B instead of slot A (read once, at power-up).
+  // GP15 with internal pull-up: short to GND to boot the inactive slot instead of the active one (read once, at
+  // power-up).
   auto select_pin = rp2040::hal::GpioPin<kSlotSelectPin>{};
   select_pin.init_input(rp2040::hal::Pull::Up).set_hysteresis(true);
   rp2040::hal::Timer{}.busy_wait_us(1'000u);  // let the pull-up settle before reading
-  const auto boot_slot = select_pin.read_in() ? std::size_t{0u} : std::size_t{1u};
+  const auto boot_other_slot = !select_pin.read_in();
 
   // Bring up USB CDC-ACM (enumerates as 2e8a:000a -> /dev/ttyACM0 over normal USB cable).
   auto usb = rp2040::usb::UsbSerial{};
@@ -253,7 +260,11 @@ int main() {
   auto transport = DualSerialTransport{usb, uart, timer};
   auto flash = rp2040::hal::Flash{};
   auto actions = BootloaderActions{led};
-  auto engine = rp2040::boot::UartBootloaderEngine{transport, flash, actions, rp2040::boot::kDefaultSlots, boot_slot};
+  // The slot table decides what boots (and is created on the very first boot). If flash is too broken to hold a table
+  // the bootloader just stays up for the host.
+  auto table = rp2040::boot::SlotTableStore{flash};
+  (void)table.load_or_format(rp2040::boot::kDefaultSlots);
+  auto engine = rp2040::boot::UartBootloaderEngine{transport, flash, actions, table, boot_other_slot};
 
   const auto boot_deadline_us = timer.now_us() + kAutoBootWindowUs;
   const auto now_us = timer.now_us();

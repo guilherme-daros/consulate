@@ -10,6 +10,11 @@ Examples:
   ./scripts/flash-uart /dev/ttyUSB0 --ping
   ./scripts/flash-uart /dev/ttyUSB0 --bootsel
 
+  # Slot table: show it, switch slots, confirm a trial, roll back
+  ./scripts/flash-uart /dev/ttyACM0 --status
+  ./scripts/flash-uart /dev/ttyACM0 app.bin --trial      # activate as a trial: the app must confirm itself
+  ./scripts/flash-uart /dev/ttyACM0 --confirm | --rollback | --activate b
+
   # WSL2 + usbipd-win, all in one: attach the Pico, flash, re-attach the new app and open a serial monitor
   ./scripts/flash-uart --attach --wait --monitor output/ShellApp.bin
 """
@@ -36,6 +41,10 @@ CMD_BOOT = 0x05
 CMD_BOOTSEL = 0x06
 CMD_FAULT = 0x07
 CMD_SLOT = 0x08
+CMD_TABLE = 0x09
+CMD_ACTIVATE = 0x0A
+CMD_CONFIRM = 0x0B
+CMD_ROLLBACK = 0x0C
 
 STATUS_NAMES = {
     0x00: "Ok",
@@ -47,7 +56,19 @@ STATUS_NAMES = {
     0x06: "FlashFailed",
     0x07: "CrcMismatch",
     0x08: "InvalidApp",
+    0x09: "SlotBusy",
+    0x0A: "BadState",
+    0x0B: "NoFallback",
+    0x0C: "TableFailed",
 }
+
+STATUS_HINTS = {
+    0x09: "that slot is the running image (or the only way back from a trial); add --force to overwrite it anyway",
+    0x0A: "the slot is not in a state that allows this (see --status)",
+    0x0B: "there is no confirmed slot to go back to (see --status)",
+}
+
+SLOT_STATES = ("empty", "written", "trial", "confirmed", "bad")
 
 BAUD_MAP = {
     9600: termios.B9600,
@@ -169,7 +190,10 @@ def send_command(port: PosixSerial, cmd: int, seq: int, payload: bytes = b"", ti
 def check_ok(status: int, action: str) -> None:
     if status != 0:
         name = STATUS_NAMES.get(status, f"0x{status:02x}")
-        raise RuntimeError(f"{action} failed: bootloader returned {name} (0x{status:02x})")
+        hint = STATUS_HINTS.get(status)
+        raise RuntimeError(
+            f"{action} failed: bootloader returned {name} (0x{status:02x})" + (f": {hint}" if hint else "")
+        )
 
 
 def sync_ping(port: PosixSerial, wait: bool, timeout_s: float) -> tuple[int, int, int, int, int]:
@@ -265,7 +289,46 @@ def list_slots(port: PosixSerial) -> list[tuple[int, int]]:
     return slots
 
 
-def choose_slot(port: PosixSerial, image: bytes, wanted: str | None, fallback: tuple[int, int]) -> tuple[int, int, str]:
+def read_table(port: PosixSerial) -> dict | None:
+    """The bootloader's slot table, or None for a bootloader without one (it answers UnknownCommand)."""
+    status, payload = send_command(port, CMD_TABLE, 1, b"")
+    if status != 0 or len(payload) < 8:
+        return None
+    active, fallback, count, _, seq = struct.unpack_from("<BBBBI", payload, 0)
+    if len(payload) != 8 + 20 * count:
+        return None
+    slots = []
+    for i in range(count):
+        state, boots, _, _, offset, size, image_size, image_crc = struct.unpack_from("<BBBBIIII", payload, 8 + 20 * i)
+        slots.append(
+            {
+                "state": SLOT_STATES[state] if state < len(SLOT_STATES) else f"?{state}",
+                "boots_left": boots,
+                "base": 0x10000000 + offset,
+                "size": size,
+                "image_size": image_size,
+                "image_crc": image_crc,
+            }
+        )
+    return {"active": active, "fallback": fallback, "seq": seq, "slots": slots}
+
+
+def print_table(table: dict) -> None:
+    print(f"Slot table (record #{table['seq']}):")
+    for i, slot in enumerate(table["slots"]):
+        extra = f" ({slot['boots_left']} boots left)" if slot["state"] == "trial" else ""
+        image = f", image {slot['image_size']} B crc 0x{slot['image_crc']:08x}" if slot["image_size"] else ""
+        marks = (" <- active" if i == table["active"] else "") + (" <- fallback" if i == table["fallback"] else "")
+        print(
+            f"  {slot_name(i)}  0x{slot['base']:08x}  {slot['size'] // 1024:4d} KB  {slot['state']}{extra}{image}{marks}"
+        )
+
+
+def slot_letter(value: str) -> int:
+    return SLOT_NAMES.lower().index(value.lower())
+
+
+def choose_slot(port: PosixSerial, image: bytes, wanted: str | None, fallback: tuple[int, int]) -> tuple[int, int, str, int]:
     """Targets the slot the image was linked for, found from its reset vector (apps run in place from flash, so an
     image only works in the slot it was linked at). Returns (base, size, label). `wanted` ("a"/"b") only checks that
     the image really belongs there."""
@@ -273,7 +336,7 @@ def choose_slot(port: PosixSerial, image: bytes, wanted: str | None, fallback: t
     if not slots:
         if wanted is not None:
             raise RuntimeError("--slot needs a bootloader with application slots; reflash the bootloader")
-        return fallback[0], fallback[1], ""
+        return fallback[0], fallback[1], "", -1
     if len(image) < 8:
         raise RuntimeError("Binary is too small to hold a vector table")
     reset = struct.unpack_from("<I", image, 4)[0] & ~1
@@ -286,7 +349,7 @@ def choose_slot(port: PosixSerial, image: bytes, wanted: str | None, fallback: t
             f"The image is linked for slot {slot_name(found)} (reset vector 0x{reset:08x}), not slot {wanted.upper()}"
         )
     select_slot(port, found)
-    return slots[found][0], slots[found][1], slot_name(found)
+    return slots[found][0], slots[found][1], slot_name(found), found
 
 
 FAULT_REGISTERS = ("r0", "r1", "r2", "r3", "r12", "lr", "pc", "xpsr", "sp")
@@ -319,7 +382,7 @@ def main() -> None:
         "paths",
         nargs="*",
         metavar="[port] [binary]",
-        help="Serial device (e.g. /dev/ttyACM0) and the app .bin linked at 0x10008000 (e.g. output/BlinkApp.bin). "
+        help="Serial device (e.g. /dev/ttyACM0) and the app .bin linked for slot A or B (e.g. output/BlinkApp.bin). "
         "The port may be left out with --attach.",
     )
     parser.add_argument(
@@ -356,6 +419,32 @@ def main() -> None:
         "reset vector (build slot B images with the <Name>AppB targets).",
     )
     parser.add_argument("--no-boot", action="store_true", help="Flash & verify, but stay in bootloader without booting")
+    parser.add_argument("--status", action="store_true", help="Print the slot table (active slot, states) and exit")
+    parser.add_argument(
+        "--activate",
+        choices=("a", "b"),
+        type=str.lower,
+        help="Make this slot the one that boots (it must hold a verified image) and exit. Add --trial for a trial.",
+    )
+    parser.add_argument("--confirm", action="store_true", help="Confirm the active trial slot and exit")
+    parser.add_argument("--rollback", action="store_true", help="Switch back to the previous confirmed slot and exit")
+    parser.add_argument(
+        "--trial",
+        action="store_true",
+        help="Activate the flashed image as a trial: the app has 3 boots to confirm itself (rp2040::boot::confirm), "
+        "otherwise the bootloader returns to the previous slot. Without it the image is confirmed at once.",
+    )
+    parser.add_argument(
+        "--no-activate",
+        action="store_true",
+        help="Flash and verify only; leave the slot table alone (the image will not boot at power-up).",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Allow overwriting the slot that is running (or the only way back from a trial). There is no rollback "
+        "while it is being rewritten.",
+    )
     args = parser.parse_args()
 
     try:
@@ -363,9 +452,14 @@ def main() -> None:
     except ValueError as exc:
         parser.error(str(exc))
     args.binary = binary
-    if not args.ping and not args.bootsel and not args.binary:
-        parser.error("Provide a binary file path, or pass --ping / --bootsel")
-    if (args.monitor or args.monitor_uart) and (args.ping or args.bootsel):
+    table_commands = args.status or args.activate or args.confirm or args.rollback
+    if not args.ping and not args.bootsel and not table_commands and not args.binary:
+        parser.error("Provide a binary file path, or pass --ping / --bootsel / --status / --activate / --confirm / --rollback")
+    if table_commands and args.binary:
+        parser.error("--status / --activate / --confirm / --rollback do not take a binary; flash it in a separate run")
+    if args.trial and not args.binary and not args.activate:
+        parser.error("--trial goes with a binary or --activate")
+    if (args.monitor or args.monitor_uart) and (args.ping or args.bootsel or table_commands):
         parser.error("--monitor only applies when flashing a binary")
 
     attach = None
@@ -392,10 +486,21 @@ def main() -> None:
             f"page={page_size} B sector={sector_size} B"
         )
 
+        table = None if args.bootsel else read_table(port)
         if not args.bootsel:
-            report_last_fault(port, app_base)
+            # A crash in any slot is "the app"; only an address below the first slot is the bootloader's.
+            lowest = min((slot["base"] for slot in table["slots"]), default=app_base) if table else app_base
+            report_last_fault(port, lowest)
+
+        if table_commands:
+            if table is None:
+                raise RuntimeError("This bootloader has no slot table; reflash the bootloader")
+            run_table_command(port, args, table)
+            return
 
         if args.ping:
+            if table:
+                print_table(table)
             slots = list_slots(port)
             if slots:
                 names = (f"{slot_name(i)} 0x{base:08x} ({size // 1024} KB)" for i, (base, size) in enumerate(slots))
@@ -417,7 +522,7 @@ def main() -> None:
         image = bin_path.read_bytes()
         if not image:
             raise RuntimeError(f"Binary file is empty: {bin_path}")
-        app_base, app_max, slot_label = choose_slot(port, image, args.slot, (app_base, app_max))
+        app_base, app_max, slot_label, slot_index = choose_slot(port, image, args.slot, (app_base, app_max))
         if slot_label:
             print(f"Flashing slot {slot_label}: 0x{app_base:08x}, {app_max // 1024} KB")
         if len(image) > app_max:
@@ -427,7 +532,8 @@ def main() -> None:
         total_sectors = erase_size // sector_size
         for sector_idx in range(total_sectors):
             offset = sector_idx * sector_size
-            status, _ = send_command(port, CMD_ERASE, seq, struct.pack("<II", offset, sector_size), timeout=5.0)
+            erase_req = struct.pack("<II", offset, sector_size) + (b"\x01" if args.force else b"")
+            status, _ = send_command(port, CMD_ERASE, seq, erase_req, timeout=5.0)
             check_ok(status, f"ERASE @ 0x{offset:06x}")
             seq = (seq + 1) & 0xFF
             sys.stdout.write(f"\rErasing 0x{app_base:08x}: {sector_idx + 1}/{total_sectors} sectors")
@@ -455,6 +561,15 @@ def main() -> None:
         print(f"Verified CRC32: 0x{device_crc:08x} (MATCH)")
         seq = (seq + 1) & 0xFF
 
+        if table is not None and slot_index >= 0 and not args.no_activate:
+            status, _ = send_command(port, CMD_ACTIVATE, seq, bytes([slot_index, 1 if args.trial else 0]))
+            check_ok(status, "ACTIVATE")
+            seq = (seq + 1) & 0xFF
+            if args.trial:
+                print(f"Slot {slot_label} activated as a trial: the app must confirm itself within 3 boots.")
+            else:
+                print(f"Slot {slot_label} is now the active slot.")
+
         if not args.no_boot:
             status, _ = send_command(port, CMD_BOOT, seq, b"")
             check_ok(status, "BOOT")
@@ -462,6 +577,27 @@ def main() -> None:
 
     if (args.monitor or args.monitor_uart) and not args.no_boot:
         open_monitor(args, port_path, attach, usbipd)
+
+
+def run_table_command(port: PosixSerial, args: argparse.Namespace, table: dict) -> None:
+    """--status / --activate / --confirm / --rollback: one slot table operation, then show the result."""
+    if args.activate:
+        index = slot_letter(args.activate)
+        status, _ = send_command(port, CMD_ACTIVATE, 2, bytes([index, 1 if args.trial else 0]))
+        check_ok(status, f"ACTIVATE {args.activate.upper()}")
+    elif args.confirm:
+        status, _ = send_command(port, CMD_CONFIRM, 2, b"")
+        check_ok(status, "CONFIRM")
+    elif args.rollback:
+        status, _ = send_command(port, CMD_ROLLBACK, 2, b"")
+        check_ok(status, "ROLLBACK")
+    else:
+        print_table(table)
+        return
+    after = read_table(port)
+    if after:
+        print_table(after)
+    print("It takes effect at the next boot: reset the board (or let the bootloader time out).")
 
 
 def open_monitor(args: argparse.Namespace, port_path: str, attach, usbipd: str) -> None:

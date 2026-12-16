@@ -53,6 +53,12 @@ SECTIONS {
   } > RAM AT > FLASH
   _sidata = LOADADDR(.data);
 
+  /* End of what this image occupies in flash. A build can cap it with --defsym=__image_limit=<bytes from the start of
+   * flash> (the bootloader does: it must not grow into the slot table at 0xC000). */
+  __flash_image_end = _sidata + SIZEOF(.data);
+  ASSERT(DEFINED(__image_limit) ? (__flash_image_end <= ORIGIN(FLASH) + __image_limit) : 1,
+         "image does not fit below __image_limit")
+
   /* 6. Zero-initialized data in SRAM */
   .bss (NOLOAD) : ALIGN(4) {
     _sbss = .;

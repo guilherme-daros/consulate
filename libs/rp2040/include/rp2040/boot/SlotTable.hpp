@@ -1,0 +1,495 @@
+#ifndef CONSULATE_RP2040_BOOT_SLOT_TABLE_HPP
+#define CONSULATE_RP2040_BOOT_SLOT_TABLE_HPP
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+
+#include "rp2040/boot/Bytes.hpp"
+#include "rp2040/boot/Layout.hpp"
+#include "rp2040/hal/Flash.hpp"
+
+// The slot table: which application slot is active, in which state each slot is, and the rules that make an update
+// roll back by itself. Pure logic plus a small flash journal; the bootloader and the applications share this header.
+//
+// Slot states
+//   Empty      no image (erased, or never written)
+//   Written    a complete image whose CRC was verified, not activated
+//   Trial      activated but not yet confirmed by the application; it has `boots_left` boot attempts
+//   Confirmed  the application reported itself healthy (or was activated without a trial)
+//   Bad        failed its trial or its image is invalid
+//
+// Update:   write and verify the inactive slot -> activate(trial) -> reboot -> the app calls confirm().
+// Rollback: a trial slot that is not confirmed within `boots_left` boots, or whose image is invalid, is marked Bad and
+//           the previous Confirmed slot (`fallback`) becomes active again. Nothing is copied: both images stay in
+//           place, flipping `active` is a single table record.
+//
+// The table is a journal of 128-byte records in two 4 KB sectors. The newest record with a valid CRC wins. A record is
+// appended in the next blank 128-byte cell; when a sector is full the other one is erased and continues the journal.
+// A power cut therefore leaves either the previous record or the new one, never a mixture.
+
+namespace rp2040::boot {
+
+enum class SlotState : std::uint8_t {
+  Empty = 0u,
+  Written = 1u,
+  Trial = 2u,
+  Confirmed = 3u,
+  Bad = 4u,
+};
+
+inline constexpr std::uint8_t kNoSlot = 0xFFu;
+inline constexpr std::size_t kTableMaxSlots = 3u;
+inline constexpr std::uint8_t kDefaultTrialBoots = 3u;
+
+inline constexpr std::uint32_t kRecordSize = 128u;
+inline constexpr std::uint32_t kRecordsPerSector = kTableSectorSize / kRecordSize;
+inline constexpr std::uint32_t kRecordMagic = 0x42544C53u;  // "SLTB"
+inline constexpr std::uint8_t kRecordVersion = 1u;
+
+struct SlotEntry {
+  std::uint32_t offset = 0u;  // from the XIP base
+  std::uint32_t size = 0u;
+  std::uint32_t image_size = 0u;  // bytes of the verified image (0 while Empty)
+  std::uint32_t image_crc = 0u;   // CRC32 of those bytes as they sit in flash
+  std::uint32_t link_base = 0u;   // address the image was linked for (0 until images are relocatable)
+  std::uint32_t build_id = 0u;
+  SlotState state = SlotState::Empty;
+  std::uint8_t boots_left = 0u;  // remaining boot attempts while Trial
+
+  [[nodiscard]] constexpr bool operator==(const SlotEntry&) const noexcept = default;
+};
+
+struct TableRecord {
+  std::uint32_t seq = 0u;  // grows by one per record; the newest valid record wins
+  std::uint8_t slot_count = 0u;
+  std::uint8_t active = 0u;         // the slot the bootloader boots
+  std::uint8_t fallback = kNoSlot;  // a Confirmed slot to return to, or kNoSlot
+  std::array<SlotEntry, kTableMaxSlots> slots{};
+
+  [[nodiscard]] constexpr bool operator==(const TableRecord&) const noexcept = default;
+};
+
+enum class TableError : std::uint8_t {
+  None = 0u,
+  BadSlot,     // no such slot
+  Busy,        // the slot is protected: it is the running image or the only rollback target
+  BadState,    // the slot is not in a state that allows the operation
+  NoFallback,  // nothing to roll back to
+};
+
+[[nodiscard]] constexpr bool is_runnable(SlotState state) noexcept {
+  return state == SlotState::Trial || state == SlotState::Confirmed;
+}
+
+// ---- Record encoding ---------------------------------------------------------------------------------------------
+
+// Layout (little-endian): magic u32 | seq u32 | version u8 | slot_count u8 | active u8 | fallback u8 | reserved u32 |
+// slots (32 bytes each: offset, size, image_size, image_crc, link_base, build_id u32, state u8, boots_left u8, pad) |
+// CRC32 of everything before it in the last four bytes.
+inline constexpr std::size_t kSlotEntryBytes = 32u;
+inline constexpr std::size_t kSlotsOffset = 16u;
+inline constexpr std::size_t kRecordCrcOffset = kRecordSize - 4u;
+static_assert(kSlotsOffset + kTableMaxSlots * kSlotEntryBytes <= kRecordCrcOffset);
+
+[[nodiscard]] constexpr std::array<std::uint8_t, kRecordSize> encode_record(const TableRecord& rec) noexcept {
+  auto out = std::array<std::uint8_t, kRecordSize>{};
+  write_u32_le(&out[0], kRecordMagic);
+  write_u32_le(&out[4], rec.seq);
+  out[8] = kRecordVersion;
+  out[9] = rec.slot_count;
+  out[10] = rec.active;
+  out[11] = rec.fallback;
+  for (auto i = std::size_t{0u}; i < kTableMaxSlots; ++i) {
+    const auto& slot = rec.slots[i];
+    auto* p = &out[kSlotsOffset + i * kSlotEntryBytes];
+    write_u32_le(p + 0, slot.offset);
+    write_u32_le(p + 4, slot.size);
+    write_u32_le(p + 8, slot.image_size);
+    write_u32_le(p + 12, slot.image_crc);
+    write_u32_le(p + 16, slot.link_base);
+    write_u32_le(p + 20, slot.build_id);
+    p[24] = static_cast<std::uint8_t>(slot.state);
+    p[25] = slot.boots_left;
+  }
+  write_u32_le(&out[kRecordCrcOffset], crc32({out.data(), kRecordCrcOffset}));
+  return out;
+}
+
+// Decodes and validates one 128-byte cell. Anything that could make the bootloader pick or write a wrong place is
+// rejected: bad magic/version/CRC, an out-of-range or unaligned slot, overlapping slots, slots that start below the
+// first slot offset (inside the bootloader or the table), a bad state.
+[[nodiscard]] constexpr std::optional<TableRecord> decode_record(std::span<const std::uint8_t> bytes,
+                                                                 std::uint32_t flash_size) noexcept {
+  if (bytes.size() != kRecordSize) {
+    return std::nullopt;
+  }
+  if (read_u32_le(&bytes[0]) != kRecordMagic || bytes[8] != kRecordVersion) {
+    return std::nullopt;
+  }
+  if (read_u32_le(&bytes[kRecordCrcOffset]) != crc32({bytes.data(), kRecordCrcOffset})) {
+    return std::nullopt;
+  }
+  auto rec = TableRecord{};
+  rec.seq = read_u32_le(&bytes[4]);
+  rec.slot_count = bytes[9];
+  rec.active = bytes[10];
+  rec.fallback = bytes[11];
+  if (rec.slot_count == 0u || rec.slot_count > kTableMaxSlots || rec.active >= rec.slot_count) {
+    return std::nullopt;
+  }
+  if (rec.fallback != kNoSlot && (rec.fallback >= rec.slot_count || rec.fallback == rec.active)) {
+    return std::nullopt;
+  }
+  for (auto i = std::size_t{0u}; i < rec.slot_count; ++i) {
+    const auto* p = &bytes[kSlotsOffset + i * kSlotEntryBytes];
+    auto& slot = rec.slots[i];
+    slot.offset = read_u32_le(p + 0);
+    slot.size = read_u32_le(p + 4);
+    slot.image_size = read_u32_le(p + 8);
+    slot.image_crc = read_u32_le(p + 12);
+    slot.link_base = read_u32_le(p + 16);
+    slot.build_id = read_u32_le(p + 20);
+    if (p[24] > static_cast<std::uint8_t>(SlotState::Bad)) {
+      return std::nullopt;
+    }
+    slot.state = static_cast<SlotState>(p[24]);
+    slot.boots_left = p[25];
+    if (slot.offset < kFirstSlotOffset || (slot.offset % hal::kFlashSectorSize) != 0u || slot.size == 0u ||
+        (slot.size % hal::kFlashSectorSize) != 0u || slot.offset > flash_size || slot.size > flash_size - slot.offset ||
+        slot.image_size > slot.size) {
+      return std::nullopt;
+    }
+    for (auto j = std::size_t{0u}; j < i; ++j) {
+      const auto& other = rec.slots[j];
+      if (slot.offset < other.offset + other.size && other.offset < slot.offset + slot.size) {
+        return std::nullopt;  // overlapping slots
+      }
+    }
+  }
+  return rec;
+}
+
+// A freshly formatted record: slot 0 active, every slot Empty.
+[[nodiscard]] constexpr TableRecord make_default_record(std::span<const Slot> geometry) noexcept {
+  auto rec = TableRecord{};
+  rec.seq = 1u;
+  rec.slot_count = static_cast<std::uint8_t>(geometry.size() < kTableMaxSlots ? geometry.size() : kTableMaxSlots);
+  for (auto i = std::size_t{0u}; i < rec.slot_count; ++i) {
+    rec.slots[i].offset = geometry[i].offset;
+    rec.slots[i].size = geometry[i].size;
+  }
+  return rec;
+}
+
+// ---- State machine -----------------------------------------------------------------------------------------------
+// Pure transitions on a record. Each returns TableError::None and changes the record, or returns an error and leaves it
+// untouched. Nothing here touches flash.
+
+// A slot may not be erased or written while it is the running image, or while it is the only way back from a trial.
+[[nodiscard]] constexpr bool is_protected(const TableRecord& rec, std::uint8_t slot) noexcept {
+  if (slot >= rec.slot_count) {
+    return false;
+  }
+  if (slot == rec.active && is_runnable(rec.slots[slot].state)) {
+    return true;
+  }
+  return rec.slots[rec.active].state == SlotState::Trial && slot == rec.fallback;
+}
+
+// The slot is about to be rewritten: its old image is gone, so it becomes Empty (and stops being a rollback target).
+[[nodiscard]] constexpr TableError begin_rewrite(TableRecord& rec, std::uint8_t slot, bool force) noexcept {
+  if (slot >= rec.slot_count) {
+    return TableError::BadSlot;
+  }
+  if (is_protected(rec, slot) && !force) {
+    return TableError::Busy;
+  }
+  auto& entry = rec.slots[slot];
+  entry.state = SlotState::Empty;
+  entry.boots_left = 0u;
+  entry.image_size = 0u;
+  entry.image_crc = 0u;
+  entry.link_base = 0u;
+  entry.build_id = 0u;
+  if (rec.fallback == slot) {
+    rec.fallback = kNoSlot;
+  }
+  return TableError::None;
+}
+
+// The image in `slot` was written and its CRC verified. Only a slot that is not running changes (a runnable slot keeps
+// its state: verifying it again must not demote it).
+[[nodiscard]] constexpr TableError mark_written(TableRecord& rec, std::uint8_t slot, std::uint32_t image_size,
+                                                std::uint32_t image_crc) noexcept {
+  if (slot >= rec.slot_count) {
+    return TableError::BadSlot;
+  }
+  auto& entry = rec.slots[slot];
+  if (is_runnable(entry.state)) {
+    return TableError::None;
+  }
+  if (image_size == 0u || image_size > entry.size) {
+    return TableError::BadState;
+  }
+  entry.state = SlotState::Written;
+  entry.image_size = image_size;
+  entry.image_crc = image_crc;
+  entry.boots_left = 0u;
+  return TableError::None;
+}
+
+// Makes `slot` the one to boot. `trial`: it must confirm itself within `boots` boots or the previous Confirmed slot
+// takes over again; without `trial` the slot is Confirmed straight away (development flashing).
+[[nodiscard]] constexpr TableError activate(TableRecord& rec, std::uint8_t slot, bool trial,
+                                            std::uint8_t boots = kDefaultTrialBoots) noexcept {
+  if (slot >= rec.slot_count) {
+    return TableError::BadSlot;
+  }
+  auto& target = rec.slots[slot];
+  if (target.state != SlotState::Written && target.state != SlotState::Confirmed) {
+    return TableError::BadState;
+  }
+  if (trial && boots == 0u) {
+    return TableError::BadState;
+  }
+  if (slot != rec.active) {
+    auto& old = rec.slots[rec.active];
+    if (old.state == SlotState::Confirmed) {
+      rec.fallback = rec.active;  // the image we are leaving is the way back
+    } else if (old.state == SlotState::Trial) {
+      old.state = SlotState::Written;  // never confirmed, but a complete image; the earlier fallback stays
+      old.boots_left = 0u;
+    }
+    rec.active = slot;
+    if (rec.fallback == slot) {
+      rec.fallback = kNoSlot;
+    }
+  }
+  if (trial) {
+    target.state = SlotState::Trial;
+    target.boots_left = boots;
+  } else {
+    target.state = SlotState::Confirmed;
+    target.boots_left = 0u;
+  }
+  return TableError::None;
+}
+
+// The running application reports itself healthy.
+[[nodiscard]] constexpr TableError confirm(TableRecord& rec) noexcept {
+  auto& entry = rec.slots[rec.active];
+  if (entry.state == SlotState::Confirmed) {
+    return TableError::None;
+  }
+  if (entry.state != SlotState::Trial) {
+    return TableError::BadState;
+  }
+  entry.state = SlotState::Confirmed;
+  entry.boots_left = 0u;
+  return TableError::None;
+}
+
+// Switch back to the fallback slot. A trial that never confirmed is marked Bad; a confirmed slot stays Confirmed and
+// becomes the new fallback, so rolling back twice returns to where it started.
+[[nodiscard]] constexpr TableError rollback(TableRecord& rec) noexcept {
+  if (rec.fallback == kNoSlot || rec.fallback >= rec.slot_count ||
+      rec.slots[rec.fallback].state != SlotState::Confirmed) {
+    return TableError::NoFallback;
+  }
+  auto& leaving = rec.slots[rec.active];
+  const auto leaving_index = rec.active;
+  if (leaving.state == SlotState::Trial) {
+    leaving.state = SlotState::Bad;
+    leaving.boots_left = 0u;
+  }
+  rec.active = rec.fallback;
+  rec.fallback = (leaving.state == SlotState::Confirmed) ? leaving_index : kNoSlot;
+  return TableError::None;
+}
+
+// What the bootloader does at power-up.
+struct BootPlan {
+  std::uint8_t slot = kNoSlot;  // the slot to boot, or kNoSlot: nothing bootable, stay in the bootloader
+  TableRecord next{};           // the record after this boot attempt (trial boot used, or a rollback)
+  bool changed = false;         // `next` differs from the record and must be committed before booting
+};
+
+// `bootable(slot)` tells whether the image in the slot has a sane vector table. The active slot boots if it is
+// runnable; a Trial slot spends one of its boots_left. A Trial slot out of boots, or a runnable slot with a bad image,
+// is marked Bad and the Confirmed fallback takes over (that one is committed too, so the decision is stable across
+// reboots).
+template <typename Bootable>
+[[nodiscard]] constexpr BootPlan plan_boot(const TableRecord& rec, Bootable&& bootable) noexcept {
+  auto plan = BootPlan{.slot = kNoSlot, .next = rec, .changed = false};
+  auto& active = plan.next.slots[rec.active];
+
+  if (is_runnable(active.state)) {
+    const auto exhausted = active.state == SlotState::Trial && active.boots_left == 0u;
+    if (!exhausted && bootable(rec.active)) {
+      if (active.state == SlotState::Trial) {
+        --active.boots_left;
+        plan.changed = true;
+      }
+      plan.slot = rec.active;
+      return plan;
+    }
+    active.state = SlotState::Bad;
+    active.boots_left = 0u;
+    plan.changed = true;
+  }
+
+  const auto fallback = rec.fallback;
+  if (fallback != kNoSlot && fallback < rec.slot_count && rec.slots[fallback].state == SlotState::Confirmed &&
+      bootable(fallback)) {
+    plan.next.active = fallback;
+    plan.next.fallback = kNoSlot;
+    plan.changed = true;
+    plan.slot = fallback;
+  }
+  return plan;
+}
+
+// ---- Flash journal -----------------------------------------------------------------------------------------------
+
+// Stores the table in two sectors of `FlashBackend` (erase / program / read_view like hal::Flash). Single-threaded: the
+// caller must make sure nothing else is writing flash (on the device, IRQs are masked by the flash HAL and the second
+// core must be parked).
+template <typename FlashBackend>
+class SlotTableStore {
+ public:
+  explicit SlotTableStore(FlashBackend& flash, std::uint32_t offset = kTableOffset) noexcept
+      : flash_(flash), offset_(offset) {}
+
+  // Reads the newest valid record. False if there is none (blank or damaged table).
+  [[nodiscard]] bool load() noexcept {
+    valid_ = false;
+    auto best_sector = std::uint32_t{0u};
+    auto best_index = std::uint32_t{0u};
+    for (auto sector = std::uint32_t{0u}; sector < kTableSectors; ++sector) {
+      for (auto index = std::uint32_t{0u}; index < kRecordsPerSector; ++index) {
+        const auto decoded = decode_record(cell(sector, index), FlashBackend::kTotalSize);
+        if (decoded.has_value() && (!valid_ || decoded->seq > record_.seq)) {
+          record_ = *decoded;
+          best_sector = sector;
+          best_index = index;
+          valid_ = true;
+        }
+      }
+    }
+    if (!valid_) {
+      return false;
+    }
+    // Continue after the newest record, skipping a torn cell if there is one.
+    sector_ = best_sector;
+    next_ = kRecordsPerSector;
+    for (auto index = best_index + 1u; index < kRecordsPerSector; ++index) {
+      if (is_blank(cell(sector_, index))) {
+        next_ = index;
+        break;
+      }
+    }
+    return true;
+  }
+
+  // Erases both sectors and writes a record with every slot Empty and the first slot active.
+  [[nodiscard]] bool format(std::span<const Slot> geometry) noexcept {
+    valid_ = false;
+    for (auto sector = std::uint32_t{0u}; sector < kTableSectors; ++sector) {
+      if (!flash_.erase(offset_ + sector * kTableSectorSize, kTableSectorSize)) {
+        return false;
+      }
+    }
+    const auto rec = make_default_record(geometry);
+    if (!write_cell(0u, 0u, rec)) {
+      return false;
+    }
+    record_ = rec;
+    sector_ = 0u;
+    next_ = 1u;
+    valid_ = true;
+    return true;
+  }
+
+  // Loads the table, formatting a blank or damaged one.
+  [[nodiscard]] bool load_or_format(std::span<const Slot> geometry) noexcept { return load() || format(geometry); }
+
+  // Appends `next` (its seq is set here) as the new current record. On failure the current record is unchanged.
+  [[nodiscard]] bool commit(TableRecord next) noexcept {
+    if (!valid_) {
+      return false;
+    }
+    next.seq = record_.seq + 1u;
+    auto sector = sector_;
+    auto index = next_;
+    if (index >= kRecordsPerSector) {
+      // Sector full: the other one is erased first. The newest record stays valid in this sector until the new one is
+      // written, so a power cut in between loses nothing.
+      sector = (sector_ + 1u) % kTableSectors;
+      if (!flash_.erase(offset_ + sector * kTableSectorSize, kTableSectorSize)) {
+        return false;
+      }
+      index = 0u;
+      sector_ = sector;  // the erase destroyed what was there; the cursor must follow
+      next_ = 0u;
+    }
+    next_ = index + 1u;  // even a failed write may leave the cell dirty
+    if (!write_cell(sector, index, next)) {
+      return false;
+    }
+    record_ = next;
+    return true;
+  }
+
+  [[nodiscard]] bool valid() const noexcept { return valid_; }
+  [[nodiscard]] const TableRecord& record() const noexcept { return record_; }
+
+ private:
+  [[nodiscard]] std::span<const std::uint8_t> cell(std::uint32_t sector, std::uint32_t index) const noexcept {
+    return flash_.read_view(offset_ + sector * kTableSectorSize + index * kRecordSize, kRecordSize);
+  }
+
+  [[nodiscard]] static bool is_blank(std::span<const std::uint8_t> bytes) noexcept {
+    if (bytes.empty()) {
+      return false;
+    }
+    for (const auto byte : bytes) {
+      if (byte != 0xFFu) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // Programs one cell. Flash programs whole 256-byte pages, but writing 0xFF leaves a cell unchanged, so the
+  // neighbouring cell in the page is not disturbed. The result is read back and compared.
+  [[nodiscard]] bool write_cell(std::uint32_t sector, std::uint32_t index, const TableRecord& rec) noexcept {
+    constexpr auto kCellsPerPage = hal::kFlashPageSize / kRecordSize;
+    auto page = std::array<std::uint8_t, hal::kFlashPageSize>{};
+    page.fill(0xFFu);
+    const auto bytes = encode_record(rec);
+    const auto within = (index % kCellsPerPage) * kRecordSize;
+    for (auto i = std::size_t{0u}; i < kRecordSize; ++i) {
+      page[within + i] = bytes[i];
+    }
+    const auto page_offset = offset_ + sector * kTableSectorSize + (index / kCellsPerPage) * hal::kFlashPageSize;
+    if (!flash_.program(page_offset, page)) {
+      return false;
+    }
+    const auto back = decode_record(cell(sector, index), FlashBackend::kTotalSize);
+    return back.has_value() && *back == rec;
+  }
+
+  FlashBackend& flash_;
+  std::uint32_t offset_;
+  TableRecord record_{};
+  bool valid_ = false;
+  std::uint32_t sector_ = 0u;  // sector holding the newest record
+  std::uint32_t next_ = 0u;    // next blank cell in that sector (kRecordsPerSector: full)
+};
+
+}  // namespace rp2040::boot
+
+#endif

@@ -7,16 +7,17 @@
 #include <cstdint>
 #include <span>
 
+#include "rp2040/boot/Bytes.hpp"
 #include "rp2040/boot/FaultReport.hpp"
+#include "rp2040/boot/Layout.hpp"
+#include "rp2040/boot/SlotTable.hpp"
 #include "rp2040/hal/Bootrom.hpp"
 #include "rp2040/hal/Flash.hpp"
 #include "rp2040/regs/Nvic.hpp"
 
 // Framed binary UART bootloader protocol & engine for RP2040.
 //
-// Flash layout (2 MB Pico Flash):
-//   0x10000000 .. 0x10007FFF  (32 KB)   : UART Bootloader (boot2 + vectors + bootloader)
-//   0x10008000 .. 0x101FFFFF  (2016 KB) : Application Slot (starts directly at app .vectors)
+// Flash layout: see rp2040/boot/Layout.hpp (bootloader, slot table, application slots A and B).
 //
 // Frame format (all multi-byte fields little-endian):
 //   [0x52, 0x50, cmd_or_status(u8), seq(u8), len(u16), payload(len bytes), crc32(u32)]
@@ -25,40 +26,31 @@
 
 namespace rp2040::boot {
 
-inline constexpr std::uint8_t kFrameMagic0 = 0x52u;  // 'R'
-inline constexpr std::uint8_t kFrameMagic1 = 0x50u;  // 'P'
-inline constexpr std::uint32_t kProtocolVersion = 1u;
+inline constexpr std::uint8_t kFrameMagic0 = 0x52u;    // 'R'
+inline constexpr std::uint8_t kFrameMagic1 = 0x50u;    // 'P'
+inline constexpr std::uint32_t kProtocolVersion = 2u;  // 2: slot table commands (Table, Activate, Confirm, Rollback)
 
-inline constexpr std::uint32_t kBootloaderSlotSize = 32u * 1024u;
-inline constexpr std::uint32_t kAppFlashOffset = kBootloaderSlotSize;  // 0x00008000
 inline constexpr std::uintptr_t kAppXipBase = hal::kFlashXipBase + kAppFlashOffset;
 inline constexpr std::uint32_t kAppMaxSize = hal::kFlashSizeBytes - kAppFlashOffset;
-
-// An application slot: where it starts in flash (offset from the XIP base) and how much room it has. Apps run in place
-// from flash and are not position-independent, so an image is linked for exactly one slot (see rp2040_app.ld).
-struct Slot {
-  std::uint32_t offset = 0u;
-  std::uint32_t size = 0u;
-};
-
-// The two default slots: A directly after the bootloader, B in the second megabyte. Both start on a sector boundary.
-inline constexpr Slot kSlotA{kAppFlashOffset, 992u * 1024u};  // 0x10008000 .. 0x100FFFFF
-inline constexpr Slot kSlotB{1024u * 1024u, 1024u * 1024u};   // 0x10100000 .. 0x101FFFFF
-inline constexpr std::array<Slot, 2> kDefaultSlots{kSlotA, kSlotB};
-inline constexpr std::size_t kMaxSlots = 4u;
 
 inline constexpr std::uintptr_t kSramBase = 0x20000000u;
 inline constexpr std::uintptr_t kSramEnd = 0x20042000u;
 
-// Largest response payload (the fault report is the longest).
-inline constexpr std::size_t kMaxResponsePayloadSize = kFaultReportBytes;
+// The Table reply: a fixed header and one entry per table slot.
+inline constexpr std::size_t kTableReplyHeaderBytes = 8u;
+inline constexpr std::size_t kTableReplyEntryBytes = 20u;
+inline constexpr std::size_t kTableReplyBytes = kTableReplyHeaderBytes + kTableMaxSlots * kTableReplyEntryBytes;
+
+// Largest response payload (the Table reply or the fault report).
+inline constexpr std::size_t kMaxResponsePayloadSize =
+    kTableReplyBytes > kFaultReportBytes ? kTableReplyBytes : kFaultReportBytes;
 
 // Maximum payload: WRITE carries 4-byte offset + 256-byte flash page = 260 bytes.
 inline constexpr std::size_t kMaxPayloadSize = 4u + hal::kFlashPageSize;
 
 enum class Command : std::uint8_t {
   Ping = 0x01u,
-  Erase = 0x02u,
+  Erase = 0x02u,  // payload: [offset u32, size u32] and an optional flags byte (0x01: allow erasing a protected slot)
   Write = 0x03u,
   Verify = 0x04u,
   Boot = 0x05u,
@@ -66,6 +58,13 @@ enum class Command : std::uint8_t {
   Fault = 0x07u,  // reply payload: the last HardFault (kFaultReportBytes bytes), or empty if there is none
   Slot = 0x08u,   // payload: slot index (u8). Makes it the target of Ping/Erase/Write/Verify/Boot and replies
                   // [slot count, slot base, slot size] (u32 each); an index past the last slot is OutOfBounds.
+
+  // Slot table commands (a bootloader built with a slot table; others answer UnknownCommand).
+  Table = 0x09u,     // reply: [active u8, fallback u8 (0xFF none), slot count u8, 0, seq u32] then per slot
+                     // [state u8, boots_left u8, 0, 0, offset, size, image_size, image_crc (u32 each)]
+  Activate = 0x0Au,  // payload: [slot u8, trial u8]. A Written or Confirmed slot becomes the one to boot.
+  Confirm = 0x0Bu,   // the active Trial slot becomes Confirmed
+  Rollback = 0x0Cu,  // the Confirmed fallback becomes active again
 };
 
 enum class Status : std::uint8_t {
@@ -78,45 +77,11 @@ enum class Status : std::uint8_t {
   FlashFailed = 0x06u,
   CrcMismatch = 0x07u,
   InvalidApp = 0x08u,
+  SlotBusy = 0x09u,     // the slot is the running image / the only rollback target (Erase flag 0x01 forces it)
+  BadState = 0x0Au,     // the slot is not in a state that allows this (Activate of an Empty slot, Confirm of a Bad one)
+  NoFallback = 0x0Bu,   // Rollback with no Confirmed slot to return to
+  TableFailed = 0x0Cu,  // the slot table could not be written
 };
-
-// Standard IEEE 802.3 CRC32 (matches Python zlib.crc32 & Ethernet/ZIP).
-[[nodiscard]] constexpr std::uint32_t crc32_update(std::uint32_t crc, std::span<const std::uint8_t> data) noexcept {
-  crc = ~crc;
-  for (const std::uint8_t byte : data) {
-    crc ^= static_cast<std::uint32_t>(byte);
-    for (int bit = 0; bit < 8; ++bit) {
-      const std::uint32_t mask = -(crc & 1u);
-      crc = (crc >> 1u) ^ (0xEDB88320u & mask);
-    }
-  }
-  return ~crc;
-}
-
-[[nodiscard]] constexpr std::uint32_t crc32(std::span<const std::uint8_t> data) noexcept {
-  return crc32_update(0u, data);
-}
-
-[[nodiscard]] constexpr std::uint16_t read_u16_le(const std::uint8_t* p) noexcept {
-  return static_cast<std::uint16_t>(p[0]) | (static_cast<std::uint16_t>(p[1]) << 8u);
-}
-
-[[nodiscard]] constexpr std::uint32_t read_u32_le(const std::uint8_t* p) noexcept {
-  return static_cast<std::uint32_t>(p[0]) | (static_cast<std::uint32_t>(p[1]) << 8u) |
-         (static_cast<std::uint32_t>(p[2]) << 16u) | (static_cast<std::uint32_t>(p[3]) << 24u);
-}
-
-constexpr void write_u16_le(std::uint8_t* p, std::uint16_t v) noexcept {
-  p[0] = static_cast<std::uint8_t>(v & 0xffu);
-  p[1] = static_cast<std::uint8_t>((v >> 8u) & 0xffu);
-}
-
-constexpr void write_u32_le(std::uint8_t* p, std::uint32_t v) noexcept {
-  p[0] = static_cast<std::uint8_t>(v & 0xffu);
-  p[1] = static_cast<std::uint8_t>((v >> 8u) & 0xffu);
-  p[2] = static_cast<std::uint8_t>((v >> 16u) & 0xffu);
-  p[3] = static_cast<std::uint8_t>((v >> 24u) & 0xffu);
-}
 
 // Validates the Cortex-M0+ initial vector table entries [MSP, Reset_Handler] of an app slot.
 [[nodiscard]] constexpr bool is_valid_app_header(std::uint32_t initial_sp, std::uint32_t reset_handler,
@@ -202,6 +167,50 @@ class UartBootloaderEngine {
     select_slot(ctx_, initial < ctx_.slot_count ? initial : 0u);
   }
 
+  // With a slot table: geometry and states come from `table` (already loaded or formatted). The engine boots what the
+  // table says (see plan_boot): `boot_other` instead targets the slot that is not active, once, without touching the
+  // table (the GP15 override). Host commands then keep the table up to date (Erase empties a slot, Verify marks it
+  // Written, Activate / Confirm / Rollback change the state machine) and refuse to overwrite the running image.
+  UartBootloaderEngine(Transport& transport, FlashBackend& flash, Actions& actions, SlotTableStore<FlashBackend>& table,
+                       bool boot_other = false) noexcept
+      : ctx_{transport, flash, actions, 0u, 0u}, sm_{ctx_} {
+    ctx_.table = &table;
+    const auto& rec = table.record();
+    ctx_.slot_count = rec.slot_count < kMaxSlots ? rec.slot_count : kMaxSlots;
+    for (auto i = std::size_t{0u}; i < ctx_.slot_count; ++i) {
+      ctx_.slots[i] = Slot{rec.slots[i].offset, rec.slots[i].size};
+    }
+    select_slot(ctx_, rec.active);
+    if (boot_other && ctx_.slot_count > 1u) {
+      const auto other = (static_cast<std::size_t>(rec.active) + 1u) % ctx_.slot_count;
+      select_slot(ctx_, other);
+      ctx_.auto_ready = image_ok(ctx_, other);
+      return;
+    }
+    ctx_.plan = plan_boot(rec, [this](std::size_t index) noexcept { return image_ok(ctx_, index); });
+    ctx_.plan_applies = true;
+    ctx_.auto_ready = ctx_.plan.slot != kNoSlot;
+    if (ctx_.auto_ready) {
+      select_slot(ctx_, ctx_.plan.slot);
+    }
+  }
+
+  // Whether power-up should boot on its own: the table's choice has a bootable image (without a table: the target
+  // slot has one).
+  [[nodiscard]] bool auto_boot_ready() const noexcept {
+    return ctx_.table != nullptr ? ctx_.auto_ready : has_valid_app_in(ctx_);
+  }
+
+  // Applies the table's decision for an automatic boot (spends a trial boot, or records a rollback) and returns the
+  // address to boot. A table that cannot be written does not stop the boot.
+  [[nodiscard]] std::uintptr_t commit_auto_boot() noexcept {
+    if (ctx_.table != nullptr && ctx_.plan_applies && ctx_.plan.changed) {
+      (void)ctx_.table->commit(ctx_.plan.next);
+      ctx_.plan.changed = false;
+    }
+    return target_base();
+  }
+
   // Whether the target slot holds a bootable image.
   [[nodiscard]] bool has_valid_app() const noexcept { return has_valid_app_in(ctx_); }
 
@@ -237,6 +246,10 @@ class UartBootloaderEngine {
     std::array<Slot, kMaxSlots> slots{};
     std::size_t slot_count = 1u;
     std::size_t target = 0u;
+    SlotTableStore<FlashBackend>* table = nullptr;
+    BootPlan plan{};
+    bool plan_applies = false;  // `plan` is the table's decision for an automatic boot (not the GP15 override)
+    bool auto_ready = false;
 
     bool host_synced = false;
     bool frame_done = false;
@@ -257,6 +270,22 @@ class UartBootloaderEngine {
         return Status::FlashFailed;
     }
     return Status::FlashFailed;
+  }
+
+  static Status map_table_error(TableError err) noexcept {
+    switch (err) {
+      case TableError::None:
+        return Status::Ok;
+      case TableError::BadSlot:
+        return Status::OutOfBounds;
+      case TableError::Busy:
+        return Status::SlotBusy;
+      case TableError::BadState:
+        return Status::BadState;
+      case TableError::NoFallback:
+        return Status::NoFallback;
+    }
+    return Status::BadState;
   }
 
   static void send_response(Context& ctx, Status status, std::uint8_t seq,
@@ -316,6 +345,15 @@ class UartBootloaderEngine {
       case Command::Slot:
         handle_slot(ctx, seq, payload);
         return;
+      case Command::Table:
+      case Command::Activate:
+      case Command::Confirm:
+      case Command::Rollback:
+        if (ctx.table != nullptr) {
+          handle_table_command(ctx, cmd, seq, payload);
+          return;
+        }
+        break;
     }
     send_response(ctx, Status::UnknownCommand, seq, {});
   }
@@ -367,15 +405,29 @@ class UartBootloaderEngine {
   }
 
   static void handle_erase(Context& ctx, std::uint8_t seq, std::span<const std::uint8_t> payload) noexcept {
-    if (payload.size() != 8u) {
+    if (payload.size() != 8u && payload.size() != 9u) {
       send_response(ctx, Status::InvalidLength, seq, {});
       return;
     }
     const auto rel_offset = read_u32_le(&payload[0]);
     const auto size = read_u32_le(&payload[4]);
+    const auto force = payload.size() == 9u && (payload[8] & 0x01u) != 0u;
     if (rel_offset > ctx.app_max_size || size > (ctx.app_max_size - rel_offset)) {
       send_response(ctx, Status::OutOfBounds, seq, {});
       return;
+    }
+    // The slot stops being a valid image before its first sector is erased, so a power cut mid-erase never leaves a
+    // Written / Confirmed slot with half an image.
+    if (ctx.table != nullptr) {
+      auto next = ctx.table->record();
+      if (const auto err = begin_rewrite(next, static_cast<std::uint8_t>(ctx.target), force); err != TableError::None) {
+        send_response(ctx, map_table_error(err), seq, {});
+        return;
+      }
+      if (!(next == ctx.table->record()) && !ctx.table->commit(next)) {
+        send_response(ctx, Status::TableFailed, seq, {});
+        return;
+      }
     }
     // A new image makes the old crash report meaningless (only once the request is known to be in range).
     if constexpr (requires(Actions& actions) { actions.clear_fault(); }) {
@@ -402,6 +454,10 @@ class UartBootloaderEngine {
     }
     if (rel_offset > ctx.app_max_size || hal::kFlashPageSize > (ctx.app_max_size - rel_offset)) {
       send_response(ctx, Status::OutOfBounds, seq, {});
+      return;
+    }
+    if (ctx.table != nullptr && is_protected(ctx.table->record(), static_cast<std::uint8_t>(ctx.target))) {
+      send_response(ctx, Status::SlotBusy, seq, {});
       return;
     }
 
@@ -439,6 +495,14 @@ class UartBootloaderEngine {
       send_response(ctx, Status::CrcMismatch, seq, crc_reply);
       return;
     }
+    if (ctx.table != nullptr) {
+      auto next = ctx.table->record();
+      if (mark_written(next, static_cast<std::uint8_t>(ctx.target), size, actual_crc) == TableError::None &&
+          !(next == ctx.table->record()) && !ctx.table->commit(next)) {
+        send_response(ctx, Status::TableFailed, seq, {});
+        return;
+      }
+    }
     send_response(ctx, Status::Ok, seq, crc_reply);
   }
 
@@ -446,6 +510,15 @@ class UartBootloaderEngine {
     if (!has_valid_app_in(ctx)) {
       send_response(ctx, Status::InvalidApp, seq, {});
       return;
+    }
+    // Booting the active Trial slot by hand spends a trial boot like a power-up would.
+    if (ctx.table != nullptr) {
+      auto next = ctx.table->record();
+      auto& entry = next.slots[ctx.target];
+      if (ctx.target == next.active && entry.state == SlotState::Trial && entry.boots_left > 0u) {
+        --entry.boots_left;
+        (void)ctx.table->commit(next);
+      }
     }
     send_response(ctx, Status::Ok, seq, {});
     ctx.transport.flush();
@@ -462,14 +535,80 @@ class UartBootloaderEngine {
     ctx.actions.enter_bootsel();
   }
 
-  [[nodiscard]] static bool has_valid_app_in(const Context& ctx) noexcept {
-    const auto hdr = ctx.flash.read_view(ctx.app_offset, 8u);
+  [[nodiscard]] static bool has_valid_app_in(const Context& ctx) noexcept { return image_ok(ctx, ctx.target); }
+
+  // Whether slot `index` starts with a sane vector table (initial SP in SRAM, Thumb reset vector inside the slot).
+  [[nodiscard]] static bool image_ok(const Context& ctx, std::size_t index) noexcept {
+    if (index >= ctx.slot_count) {
+      return false;
+    }
+    const auto& slot = ctx.slots[index];
+    const auto hdr = ctx.flash.read_view(slot.offset, 8u);
     if (hdr.size() < 8u) {
       return false;
     }
     const auto sp = read_u32_le(&hdr[0]);
     const auto reset_vec = read_u32_le(&hdr[4]);
-    return is_valid_app_header(sp, reset_vec, hal::kFlashXipBase + ctx.app_offset, ctx.app_max_size);
+    return is_valid_app_header(sp, reset_vec, hal::kFlashXipBase + slot.offset, slot.size);
+  }
+
+  static void handle_table_command(Context& ctx, Command cmd, std::uint8_t seq,
+                                   std::span<const std::uint8_t> payload) noexcept {
+    auto next = ctx.table->record();
+    auto err = TableError::None;
+    switch (cmd) {
+      case Command::Table:
+        send_table(ctx, seq);
+        return;
+      case Command::Activate:
+        if (payload.size() != 2u || payload[1] > 1u) {
+          send_response(ctx, Status::InvalidLength, seq, {});
+          return;
+        }
+        if (!image_ok(ctx, payload[0])) {
+          send_response(ctx, payload[0] >= ctx.slot_count ? Status::OutOfBounds : Status::InvalidApp, seq, {});
+          return;
+        }
+        err = activate(next, payload[0], payload[1] == 1u);
+        break;
+      case Command::Confirm:
+        err = confirm(next);
+        break;
+      default:  // Rollback
+        err = rollback(next);
+        break;
+    }
+    if (err != TableError::None) {
+      send_response(ctx, map_table_error(err), seq, {});
+      return;
+    }
+    if (!(next == ctx.table->record()) && !ctx.table->commit(next)) {
+      send_response(ctx, Status::TableFailed, seq, {});
+      return;
+    }
+    send_response(ctx, Status::Ok, seq, {});
+  }
+
+  static void send_table(Context& ctx, std::uint8_t seq) noexcept {
+    const auto& rec = ctx.table->record();
+    auto reply = std::array<std::uint8_t, kTableReplyBytes>{};
+    reply[0] = rec.active;
+    reply[1] = rec.fallback;
+    reply[2] = rec.slot_count;
+    write_u32_le(&reply[4], rec.seq);
+    for (auto i = std::size_t{0u}; i < rec.slot_count; ++i) {
+      auto* p = &reply[kTableReplyHeaderBytes + i * kTableReplyEntryBytes];
+      const auto& slot = rec.slots[i];
+      p[0] = static_cast<std::uint8_t>(slot.state);
+      p[1] = slot.boots_left;
+      write_u32_le(p + 4, slot.offset);
+      write_u32_le(p + 8, slot.size);
+      write_u32_le(p + 12, slot.image_size);
+      write_u32_le(p + 16, slot.image_crc);
+    }
+    send_response(
+        ctx, Status::Ok, seq,
+        std::span<const std::uint8_t>{reply.data(), kTableReplyHeaderBytes + rec.slot_count * kTableReplyEntryBytes});
   }
 
   struct RxTransitionTable {
