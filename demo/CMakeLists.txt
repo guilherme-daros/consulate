@@ -62,6 +62,7 @@ add_rp2040_demo(Shell          SOURCES   shell/Main.cpp               USB_STDIO 
 # --- UART-Bootloaded App Slot Binaries (linked at 0x10008000 -> output/*App.bin) ---
 if(DEMO_BACKEND STREQUAL "baremetal")
   add_rp2040_bootloaded_app(Blink      SOURCES blink/Main.cpp)
+  add_rp2040_bootloaded_app(Blink      SLOT_B SOURCES blink/Main.cpp)
   add_rp2040_bootloaded_app(Pwm        SOURCES pwm/Main.cpp)
   add_rp2040_bootloaded_app(AsyncBlink SOURCES async_blink/Main.cpp)
   add_rp2040_bootloaded_app(UsbSerial  SOURCES usb_serial/BareMetalMain.cpp USB_STDIO)
@@ -74,4 +75,5 @@ if(DEMO_BACKEND STREQUAL "baremetal")
   add_rp2040_bootloaded_app(AsyncConsole SOURCES async_console/Main.cpp     USB_STDIO)
   add_rp2040_bootloaded_app(AsyncMulticore SOURCES async_multicore/Main.cpp USB_STDIO)
   add_rp2040_bootloaded_app(Shell      SOURCES shell/Main.cpp               USB_STDIO FAULT_REPORT)
+  add_rp2040_bootloaded_app(Shell      SLOT_B SOURCES shell/Main.cpp        USB_STDIO FAULT_REPORT)
 endif()

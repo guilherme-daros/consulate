@@ -1,23 +1,28 @@
-/* Standalone bare-metal RP2040 Application Linker Script (loaded by UART Bootloader at 0x10008000).
+/* Standalone bare-metal RP2040 Application Linker Script (loaded by the UART Bootloader into an app slot).
  *
  * Flash layout:
  *   0x10000000 .. 0x10007FFF  (32 KB)   : UART Bootloader (owns boot2_w25q080)
- *   0x10008000 .. 0x101FFFFF  (2016 KB) : Application Slot (starts directly at .vectors)
+ *   0x10008000 .. 0x100FFFFF  (992 KB)  : Application slot A (starts directly at .vectors) <- default
+ *   0x10100000 .. 0x101FFFFF  (1024 KB) : Application slot B
+ *
+ * Apps run in place from flash and are not position-independent, so an image is linked for one slot. The slot comes from
+ * the linker symbols __slot_origin and __slot_length (CMake passes them with --defsym for slot B); without them the image
+ * is built for slot A. The bootloader's slot table (rp2040/boot/UartBootProtocol.hpp) must agree.
  */
 
 MEMORY {
-  FLASH (rx)  : ORIGIN = 0x10008000, LENGTH = 2016K
+  FLASH (rx)  : ORIGIN = DEFINED(__slot_origin) ? __slot_origin : 0x10008000, LENGTH = DEFINED(__slot_length) ? __slot_length : 992K
   RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 256K
 }
 
 ENTRY(Reset_Handler)
 
 SECTIONS {
-  /* 1. Cortex-M0+ vector table directly at 0x10008000 (256-byte aligned for VTOR) */
+  /* 1. Cortex-M0+ vector table directly at the start of the slot (256-byte aligned for VTOR) */
   .vectors ORIGIN(FLASH) : ALIGN(256) {
     KEEP(*(.vectors))
   } > FLASH
-  ASSERT(. >= ORIGIN(FLASH) + 0xC0, ".vectors must be present at 0x10008000!")
+  ASSERT(. >= ORIGIN(FLASH) + 0xC0, ".vectors must be present at the start of the app slot!")
 
   /* 2. Code & read-only data in XIP Flash */
   .text : ALIGN(4) {

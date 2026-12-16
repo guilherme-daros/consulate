@@ -34,6 +34,19 @@ inline constexpr std::uint32_t kAppFlashOffset = kBootloaderSlotSize;  // 0x0000
 inline constexpr std::uintptr_t kAppXipBase = hal::kFlashXipBase + kAppFlashOffset;
 inline constexpr std::uint32_t kAppMaxSize = hal::kFlashSizeBytes - kAppFlashOffset;
 
+// An application slot: where it starts in flash (offset from the XIP base) and how much room it has. Apps run in place
+// from flash and are not position-independent, so an image is linked for exactly one slot (see rp2040_app.ld).
+struct Slot {
+  std::uint32_t offset = 0u;
+  std::uint32_t size = 0u;
+};
+
+// The two default slots: A directly after the bootloader, B in the second megabyte. Both start on a sector boundary.
+inline constexpr Slot kSlotA{kAppFlashOffset, 992u * 1024u};  // 0x10008000 .. 0x100FFFFF
+inline constexpr Slot kSlotB{1024u * 1024u, 1024u * 1024u};   // 0x10100000 .. 0x101FFFFF
+inline constexpr std::array<Slot, 2> kDefaultSlots{kSlotA, kSlotB};
+inline constexpr std::size_t kMaxSlots = 4u;
+
 inline constexpr std::uintptr_t kSramBase = 0x20000000u;
 inline constexpr std::uintptr_t kSramEnd = 0x20042000u;
 
@@ -51,6 +64,8 @@ enum class Command : std::uint8_t {
   Boot = 0x05u,
   Bootsel = 0x06u,
   Fault = 0x07u,  // reply payload: the last HardFault (kFaultReportBytes bytes), or empty if there is none
+  Slot = 0x08u,   // payload: slot index (u8). Makes it the target of Ping/Erase/Write/Verify/Boot and replies
+                  // [slot count, slot base, slot size] (u32 each); an index past the last slot is OutOfBounds.
 };
 
 enum class Status : std::uint8_t {
@@ -153,7 +168,7 @@ constexpr void write_u32_le(std::uint8_t* p, std::uint32_t v) noexcept {
 }
 
 struct HardwareBootActions {
-  [[noreturn]] void boot_app() const noexcept { chainload_app(kAppXipBase); }
+  [[noreturn]] void boot_app(std::uintptr_t app_xip_base) const noexcept { chainload_app(app_xip_base); }
   [[noreturn]] void enter_bootsel() const noexcept { hal::bootrom::reset_usb_boot(); }
 };
 
@@ -161,25 +176,37 @@ struct HardwareBootActions {
 // Parameterized over:
 //   - Transport: provides `void write_bytes(std::span<const std::uint8_t>)` and `void flush()`
 //   - FlashBackend: provides `erase(offset, size)`, `program(offset, span)`, `read_view(offset, size)`, `kTotalSize`
-//   - Actions: provides `void boot_app()` and `void enter_bootsel()`
+//   - Actions: provides `void boot_app(std::uintptr_t app_xip_base)` (or `void boot_app()` for a single slot) and
+//     `void enter_bootsel()`
 template <typename Transport, typename FlashBackend, typename Actions = HardwareBootActions>
 class UartBootloaderEngine {
  public:
+  // One slot: from `app_flash_offset` to the end of flash.
   UartBootloaderEngine(Transport& transport, FlashBackend& flash, Actions& actions,
                        std::uint32_t app_flash_offset = kAppFlashOffset) noexcept
       : ctx_{transport, flash, actions, app_flash_offset,
              (FlashBackend::kTotalSize > app_flash_offset) ? (FlashBackend::kTotalSize - app_flash_offset) : 0u},
-        sm_{ctx_} {}
-
-  [[nodiscard]] bool has_valid_app() const noexcept {
-    const auto hdr = ctx_.flash.read_view(ctx_.app_offset, 8u);
-    if (hdr.size() < 8u) {
-      return false;
-    }
-    const auto sp = read_u32_le(&hdr[0]);
-    const auto reset_vec = read_u32_le(&hdr[4]);
-    return is_valid_app_header(sp, reset_vec, hal::kFlashXipBase + ctx_.app_offset, ctx_.app_max_size);
+        sm_{ctx_} {
+    ctx_.slots[0] = Slot{ctx_.app_offset, ctx_.app_max_size};
   }
+
+  // Several slots (at most kMaxSlots, ignoring the rest); `initial` is the one the host talks to until it picks another
+  // with the Slot command (an index past the last slot falls back to slot 0).
+  UartBootloaderEngine(Transport& transport, FlashBackend& flash, Actions& actions, std::span<const Slot> slots,
+                       std::size_t initial = 0u) noexcept
+      : ctx_{transport, flash, actions, 0u, 0u}, sm_{ctx_} {
+    ctx_.slot_count = slots.size() < kMaxSlots ? slots.size() : kMaxSlots;
+    for (auto i = std::size_t{0u}; i < ctx_.slot_count; ++i) {
+      ctx_.slots[i] = slots[i];
+    }
+    select_slot(ctx_, initial < ctx_.slot_count ? initial : 0u);
+  }
+
+  // Whether the target slot holds a bootable image.
+  [[nodiscard]] bool has_valid_app() const noexcept { return has_valid_app_in(ctx_); }
+
+  // Flash address (XIP) of the target slot, i.e. what `Boot` would start.
+  [[nodiscard]] std::uintptr_t target_base() const noexcept { return hal::kFlashXipBase + ctx_.app_offset; }
 
   // True once at least one valid authenticated frame has been received from the host.
   [[nodiscard]] bool host_synced() const noexcept { return ctx_.host_synced; }
@@ -205,8 +232,11 @@ class UartBootloaderEngine {
     Transport& transport;
     FlashBackend& flash;
     Actions& actions;
-    std::uint32_t app_offset = kAppFlashOffset;
+    std::uint32_t app_offset = kAppFlashOffset;  // the target slot
     std::uint32_t app_max_size = kAppMaxSize;
+    std::array<Slot, kMaxSlots> slots{};
+    std::size_t slot_count = 1u;
+    std::size_t target = 0u;
 
     bool host_synced = false;
     bool frame_done = false;
@@ -283,6 +313,9 @@ class UartBootloaderEngine {
       case Command::Fault:
         handle_fault(ctx, seq);
         return;
+      case Command::Slot:
+        handle_slot(ctx, seq, payload);
+        return;
     }
     send_response(ctx, Status::UnknownCommand, seq, {});
   }
@@ -294,6 +327,29 @@ class UartBootloaderEngine {
     write_u32_le(&info[8], ctx.app_max_size);
     write_u32_le(&info[12], hal::kFlashPageSize);
     write_u32_le(&info[16], hal::kFlashSectorSize);
+    send_response(ctx, Status::Ok, seq, info);
+  }
+
+  static void select_slot(Context& ctx, std::size_t index) noexcept {
+    ctx.target = index;
+    ctx.app_offset = ctx.slots[index].offset;
+    ctx.app_max_size = ctx.slots[index].size;
+  }
+
+  static void handle_slot(Context& ctx, std::uint8_t seq, std::span<const std::uint8_t> payload) noexcept {
+    if (payload.size() != 1u) {
+      send_response(ctx, Status::InvalidLength, seq, {});
+      return;
+    }
+    if (payload[0] >= ctx.slot_count) {
+      send_response(ctx, Status::OutOfBounds, seq, {});
+      return;
+    }
+    select_slot(ctx, payload[0]);
+    auto info = std::array<std::uint8_t, 12>{};
+    write_u32_le(&info[0], static_cast<std::uint32_t>(ctx.slot_count));
+    write_u32_le(&info[4], static_cast<std::uint32_t>(hal::kFlashXipBase + ctx.app_offset));
+    write_u32_le(&info[8], ctx.app_max_size);
     send_response(ctx, Status::Ok, seq, info);
   }
 
@@ -393,7 +449,11 @@ class UartBootloaderEngine {
     }
     send_response(ctx, Status::Ok, seq, {});
     ctx.transport.flush();
-    ctx.actions.boot_app();
+    if constexpr (requires(Actions& actions, std::uintptr_t base) { actions.boot_app(base); }) {
+      ctx.actions.boot_app(static_cast<std::uintptr_t>(hal::kFlashXipBase + ctx.app_offset));
+    } else {
+      ctx.actions.boot_app();
+    }
   }
 
   static void handle_bootsel(Context& ctx, std::uint8_t seq) noexcept {

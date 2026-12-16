@@ -293,4 +293,87 @@ TEST(UartBootloaderTest, FaultCommandIsEmptyWhenActionsCannotReportOne) {
   EXPECT_TRUE(fault.payload.empty());
 }
 
+// Actions that learn which slot was booted.
+struct SlotBootActions : MockBootActions {
+  std::uintptr_t booted_base = 0u;
+
+  void boot_app(std::uintptr_t base) noexcept {
+    ++boot_count;
+    booted_base = base;
+  }
+};
+
+TEST(UartBootloaderTest, SlotCommandRetargetsEverythingAndBootStartsThatSlot) {
+  MockTransport transport;
+  SimulatedFlash<128u * 1024u> flash;
+  SlotBootActions actions;
+  // Slot 0 at 0x8000 (32 KB) and slot 1 at 0x10000 (64 KB); the engine starts out talking to slot 0.
+  constexpr auto kSlots = std::array{Slot{0x8000u, 0x8000u}, Slot{0x10000u, 0x10000u}};
+  UartBootloaderEngine engine(transport, flash, actions, kSlots, 0u);
+  EXPECT_EQ(engine.target_base(), kFlashXipBase + 0x8000u);
+
+  auto ping = send_and_recv(engine, transport, Command::Ping, 1u);
+  EXPECT_EQ(read_u32_le(&ping.payload[4]), kFlashXipBase + 0x8000u);
+  EXPECT_EQ(read_u32_le(&ping.payload[8]), 0x8000u);
+
+  // Slot lookup: replies with the slot count and the slot's base and size, and retargets.
+  const std::array<std::uint8_t, 1> pick_one{1u};
+  const auto picked = send_and_recv(engine, transport, Command::Slot, 2u, pick_one);
+  ASSERT_EQ(picked.status, Status::Ok);
+  ASSERT_EQ(picked.payload.size(), 12u);
+  EXPECT_EQ(read_u32_le(&picked.payload[0]), 2u);
+  EXPECT_EQ(read_u32_le(&picked.payload[4]), kFlashXipBase + 0x10000u);
+  EXPECT_EQ(read_u32_le(&picked.payload[8]), 0x10000u);
+  EXPECT_EQ(engine.target_base(), kFlashXipBase + 0x10000u);
+  ping = send_and_recv(engine, transport, Command::Ping, 3u);
+  EXPECT_EQ(read_u32_le(&ping.payload[8]), 0x10000u);
+
+  // Bad requests leave the target alone.
+  const std::array<std::uint8_t, 1> past_end{2u};
+  EXPECT_EQ(send_and_recv(engine, transport, Command::Slot, 4u, past_end).status, Status::OutOfBounds);
+  EXPECT_EQ(send_and_recv(engine, transport, Command::Slot, 5u).status, Status::InvalidLength);
+  EXPECT_EQ(engine.target_base(), kFlashXipBase + 0x10000u);
+
+  // Flash an image into slot 1: offsets are relative to the slot, and slot 0 stays erased.
+  std::array<std::uint8_t, 8> erase{};
+  write_u32_le(&erase[0], 0u);
+  write_u32_le(&erase[4], 4096u);
+  ASSERT_EQ(send_and_recv(engine, transport, Command::Erase, 6u, erase).status, Status::Ok);
+  std::array<std::uint8_t, 4u + 256u> page{};
+  write_u32_le(&page[0], 0u);
+  write_u32_le(&page[4], 0x20040000u);                                                    // initial MSP
+  write_u32_le(&page[8], static_cast<std::uint32_t>(kFlashXipBase + 0x10000u + 0x101u));  // reset handler in slot 1
+  ASSERT_EQ(send_and_recv(engine, transport, Command::Write, 7u, page).status, Status::Ok);
+  EXPECT_EQ(flash.read_view(0x10000u, 4u)[2], 0x04u);
+  EXPECT_EQ(flash.read_view(0x8000u, 4u)[0], 0xFFu);
+  EXPECT_TRUE(engine.has_valid_app());
+
+  // An offset past the end of slot 1 is refused (its size, not the flash size, is the limit).
+  write_u32_le(&erase[0], 0x10000u);
+  EXPECT_EQ(send_and_recv(engine, transport, Command::Erase, 8u, erase).status, Status::OutOfBounds);
+
+  // Boot starts the target slot, at that slot's address.
+  EXPECT_EQ(send_and_recv(engine, transport, Command::Boot, 9u).status, Status::Ok);
+  EXPECT_EQ(actions.boot_count, 1);
+  EXPECT_EQ(actions.booted_base, kFlashXipBase + 0x10000u);
+
+  // Slot 0 holds nothing bootable: a Boot there is refused.
+  const std::array<std::uint8_t, 1> pick_zero{0u};
+  ASSERT_EQ(send_and_recv(engine, transport, Command::Slot, 10u, pick_zero).status, Status::Ok);
+  EXPECT_FALSE(engine.has_valid_app());
+  EXPECT_EQ(send_and_recv(engine, transport, Command::Boot, 11u).status, Status::InvalidApp);
+}
+
+TEST(UartBootloaderTest, InitialSlotIsTheOneTheHostStartsWith) {
+  MockTransport transport;
+  SimulatedFlash<128u * 1024u> flash;
+  SlotBootActions actions;
+  constexpr auto kSlots = std::array{Slot{0x8000u, 0x8000u}, Slot{0x10000u, 0x10000u}};
+  UartBootloaderEngine engine(transport, flash, actions, kSlots, 1u);
+  EXPECT_EQ(engine.target_base(), kFlashXipBase + 0x10000u);
+
+  UartBootloaderEngine fallback(transport, flash, actions, kSlots, 9u);  // out of range: slot 0
+  EXPECT_EQ(fallback.target_base(), kFlashXipBase + 0x8000u);
+}
+
 }  // namespace
