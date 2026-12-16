@@ -56,6 +56,12 @@ def describe(path: Path) -> dict:
     return info
 
 
+def relocation_summary(info):
+    if not info["relocations"]:
+        return f"{info['relocations']}"
+    return f"{info['relocations']} (offsets {info['first_reloc']}..{info['last_reloc']})"
+
+
 def print_report(info: dict) -> None:
     print(info["file"])
     if "header_version" not in info:
@@ -68,7 +74,7 @@ def print_report(info: dict) -> None:
         ("signature", f"{info['signature_type']}" + (f" (key id {info['key_id']})" if info["key_id"] else "")),
         ("image", f"{info['image_size']} B linked at {info['link_base']}, CRC32 {info['image_crc32']}"),
         ("vectors", f"SP {info.get('initial_sp')}, reset {info.get('reset_vector')}"),
-        ("relocations", f"{info['relocations']}" + (f" (offsets {info['first_reloc']}..{info['last_reloc']})" if info["relocations"] else "")),
+        ("relocations", relocation_summary(info)),
         ("app version", info["app_version"]),
         ("build id", info["build_id"]),
         ("digest", info["digest"]),
@@ -88,7 +94,9 @@ def main() -> None:
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     parser.add_argument("--verify-only", action="store_true", help="print nothing; the exit status is the result")
     parser.add_argument("--dump-relocs", action="store_true", help="list every relocated word")
-    parser.add_argument("--rebase", type=lambda v: int(v, 0), metavar="ADDR", help="show the image as installed at ADDR")
+    parser.add_argument(
+        "--rebase", type=lambda v: int(v, 0), metavar="ADDR", help="show the image as installed at ADDR"
+    )
     parser.add_argument("-o", "--output", type=Path, help="with --rebase: write the rebased image here")
     args = parser.parse_args()
     if args.output and args.rebase is None:
@@ -109,7 +117,7 @@ def main() -> None:
 
     for report in reports:
         parsed = report.get("_parsed")
-        if parsed is None:
+        if parsed is None or report["problems"]:
             continue
         delta = None if args.rebase is None else (args.rebase - parsed.header.link_base) & 0xFFFFFFFF
         if args.dump_relocs:

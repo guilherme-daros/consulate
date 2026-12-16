@@ -79,7 +79,9 @@ nothing to copy afterwards and the OTA server can serve a single file.
 
 - **How the list is made.** Every application is linked twice from the same objects, for slot A and slot B
   (`<Name>App` and `<Name>AppB`), and `scripts/internal/mkimage` takes as relocations the words that differ by exactly the
-  distance between the slots; any other difference fails the build, so a missed or wrongly moved address cannot ship. (The
+  distance between the slots; any other difference fails the build, so an address the two builds disagree on in any other way cannot ship.
+  The method is exact for the two real slot bases only (both 32 KB aligned; the linker script's largest alignment is
+  256 B), and `mkimage` re-runs the `rpimg-inspect` checks on what it writes. (The
   obvious alternative, `--emit-relocs`, is not enough: the linker writes absolute addresses of its own, such as the veneers
   RAM-resident code uses to call flash functions, and gives them no relocation record.)
 - **File format**: see `scripts/internal/rpimg.py` — a 160-byte header (magic, hash and signature ids, key id, link base, sizes,

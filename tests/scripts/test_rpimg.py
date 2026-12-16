@@ -17,7 +17,7 @@ BASE_A, BASE_B = 0x10010000, 0x10108000
 
 
 def make_pair(words=64):
-    """The same tiny program linked for two slots: vector table, code, pointers into itself, constants, a RAM pointer."""
+    """The same tiny program linked for two slots: vector table, code, self pointers, constants, a RAM pointer."""
     a, b = bytearray(), bytearray()
     for base, out in ((BASE_A, a), (BASE_B, b)):
         out += struct.pack("<II", 0x2003FFC0, base + 0x41)  # SP (RAM), reset (Thumb, in image)
@@ -151,6 +151,46 @@ class Inspect(unittest.TestCase):
         self.assertEqual(out.read_bytes(), make_pair()[1][1])
         dump = self.run_tool(self.good, "--dump-relocs", "--rebase", hex(BASE_B)).stdout
         self.assertIn("0x000004: 0x10010041 -> 0x10108041", dump)
+
+
+def tiny_elf(sections):
+    """A 32-bit ARM ELF with one PT_LOAD per (name, type, flags, address, bytes) section, as the linker lays out."""
+    shstr = b"\0" + b"".join(name.encode() + b"\0" for name, *_ in sections) + b".shstrtab\0"
+    body = b""
+    headers = [b"\0" * 40]
+    phdrs = b""
+    data_off = 52 + 32 * len(sections)
+    name_off = 1
+    for name, typ, flags, addr, data in sections:
+        offset = data_off + len(body)
+        headers.append(struct.pack("<IIIIIIIIII", name_off, typ, flags, addr, offset, len(data), 0, 0, 4, 0))
+        phdrs += struct.pack("<IIIIIIII", 1, data_off + len(body), addr, addr, len(data), len(data), 5, 4)
+        body += data
+        name_off += len(name) + 1
+    str_off = data_off + len(body)
+    headers.append(struct.pack("<IIIIIIIIII", name_off, 3, 0, 0, str_off, len(shstr), 0, 0, 1, 0))
+    shoff = str_off + len(shstr)
+    ehdr = b"\x7fELF\x01\x01\x01" + b"\0" * 9 + struct.pack(
+        "<HHIIIIIHHHHHH", 2, 40, 1, 0, 52, shoff, 0, 52, 32, len(sections), 40, len(headers), len(headers) - 1
+    )
+    return ehdr + phdrs + body + shstr + b"".join(headers)
+
+
+class ElfFlatImage(unittest.TestCase):
+    TEXT, INIT_ARRAY, PROGBITS, NOBITS, ALLOC = 0, 14, 1, 8, 2
+
+    def test_every_initialised_allocated_section_is_included(self):
+        elf = tiny_elf(
+            [
+                (".text", self.PROGBITS, self.ALLOC, 0x10010000, b"\x01" * 16),
+                (".init_array", self.INIT_ARRAY, self.ALLOC, 0x10010010, b"\x02" * 4),
+                (".bss", self.NOBITS, self.ALLOC, 0x10010014, b""),
+                (".data", self.PROGBITS, self.ALLOC, 0x10010018, b"\x03" * 8),
+            ]
+        )
+        base, data = rpimg.elf_flat_image(elf)
+        self.assertEqual(base, 0x10010000)
+        self.assertEqual(data, b"\x01" * 16 + b"\x02" * 4 + b"\0" * 4 + b"\x03" * 8)
 
 
 if __name__ == "__main__":
