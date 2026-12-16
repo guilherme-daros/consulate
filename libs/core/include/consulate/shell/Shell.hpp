@@ -83,6 +83,14 @@ class ShellBase {
   [[nodiscard]] const HistoryBase& history() const noexcept { return history_; }
   [[nodiscard]] LineEditorBase& editor() noexcept { return editor_; }
 
+  // Drops the line being typed (and any history browsing) without printing anything. Call it when a new terminal
+  // session starts, so a half-typed line or a half-received escape sequence from the previous one cannot corrupt the
+  // first command.
+  void reset_line() noexcept {
+    editor_.reset();
+    history_.reset_navigation();
+  }
+
   // Processes one received byte: edits the line, and on Enter runs it and prints the next prompt.
   void feed(std::uint8_t byte, io::OutputStream out) {
     switch (editor_.feed(byte, out)) {
