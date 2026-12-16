@@ -600,6 +600,15 @@ def main() -> None:
         if len(image) > app_max:
             raise RuntimeError(f"Binary size ({len(image)} B) exceeds app slot ({app_max} B)")
 
+        if signed:
+            # A bootloader without a key (or an older one) does not know SignedBegin: find out before erasing anything.
+            # An empty request is InvalidLength where the command exists and UnknownCommand where it does not.
+            status, _ = send_command(port, CMD_SIGNED_BEGIN, seq, b"")
+            seq = (seq + 1) & 0xFF
+            if status == 0x02:
+                print("Warning: this bootloader does not check signatures; installing the image unsigned.")
+                signed = False
+
         erase_size = ((len(image) + sector_size - 1) // sector_size) * sector_size
         total_sectors = erase_size // sector_size
         for sector_idx in range(total_sectors):
