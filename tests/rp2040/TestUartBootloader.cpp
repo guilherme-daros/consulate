@@ -265,6 +265,13 @@ TEST(UartBootloaderTest, FaultCommandReportsTheCrashedAppAndEraseForgetsIt) {
   EXPECT_EQ(read_u32_le(&fault.payload[24]), 0x1000'8202u);  // pc
   EXPECT_EQ(read_u32_le(&fault.payload[32]), 0x2004'1d00u);  // sp
 
+  // A rejected erase leaves it alone.
+  std::array<std::uint8_t, 8> bad_erase{};
+  write_u32_le(&bad_erase[0], 0xffff'0000u);
+  write_u32_le(&bad_erase[4], static_cast<std::uint32_t>(kFlashSectorSize));
+  EXPECT_EQ(send_and_recv(engine, transport, Command::Erase, 5u, bad_erase).status, Status::OutOfBounds);
+  EXPECT_EQ(actions.clear_count, 0);
+
   // Asking again does not consume it; a new image does.
   EXPECT_EQ(send_and_recv(engine, transport, Command::Fault, 2u).payload.size(), kFaultReportBytes);
   std::array<std::uint8_t, 8> erase{};

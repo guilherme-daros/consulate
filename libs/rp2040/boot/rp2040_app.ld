@@ -26,8 +26,8 @@ SECTIONS {
     . = ALIGN(4);
   } > FLASH
 
-  /* Shell commands declared as `constexpr shell::Node` in this section (consulate/shell/Section.hpp): one node per command,
-   * read in place from flash by shell::SectionRegistry. Empty if no command is declared. */
+  /* Shell commands declared as `constexpr shell::Node` in this section (consulate/shell/Section.hpp): one node per
+   * command, read in place from flash by shell::SectionRegistry. Empty if no command is declared. */
   consulate_cmds : ALIGN(4) {
     PROVIDE_HIDDEN(__start_consulate_cmds = .);
     KEEP(*(consulate_cmds))
@@ -62,10 +62,10 @@ SECTIONS {
   } > RAM
 
   /* HardFault record (rp2040/boot/FaultReport.hpp): a fixed 64-byte block at the top of the RAM this script uses
-   * (0x2003FE00), outside .data/.bss, so it survives the watchdog reset that follows a fault and every image (bootloader
-   * and apps) finds it at the same address. The bootrom's boot2 area is higher up (0x20041F00). The stack grows down
-   * from just below the record. */
-  __fault_slot = ORIGIN(RAM) + LENGTH(RAM) - 0x200;  /* 0x2003FE00 */
+   * (0x2003FFC0), outside .data/.bss, so it survives the watchdog reset that follows a fault and every image
+   * (bootloader and apps) finds it at the same address. The bootrom's boot2 area is higher up (0x20041F00). The stack
+   * grows down from just below the record. */
+  __fault_slot = ORIGIN(RAM) + LENGTH(RAM) - 0x40;  /* 0x2003FFC0 */
   ASSERT(_ebss <= __fault_slot, "RAM is full: .data/.bss run into the fault record")
 
   /* Top of the stack (8-byte aligned per ARM AAPCS) */
