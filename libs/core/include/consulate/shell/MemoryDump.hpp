@@ -80,7 +80,7 @@ template <std::size_t N, std::size_t UsageBytes = 384u>
 class MemoryMap {
  public:
   template <typename... Regions>
-  constexpr explicit MemoryMap(Regions... regions) noexcept : regions_{regions...} {
+  consteval explicit MemoryMap(Regions... regions) noexcept : regions_{regions...} {
     auto width = std::size_t{0u};
     for (const auto& region : regions_) {
       width = region.name.size() > width ? region.name.size() : width;
