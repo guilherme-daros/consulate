@@ -34,6 +34,7 @@ CMD_WRITE = 0x03
 CMD_VERIFY = 0x04
 CMD_BOOT = 0x05
 CMD_BOOTSEL = 0x06
+CMD_FAULT = 0x07
 
 STATUS_NAMES = {
     0x00: "Ok",
@@ -232,6 +233,25 @@ def wait_until_present(path: str, timeout_s: float) -> bool:
     return True
 
 
+FAULT_REGISTERS = ("r0", "r1", "r2", "r3", "r12", "lr", "pc", "xpsr", "sp")
+
+
+def report_last_fault(port: PosixSerial) -> None:
+    """Prints the HardFault the previous app ended in, if the bootloader has one (older bootloaders do not know the
+    command and are ignored)."""
+    try:
+        status, payload = send_command(port, CMD_FAULT, 1, b"", timeout=0.5)
+    except (TimeoutError, RuntimeError):
+        return
+    if status != 0 or len(payload) != 4 * len(FAULT_REGISTERS):
+        return
+    regs = dict(zip(FAULT_REGISTERS, struct.unpack("<9I", payload)))
+    print("The previous application ended in a HardFault (the board was rebooted):")
+    print(f"  pc=0x{regs['pc']:08x} lr=0x{regs['lr']:08x} sp=0x{regs['sp']:08x} xpsr=0x{regs['xpsr']:08x}")
+    print("  " + " ".join(f"{name}=0x{regs[name]:08x}" for name in ("r0", "r1", "r2", "r3", "r12")))
+    print(f"  find the line: arm-none-eabi-addr2line -f -e <app>.elf 0x{regs['pc']:08x}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Flash an RP2040 app .bin over UART0 to UartBootloaderDemoBareMetal.")
     parser.add_argument(
@@ -303,6 +323,9 @@ def main() -> None:
             f"app_base=0x{app_base:08x} max={app_max // 1024} KB "
             f"page={page_size} B sector={sector_size} B"
         )
+
+        if not args.bootsel:
+            report_last_fault(port)
 
         if args.ping:
             return

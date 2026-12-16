@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <span>
 
+#include "rp2040/boot/FaultReport.hpp"
 #include "rp2040/hal/Bootrom.hpp"
 #include "rp2040/hal/Flash.hpp"
 #include "rp2040/regs/Nvic.hpp"
@@ -36,6 +37,9 @@ inline constexpr std::uint32_t kAppMaxSize = hal::kFlashSizeBytes - kAppFlashOff
 inline constexpr std::uintptr_t kSramBase = 0x20000000u;
 inline constexpr std::uintptr_t kSramEnd = 0x20042000u;
 
+// Largest response payload (the fault report is the longest).
+inline constexpr std::size_t kMaxResponsePayloadSize = kFaultReportBytes;
+
 // Maximum payload: WRITE carries 4-byte offset + 256-byte flash page = 260 bytes.
 inline constexpr std::size_t kMaxPayloadSize = 4u + hal::kFlashPageSize;
 
@@ -46,6 +50,7 @@ enum class Command : std::uint8_t {
   Verify = 0x04u,
   Boot = 0x05u,
   Bootsel = 0x06u,
+  Fault = 0x07u,  // reply payload: the last HardFault (kFaultReportBytes bytes), or empty if there is none
 };
 
 enum class Status : std::uint8_t {
@@ -226,7 +231,7 @@ class UartBootloaderEngine {
 
   static void send_response(Context& ctx, Status status, std::uint8_t seq,
                             std::span<const std::uint8_t> payload) noexcept {
-    auto frame = std::array<std::uint8_t, 2u + 4u + 32u + 4u>{};
+    auto frame = std::array<std::uint8_t, 2u + 4u + kMaxResponsePayloadSize + 4u>{};
     const auto len = payload.size();
     frame[0] = kFrameMagic0;
     frame[1] = kFrameMagic1;
@@ -275,6 +280,9 @@ class UartBootloaderEngine {
       case Command::Bootsel:
         handle_bootsel(ctx, seq);
         return;
+      case Command::Fault:
+        handle_fault(ctx, seq);
+        return;
     }
     send_response(ctx, Status::UnknownCommand, seq, {});
   }
@@ -289,10 +297,27 @@ class UartBootloaderEngine {
     send_response(ctx, Status::Ok, seq, info);
   }
 
+  // Reports the HardFault the previous application ended in, if `Actions` can tell (`fault_report()`); empty if none.
+  static void handle_fault(Context& ctx, std::uint8_t seq) noexcept {
+    auto bytes = std::array<std::uint8_t, kFaultReportBytes>{};
+    if constexpr (requires(Actions& actions) { actions.fault_report(); }) {
+      if (const auto report = ctx.actions.fault_report(); report.has_value()) {
+        write_fault_bytes(*report, bytes);
+        send_response(ctx, Status::Ok, seq, bytes);
+        return;
+      }
+    }
+    send_response(ctx, Status::Ok, seq, {});
+  }
+
   static void handle_erase(Context& ctx, std::uint8_t seq, std::span<const std::uint8_t> payload) noexcept {
     if (payload.size() != 8u) {
       send_response(ctx, Status::InvalidLength, seq, {});
       return;
+    }
+    // A new image makes the old crash report meaningless.
+    if constexpr (requires(Actions& actions) { actions.clear_fault(); }) {
+      ctx.actions.clear_fault();
     }
     const auto rel_offset = read_u32_le(&payload[0]);
     const auto size = read_u32_le(&payload[4]);

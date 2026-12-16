@@ -1,0 +1,73 @@
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cstdint>
+
+#include "rp2040/boot/FaultReport.hpp"
+
+namespace {
+
+using namespace rp2040::boot;
+
+constexpr auto kSample = FaultReport{.r0 = 0x10u,
+                                     .r1 = 0x11u,
+                                     .r2 = 0x12u,
+                                     .r3 = 0x13u,
+                                     .r12 = 0x1cu,
+                                     .lr = 0x1000'0abdu,
+                                     .pc = 0x1000'1234u,
+                                     .xpsr = 0x2100'0000u,
+                                     .sp = 0x2004'1d00u};
+
+TEST(FaultReportTest, RecordedFaultIsReturnedOnceThenForgotten) {
+  auto slot = FaultSlot{};
+  EXPECT_FALSE(peek_fault(slot).has_value());
+
+  record_fault(slot, kSample);
+  const auto report = take_fault(slot);
+  ASSERT_TRUE(report.has_value());
+  EXPECT_EQ(report->pc, kSample.pc);
+  EXPECT_EQ(report->lr, kSample.lr);
+  EXPECT_EQ(report->sp, kSample.sp);
+  EXPECT_EQ(report->xpsr, kSample.xpsr);
+  EXPECT_EQ(report->r0, kSample.r0);
+  EXPECT_EQ(report->r1, kSample.r1);
+  EXPECT_EQ(report->r2, kSample.r2);
+  EXPECT_EQ(report->r3, kSample.r3);
+  EXPECT_EQ(report->r12, kSample.r12);
+  EXPECT_FALSE(take_fault(slot).has_value());
+}
+
+TEST(FaultReportTest, PeekLeavesTheRecordInPlaceUntilCleared) {
+  auto slot = FaultSlot{};
+  record_fault(slot, kSample);
+  EXPECT_TRUE(peek_fault(slot).has_value());
+  EXPECT_TRUE(peek_fault(slot).has_value());
+  clear_fault(slot);
+  EXPECT_FALSE(peek_fault(slot).has_value());
+}
+
+TEST(FaultReportTest, GarbageIsNotMistakenForAFault) {
+  auto slot = FaultSlot{};
+  record_fault(slot, kSample);
+  slot.words[6] ^= 1u;  // a corrupted word: the check no longer matches
+  EXPECT_FALSE(peek_fault(slot).has_value());
+
+  auto stale = FaultSlot{};
+  stale.magic = 0xdeadbeefu;  // what power-on SRAM might hold
+  EXPECT_FALSE(peek_fault(stale).has_value());
+}
+
+TEST(FaultReportTest, SerializesAsLittleEndianWordsInDocumentedOrder) {
+  auto bytes = std::array<std::uint8_t, kFaultReportBytes>{};
+  write_fault_bytes(kSample, bytes);
+  ASSERT_EQ(bytes.size(), 36u);
+  EXPECT_EQ(bytes[0], 0x10u);   // r0
+  EXPECT_EQ(bytes[20], 0xbdu);  // lr, low byte
+  EXPECT_EQ(bytes[21], 0x0au);
+  EXPECT_EQ(bytes[24], 0x34u);  // pc, low byte
+  EXPECT_EQ(bytes[27], 0x10u);  // pc, high byte
+  EXPECT_EQ(bytes[35], 0x20u);  // sp, high byte
+}
+
+}  // namespace

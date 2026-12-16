@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -27,6 +28,18 @@ struct MockBootActions {
 
   void boot_app() noexcept { ++boot_count; }
   void enter_bootsel() noexcept { ++bootsel_count; }
+};
+
+// Actions that also know about a crashed application.
+struct FaultAwareBootActions : MockBootActions {
+  std::optional<FaultReport> fault;
+  int clear_count = 0;
+
+  std::optional<FaultReport> fault_report() const noexcept { return fault; }
+  void clear_fault() noexcept {
+    fault.reset();
+    ++clear_count;
+  }
 };
 
 std::vector<std::uint8_t> make_frame(Command cmd, std::uint8_t seq, std::span<const std::uint8_t> payload = {}) {
@@ -234,6 +247,43 @@ TEST(UartBootloaderTest, RejectsCorruptCrcAndOutOfBoundsErase) {
   write_u32_le(&oob[0], 32u * 1024u);
   write_u32_le(&oob[4], 4096u);
   EXPECT_EQ(send_and_recv(engine, transport, Command::Erase, 43u, oob).status, Status::OutOfBounds);
+}
+
+TEST(UartBootloaderTest, FaultCommandReportsTheCrashedAppAndEraseForgetsIt) {
+  MockTransport transport;
+  SimulatedFlash<64u * 1024u> flash;
+  FaultAwareBootActions actions;
+  actions.fault =
+      FaultReport{.r0 = 1u, .lr = 0x1000'8101u, .pc = 0x1000'8202u, .xpsr = 0x2100'0000u, .sp = 0x2004'1d00u};
+  UartBootloaderEngine engine(transport, flash, actions);
+
+  const auto fault = send_and_recv(engine, transport, Command::Fault, 1u);
+  EXPECT_EQ(fault.status, Status::Ok);
+  ASSERT_EQ(fault.payload.size(), kFaultReportBytes);
+  EXPECT_EQ(read_u32_le(&fault.payload[0]), 1u);             // r0
+  EXPECT_EQ(read_u32_le(&fault.payload[20]), 0x1000'8101u);  // lr
+  EXPECT_EQ(read_u32_le(&fault.payload[24]), 0x1000'8202u);  // pc
+  EXPECT_EQ(read_u32_le(&fault.payload[32]), 0x2004'1d00u);  // sp
+
+  // Asking again does not consume it; a new image does.
+  EXPECT_EQ(send_and_recv(engine, transport, Command::Fault, 2u).payload.size(), kFaultReportBytes);
+  std::array<std::uint8_t, 8> erase{};
+  write_u32_le(&erase[0], 0u);
+  write_u32_le(&erase[4], static_cast<std::uint32_t>(kFlashSectorSize));
+  EXPECT_EQ(send_and_recv(engine, transport, Command::Erase, 3u, erase).status, Status::Ok);
+  EXPECT_EQ(actions.clear_count, 1);
+  EXPECT_TRUE(send_and_recv(engine, transport, Command::Fault, 4u).payload.empty());
+}
+
+TEST(UartBootloaderTest, FaultCommandIsEmptyWhenActionsCannotReportOne) {
+  MockTransport transport;
+  SimulatedFlash<64u * 1024u> flash;
+  MockBootActions actions;  // no fault_report()
+  UartBootloaderEngine engine(transport, flash, actions);
+
+  const auto fault = send_and_recv(engine, transport, Command::Fault, 1u);
+  EXPECT_EQ(fault.status, Status::Ok);
+  EXPECT_TRUE(fault.payload.empty());
 }
 
 }  // namespace

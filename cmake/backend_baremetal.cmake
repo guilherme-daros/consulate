@@ -81,6 +81,13 @@ set_source_files_properties("${RUNTIME_DIR}/Freestanding.cpp" PROPERTIES
   COMPILE_OPTIONS "-fno-tree-loop-distribute-patterns"
 )
 
+# --- 2c. Opt-in HardFault handler: records the CPU state in SRAM and reboots (see FaultReport.hpp) ---
+add_library(rp2040_fault_handler OBJECT "${BOOT_DIR}/FaultHandler.cpp")
+target_link_libraries(rp2040_fault_handler PRIVATE consulate::rp2040)
+target_compile_options(rp2040_fault_handler PRIVATE
+  $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
+)
+
 # --- 3. Standalone Upstream TinyUSB + Pure C++23 RP2040 DCD + UsbSerial (CDC-ACM) ---
 add_library(rp2040_usb_cdc STATIC
   "${TINYUSB_SOURCE_DIR}/src/tusb.c"
@@ -101,7 +108,7 @@ target_compile_options(rp2040_usb_cdc PRIVATE
 
 # Defines <BaseName>DemoBareMetal -> output/<BaseName>DemoBareMetal.uf2.
 function(add_rp2040_demo BASE_NAME)
-  cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY" "BAREMETAL;PICOSDK" "SOURCES;PICO_LIBS" ${ARGN})
+  cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY;FAULT_REPORT" "BAREMETAL;PICOSDK" "SOURCES;PICO_LIBS" ${ARGN})
 
   set(TARGET_NAME "${BASE_NAME}DemoBareMetal")
   set(DEMO_SRCS ${DEMO_SOURCES})
@@ -109,9 +116,15 @@ function(add_rp2040_demo BASE_NAME)
     list(APPEND DEMO_SRCS "${DEMO_BAREMETAL}")
   endif()
 
+  set(FAULT_OBJS "")
+  if(DEMO_FAULT_REPORT)
+    set(FAULT_OBJS $<TARGET_OBJECTS:rp2040_fault_handler>)
+  endif()
+
   add_executable(${TARGET_NAME}
     ${DEMO_SRCS}
     $<TARGET_OBJECTS:rp2040_baremetal_runtime>
+    ${FAULT_OBJS}
   )
 
   set(EXTRA_LIBS "")
@@ -149,13 +162,19 @@ endfunction()
 
 # Defines <BaseName>App -> output/<BaseName>App.bin (linked at 0x10008000 for UartBootloader).
 function(add_rp2040_bootloaded_app BASE_NAME)
-  cmake_parse_arguments(APP "USB_STDIO" "" "SOURCES" ${ARGN})
+  cmake_parse_arguments(APP "USB_STDIO;FAULT_REPORT" "" "SOURCES" ${ARGN})
 
   set(TARGET_NAME "${BASE_NAME}App")
+
+  set(FAULT_OBJS "")
+  if(APP_FAULT_REPORT)
+    set(FAULT_OBJS $<TARGET_OBJECTS:rp2040_fault_handler>)
+  endif()
 
   add_executable(${TARGET_NAME}
     ${APP_SOURCES}
     $<TARGET_OBJECTS:rp2040_app_runtime>
+    ${FAULT_OBJS}
   )
 
   set(EXTRA_LIBS "")
