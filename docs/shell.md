@@ -168,7 +168,8 @@ figure). The built image links with no `malloc`, `printf`, `operator new` or unr
   `detail::slice` and `detail::starts_with`.
 - **Section nodes.** A node needs `gnu::section("consulate_cmds")` and an explicit `gnu::aligned(alignof(shell::Node))`.
   Without the alignment GCC on x86-64 rounds each object up to 32 bytes and the registry's view of the section as an
-  array of `Node` breaks (it usually reports no commands if the section is not a whole number of nodes long; this is a heuristic, not a guarantee). `gnu::used`
+  array of `Node` breaks (it usually reports no commands if the section is not a whole number of nodes long; this is
+  a heuristic, not a guarantee). `gnu::used`
   only stops the compiler discarding the object; what keeps the section through `--gc-sections` is `KEEP` in the
   RP2040 linker scripts, or GNU ld's default of keeping a section that a `__start_` symbol refers to. A host link with
   `-Wl,-z,start-stop-gc` would drop it. Declare nodes `constexpr` (read-only on firmware; a position-independent host

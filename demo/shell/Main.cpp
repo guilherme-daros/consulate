@@ -58,7 +58,7 @@ int cmd_md(shell::Args args, io::OutputStream out) {
     count = *parsed;
   }
   if (std::uint64_t{*address} + std::uint64_t{count} * 4u > std::uint64_t{0x1'0000'0000u}) {
-    return shell::invalid_value(out, args.size() > 1u ? "count" : "address", args[args.size() - 1u],
+    return shell::invalid_value(out, args.size() > 1u ? "count" : "addr", args[args.size() - 1u],
                                 "a range ending at or below 0xFFFFFFFF");
   }
   for (auto index = std::uint32_t{0u}; index < count; ++index) {
