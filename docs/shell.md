@@ -21,6 +21,13 @@ pico> md 0x10000000 8
 Headers live in `libs/core/include/consulate/shell/`. The demo is `demo/shell/Main.cpp` (target `ShellDemoBareMetal`, or
 `ShellApp` for the UART-bootloaded slot).
 
+The demo's `md` only reads the RP2040's readable regions (boot ROM, flash, SRAM, peripheral blocks) and refuses other
+addresses, because a read of an unmapped one (say `0x4000`, just past the ROM) is a bus fault. The ranges are coarse, so
+a gap inside a peripheral block can still fault. The demo therefore also overrides `HardFault_Handler`: it saves the
+faulting PC and LR in the watchdog scratch registers (`rp2040/boot/FaultReport.hpp`), reboots, and prints
+`*** HardFault at pc=... lr=...; the board was rebooted` when the terminal reconnects. Look the PC up with
+`arm-none-eabi-addr2line -e ShellDemoBareMetal.elf <pc>`.
+
 ## Putting a shell together
 
 ```cpp
