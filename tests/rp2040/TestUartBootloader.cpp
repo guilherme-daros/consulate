@@ -829,6 +829,41 @@ TEST(UartBootloaderTable, BadRelocationRequestsAreRefusedBeforeAnythingIsProgram
   });
 }
 
+TEST(UartBootloaderTable, ARejectedWriteStillConsumesTheRelocationList) {
+  auto rig = TableRig{};
+  rig.reboot([&](auto& engine) {
+    pick_slot(rig, engine, 1u);
+    constexpr auto kLinkBase = static_cast<std::uint32_t>(kFlashXipBase) + 0x10000u;
+    auto erase = std::array<std::uint8_t, 8>{};
+    write_u32_le(&erase[4], 4096u);
+    ASSERT_EQ(rig.send(engine, Command::Erase, erase).status, Status::Ok);
+
+    ASSERT_EQ(rig.send(engine, Command::Relocs, relocs_request(kLinkBase, {0u})).status, Status::Ok);
+    EXPECT_EQ(rig.send(engine, Command::Write, std::vector<std::uint8_t>{1u, 2u}).status, Status::InvalidLength);
+    auto page = std::vector<std::uint8_t>(4u + 256u, 0u);
+    write_u32_le(&page[4], kLinkBase + 0x40u);
+    ASSERT_EQ(rig.send(engine, Command::Write, page).status, Status::Ok);
+    // The list was dropped with the rejected Write, so the pointer is stored as sent.
+    EXPECT_EQ(read_u32_le(rig.flash.read_view(0x20000u, 4u).data()), kLinkBase + 0x40u);
+  });
+}
+
+TEST(UartBootloaderTable, RelocationOffsetsInsideThePaddingOfAShortPageAreRefused) {
+  auto rig = TableRig{};
+  rig.reboot([&](auto& engine) {
+    pick_slot(rig, engine, 1u);
+    constexpr auto kLinkBase = static_cast<std::uint32_t>(kFlashXipBase) + 0x10000u;
+    auto erase = std::array<std::uint8_t, 8>{};
+    write_u32_le(&erase[4], 4096u);
+    ASSERT_EQ(rig.send(engine, Command::Erase, erase).status, Status::Ok);
+    ASSERT_EQ(rig.send(engine, Command::Relocs, relocs_request(kLinkBase, {64u})).status, Status::Ok);
+    auto page = std::vector<std::uint8_t>(4u + 16u, 0u);  // only 16 bytes of image
+    const auto programs = rig.flash.program_count();
+    EXPECT_EQ(rig.send(engine, Command::Write, page).status, Status::InvalidAlignment);
+    EXPECT_EQ(rig.flash.program_count(), programs);
+  });
+}
+
 TEST(UartBootloaderTable, VerifyRecordsTheLinkBaseAndBuildIdInTheTable) {
   auto rig = TableRig{};
   rig.reboot([&](auto& engine) {

@@ -1,7 +1,8 @@
 """Shared code for the relocatable application image format (.rpimg): mkimage, rpimg-inspect and flash-uart.
 
 An .rpimg holds one application linked for a nominal slot address plus the list of words that contain absolute flash
-addresses, so the same file can be installed in either slot: the loader adds (slot base - link base) to every listed word.
+addresses, so the same file can be installed in either slot: the loader adds (slot base - link base) to every
+listed word.
 The list comes from linking the program for two slots and comparing (see build_image).
 
 File layout (little-endian):
@@ -107,7 +108,7 @@ def elf_flat_image(elf: bytes) -> tuple[int, bytes]:
     placed = []  # (load address, bytes)
     for i in range(shnum):
         _name, typ, flags, _addr, offset, size, *_ = struct.unpack_from("<IIIIIIIIII", elf, shoff + i * shentsize)
-        if typ != SHT_PROGBITS or not flags & SHF_ALLOC or not size:
+        if typ == SHT_NOBITS or not flags & SHF_ALLOC or not size:
             continue
         holder = next((seg for seg in segments if seg[0] <= offset and offset + size <= seg[0] + seg[1]), None)
         if holder is None:

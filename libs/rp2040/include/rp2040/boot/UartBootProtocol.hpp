@@ -482,6 +482,8 @@ class UartBootloaderEngine {
   }
 
   static void handle_write(Context& ctx, std::uint8_t seq, std::span<const std::uint8_t> payload) noexcept {
+    const auto relocate = ctx.relocs_pending;
+    ctx.relocs_pending = false;  // the list belongs to this Write, whether or not it succeeds
     if (payload.size() < 5u || payload.size() > (4u + hal::kFlashPageSize)) {
       send_response(ctx, Status::InvalidLength, seq, {});
       return;
@@ -517,10 +519,9 @@ class UartBootloaderEngine {
       page[i] = payload[4u + i];
     }
 
-    if (ctx.relocs_pending) {
-      ctx.relocs_pending = false;
+    if (relocate) {
       const auto delta = static_cast<std::uint32_t>(hal::kFlashXipBase + ctx.app_offset) - ctx.reloc_link_base;
-      if (!relocate_page(page, {ctx.relocs.data(), ctx.reloc_count}, delta)) {
+      if (!relocate_page(std::span{page}.first(chunk_len), {ctx.relocs.data(), ctx.reloc_count}, delta)) {
         send_response(ctx, Status::InvalidAlignment, seq, {});
         return;
       }

@@ -69,7 +69,11 @@ class FlashUartEndToEnd(unittest.TestCase):
         out = self.flash("--status").stdout
         rows = {}
         for line in out.splitlines():
-            m = re.match(r"\s+([AB])\s+0x([0-9a-f]+)\s+\d+ KB\s+(\w+)(?: \((\d+) boots left\))?(?:, image (\d+) B crc 0x([0-9a-f]+))?(.*)", line)
+            m = re.match(
+                r"\s+([AB])\s+0x([0-9a-f]+)\s+\d+ KB\s+(\w+)(?: \((\d+) boots left\))?"
+                r"(?:, image (\d+) B crc 0x([0-9a-f]+))?(.*)",
+                line,
+            )
             if m:
                 rows[m[1]] = dict(state=m[3], boots=m[4], crc=int(m[6], 16) if m[6] else None, marks=m[7])
         return rows

@@ -3,7 +3,8 @@
 
   mkimage output/ShellApp.elf output/ShellAppB.elf -o output/ShellApp.rpimg [--version N] [--build-id N]
 
-The two ELFs are the same program linked at slot A and at slot B. Every word that differs by exactly the distance between
+The two ELFs are the same program linked at slot A and at slot B. Every word that differs by exactly the distance
+between
 the slots is an address that has to move with the image; any other difference is an error. The file is linked for the
 first ELF's slot; the bootloader adds (slot base - link base) to the listed words when it installs it.
 """
@@ -22,7 +23,8 @@ def main() -> None:
     parser.add_argument("elf_b", help="the same application linked for the other slot")
     parser.add_argument("-o", "--output", required=True, help="the .rpimg to write")
     parser.add_argument("--version", type=lambda v: int(v, 0), default=0, help="application version (u32)")
-    parser.add_argument("--build-id", type=lambda v: int(v, 0), default=0, help="build id (u32, default: image CRC32)")
+    parser.add_argument("--build-id", type=lambda v: int(v, 0), default=None,
+                        help="build id (u32, default: image CRC32)")
     args = parser.parse_args()
 
     a = rpimg.elf_flat_image(Path(args.elf_a).read_bytes())
@@ -30,8 +32,12 @@ def main() -> None:
     if b[0] < a[0]:
         a, b = b, a  # the file is linked for the lower slot
     img = rpimg.build_image(a, b)
-    build_id = args.build_id or rpimg.crc32(img.data)
-    Path(args.output).write_bytes(rpimg.pack_rpimg(img, app_version=args.version, build_id=build_id))
+    build_id = rpimg.crc32(img.data) if args.build_id is None else args.build_id
+    blob = rpimg.pack_rpimg(img, app_version=args.version, build_id=build_id)
+    problems = rpimg.check_image(rpimg.parse_rpimg(blob))
+    if problems:
+        raise rpimg.ImageError("; ".join(problems))
+    Path(args.output).write_bytes(blob)
     print(f"{args.output}: {len(img.data)} B linked at 0x{img.link_base:08x}, {len(img.relocs)} address words")
 
 

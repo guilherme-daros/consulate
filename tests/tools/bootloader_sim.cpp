@@ -6,9 +6,11 @@
 #include <poll.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <sys/prctl.h>
 #include <termios.h>
 #include <unistd.h>
 
+#include <array>
 #include <cstdio>
 #include <memory>
 
@@ -38,14 +40,18 @@ struct Actions {
 }  // namespace
 
 int main() {
+  prctl(PR_SET_PDEATHSIG, SIGKILL);  // never outlive the test that started it
   g_fd = ::posix_openpt(O_RDWR | O_NOCTTY);
   if (g_fd < 0 || grantpt(g_fd) != 0 || unlockpt(g_fd) != 0) {
     return 1;
   }
-  termios tio{};
+  auto tio = termios{};
   tcgetattr(g_fd, &tio);
   cfmakeraw(&tio);
   tcsetattr(g_fd, TCSANOW, &tio);
+  // Keep a slave open so the master never sees a hangup between host-tool runs (poll would spin).
+  const auto slave = ::open(ptsname(g_fd), O_RDWR | O_NOCTTY);
+  (void)slave;
   std::printf("%s\n", ptsname(g_fd));
   std::fflush(stdout);
   signal(SIGUSR1, [](int) { g_power_cycle = 1; });
@@ -69,8 +75,8 @@ int main() {
     while (g_power_cycle == 0) {
       auto fds = pollfd{g_fd, POLLIN, 0};
       if (poll(&fds, 1, 50) > 0 && (fds.revents & POLLIN) != 0) {
-        std::uint8_t buffer[512];
-        const auto count = ::read(g_fd, buffer, sizeof buffer);
+        auto buffer = std::array<std::uint8_t, 512>{};
+        const auto count = ::read(g_fd, buffer.data(), buffer.size());
         for (auto i = ssize_t{0}; i < count; ++i) {
           engine.feed_byte(buffer[i]);
         }
