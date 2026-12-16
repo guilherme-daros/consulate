@@ -9,9 +9,14 @@ Examples:
   ./scripts/flash-uart /dev/ttyUSB0 output/BlinkApp.bin --wait
   ./scripts/flash-uart /dev/ttyUSB0 --ping
   ./scripts/flash-uart /dev/ttyUSB0 --bootsel
+
+  # WSL2 + usbipd-win, all in one: attach the Pico, flash, re-attach the new app and open a serial monitor
+  ./scripts/flash-uart --attach --wait --monitor output/ShellApp.bin
 """
 
 import argparse
+import importlib.machinery
+import importlib.util
 import os
 import select
 import struct
@@ -189,11 +194,75 @@ def sync_ping(port: PosixSerial, wait: bool, timeout_s: float) -> tuple[int, int
                 printed_wait = True
 
 
+def load_attach_serial():
+    """Imports scripts/attach-serial (no .py extension) for its usbipd helpers."""
+    path = Path(__file__).resolve().with_name("attach-serial")
+    loader = importlib.machinery.SourceFileLoader("attach_serial", str(path))
+    spec = importlib.util.spec_from_loader("attach_serial", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def split_paths(paths: list[str]) -> tuple[str | None, str | None]:
+    """Maps the positionals to (port, binary): `[port] [binary]`, where a lone argument is a port only if it is a
+    /dev node (so `flash-uart --attach app.bin` and `flash-uart /dev/ttyACM0 --ping` both work)."""
+    if len(paths) > 2:
+        raise ValueError("Too many arguments: expected [port] [binary]")
+    if len(paths) == 2:
+        return paths[0], paths[1]
+    if len(paths) == 1:
+        return (paths[0], None) if paths[0].startswith("/dev/") else (None, paths[0])
+    return None, None
+
+
+def wait_until_gone(path: str, timeout_s: float) -> None:
+    """Waits for a device node to disappear (the Pico resetting into the new app takes its serial port with it)."""
+    deadline = time.monotonic() + timeout_s
+    while os.path.exists(path) and time.monotonic() < deadline:
+        time.sleep(0.1)
+
+
+def wait_until_present(path: str, timeout_s: float) -> bool:
+    deadline = time.monotonic() + timeout_s
+    while not os.path.exists(path):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+    return True
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Flash an RP2040 app .bin over UART0 to UartBootloaderDemoBareMetal.")
-    parser.add_argument("port", help="Serial device path (e.g. /dev/ttyUSB0 or /dev/ttyACM0)")
-    parser.add_argument("binary", nargs="?", help="Path to app .bin linked at 0x10008000 (e.g. output/BlinkApp.bin)")
-    parser.add_argument("--baud", type=int, default=115200, help="UART baud rate (default: 115200)")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        metavar="[port] [binary]",
+        help="Serial device (e.g. /dev/ttyACM0) and the app .bin linked at 0x10008000 (e.g. output/BlinkApp.bin). "
+        "The port may be left out with --attach.",
+    )
+    parser.add_argument(
+        "-a",
+        "--attach",
+        action="store_true",
+        help="WSL2: first attach the Pico's USB serial port from Windows with usbipd-win (see attach-serial) and use "
+        "it as the port.",
+    )
+    parser.add_argument(
+        "-m",
+        "--monitor",
+        action="store_true",
+        help="After booting the app, wait for its USB serial port (re-attaching it with --attach) and open a serial "
+        "monitor (tio/picocom/minicom/screen).",
+    )
+    parser.add_argument(
+        "--monitor-uart",
+        action="store_true",
+        help="Like --monitor, but watch the port that was used for flashing (an app that logs on UART0 through a "
+        "USB-serial adapter) instead of waiting for the app's own USB port.",
+    )
+    parser.add_argument("--no-uac", action="store_true", help="With --attach: no Windows UAC prompt for `usbipd bind`.")
+    parser.add_argument("--baud", type=int, default=115200, help="UART / monitor baud rate (default: 115200)")
     parser.add_argument("-w", "--wait", action="store_true", help="Wait up to --timeout seconds for Pico boot window")
     parser.add_argument("--timeout", type=float, default=30.0, help="Wait timeout in seconds (default: 30)")
     parser.add_argument("--ping", action="store_true", help="Ping the bootloader and print slot info, then exit")
@@ -201,10 +270,33 @@ def main() -> None:
     parser.add_argument("--no-boot", action="store_true", help="Flash & verify, but stay in bootloader without booting")
     args = parser.parse_args()
 
+    try:
+        port_path, binary = split_paths(args.paths)
+    except ValueError as exc:
+        parser.error(str(exc))
+    args.binary = binary
     if not args.ping and not args.bootsel and not args.binary:
         parser.error("Provide a binary file path, or pass --ping / --bootsel")
+    if (args.monitor or args.monitor_uart) and (args.ping or args.bootsel):
+        parser.error("--monitor only applies when flashing a binary")
 
-    with PosixSerial(args.port, args.baud) as port:
+    attach = None
+    usbipd = ""
+    if args.attach:
+        attach = load_attach_serial()
+        usbipd = attach.find_usbipd()
+        dev = attach.wait_for_device(usbipd, None, None, args.timeout if args.wait else 0.0)
+        if dev is None:
+            raise RuntimeError("No Raspberry Pi USB serial device found on Windows (is the bootloader running?)")
+        print(f"Found {dev.busid} ({dev.vidpid}) [{dev.state_label}]: {dev.description}")
+        tty = attach.attach_device(usbipd, dev, allow_uac=not args.no_uac)
+        if not tty:
+            raise RuntimeError("The Pico attached, but no serial device node appeared")
+        port_path = port_path or tty
+    if not port_path:
+        parser.error("Provide a serial port (e.g. /dev/ttyACM0), or pass --attach")
+
+    with PosixSerial(port_path, args.baud) as port:
         proto_ver, app_base, app_max, page_size, sector_size = sync_ping(port, args.wait, args.timeout)
         print(
             f"Connected: RP2040 UART Bootloader v{proto_ver} | "
@@ -266,6 +358,38 @@ def main() -> None:
             check_ok(status, "BOOT")
             print(f"Booting application at 0x{app_base:08x}!")
 
+    if (args.monitor or args.monitor_uart) and not args.no_boot:
+        open_monitor(args, port_path, attach, usbipd)
+
+
+def open_monitor(args: argparse.Namespace, port_path: str, attach, usbipd: str) -> None:
+    """Hands the terminal to a serial monitor once the freshly booted app has its port up."""
+    if attach is None:
+        attach = load_attach_serial()
+    wait_until_gone(port_path, 3.0)  # the bootloader's port goes away when the Pico resets into the app
+
+    if args.monitor_uart:
+        if not wait_until_present(port_path, args.timeout):
+            raise RuntimeError(f"{port_path} did not come back after booting the app")
+        print(f"Monitoring {port_path} @ {args.baud}...")
+        attach.launch_monitor(port_path, args.baud)
+        return
+
+    if args.attach:
+        # The app enumerates as a new USB device, so Windows has to hand it to WSL again.
+        dev = attach.wait_for_device(usbipd, None, None, args.timeout)
+        if dev is None:
+            raise RuntimeError("The app's USB serial port did not show up on Windows (does it have USB stdio?)")
+        tty = attach.attach_device(usbipd, dev, allow_uac=not args.no_uac)
+        if not tty:
+            raise RuntimeError("The app's USB serial port did not appear in WSL")
+    else:
+        tty = port_path
+        if not wait_until_present(tty, args.timeout):
+            raise RuntimeError(f"{tty} did not come back after booting the app")
+    print(f"Monitoring {tty} @ {args.baud}...")
+    attach.launch_monitor(tty, args.baud)
+
 
 if __name__ == "__main__":
     try:
@@ -273,6 +397,6 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         print("\nInterrupted.", file=sys.stderr)
         sys.exit(130)
-    except Exception as exc:
+    except Exception as exc:  # includes attach-serial's AttachError
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
