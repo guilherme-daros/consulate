@@ -1,0 +1,545 @@
+#include <gtest/gtest.h>
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "consulate/io/Format.hpp"
+#include "consulate/shell/Shell.hpp"
+
+using namespace consulate;
+
+namespace {
+
+constexpr auto kUp = "\x1b[A";
+constexpr auto kDown = "\x1b[B";
+constexpr auto kLeft = "\x1b[D";
+
+// Captures everything the shell writes. Tests mostly look for substrings, since the terminal echo is covered by the
+// line editor tests.
+class Terminal {
+ public:
+  void write(std::string_view text) { text_.append(text); }
+  [[nodiscard]] const std::string& text() const { return text_; }
+  void clear() { text_.clear(); }
+  [[nodiscard]] bool contains(std::string_view needle) const { return text_.find(needle) != std::string::npos; }
+
+ private:
+  std::string text_;
+};
+
+// Byte-at-a-time input, like a UART or USB CDC port.
+class FakeSource {
+ public:
+  explicit FakeSource(std::string_view bytes) : bytes_(bytes) {}
+  [[nodiscard]] std::optional<std::uint8_t> read_byte() noexcept {
+    if (next_ >= bytes_.size()) {
+      return std::nullopt;
+    }
+    return static_cast<std::uint8_t>(bytes_[next_++]);
+  }
+
+ private:
+  std::string_view bytes_;
+  std::size_t next_ = 0u;
+};
+
+// Feeds text to a shell the way a terminal would, collecting the output.
+template <typename Sh>
+class Session {
+ public:
+  explicit Session(Sh& shell) : shell_(shell) {}
+
+  void type(std::string_view text) {
+    for (const char ch : text) {
+      shell_.feed(static_cast<std::uint8_t>(ch), stream());
+    }
+  }
+  void line(std::string_view text) {
+    type(text);
+    type("\r");
+  }
+  [[nodiscard]] Terminal& terminal() { return terminal_; }
+  [[nodiscard]] io::OutputStream stream() {
+    return io::OutputStream{[](void* ctx, std::string_view text) noexcept { static_cast<Terminal*>(ctx)->write(text); },
+                            &terminal_};
+  }
+
+ private:
+  Sh& shell_;
+  Terminal terminal_;
+};
+
+}  // namespace
+
+// ---- Argument helpers
+// ------------------------------------------------------------------------------------------------
+
+TEST(ShellParseTest, IntegersInDecimalHexAndBinary) {
+  EXPECT_EQ(shell::parse_integer<int>("42"), 42);
+  EXPECT_EQ(shell::parse_integer<int>("-7"), -7);
+  EXPECT_EQ(shell::parse_integer<int>("+7"), 7);
+  EXPECT_EQ(shell::parse_integer<std::uint32_t>("0x1F"), 31u);
+  EXPECT_EQ(shell::parse_integer<std::uint32_t>("0X1f"), 31u);
+  EXPECT_EQ(shell::parse_integer<std::uint8_t>("0b101"), 5u);
+}
+
+TEST(ShellParseTest, RejectsMalformedNumbers) {
+  EXPECT_FALSE(shell::parse_integer<int>("").has_value());
+  EXPECT_FALSE(shell::parse_integer<int>("-").has_value());
+  EXPECT_FALSE(shell::parse_integer<int>("12x").has_value());
+  EXPECT_FALSE(shell::parse_integer<int>("0x").has_value());
+  EXPECT_FALSE(shell::parse_integer<int>("0xZZ").has_value());
+  EXPECT_FALSE(shell::parse_integer<int>("1 2").has_value());
+  EXPECT_FALSE(shell::parse_integer<unsigned>("-1").has_value());
+}
+
+TEST(ShellParseTest, EnforcesTypeRangeAndBounds) {
+  EXPECT_EQ(shell::parse_integer<std::uint8_t>("255"), 255u);
+  EXPECT_FALSE(shell::parse_integer<std::uint8_t>("256").has_value());
+  EXPECT_EQ(shell::parse_integer<std::int8_t>("-128"), -128);
+  EXPECT_FALSE(shell::parse_integer<std::int8_t>("-129").has_value());
+  EXPECT_FALSE(shell::parse_integer<std::int8_t>("128").has_value());
+  EXPECT_EQ(shell::parse_integer<std::int64_t>("-9223372036854775808"), INT64_MIN);
+  EXPECT_FALSE(shell::parse_integer<std::int64_t>("9223372036854775808").has_value());
+  EXPECT_EQ(shell::parse_integer<std::uint64_t>("18446744073709551615"), UINT64_MAX);
+  EXPECT_FALSE(shell::parse_integer<std::uint64_t>("18446744073709551616").has_value());
+  EXPECT_EQ(shell::parse_integer<int>("5", 0, 10), 5);
+  EXPECT_FALSE(shell::parse_integer<int>("11", 0, 10).has_value());
+  EXPECT_FALSE(shell::parse_integer<int>("-1", 0, 10).has_value());
+}
+
+TEST(ShellParseTest, Choices) {
+  EXPECT_EQ(shell::parse_choice("on", {"off", "on"}), 1u);
+  EXPECT_EQ(shell::parse_choice("off", {"off", "on"}), 0u);
+  EXPECT_FALSE(shell::parse_choice("ON", {"off", "on"}).has_value());
+}
+
+TEST(ShellParseTest, InvalidValueMessage) {
+  auto terminal = Terminal{};
+  const auto out = io::OutputStream{
+      [](void* ctx, std::string_view text) noexcept { static_cast<Terminal*>(ctx)->write(text); }, &terminal};
+  EXPECT_EQ(shell::invalid_value(out, "pin", "99", "0..29"), shell::kFail);
+  EXPECT_EQ(terminal.text(), "Invalid value '99' for 'pin' (expected 0..29)\r\n");
+}
+
+// ---- Execution
+// -------------------------------------------------------------------------------------------------------
+
+TEST(ShellTest, RunsACommandWithItsArguments) {
+  auto seen = std::vector<std::string>{};
+  auto commands =
+      shell::TupleRegistry{shell::Command{"led", "control the LED", "<on|off>", 1, 1, [&](shell::Args args) {
+                                            seen.emplace_back(args[0]);
+                                            return shell::kOk;
+                                          }}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+
+  session.line("led on");
+  session.line("led off");
+  EXPECT_EQ(seen, (std::vector<std::string>{"on", "off"}));
+}
+
+TEST(ShellTest, PrintsThePromptAfterEveryLine) {
+  auto commands = shell::TupleRegistry{shell::Command{"nop", "does nothing", "", 0, 0, [] {}}};
+  auto sh = shell::Shell{commands};
+  sh.set_prompt("mcu> ");
+  auto session = Session{sh};
+
+  sh.print_prompt(session.stream());
+  session.line("nop");
+  EXPECT_TRUE(session.terminal().contains("mcu> nop\r\nmcu> "));
+}
+
+TEST(ShellTest, AcceptsAllThreeHandlerShapes) {
+  auto calls = 0;
+  auto commands = shell::TupleRegistry{
+      shell::Command{"a", "", "", 0, 0, [&] { ++calls; }},
+      shell::Command{"b", "", "", 0, 0, [&](shell::Args) { ++calls; }},
+      shell::Command{"c", "", "", 0, 0, [&](shell::Args, io::OutputStream out) { ++calls, out.write("c ran\r\n"); }},
+  };
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+
+  EXPECT_EQ(sh.execute("a", session.stream()), shell::kOk);
+  EXPECT_EQ(sh.execute("b", session.stream()), shell::kOk);
+  EXPECT_EQ(sh.execute("c", session.stream()), shell::kOk);
+  EXPECT_EQ(calls, 3);
+  EXPECT_TRUE(session.terminal().contains("c ran"));
+}
+
+TEST(ShellTest, ReturnsTheHandlersStatus) {
+  auto commands = shell::TupleRegistry{shell::Command{"fail", "", "", 0, 0, [] { return 7; }}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+  EXPECT_EQ(sh.execute("fail", session.stream()), 7);
+  EXPECT_EQ(sh.execute("", session.stream()), shell::kOk);
+  EXPECT_EQ(sh.execute("   # only a comment", session.stream()), shell::kOk);
+}
+
+TEST(ShellTest, UnknownCommandIsReported) {
+  auto sh = shell::Shell{};
+  auto session = Session{sh};
+  EXPECT_EQ(sh.execute("frobnicate now", session.stream()), shell::kFail);
+  EXPECT_TRUE(session.terminal().contains("Unknown command 'frobnicate'"));
+}
+
+TEST(ShellTest, WrongArgumentCountPrintsUsageWithoutCallingTheHandler) {
+  auto called = false;
+  auto commands =
+      shell::TupleRegistry{shell::Command{"md", "dump memory", "<addr> [count]", 1, 2, [&] { called = true; }}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+
+  EXPECT_EQ(sh.execute("md", session.stream()), shell::kUsage);
+  EXPECT_EQ(sh.execute("md 1 2 3", session.stream()), shell::kUsage);
+  EXPECT_FALSE(called);
+  EXPECT_TRUE(session.terminal().contains("Usage: md <addr> [count]\r\n"));
+  EXPECT_EQ(sh.execute("md 1", session.stream()), shell::kOk);
+  EXPECT_TRUE(called);
+}
+
+TEST(ShellTest, HandlerReturningUsagePrintsTheUsageLine) {
+  auto commands =
+      shell::TupleRegistry{shell::Command{"led", "control the LED", "<on|off>", 1, 1, [](shell::Args args) {
+                                            return args[0] == "on" || args[0] == "off" ? shell::kOk : shell::kUsage;
+                                          }}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+  EXPECT_EQ(sh.execute("led maybe", session.stream()), shell::kUsage);
+  EXPECT_TRUE(session.terminal().contains("Usage: led <on|off>"));
+}
+
+TEST(ShellTest, ArgumentsAreQuotedAndExpanded) {
+  auto got = std::vector<std::string>{};
+  auto commands = shell::TupleRegistry{shell::Command{"take", "", "", 0, 8, [&](shell::Args args) {
+                                                        for (const auto arg : args) {
+                                                          got.emplace_back(arg);
+                                                        }
+                                                      }}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+
+  EXPECT_EQ(sh.execute("set who world", session.stream()), shell::kOk);
+  EXPECT_EQ(sh.execute("take \"hello $who\" 'a  b' $who x\\ y", session.stream()), shell::kOk);
+  EXPECT_EQ(got, (std::vector<std::string>{"hello world", "a  b", "world", "x y"}));
+}
+
+TEST(ShellTest, TokenizerErrorsAreReported) {
+  auto sh = shell::Shell{};
+  auto session = Session{sh};
+  EXPECT_EQ(sh.execute("echo 'oops", session.stream()), shell::kFail);
+  EXPECT_TRUE(session.terminal().contains("Error: unterminated quote"));
+
+  session.terminal().clear();
+  EXPECT_EQ(sh.execute("echo 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17", session.stream()), shell::kFail);
+  EXPECT_TRUE(session.terminal().contains("Error: too many arguments"));
+}
+
+// ---- Groups
+// ----------------------------------------------------------------------------------------------------------
+
+TEST(ShellGroupTest, DispatchesToSubcommands) {
+  auto calls = std::vector<std::string>{};
+  auto commands = shell::TupleRegistry{
+      shell::Group{"i2c", "I2C tools",
+                   shell::Command{"probe", "scan a bus", "<bus>", 1, 1,
+                                  [&](shell::Args args) { calls.push_back("probe " + std::string{args[0]}); }},
+                   shell::Command{"read", "read bytes", "<addr> <count>", 2, 2, [&](shell::Args args) {
+                                    calls.push_back("read " + std::string{args[0]} + " " + std::string{args[1]});
+                                  }}}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+
+  EXPECT_EQ(sh.execute("i2c probe 0", session.stream()), shell::kOk);
+  EXPECT_EQ(sh.execute("i2c read 0x50 4", session.stream()), shell::kOk);
+  EXPECT_EQ(calls, (std::vector<std::string>{"probe 0", "read 0x50 4"}));
+}
+
+TEST(ShellGroupTest, SubcommandArgumentCountsAreChecked) {
+  auto commands = shell::TupleRegistry{
+      shell::Group{"i2c", "I2C tools", shell::Command{"probe", "scan a bus", "<bus>", 1, 1, [] {}}}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+  EXPECT_EQ(sh.execute("i2c probe", session.stream()), shell::kUsage);
+  EXPECT_TRUE(session.terminal().contains("Usage: i2c probe <bus>"));
+}
+
+TEST(ShellGroupTest, BareGroupAndUnknownSubcommandListTheChoices) {
+  auto commands =
+      shell::TupleRegistry{shell::Group{"i2c", "I2C tools", shell::Command{"probe", "scan a bus", "<bus>", 1, 1, [] {}},
+                                        shell::Command{"read", "read bytes", "<a> <n>", 2, 2, [] {}}}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+
+  EXPECT_EQ(sh.execute("i2c", session.stream()), shell::kFail);
+  EXPECT_TRUE(session.terminal().contains("i2c - I2C tools"));
+  EXPECT_TRUE(session.terminal().contains("Subcommands:"));
+  EXPECT_TRUE(session.terminal().contains("probe - scan a bus"));
+  EXPECT_TRUE(session.terminal().contains("read  - read bytes"));
+
+  session.terminal().clear();
+  EXPECT_EQ(sh.execute("i2c frob", session.stream()), shell::kFail);
+  EXPECT_TRUE(session.terminal().contains("Unknown subcommand 'frob'"));
+  EXPECT_TRUE(session.terminal().contains("Subcommands:"));
+}
+
+TEST(ShellGroupTest, GroupsNest) {
+  auto hit = std::string{};
+  auto commands = shell::TupleRegistry{shell::Group{
+      "sys", "system",
+      shell::Group{"clock", "clock tools", shell::Command{"get", "show", "", 0, 0, [&] { hit = "get"; }}}}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+  EXPECT_EQ(sh.execute("sys clock get", session.stream()), shell::kOk);
+  EXPECT_EQ(hit, "get");
+  EXPECT_EQ(sh.execute("help sys clock", session.stream()), shell::kOk);
+  EXPECT_TRUE(session.terminal().contains("sys clock - clock tools"));
+  EXPECT_TRUE(session.terminal().contains("get - show"));
+}
+
+// ---- Built-in commands
+// -----------------------------------------------------------------------------------------------
+
+TEST(ShellBuiltinTest, HelpListsCommandsAndBuiltins) {
+  auto commands = shell::TupleRegistry{shell::Command{"led", "control the LED", "<on|off>", 1, 1, [] {}}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+  EXPECT_EQ(sh.execute("help", session.stream()), shell::kOk);
+  EXPECT_TRUE(session.terminal().contains("Commands:\r\n"));
+  EXPECT_TRUE(session.terminal().contains("led      - control the LED"));
+  EXPECT_TRUE(session.terminal().contains("help     - list commands"));
+  EXPECT_TRUE(session.terminal().contains("printenv - show environment variables"));
+
+  session.terminal().clear();
+  EXPECT_EQ(sh.execute("?", session.stream()), shell::kOk);
+  EXPECT_TRUE(session.terminal().contains("Commands:"));
+}
+
+TEST(ShellBuiltinTest, HelpForOneCommand) {
+  auto commands = shell::TupleRegistry{shell::Command{"led", "control the LED", "<on|off>", 1, 1, [] {}}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+  EXPECT_EQ(sh.execute("help led", session.stream()), shell::kOk);
+  EXPECT_EQ(session.terminal().text(), "led - control the LED\r\nUsage: led <on|off>\r\n");
+
+  session.terminal().clear();
+  EXPECT_EQ(sh.execute("help nope", session.stream()), shell::kFail);
+  EXPECT_TRUE(session.terminal().contains("No help for 'nope'"));
+}
+
+TEST(ShellBuiltinTest, EnvironmentCommands) {
+  auto sh = shell::Shell{};
+  auto session = Session{sh};
+
+  EXPECT_EQ(sh.execute("set baud 115200", session.stream()), shell::kOk);
+  EXPECT_EQ(sh.execute("set mode \"fast mode\"", session.stream()), shell::kOk);
+  EXPECT_EQ(sh.execute("printenv", session.stream()), shell::kOk);
+  EXPECT_EQ(session.terminal().text(), "baud=115200\r\nmode=fast mode\r\n");
+
+  session.terminal().clear();
+  EXPECT_EQ(sh.execute("printenv baud", session.stream()), shell::kOk);
+  EXPECT_EQ(session.terminal().text(), "115200\r\n");
+
+  EXPECT_EQ(sh.execute("unset baud", session.stream()), shell::kOk);
+  session.terminal().clear();
+  EXPECT_EQ(sh.execute("printenv baud", session.stream()), shell::kFail);
+  EXPECT_TRUE(session.terminal().contains("\"baud\" not defined"));
+  EXPECT_FALSE(sh.env().contains("baud"));
+}
+
+TEST(ShellBuiltinTest, SetReportsErrors) {
+  auto sh = shell::Shell{};
+  auto session = Session{sh};
+  EXPECT_EQ(sh.execute("set bad-name 1", session.stream()), shell::kFail);
+  EXPECT_TRUE(session.terminal().contains("invalid variable name"));
+}
+
+TEST(ShellBuiltinTest, EchoJoinsArgumentsWithSpaces) {
+  auto sh = shell::Shell{};
+  auto session = Session{sh};
+  EXPECT_EQ(sh.execute("echo hello   there 'x y'", session.stream()), shell::kOk);
+  EXPECT_EQ(session.terminal().text(), "hello there x y\r\n");
+}
+
+TEST(ShellBuiltinTest, HistoryListsTypedLines) {
+  auto sh = shell::Shell{};
+  auto session = Session{sh};
+  session.line("echo one");
+  session.line("echo two");
+  session.terminal().clear();
+  session.line("history");
+  EXPECT_TRUE(session.terminal().contains("   1  echo one\r\n"));
+  EXPECT_TRUE(session.terminal().contains("   2  echo two\r\n"));
+  EXPECT_TRUE(session.terminal().contains("   3  history\r\n"));
+}
+
+TEST(ShellBuiltinTest, RegistryCommandsOverrideBuiltinsAndEarlierRegistriesWin) {
+  auto first = shell::TupleRegistry{shell::Command{"echo", "custom echo", "", 0, 255,
+                                                   [](shell::Args, io::OutputStream out) { out.write("first\r\n"); }}};
+  auto second = shell::TupleRegistry{
+      shell::Command{"echo", "second echo", "", 0, 255,
+                     [](shell::Args, io::OutputStream out) { out.write("second\r\n"); }},
+      shell::Command{"only2", "", "", 0, 0, [](shell::Args, io::OutputStream out) { out.write("only2\r\n"); }}};
+  auto sh = shell::Shell{first, second};
+  auto session = Session{sh};
+
+  EXPECT_EQ(sh.execute("echo", session.stream()), shell::kOk);
+  EXPECT_EQ(sh.execute("only2", session.stream()), shell::kOk);
+  EXPECT_EQ(session.terminal().text(), "first\r\nonly2\r\n");
+
+  session.terminal().clear();
+  EXPECT_EQ(sh.execute("help", session.stream()), shell::kOk);
+  const auto& text = session.terminal().text();
+  EXPECT_NE(text.find("custom echo"), std::string::npos);
+  EXPECT_EQ(text.find("second echo"), std::string::npos);  // shadowed entries are not listed
+  EXPECT_EQ(text.find("print the arguments"), std::string::npos);
+}
+
+// ---- Line editing, history and completion through the shell -------------------------------------------------------
+
+TEST(ShellInteractiveTest, UpAndDownBrowseHistoryAndRestoreTheTypedLine) {
+  auto sh = shell::Shell{};
+  auto session = Session{sh};
+  session.line("echo first");
+  session.line("echo second");
+
+  session.type("ec");
+  session.type(kUp);
+  EXPECT_EQ(sh.editor().line(), "echo second");
+  session.type(kUp);
+  EXPECT_EQ(sh.editor().line(), "echo first");
+  session.type(kUp);  // already at the oldest
+  EXPECT_EQ(sh.editor().line(), "echo first");
+  session.type(kDown);
+  EXPECT_EQ(sh.editor().line(), "echo second");
+  session.type(kDown);
+  EXPECT_EQ(sh.editor().line(), "ec");  // what was being typed comes back
+  session.type(kDown);
+  EXPECT_EQ(sh.editor().line(), "ec");
+}
+
+TEST(ShellInteractiveTest, RunningAHistoryEntryAgain) {
+  auto count = 0;
+  auto commands = shell::TupleRegistry{shell::Command{"tick", "", "", 0, 0, [&] { ++count; }}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+  session.line("tick");
+  session.type(kUp);
+  session.type("\r");
+  EXPECT_EQ(count, 2);
+}
+
+TEST(ShellInteractiveTest, CtrlCAbandonsTheLineAndShowsANewPrompt) {
+  auto sh = shell::Shell{};
+  auto session = Session{sh};
+  session.type("echo abc");
+  session.type("\x03");
+  EXPECT_TRUE(session.terminal().contains("^C\r\n> "));
+  EXPECT_EQ(sh.editor().line(), "");
+}
+
+TEST(ShellInteractiveTest, TabCompletesAUniqueCommandAndAddsASpace) {
+  auto commands = shell::TupleRegistry{shell::Command{"reboot", "", "", 0, 0, [] {}}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+  session.type("reb\t");
+  EXPECT_EQ(sh.editor().line(), "reboot ");
+}
+
+TEST(ShellInteractiveTest, TabInsertsTheCommonPrefixThenListsCandidates) {
+  auto commands =
+      shell::TupleRegistry{shell::Command{"gpio", "", "", 0, 0, [] {}}, shell::Command{"gpiod", "", "", 0, 0, [] {}},
+                           shell::Command{"gpset", "", "", 0, 0, [] {}}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+
+  session.type("g\t");
+  EXPECT_EQ(sh.editor().line(), "gp");  // common prefix of all three
+
+  session.terminal().clear();
+  session.type("\t");  // nothing more to add: candidates are listed
+  EXPECT_TRUE(session.terminal().contains("gpio"));
+  EXPECT_TRUE(session.terminal().contains("gpiod"));
+  EXPECT_TRUE(session.terminal().contains("gpset"));
+  EXPECT_TRUE(session.terminal().contains("> gp"));  // prompt and line are redrawn
+  EXPECT_EQ(sh.editor().line(), "gp");
+
+  session.type("i\t");
+  EXPECT_EQ(sh.editor().line(), "gpio");  // "gpio" and "gpiod" share "gpio"; no further progress is possible
+}
+
+TEST(ShellInteractiveTest, TabOnAnEmptyLineListsEverything) {
+  auto commands = shell::TupleRegistry{shell::Command{"led", "", "", 0, 0, [] {}}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+  session.type("\t");
+  EXPECT_TRUE(session.terminal().contains("led"));
+  EXPECT_TRUE(session.terminal().contains("help"));
+  EXPECT_TRUE(session.terminal().contains("printenv"));
+}
+
+TEST(ShellInteractiveTest, TabCompletesSubcommands) {
+  auto commands = shell::TupleRegistry{shell::Group{"i2c", "", shell::Command{"probe", "", "", 0, 0, [] {}},
+                                                    shell::Command{"read", "", "", 0, 0, [] {}}}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+  session.type("i2c pr\t");
+  EXPECT_EQ(sh.editor().line(), "i2c probe ");
+}
+
+TEST(ShellInteractiveTest, TabWithNoMatchOrInsideArgumentsRingsTheBell) {
+  auto commands = shell::TupleRegistry{shell::Command{"led", "", "<on|off>", 1, 1, [] {}}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+
+  session.type("zzz\t");
+  EXPECT_EQ(sh.editor().line(), "zzz");
+  session.type("\x15led \t");  // Ctrl-U, then an argument position
+  EXPECT_EQ(sh.editor().line(), "led ");
+  EXPECT_NE(session.terminal().text().find('\a'), std::string::npos);
+}
+
+TEST(ShellInteractiveTest, TabCompletesAtTheCursorNotJustAtTheEnd) {
+  auto commands = shell::TupleRegistry{shell::Command{"reboot", "", "", 0, 0, [] {}}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+  session.type("reb tail");
+  for (auto i = 0; i < 5; ++i) {
+    session.type(kLeft);
+  }
+  session.type("\t");
+  EXPECT_EQ(sh.editor().line(), "reboot  tail");
+}
+
+// ---- Polling
+// ---------------------------------------------------------------------------------------------------------
+
+TEST(ShellPollTest, DrainsASourceIntoASink) {
+  auto ran = 0;
+  auto commands = shell::TupleRegistry{shell::Command{"go", "", "", 0, 0, [&] { ++ran; }}};
+  auto sh = shell::Shell{commands};
+  auto source = FakeSource{"go\rgo\r\nxx\x03"};
+  auto sink = io::BufferSink<256>{};
+
+  EXPECT_EQ(sh.poll(source, sink), 10u);
+  EXPECT_EQ(ran, 2);
+  EXPECT_TRUE(sink.view().ends_with("^C\r\n> "));
+}
+
+TEST(ShellConfigTest, MakeShellAppliesTheConfiguration) {
+  auto sh = shell::make_shell<shell::Config{
+      .line_bytes = 8, .scratch_bytes = 16, .max_args = 2, .history_entries = 2, .env_slots = 2}>();
+  auto session = Session{sh};
+  session.type("123456789");
+  EXPECT_EQ(sh.editor().line(), "12345678");  // line_bytes = 8
+  EXPECT_EQ(sh.editor().capacity(), 8u);
+  EXPECT_EQ(sh.history().capacity(), 2u);
+  EXPECT_EQ(sh.env().capacity(), 2u);
+
+  session.type("\x15");
+  EXPECT_EQ(sh.execute("echo a b", session.stream()), shell::kFail);  // max_args = 2: "echo a b" has three words
+  EXPECT_TRUE(session.terminal().contains("too many arguments"));
+}

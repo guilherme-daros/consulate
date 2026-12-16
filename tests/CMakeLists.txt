@@ -23,6 +23,13 @@ add_executable(consulate-core-tests
   core/TestFormat.cpp
   core/TestDefaultSink.cpp
   core/TestCommands.cpp
+  core/TestTokenizer.cpp
+  core/TestEnv.cpp
+  core/TestHistory.cpp
+  core/TestLineEditor.cpp
+  core/TestShell.cpp
+  core/TestShellSection.cpp
+  core/TestShellSectionOther.cpp
   core/TestPeriodic.cpp
   core/TestEdgeDetector.cpp
 )
@@ -99,3 +106,10 @@ add_compile_fail_test(FormatBadDefaultSink   core/TestFormatCompileFail.cpp TEST
 add_compile_fail_test(CommandsNoDefaultSource      core/TestCommandsCompileFail.cpp TEST_FAIL_CMD_NO_DEFAULT_SOURCE      "No default source configured")
 add_compile_fail_test(CommandsBadDefaultSource     core/TestCommandsCompileFail.cpp TEST_FAIL_CMD_BAD_DEFAULT_SOURCE     "DefaultSource target must provide a static read_byte")
 add_compile_fail_test(CommandsHandlerNotInvocable  core/TestCommandsCompileFail.cpp TEST_FAIL_CMD_HANDLER_NOT_INVOCABLE  "constraints not satisfied|constraint|no matching|deduction")
+
+add_compile_fail_test(ShellNoDefaultSource       core/TestShellCompileFail.cpp TEST_FAIL_SHELL_NO_DEFAULT_SOURCE       "No default source configured")
+add_compile_fail_test(ShellBadDefaultSource      core/TestShellCompileFail.cpp TEST_FAIL_SHELL_BAD_DEFAULT_SOURCE      "DefaultSource target must provide a static read_byte")
+add_compile_fail_test(ShellHandlerNotInvocable   core/TestShellCompileFail.cpp TEST_FAIL_SHELL_HANDLER_NOT_INVOCABLE   "constraints not satisfied|constraint|no matching|deduction")
+add_compile_fail_test(ShellHandlerWrongSignature core/TestShellCompileFail.cpp TEST_FAIL_SHELL_HANDLER_WRONG_SIGNATURE "constraints not satisfied|constraint|no matching|deduction")
+add_compile_fail_test(ShellHandlerBadReturn      core/TestShellCompileFail.cpp TEST_FAIL_SHELL_HANDLER_BAD_RETURN      "must return void or something convertible to int")
+add_compile_fail_test(ShellNotARegistry          core/TestShellCompileFail.cpp TEST_FAIL_SHELL_NOT_A_REGISTRY          "constraints not satisfied|constraint|no matching|deduction")

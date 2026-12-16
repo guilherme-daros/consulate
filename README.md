@@ -27,12 +27,14 @@ consulate/
 │   └── backend_picosdk.cmake
 ├── docs/
 │   ├── architecture.md
+│   ├── shell.md
 │   ├── parity-roadmap.md
 │   └── pico-examples-comparison.md
 ├── demo/                      # Unified RP2040 demos (both baremetal & pico-sdk backends)
 │   ├── CMakeLists.txt
 │   ├── {blink,pwm,async_blink}/Main.cpp
 │   ├── {usb_serial,uart,irq,adc,watchdog,rtc,multicore}/{BareMetalMain.cpp,PicoSdkMain.cpp}
+│   ├── shell/Main.cpp         # U-Boot-style serial shell over USB CDC (see docs/shell.md)
 │   └── uart_bootloader/Main.cpp  # Standalone RP2040 USB+UART Bootloader (0x10000000..0x10007FFF)
 ├── scripts/
 │   ├── build
@@ -42,7 +44,7 @@ consulate/
 │   └── internal/              # pad_boot2, elf2uf2, svd2mmio (toolchain & codegen helpers)
 ├── libs/
 │   ├── mmio/include/mmio/     # Access.hpp, AtomicOps.hpp, Field.hpp, Register.hpp
-│   ├── core/include/consulate/ # io/{Format,Commands}.hpp, sync/RingBuffer.hpp, async/Async.hpp
+│   ├── core/include/consulate/ # io/{Format,Commands}.hpp, shell/*.hpp, sync/RingBuffer.hpp, async/Async.hpp
 │   ├── drivers/include/drivers/ # Concepts.hpp, Led.hpp
 │   └── rp2040/
 │       ├── include/rp2040/
