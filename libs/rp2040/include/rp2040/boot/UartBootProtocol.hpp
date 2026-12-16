@@ -315,15 +315,15 @@ class UartBootloaderEngine {
       send_response(ctx, Status::InvalidLength, seq, {});
       return;
     }
-    // A new image makes the old crash report meaningless.
-    if constexpr (requires(Actions& actions) { actions.clear_fault(); }) {
-      ctx.actions.clear_fault();
-    }
     const auto rel_offset = read_u32_le(&payload[0]);
     const auto size = read_u32_le(&payload[4]);
     if (rel_offset > ctx.app_max_size || size > (ctx.app_max_size - rel_offset)) {
       send_response(ctx, Status::OutOfBounds, seq, {});
       return;
+    }
+    // A new image makes the old crash report meaningless (only once the request is known to be in range).
+    if constexpr (requires(Actions& actions) { actions.clear_fault(); }) {
+      ctx.actions.clear_fault();
     }
     const auto res = ctx.flash.erase(ctx.app_offset + rel_offset, size);
     if (!res) {

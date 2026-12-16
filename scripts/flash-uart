@@ -236,20 +236,25 @@ def wait_until_present(path: str, timeout_s: float) -> bool:
 FAULT_REGISTERS = ("r0", "r1", "r2", "r3", "r12", "lr", "pc", "xpsr", "sp")
 
 
-def report_last_fault(port: PosixSerial) -> None:
+def report_last_fault(port: PosixSerial, app_base: int) -> None:
     """Prints the HardFault the previous app ended in, if the bootloader has one (older bootloaders do not know the
     command and are ignored)."""
     try:
-        status, payload = send_command(port, CMD_FAULT, 1, b"", timeout=0.5)
+        status, payload = send_command(port, CMD_FAULT, 1, b"")
     except (TimeoutError, RuntimeError):
+        # A late reply must not be mistaken for the answer to the next command: let it arrive, then drop it.
+        time.sleep(0.2)
+        port.flush_input()
         return
     if status != 0 or len(payload) != 4 * len(FAULT_REGISTERS):
         return
     regs = dict(zip(FAULT_REGISTERS, struct.unpack("<9I", payload)))
-    print("The previous application ended in a HardFault (the board was rebooted):")
+    who = "The bootloader itself" if regs["pc"] < app_base else "The previous application"
+    print(f"{who} ended in a HardFault (the board was rebooted):")
     print(f"  pc=0x{regs['pc']:08x} lr=0x{regs['lr']:08x} sp=0x{regs['sp']:08x} xpsr=0x{regs['xpsr']:08x}")
     print("  " + " ".join(f"{name}=0x{regs[name]:08x}" for name in ("r0", "r1", "r2", "r3", "r12")))
-    print(f"  find the line: arm-none-eabi-addr2line -f -e <app>.elf 0x{regs['pc']:08x}")
+    image = "bootloader" if regs["pc"] < app_base else "app"
+    print(f"  find the line: arm-none-eabi-addr2line -f -e <{image}>.elf 0x{regs['pc']:08x}")
 
 
 def main() -> None:
@@ -325,7 +330,7 @@ def main() -> None:
         )
 
         if not args.bootsel:
-            report_last_fault(port)
+            report_last_fault(port, app_base)
 
         if args.ping:
             return

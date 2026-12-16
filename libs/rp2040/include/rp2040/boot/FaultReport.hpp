@@ -11,7 +11,7 @@
 //
 // The fault handler (`FaultHandler.cpp`, opt-in per image) calls `record_fault()` and reboots; whoever runs next (the
 // bootloader, or the application itself) calls `peek_fault()` / `take_fault()`. The record lives in a small block of
-// SRAM that the linker scripts reserve at a fixed address (`__fault_slot`, 0x2003FE00), so every image sees the same
+// SRAM that the linker scripts reserve at a fixed address (`__fault_slot`, 0x2003FFC0), so every image sees the same
 // block. SRAM is not cleared by a watchdog reset, but it is by a power cycle, so a magic value and
 // a check word keep leftover garbage from being mistaken for a fault.
 
@@ -55,7 +55,7 @@ namespace detail {
   return {report.r0, report.r1, report.r2, report.r3, report.r12, report.lr, report.pc, report.xpsr, report.sp};
 }
 
-[[nodiscard]] constexpr FaultReport from_words(const std::uint32_t (&words)[kFaultReportWords]) noexcept {
+[[nodiscard]] constexpr FaultReport from_words(const std::array<std::uint32_t, kFaultReportWords>& words) noexcept {
   return {words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7], words[8]};
 }
 
@@ -78,7 +78,7 @@ inline void record_fault(volatile FaultSlot& slot, const FaultReport& report) no
   if (slot.magic != kFaultReportMagic) {
     return std::nullopt;
   }
-  std::uint32_t words[kFaultReportWords];
+  auto words = std::array<std::uint32_t, kFaultReportWords>{};
   auto check = kFaultReportMagic;
   for (auto i = std::size_t{0u}; i < kFaultReportWords; ++i) {
     words[i] = slot.words[i];

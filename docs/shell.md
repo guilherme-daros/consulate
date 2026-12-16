@@ -46,7 +46,7 @@ block can still fault. The demo therefore opts into the library's HardFault hand
 Any RP2040 image can opt into a HardFault handler by adding `FAULT_REPORT` to `add_rp2040_demo(...)` or
 `add_rp2040_bootloaded_app(...)` in `demo/CMakeLists.txt` (it links `libs/rp2040/boot/FaultHandler.cpp`; without it a
 fault spins in the startup code's default handler). The handler stores the stacked `r0-r3`, `r12`, `lr`, `pc`, `xpsr`
-and the stack pointer in a 64-byte SRAM block at a fixed address (`__fault_slot`, 0x2003FE00, reserved by both linker
+and the stack pointer in a 64-byte SRAM block at a fixed address (`__fault_slot`, 0x2003FFC0, reserved by both linker
 scripts), then reboots through the watchdog. It touches neither USB nor UART, which may be what faulted. SRAM survives a
 watchdog reset but not a power cycle, and a magic value plus a check word keep leftover garbage from being reported.
 
