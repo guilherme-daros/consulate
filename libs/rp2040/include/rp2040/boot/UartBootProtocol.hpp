@@ -1,6 +1,7 @@
 #ifndef CONSULATE_RP2040_BOOT_UART_BOOT_PROTOCOL_HPP
 #define CONSULATE_RP2040_BOOT_UART_BOOT_PROTOCOL_HPP
 
+#include <algorithm>
 #include <array>
 #include <boost/sml.hpp>
 #include <cstddef>
@@ -723,6 +724,16 @@ class UartBootloaderEngine {
       send_response(ctx, map_flash_error(res.error()), seq, {});
       return;
     }
+    if (ctx.auth == Context::Auth::Hashing) {
+      // Programming only clears bits: over a page that was not erased the flash holds (old AND new), which is not what
+      // was signed. Read the page back so the slot provably holds exactly the signed (relocated) bytes.
+      const auto stored = ctx.flash.read_view(ctx.app_offset + rel_offset, chunk_len);
+      if (stored.size() != chunk_len || !std::equal(stored.begin(), stored.end(), page.begin())) {
+        ctx.auth = Context::Auth::None;
+        send_response(ctx, Status::FlashFailed, seq, {});
+        return;
+      }
+    }
     send_response(ctx, Status::Ok, seq, {});
   }
 
@@ -770,6 +781,16 @@ class UartBootloaderEngine {
   }
 
   static void handle_boot(Context& ctx, std::uint8_t seq) noexcept {
+    if (ctx.require_signed) {
+      // Only a slot the table calls installed (Verify makes it Written, and only after a good signature): a half
+      // written one is Empty, whatever its vector table looks like.
+      const auto installed = ctx.table != nullptr && ctx.table->record().slots[ctx.target].state != SlotState::Empty &&
+                             ctx.table->record().slots[ctx.target].state != SlotState::Bad;
+      if (!installed) {
+        send_response(ctx, Status::NotSigned, seq, {});
+        return;
+      }
+    }
     if (!has_valid_app_in(ctx)) {
       send_response(ctx, Status::InvalidApp, seq, {});
       return;

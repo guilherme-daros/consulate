@@ -1104,6 +1104,33 @@ TEST(UartBootloaderSigned, VerifyMustDescribeTheImageThatWasSigned) {
   }
 }
 
+TEST(UartBootloaderSigned, UnsignedCodeCannotBeBootedByHalfStartingAnInstall) {
+  auto rig = TableRig{};
+  with_signing_engine(rig, true, [&](auto& engine) {
+    auto job = SignedInstall{rig};
+    job.erase(engine);
+    ASSERT_EQ(rig.send(engine, Command::SignedBegin, job.prefix).status, Status::Ok);
+    ASSERT_EQ(job.page(engine, 0).status, Status::Ok);  // a page with a sane vector table, signature never checked
+    EXPECT_EQ(rig.send(engine, Command::Boot).status, Status::NotSigned);
+    EXPECT_EQ(rig.actions.boot_count, 0);
+  });
+}
+
+TEST(UartBootloaderSigned, FlashThatWasNotErasedCannotHoldAnImageThatDiffersFromTheSignedOne) {
+  auto rig = TableRig{};
+  with_signing_engine(rig, false, [&](auto& engine) {
+    auto job = SignedInstall{rig};
+    job.erase(engine);
+    ASSERT_EQ(rig.send(engine, Command::SignedBegin, job.prefix).status, Status::Ok);
+    auto junk = std::vector<std::uint8_t>(4u + kSignedPageBytes, 0x00u);  // programmed zeros: bits cannot come back
+    ASSERT_EQ(rig.send(engine, Command::Write, junk).status, Status::Ok);
+    // The genuine signed install, without erasing first: page 0 would read back as (junk AND image).
+    ASSERT_EQ(rig.send(engine, Command::SignedBegin, job.prefix).status, Status::Ok);
+    EXPECT_EQ(job.page(engine, 0).status, Status::FlashFailed);
+    EXPECT_EQ(rig.send(engine, Command::Signature, job.signature).status, Status::NotSigned);
+  });
+}
+
 TEST(UartBootloaderSigned, AnEraseOrAnotherSlotEndsTheSession) {
   auto rig = TableRig{};
   with_signing_engine(rig, true, [&](auto& engine) {

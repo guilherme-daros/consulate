@@ -144,6 +144,16 @@ class FlashUartEndToEnd(unittest.TestCase):
         self.assertIn("not a valid image", result.stderr)
         self.assertEqual(self.table()["A"]["state"], "empty")
 
+    def test_a_signed_file_installs_unsigned_on_a_bootloader_without_a_key(self):
+        if self.sim_env():
+            self.skipTest("this bootloader has a key")
+        image = rpimg.build_image((BASE_A, program(BASE_A)), (BASE_B, program(BASE_B)))
+        path = Path(self.tmp.name) / "signed.rpimg"
+        path.write_bytes(signed(image))
+        result = self.flash(path)
+        self.assertIn("does not check signatures", result.stdout)
+        self.assertEqual(self.table()["A"]["crc"], self.crc_a)
+
     def test_running_slot_needs_force(self):
         self.flash(self.bin_a)
         refused = self.flash(self.bin_a, ok=False)
@@ -225,6 +235,7 @@ class RequireSigned(SignedInstalls):
     test_trial_that_never_confirms_rolls_back_to_the_old_slot = None
     test_confirm_and_rollback_commands = None
     test_running_slot_needs_force = None
+    test_a_signed_file_installs_unsigned_on_a_bootloader_without_a_key = None
 
 
 if __name__ == "__main__":

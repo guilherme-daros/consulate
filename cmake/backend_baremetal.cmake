@@ -21,11 +21,15 @@ option(CONSULATE_BOOT_REQUIRE_SIGNED "The bootloader refuses to install anything
 
 # Writes <dir>/BootPublicKey.hpp (kBootPublicKey, 32 bytes) from a key file: `#` comments and one line of 64 hex digits.
 function(consulate_boot_public_key_header KEY_FILE OUT_DIR)
-  file(STRINGS "${KEY_FILE}" KEY_LINES REGEX "^[0-9a-fA-F]+$")
+  file(STRINGS "${KEY_FILE}" KEY_LINES REGEX "^[0-9a-fA-F]+[\r]?$")
   list(LENGTH KEY_LINES KEY_LINE_COUNT)
+  if(NOT KEY_LINE_COUNT EQUAL 1)
+    message(FATAL_ERROR "${KEY_FILE}: expected one line of 64 hex digits")
+  endif()
   list(GET KEY_LINES 0 KEY_HEX)
+  string(REGEX REPLACE "[\r]" "" KEY_HEX "${KEY_HEX}")
   string(LENGTH "${KEY_HEX}" KEY_HEX_LENGTH)
-  if(NOT KEY_LINE_COUNT EQUAL 1 OR NOT KEY_HEX_LENGTH EQUAL 64)
+  if(NOT KEY_HEX_LENGTH EQUAL 64)
     message(FATAL_ERROR "${KEY_FILE}: expected one line of 64 hex digits")
   endif()
   string(REGEX REPLACE "(..)" "0x\\1, " KEY_BYTES "${KEY_HEX}")

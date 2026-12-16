@@ -119,6 +119,11 @@ checks it before a slot can become Written.
 - **What it protects.** The UART/USB (and later OTA) channel: nobody without the private key can put code in a slot through the
   bootloader. It does not stop someone with physical access: the RP2040 has no secure boot, so BOOTSEL and the SWD pins
   can still write flash. The RP2350 has a hardware root of trust for that (see `rp2350-notes.md`).
+  Also open to someone on the UART: `Erase`, `Activate` and `Rollback` (an attacker can wipe the inactive slot, or switch
+  back to an older image that was validly signed: there is no anti-rollback version check), and slots that were installed
+  before `CONSULATE_BOOT_REQUIRE_SIGNED` was turned on stay bootable (the table does not record whether a slot was signed).
+  With signatures required, `Boot` only starts a slot the table calls installed, and every signed page is read back from
+  flash, so what runs is exactly the relocated bytes that were signed.
 - **Cost.** About 8 KB of bootloader code and a verification of roughly a second at 125 MHz (two 256-bit scalar
   multiplications on a core with no 64-bit multiply; not yet timed on hardware). `Signature` waits that long for its
   reply, and the install is not complete before it.
