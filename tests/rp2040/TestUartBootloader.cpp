@@ -14,6 +14,9 @@ namespace {
 using namespace rp2040::boot;
 using namespace rp2040::hal;
 
+// The single-slot engine takes its app offset as an argument: these tests use a small 32 KB bootloader + 32 KB app.
+constexpr std::uint32_t kLegacyAppOffset = 0x8000u;
+
 struct MockTransport {
   std::vector<std::uint8_t> tx;
   int flush_count = 0;
@@ -108,11 +111,11 @@ TEST(UartBootloaderTest, Crc32MatchesStandardIeeeVector) {
 }
 
 TEST(UartBootloaderTest, AppHeaderValidationChecksSpAndThumbResetVector) {
-  EXPECT_TRUE(is_valid_app_header(0x20040000u, 0x10008101u));
+  EXPECT_TRUE(is_valid_app_header(0x20040000u, 0x10010101u));
   EXPECT_FALSE(is_valid_app_header(0xFFFFFFFFu, 0xFFFFFFFFu));  // Erased flash
-  EXPECT_FALSE(is_valid_app_header(0x20040004u, 0x10008101u));  // SP not 8-byte aligned
-  EXPECT_FALSE(is_valid_app_header(0x10000000u, 0x10008101u));  // SP outside SRAM
-  EXPECT_FALSE(is_valid_app_header(0x20040000u, 0x10008100u));  // Missing Thumb bit
+  EXPECT_FALSE(is_valid_app_header(0x20040004u, 0x10010101u));  // SP not 8-byte aligned
+  EXPECT_FALSE(is_valid_app_header(0x10000000u, 0x10010101u));  // SP outside SRAM
+  EXPECT_FALSE(is_valid_app_header(0x20040000u, 0x10010100u));  // Missing Thumb bit
   EXPECT_FALSE(is_valid_app_header(0x20040000u, 0x10000101u));  // Inside bootloader slot, not app slot
 }
 
@@ -139,7 +142,7 @@ TEST(UartBootloaderTest, EndToEndFlashVerifyAndBootSession) {
   MockTransport transport;
   SimulatedFlash<64u * 1024u> flash;  // 32 KB bootloader + 32 KB app slot
   MockBootActions actions;
-  UartBootloaderEngine engine(transport, flash, actions);
+  UartBootloaderEngine engine(transport, flash, actions, kLegacyAppOffset);
 
   EXPECT_FALSE(engine.has_valid_app());
   EXPECT_FALSE(engine.host_synced());
@@ -150,7 +153,7 @@ TEST(UartBootloaderTest, EndToEndFlashVerifyAndBootSession) {
   EXPECT_TRUE(engine.host_synced());
   ASSERT_EQ(ping.payload.size(), 20u);
   EXPECT_EQ(read_u32_le(&ping.payload[0]), kProtocolVersion);
-  EXPECT_EQ(read_u32_le(&ping.payload[4]), static_cast<std::uint32_t>(kAppXipBase));
+  EXPECT_EQ(read_u32_le(&ping.payload[4]), static_cast<std::uint32_t>(kFlashXipBase + kLegacyAppOffset));
   EXPECT_EQ(read_u32_le(&ping.payload[8]), 32u * 1024u);
   EXPECT_EQ(read_u32_le(&ping.payload[12]), 256u);
   EXPECT_EQ(read_u32_le(&ping.payload[16]), 4096u);
@@ -192,7 +195,7 @@ TEST(UartBootloaderTest, EndToEndFlashVerifyAndBootSession) {
   EXPECT_EQ(send_and_recv(engine, transport, Command::Write, 5u, write1).status, Status::Ok);
 
   // Verify Flash bytes match image and tail padding is 0xFF.
-  const auto stored = flash.read_view(kAppFlashOffset, 512u);
+  const auto stored = flash.read_view(kLegacyAppOffset, 512u);
   for (std::size_t i = 0u; i < image.size(); ++i) {
     EXPECT_EQ(stored[i], image[i]);
   }
@@ -229,7 +232,7 @@ TEST(UartBootloaderTest, RejectsCorruptCrcAndOutOfBoundsErase) {
   MockTransport transport;
   SimulatedFlash<64u * 1024u> flash;
   MockBootActions actions;
-  UartBootloaderEngine engine(transport, flash, actions);
+  UartBootloaderEngine engine(transport, flash, actions, kLegacyAppOffset);
 
   // Corrupt last byte of a PING frame -> BadCrc.
   auto frame = make_frame(Command::Ping, 42u);
@@ -255,7 +258,7 @@ TEST(UartBootloaderTest, FaultCommandReportsTheCrashedAppAndEraseForgetsIt) {
   FaultAwareBootActions actions;
   actions.fault =
       FaultReport{.r0 = 1u, .lr = 0x1000'8101u, .pc = 0x1000'8202u, .xpsr = 0x2100'0000u, .sp = 0x2004'1d00u};
-  UartBootloaderEngine engine(transport, flash, actions);
+  UartBootloaderEngine engine(transport, flash, actions, kLegacyAppOffset);
 
   const auto fault = send_and_recv(engine, transport, Command::Fault, 1u);
   EXPECT_EQ(fault.status, Status::Ok);
@@ -286,7 +289,7 @@ TEST(UartBootloaderTest, FaultCommandIsEmptyWhenActionsCannotReportOne) {
   MockTransport transport;
   SimulatedFlash<64u * 1024u> flash;
   MockBootActions actions;  // no fault_report()
-  UartBootloaderEngine engine(transport, flash, actions);
+  UartBootloaderEngine engine(transport, flash, actions, kLegacyAppOffset);
 
   const auto fault = send_and_recv(engine, transport, Command::Fault, 1u);
   EXPECT_EQ(fault.status, Status::Ok);
@@ -374,6 +377,270 @@ TEST(UartBootloaderTest, InitialSlotIsTheOneTheHostStartsWith) {
 
   UartBootloaderEngine fallback(transport, flash, actions, kSlots, 9u);  // out of range: slot 0
   EXPECT_EQ(fallback.target_base(), kFlashXipBase + 0x8000u);
+}
+
+}  // namespace
+
+// ---- slot table ---------------------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr auto kTableSlots = std::array{Slot{0x10000u, 0x10000u}, Slot{0x20000u, 0x10000u}};
+using TableFlash = SimulatedFlash<256u * 1024u>;
+
+struct TableRig {
+  MockTransport transport;
+  TableFlash flash;
+  SlotBootActions actions;
+  std::optional<SlotTableStore<TableFlash>> store{std::in_place, flash};
+  std::uint8_t seq = 1u;
+
+  TableRig() { EXPECT_TRUE(store->load_or_format(kTableSlots)); }
+
+  // A power cycle: the table is read again from flash and a new engine decides what to boot.
+  template <typename Fn>
+  void reboot(Fn&& with_engine, bool boot_other = false) {
+    store.emplace(flash);
+    ASSERT_TRUE(store->load());
+    UartBootloaderEngine engine(transport, flash, actions, *store, boot_other);
+    with_engine(engine);
+  }
+
+  template <typename EngineT>
+  DecodedResponse send(EngineT& engine, Command cmd, std::span<const std::uint8_t> payload = {}) {
+    return send_and_recv(engine, transport, cmd, seq++, payload);
+  }
+};
+
+// Erases, writes and verifies a one-page image (valid vector table) into the engine's target slot.
+template <typename EngineT>
+void install(TableRig& rig, EngineT& engine, std::uint32_t slot_base) {
+  auto erase = std::array<std::uint8_t, 8>{};
+  write_u32_le(&erase[0], 0u);
+  write_u32_le(&erase[4], 4096u);
+  ASSERT_EQ(rig.send(engine, Command::Erase, erase).status, Status::Ok);
+  auto page = std::vector<std::uint8_t>(4u + 256u, 0x11u);
+  write_u32_le(&page[0], 0u);
+  write_u32_le(&page[4], 0x20040000u);
+  write_u32_le(&page[8], static_cast<std::uint32_t>(kFlashXipBase + slot_base + 0x101u));
+  ASSERT_EQ(rig.send(engine, Command::Write, page).status, Status::Ok);
+  auto verify = std::array<std::uint8_t, 8>{};
+  write_u32_le(&verify[0], 256u);
+  write_u32_le(&verify[4], crc32({&page[4], 256u}));
+  ASSERT_EQ(rig.send(engine, Command::Verify, verify).status, Status::Ok);
+}
+
+template <typename EngineT>
+void pick_slot(TableRig& rig, EngineT& engine, std::uint8_t index) {
+  const std::array<std::uint8_t, 1> payload{index};
+  ASSERT_EQ(rig.send(engine, Command::Slot, payload).status, Status::Ok);
+}
+
+struct TableView {
+  std::uint8_t active, fallback, count;
+  std::uint32_t seq;
+  struct Entry {
+    SlotState state;
+    std::uint8_t boots_left;
+    std::uint32_t offset, size, image_size, image_crc;
+  };
+  std::vector<Entry> slots;
+};
+
+template <typename EngineT>
+TableView read_table(TableRig& rig, EngineT& engine) {
+  const auto reply = rig.send(engine, Command::Table);
+  EXPECT_EQ(reply.status, Status::Ok);
+  auto view = TableView{reply.payload[0], reply.payload[1], reply.payload[2], read_u32_le(&reply.payload[4]), {}};
+  EXPECT_EQ(reply.payload.size(), kTableReplyHeaderBytes + view.count * kTableReplyEntryBytes);
+  for (auto i = 0u; i < view.count; ++i) {
+    const auto* p = &reply.payload[kTableReplyHeaderBytes + i * kTableReplyEntryBytes];
+    view.slots.push_back({static_cast<SlotState>(p[0]), p[1], read_u32_le(p + 4), read_u32_le(p + 8),
+                          read_u32_le(p + 12), read_u32_le(p + 16)});
+  }
+  return view;
+}
+
+std::array<std::uint8_t, 2> activate_payload(std::uint8_t slot, bool trial) {
+  return {slot, static_cast<std::uint8_t>(trial ? 1u : 0u)};
+}
+
+TEST(UartBootloaderTable, BlankDeviceStaysInTheBootloaderAndReportsTheTable) {
+  auto rig = TableRig{};
+  rig.reboot([&](auto& engine) {
+    EXPECT_FALSE(engine.auto_boot_ready());
+    const auto table = read_table(rig, engine);
+    EXPECT_EQ(table.active, 0u);
+    EXPECT_EQ(table.fallback, kNoSlot);
+    ASSERT_EQ(table.count, 2u);
+    EXPECT_EQ(table.slots[0].state, SlotState::Empty);
+    EXPECT_EQ(table.slots[1].offset, 0x20000u);
+    EXPECT_EQ(table.slots[1].size, 0x10000u);
+  });
+}
+
+TEST(UartBootloaderTable, WriteVerifyActivateThenPowerUpBootsTheSlot) {
+  auto rig = TableRig{};
+  rig.reboot([&](auto& engine) {
+    install(rig, engine, 0x10000u);
+    EXPECT_EQ(read_table(rig, engine).slots[0].state, SlotState::Written);
+    EXPECT_EQ(rig.send(engine, Command::Activate, activate_payload(0u, false)).status, Status::Ok);
+    const auto table = read_table(rig, engine);
+    EXPECT_EQ(table.slots[0].state, SlotState::Confirmed);
+    EXPECT_EQ(table.slots[0].image_size, 256u);
+  });
+  rig.reboot([&](auto& engine) {
+    ASSERT_TRUE(engine.auto_boot_ready());
+    EXPECT_EQ(engine.commit_auto_boot(), kFlashXipBase + 0x10000u);
+  });
+}
+
+TEST(UartBootloaderTable, AWrittenButNeverActivatedImageDoesNotBootByItself) {
+  auto rig = TableRig{};
+  rig.reboot([&](auto& engine) { install(rig, engine, 0x10000u); });
+  rig.reboot([&](auto& engine) { EXPECT_FALSE(engine.auto_boot_ready()); });
+}
+
+TEST(UartBootloaderTable, TheRunningSlotCannotBeErasedOrWrittenWithoutForce) {
+  auto rig = TableRig{};
+  rig.reboot([&](auto& engine) {
+    install(rig, engine, 0x10000u);
+    ASSERT_EQ(rig.send(engine, Command::Activate, activate_payload(0u, false)).status, Status::Ok);
+
+    auto erase = std::array<std::uint8_t, 8>{};
+    write_u32_le(&erase[4], 4096u);
+    EXPECT_EQ(rig.send(engine, Command::Erase, erase).status, Status::SlotBusy);
+    EXPECT_EQ(rig.flash.read_view(0x10004u, 4u)[0], 0x01u) << "the image must still be there";
+    auto page = std::vector<std::uint8_t>(4u + 256u, 0u);
+    EXPECT_EQ(rig.send(engine, Command::Write, page).status, Status::SlotBusy);
+
+    auto forced = std::array<std::uint8_t, 9>{};
+    write_u32_le(&forced[4], 4096u);
+    forced[8] = 0x01u;
+    EXPECT_EQ(rig.send(engine, Command::Erase, forced).status, Status::Ok);
+    EXPECT_EQ(read_table(rig, engine).slots[0].state, SlotState::Empty);
+    EXPECT_EQ(rig.send(engine, Command::Write, page).status, Status::Ok);  // Empty slots are writable again
+  });
+}
+
+TEST(UartBootloaderTable, TrialUpdateOfTheOtherSlotConfirmsOrRollsBack) {
+  auto rig = TableRig{};
+  rig.reboot([&](auto& engine) {  // slot 0 is the confirmed v1
+    install(rig, engine, 0x10000u);
+    ASSERT_EQ(rig.send(engine, Command::Activate, activate_payload(0u, false)).status, Status::Ok);
+    pick_slot(rig, engine, 1u);
+    install(rig, engine, 0x20000u);  // the update goes to the inactive slot
+    ASSERT_EQ(rig.send(engine, Command::Activate, activate_payload(1u, true)).status, Status::Ok);
+    const auto table = read_table(rig, engine);
+    EXPECT_EQ(table.active, 1u);
+    EXPECT_EQ(table.fallback, 0u);
+    EXPECT_EQ(table.slots[1].state, SlotState::Trial);
+    EXPECT_EQ(table.slots[1].boots_left, kDefaultTrialBoots);
+    // The old image is the only way back during the trial.
+    pick_slot(rig, engine, 0u);
+    auto erase = std::array<std::uint8_t, 8>{};
+    write_u32_le(&erase[4], 4096u);
+    EXPECT_EQ(rig.send(engine, Command::Erase, erase).status, Status::SlotBusy);
+  });
+
+  for (auto expected_left : {2u, 1u, 0u}) {  // three boots that never confirm
+    rig.reboot([&](auto& engine) {
+      ASSERT_TRUE(engine.auto_boot_ready());
+      EXPECT_EQ(engine.commit_auto_boot(), kFlashXipBase + 0x20000u);
+      EXPECT_EQ(read_table(rig, engine).slots[1].boots_left, expected_left);
+    });
+  }
+  rig.reboot([&](auto& engine) {  // the fourth: back to the old image, the update is marked Bad
+    ASSERT_TRUE(engine.auto_boot_ready());
+    EXPECT_EQ(engine.commit_auto_boot(), kFlashXipBase + 0x10000u);
+    const auto table = read_table(rig, engine);
+    EXPECT_EQ(table.active, 0u);
+    EXPECT_EQ(table.slots[1].state, SlotState::Bad);
+  });
+  rig.reboot([&](auto& engine) {  // and it stays rolled back
+    EXPECT_EQ(engine.commit_auto_boot(), kFlashXipBase + 0x10000u);
+    EXPECT_EQ(read_table(rig, engine).slots[1].state, SlotState::Bad);
+  });
+}
+
+TEST(UartBootloaderTable, ConfirmEndsTheTrialAndRollbackSwitchesBack) {
+  auto rig = TableRig{};
+  rig.reboot([&](auto& engine) {
+    install(rig, engine, 0x10000u);
+    ASSERT_EQ(rig.send(engine, Command::Activate, activate_payload(0u, false)).status, Status::Ok);
+    pick_slot(rig, engine, 1u);
+    install(rig, engine, 0x20000u);
+    ASSERT_EQ(rig.send(engine, Command::Activate, activate_payload(1u, true)).status, Status::Ok);
+  });
+  rig.reboot([&](auto& engine) {
+    EXPECT_EQ(engine.commit_auto_boot(), kFlashXipBase + 0x20000u);
+    EXPECT_EQ(rig.send(engine, Command::Confirm).status, Status::Ok);
+    EXPECT_EQ(read_table(rig, engine).slots[1].state, SlotState::Confirmed);
+    EXPECT_EQ(rig.send(engine, Command::Confirm).status, Status::Ok);  // nothing left to confirm: still fine
+    // Instant rollback: one table record, no copy, and rolling back again returns to the update.
+    EXPECT_EQ(rig.send(engine, Command::Rollback).status, Status::Ok);
+    EXPECT_EQ(read_table(rig, engine).active, 0u);
+    EXPECT_EQ(read_table(rig, engine).fallback, 1u);
+    EXPECT_EQ(rig.send(engine, Command::Rollback).status, Status::Ok);
+    EXPECT_EQ(read_table(rig, engine).active, 1u);
+  });
+}
+
+TEST(UartBootloaderTable, RefusesToActivateWhatIsNotAnInstalledImage) {
+  auto rig = TableRig{};
+  rig.reboot([&](auto& engine) {
+    EXPECT_EQ(rig.send(engine, Command::Activate, activate_payload(0u, false)).status, Status::InvalidApp);
+    EXPECT_EQ(rig.send(engine, Command::Activate, activate_payload(5u, false)).status, Status::OutOfBounds);
+    EXPECT_EQ(rig.send(engine, Command::Activate, std::array<std::uint8_t, 1>{0u}).status, Status::InvalidLength);
+    EXPECT_EQ(rig.send(engine, Command::Rollback).status, Status::NoFallback);
+    EXPECT_EQ(rig.send(engine, Command::Confirm).status, Status::BadState);
+    install(rig, engine, 0x10000u);
+    // Written, but its vector table is destroyed afterwards (an erase would reset the state, so damage it in place).
+    auto zero = std::array<std::uint8_t, 256>{};
+    ASSERT_TRUE(rig.flash.program(0x10000u, zero).has_value());
+    EXPECT_EQ(rig.send(engine, Command::Activate, activate_payload(0u, false)).status, Status::InvalidApp);
+  });
+}
+
+TEST(UartBootloaderTable, SlotOverrideBootsTheOtherSlotOnceWithoutTouchingTheTable) {
+  auto rig = TableRig{};
+  rig.reboot([&](auto& engine) {
+    install(rig, engine, 0x10000u);
+    ASSERT_EQ(rig.send(engine, Command::Activate, activate_payload(0u, false)).status, Status::Ok);
+    pick_slot(rig, engine, 1u);
+    install(rig, engine, 0x20000u);
+  });
+  const auto seq_before = rig.store->record().seq;
+  rig.reboot(
+      [&](auto& engine) {
+        ASSERT_TRUE(engine.auto_boot_ready());
+        EXPECT_EQ(engine.commit_auto_boot(), kFlashXipBase + 0x20000u);
+      },
+      /*boot_other=*/true);
+  EXPECT_EQ(rig.store->record().seq, seq_before);
+  rig.reboot([&](auto& engine) { EXPECT_EQ(engine.commit_auto_boot(), kFlashXipBase + 0x10000u); });
+}
+
+TEST(UartBootloaderTable, ABootCommandSpendsATrialBoot) {
+  auto rig = TableRig{};
+  rig.reboot([&](auto& engine) {
+    install(rig, engine, 0x10000u);
+    ASSERT_EQ(rig.send(engine, Command::Activate, activate_payload(0u, true)).status, Status::Ok);
+    EXPECT_EQ(read_table(rig, engine).slots[0].boots_left, kDefaultTrialBoots);
+    EXPECT_EQ(rig.send(engine, Command::Boot).status, Status::Ok);
+    EXPECT_EQ(rig.actions.booted_base, kFlashXipBase + 0x10000u);
+    EXPECT_EQ(read_table(rig, engine).slots[0].boots_left, kDefaultTrialBoots - 1u);
+  });
+}
+
+TEST(UartBootloaderTable, WithoutATableTheNewCommandsAreUnknown) {
+  MockTransport transport;
+  SimulatedFlash<128u * 1024u> flash;
+  MockBootActions actions;
+  UartBootloaderEngine engine(transport, flash, actions, kLegacyAppOffset);
+  for (const auto cmd : {Command::Table, Command::Activate, Command::Confirm, Command::Rollback}) {
+    EXPECT_EQ(send_and_recv(engine, transport, cmd, 1u).status, Status::UnknownCommand);
+  }
 }
 
 }  // namespace

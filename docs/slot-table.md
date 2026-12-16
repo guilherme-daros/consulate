@@ -1,0 +1,79 @@
+# A/B application slots, the slot table and rollback
+
+The bootloader keeps two application slots and a small table in flash that says which one boots and in which state each
+slot is. An update is written to the *inactive* slot and activated as a **trial**; if the new application does not
+confirm itself, the bootloader boots the previous slot again. Nothing is copied: both images stay in place and rollback
+is one table record.
+
+Code: `libs/rp2040/include/rp2040/boot/` — `Layout.hpp` (addresses), `SlotTable.hpp` (records, state machine, flash
+journal), `UartBootProtocol.hpp` (host commands), `AppSlot.hpp` (what an application calls). Host tool: `scripts/flash-uart`.
+
+## Flash layout
+
+| Region | Address | Size |
+| --- | --- | --- |
+| Bootloader (boot2 + code) | `0x10000000` | 48 KB (about 18 KB used; headroom for signature code) |
+| Slot table (two sectors) | `0x1000C000` | 8 KB |
+| Spare | `0x1000E000` | 8 KB |
+| Slot A (`<Name>App`) | `0x10010000` | 992 KB |
+| Slot B (`<Name>AppB`) | `0x10108000` | 992 KB |
+
+The addresses are the *defaults a blank table is formatted with*; the table stores each slot's offset and size, so the
+bootloader code does not depend on them. Applications are not position-independent, so an image only runs in the slot it
+was linked for (`flash-uart` picks the slot from the image's reset vector).
+
+## Slot states
+
+`Empty` (no image) → `Written` (CRC verified, not activated) → `Trial` (activated, up to 3 boots to confirm) →
+`Confirmed`; a trial that never confirms, or an invalid image, becomes `Bad`.
+
+- **Erasing or writing a slot** makes it `Empty` first (so a power cut never leaves a `Written` slot holding half an
+  image). The running slot, and the fallback while a trial runs, are protected: the bootloader answers `SlotBusy` unless
+  the host passes the force flag (`flash-uart --force`).
+- **`Verify`** marks a slot `Written` (with the image size and CRC32).
+- **`Activate(slot, trial)`** makes a `Written` or `Confirmed` slot the one to boot. Without `trial` it is `Confirmed` at
+  once (the development workflow); with `trial` it gets `boots_left = 3`, and the slot that was active becomes the
+  `fallback`.
+- **Boot** (power-up): a `Confirmed` active slot boots as is. A `Trial` slot spends one of its boots and boots; with no
+  boots left, or with an invalid vector table, it is marked `Bad` and the `Confirmed` fallback becomes active. If nothing
+  is bootable the bootloader stays up for the host.
+- **`confirm()`** (called by the application): `Trial → Confirmed`. A HardFault in a trial reboots through the watchdog
+  (`FAULT_REPORT`), which spends a trial boot, so a crashing update rolls back by itself.
+- **`Rollback`**: the `Confirmed` fallback becomes active; a `Trial` slot becomes `Bad`, a `Confirmed` one becomes the new
+  fallback (so rolling back twice returns to the update).
+
+## The journal
+
+The table is a journal of 128-byte records (magic, sequence number, active, fallback, per-slot geometry / state / image
+size / CRC, CRC32) in two 4 KB sectors. The newest record with a valid CRC wins. A record goes into the next blank cell;
+when a sector is full the other one is erased and the journal continues there. A power cut therefore leaves the previous
+record or the new one. A table that cannot be read (blank, or damaged) is reformatted on the next boot: both slots come
+back `Empty`, so the host has to flash again (the images themselves are not touched).
+
+A record is only accepted if its geometry is sane (sector aligned, inside flash, above the table, slots not overlapping),
+so a corrupt record cannot make the bootloader erase or boot the wrong place.
+
+## Using it
+
+```sh
+./scripts/flash-uart --attach --wait --monitor output/ShellApp.bin          # first install: slot A, active at once
+./scripts/flash-uart --attach --wait --monitor output/ShellAppB.bin --trial # update: the other slot, as a trial
+./scripts/flash-uart /dev/ttyACM0 --status                                  # states, active / fallback, boots left
+./scripts/flash-uart /dev/ttyACM0 --confirm | --rollback | --activate a
+```
+
+In the Shell demo `slot status | confirm | rollback` do the same from the device, and it confirms itself the first time a
+terminal connects. An application that never calls `rp2040::boot::confirm()` can only be flashed without `--trial`.
+Flashing the *running* slot (the development loop) needs `--force`.
+
+Manual overrides: GP14 low keeps the bootloader running; GP15 low boots the slot that is **not** active, once, without
+changing the table.
+
+## Notes
+
+- Flash writes from an application (`confirm()`, later the OTA writer) mask interrupts for a few milliseconds per
+  erase/program, and the second core must not be executing from flash meanwhile: park it first.
+- The table counts trial boots with one record per boot; flash endurance (100k cycles per sector, spread over 2 sectors of
+  32 records) is not a concern for this.
+- Not covered here yet: relocatable images (one file for either slot), signed images, the OTA client (see the plan in
+  the phase 2 and 3 PRs).

@@ -1,5 +1,6 @@
 #include <chrono>
 #include <cstdint>
+#include <string_view>
 
 #include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
@@ -8,6 +9,7 @@
 #include "consulate/shell/Shell.hpp"
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/board/Pico.hpp"
+#include "rp2040/boot/AppSlot.hpp"
 #include "rp2040/boot/FaultReport.hpp"
 #include "rp2040/hal/Adc.hpp"
 #include "rp2040/hal/Resets.hpp"
@@ -64,6 +66,71 @@ int cmd_reset(shell::Args, io::OutputStream out) {
   return shell::kOk;
 }
 
+// ---- Application slots (see rp2040/boot/SlotTable.hpp)
+// ------------------------------------------------------------------ The bootloader activates an update as a trial;
+// this app confirms itself once a terminal has connected (so USB works), or by hand with `slot confirm`. Booting it
+// without ever opening a terminal therefore lets the bootloader roll back.
+
+constexpr std::string_view state_name(rp2040::boot::SlotState state) {
+  using rp2040::boot::SlotState;
+  switch (state) {
+    case SlotState::Empty:
+      return "empty";
+    case SlotState::Written:
+      return "written";
+    case SlotState::Trial:
+      return "trial";
+    case SlotState::Confirmed:
+      return "confirmed";
+    case SlotState::Bad:
+      return "bad";
+  }
+  return "?";
+}
+
+int cmd_slot(shell::Args args, io::OutputStream out) {
+  const auto choice = shell::parse_choice(args[0], {"status", "confirm", "rollback"});
+  if (!choice.has_value()) {
+    return shell::kUsage;
+  }
+  const auto table = rp2040::boot::read_table();
+  if (!table.has_value()) {
+    out.write("no slot table (this image was not started by the bootloader)\r\n");
+    return shell::kFail;
+  }
+  const auto running = rp2040::boot::slot_containing(*table, rp2040::boot::running_vector_base());
+  switch (*choice) {
+    case 0u:
+      for (auto i = std::uint8_t{0u}; i < table->slot_count; ++i) {
+        const auto& slot = table->slots[i];
+        io::print(out, "{} 0x{:08x} {:>4}K {:<9}", static_cast<char>('A' + i),
+                  static_cast<std::uint32_t>(rp2040::hal::kFlashXipBase) + slot.offset, slot.size / 1024u,
+                  state_name(slot.state));
+        if (slot.state == rp2040::boot::SlotState::Trial) {
+          io::print(out, " ({} boots left)", slot.boots_left);
+        }
+        io::print(out, "{}{}{}\r\n", i == table->active ? " active" : "", i == table->fallback ? " fallback" : "",
+                  running == i ? " <- running" : "");
+      }
+      return shell::kOk;
+    case 1u:
+      if (!rp2040::boot::confirm()) {
+        out.write("cannot confirm: this is not the active slot, or it is not in trial\r\n");
+        return shell::kFail;
+      }
+      out.write("confirmed\r\n");
+      return shell::kOk;
+    default:
+      if (!rp2040::boot::rollback()) {
+        out.write("cannot roll back: no confirmed slot to return to, or this is not the active slot\r\n");
+        return shell::kFail;
+      }
+      out.write("rolled back; rebooting\r\n");
+      rp2040::hal::Watchdog{}.reboot(50u);
+      return shell::kOk;
+  }
+}
+
 // Each node is a `constexpr` object in the `consulate_cmds` section (see consulate/shell/Section.hpp for what each
 // attribute does).
 [[gnu::used, gnu::section("consulate_cmds"), gnu::aligned(alignof(shell::Node))]]
@@ -80,6 +147,17 @@ constexpr shell::Node md_node{"md",
 [[gnu::used, gnu::section("consulate_cmds"), gnu::aligned(alignof(shell::Node))]]
 constexpr shell::Node uptime_node{"uptime", "time since boot", "", 0, 0, &shell::invoke_function<cmd_uptime>,
                                   nullptr,  nullptr,           0u};
+
+[[gnu::used, gnu::section("consulate_cmds"), gnu::aligned(alignof(shell::Node))]]
+constexpr shell::Node slot_node{"slot",
+                                "application slots: show the table, confirm this update, or go back",
+                                "<status|confirm|rollback>",
+                                1,
+                                1,
+                                &shell::invoke_function<cmd_slot>,
+                                nullptr,
+                                nullptr,
+                                0u};
 
 [[gnu::used, gnu::section("consulate_cmds"), gnu::aligned(alignof(shell::Node))]]
 constexpr shell::Node reset_node{"reset", "reboot the chip", "", 0, 0, &shell::invoke_function<cmd_reset>,
@@ -151,6 +229,7 @@ int main() {
   auto link = io::EdgeDetector{};
   auto settle = time::Periodic{kSettleTime, timer.now_us()};
   auto settling = false;
+  auto confirm_checked = false;
   auto waiting_blink = time::Periodic{500ms, timer.now_us()};
 
   while (true) {
@@ -181,6 +260,15 @@ int main() {
         if (fault.has_value()) {
           print_fault(*fault);
           fault.reset();
+        }
+        // A terminal reached us, so USB works: that is this demo's idea of "healthy" after an update.
+        if (!confirm_checked) {
+          confirm_checked = true;
+          if (const auto table = rp2040::boot::read_table();
+              table.has_value() && table->slots[table->active].state == rp2040::boot::SlotState::Trial &&
+              rp2040::boot::confirm()) {
+            io::println("This update is confirmed (type 'slot status').");
+          }
         }
         sh.print_prompt();
       }

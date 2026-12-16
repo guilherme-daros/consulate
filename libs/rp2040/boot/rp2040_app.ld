@@ -1,17 +1,18 @@
 /* Standalone bare-metal RP2040 Application Linker Script (loaded by the UART Bootloader into an app slot).
  *
  * Flash layout:
- *   0x10000000 .. 0x10007FFF  (32 KB)   : UART Bootloader (owns boot2_w25q080)
- *   0x10008000 .. 0x100FFFFF  (992 KB)  : Application slot A (starts directly at .vectors) <- default
- *   0x10100000 .. 0x101FFFFF  (1024 KB) : Application slot B
+ *   0x10000000 .. 0x1000BFFF  (48 KB)   : UART Bootloader (owns boot2_w25q080)
+ *   0x1000C000 .. 0x1000FFFF  (16 KB)   : Slot table (2 sectors) + spare
+ *   0x10010000 .. 0x10107FFF  (992 KB)  : Application slot A (starts directly at .vectors) <- default
+ *   0x10108000 .. 0x101FFFFF  (992 KB)  : Application slot B
  *
  * Apps run in place from flash and are not position-independent, so an image is linked for one slot. The slot comes from
  * the linker symbols __slot_origin and __slot_length (CMake passes them with --defsym for slot B); without them the image
- * is built for slot A. The bootloader's slot table (rp2040/boot/UartBootProtocol.hpp) must agree.
+ * is built for slot A. The layout (rp2040/boot/Layout.hpp) must agree.
  */
 
 MEMORY {
-  FLASH (rx)  : ORIGIN = DEFINED(__slot_origin) ? __slot_origin : 0x10008000, LENGTH = DEFINED(__slot_length) ? __slot_length : 992K
+  FLASH (rx)  : ORIGIN = DEFINED(__slot_origin) ? __slot_origin : 0x10010000, LENGTH = DEFINED(__slot_length) ? __slot_length : 992K
   RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 256K
 }
 

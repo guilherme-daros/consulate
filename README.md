@@ -35,7 +35,7 @@ consulate/
 │   ├── {blink,pwm,async_blink}/Main.cpp
 │   ├── {usb_serial,uart,irq,adc,watchdog,rtc,multicore}/{BareMetalMain.cpp,PicoSdkMain.cpp}
 │   ├── shell/Main.cpp         # U-Boot-style serial shell over USB CDC (see docs/shell.md)
-│   └── uart_bootloader/Main.cpp  # Standalone RP2040 USB+UART Bootloader (0x10000000..0x10007FFF)
+│   └── uart_bootloader/Main.cpp  # Standalone RP2040 USB+UART Bootloader (0x10000000..0x1000BFFF)
 ├── scripts/
 │   ├── build
 │   ├── flash-uf2
@@ -99,10 +99,15 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 # WSL2: the same in one command (attach the Pico, flash, re-attach the new app's USB port, open a monitor)
 ./scripts/flash-uart --attach --wait --monitor output/ShellApp.bin
 
-# Two application slots: slot A (0x10008000, <Name>App) and slot B (0x10100000, <Name>AppB). flash-uart finds the slot from
-# the image, and the bootloader boots A unless GP15 is held low at power-up (GP14 low keeps the bootloader running).
-./scripts/flash-uart --attach --wait --monitor output/ShellApp.bin     # slot A
-./scripts/flash-uart --attach --wait --monitor output/ShellAppB.bin    # slot B (set with --ping: "Slots: A ..., B ...")
+# Two application slots: slot A (0x10010000, <Name>App) and slot B (0x10108000, <Name>AppB), 992 KB each. flash-uart finds
+# the slot from the image. A slot table in flash (0x1000C000) remembers which slot boots and in which state each slot is
+# (GP14 low keeps the bootloader running; GP15 low boots the *inactive* slot once).
+./scripts/flash-uart --attach --wait --monitor output/ShellApp.bin     # slot A, active at once
+./scripts/flash-uart --attach --wait --monitor output/ShellAppB.bin    # slot B ("--ping" lists the slots)
+# Flashing the running slot needs --force (there is no way back while it is being rewritten). The safe update flashes
+# the OTHER slot as a trial: the app has 3 boots to confirm itself, otherwise the bootloader boots the old slot again.
+./scripts/flash-uart --attach --wait --monitor output/ShellAppB.bin --trial
+./scripts/flash-uart /dev/ttyACM0 --status      # slot states; also --confirm, --rollback, --activate a|b
 
 # Use a specific host compiler or Release mode
 ./scripts/build --tests --compiler clang++ --release
