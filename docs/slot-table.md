@@ -145,14 +145,18 @@ update.finish(signature, /*trial=*/true);  // verify, mark Written, make it the 
 
 - **Order of the file.** An `.rpimg` is header, image, relocation offsets, but each page is relocated as it is programmed,
   so the offsets are needed first. The server serves them separately (or the client fetches them with a range request:
-  `160 + image size`, 4 bytes each) and the caller keeps them alive until `finish` or `abort`.
+  `160 + image size`, 4 bytes each) and the caller keeps them alive until `finish` or `abort`. They are re-checked and
+  hashed as pages are written, so a list the caller overwrites is caught (`BadRelocs` or `BadSignature`).
 - **Same rules as the bootloader.** The key id must match; the target is the slot that is not running and not protected
   (`SlotBusy` otherwise); the slot is Empty in the table before the first erase; pages are programmed in order and read back;
   the signature is over `SHA-256(header prefix || SHA-256(image) || SHA-256(offsets))`; only a good signature lets the table
   call the slot Written and active (as a Trial by default, so the new image must `confirm()` itself). A power cut or lost
-  connection leaves the running image and the table as they were, and the next `begin` starts over.
+  connection leaves the running image and the active slot alone; the target slot stays Empty (an older image it held is
+  gone, and with it that way back), and the next `begin` starts over. An update started while running a slot that is not
+  the active one (the GP15 override) is refused.
 - **Things the caller must know.** `begin` erases the whole image area (about 45 ms per 4 KB sector); `finish` spends about a
-  second verifying and does not yield; flash writes mask interrupts and the second core must be parked first, like
+  second verifying and does not yield (both figures are estimates, not measured on hardware); the object is about 0.7 KB
+  and `finish` needs about 3 KB of stack; flash writes mask interrupts and the second core must be parked first, like
   `confirm()`. Updates are not rate-limited and there is no anti-rollback version check (see "What it protects").
 - **Not done.** The network client, downloading and retrying, version policy, and a demo that triggers an update.
 

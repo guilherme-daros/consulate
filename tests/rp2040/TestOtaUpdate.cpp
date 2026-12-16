@@ -171,7 +171,8 @@ TEST(OtaUpdate, ChangedRelocationOffsetsAreNotWhatWasSigned) {
 TEST(OtaUpdate, HeadersAndRelocationListsAreCheckedBeforeAnythingIsErased) {
   auto device = Device{};
   auto updater = make_updater(device);
-  auto programs = device.flash.program_count();
+  const auto erases = device.flash.erase_count();
+  const auto seq = device.table().seq;
   {
     auto job = Update{};
     job.prefix[8] ^= 1u;  // another key
@@ -208,8 +209,8 @@ TEST(OtaUpdate, HeadersAndRelocationListsAreCheckedBeforeAnythingIsErased) {
     EXPECT_NE(job.begin(updater), OtaStatus::Ok);
   }
   EXPECT_FALSE(updater.busy());
-  EXPECT_EQ(device.flash.program_count(), programs);
-  EXPECT_EQ(device.table().slots[1].state, SlotState::Empty);
+  EXPECT_EQ(device.flash.erase_count(), erases);  // nothing was erased
+  EXPECT_EQ(device.table().seq, seq);             // and the table was not rewritten
 }
 
 TEST(OtaUpdate, ASlotThatIsTheOnlyWayBackIsNotTouched) {
@@ -244,19 +245,82 @@ TEST(OtaUpdate, OutOfOrderUseIsRefused) {
 TEST(OtaUpdate, AnAbandonedUpdateLeavesNothingBootableAndCanBeRestarted) {
   auto device = Device{};
   {
+    auto next = device.store->record();  // slot B already holds an older, Written image
+    ASSERT_EQ(mark_written(next, 1u, 100u, 1u), TableError::None);
+    ASSERT_TRUE(device.store->commit(next));
+  }
+  ASSERT_EQ(device.table().slots[1].state, SlotState::Written);
+  {
     auto updater = make_updater(device);
     auto job = Update{};
     ASSERT_EQ(job.begin(updater), OtaStatus::Ok);
     ASSERT_EQ(updater.write({job.image.data(), 400u}), OtaStatus::Ok);
   }  // power cut: the updater is gone
   auto rec = device.table();
-  EXPECT_EQ(rec.slots[1].state, SlotState::Empty);
+  EXPECT_EQ(rec.slots[1].state, SlotState::Empty);  // begin() itself emptied the old image
   EXPECT_EQ(rec.active, 0u);
   auto updater = make_updater(device);
   auto job = Update{};
   ASSERT_EQ(job.begin(updater), OtaStatus::Ok);  // erases again: the old half page is gone
   ASSERT_EQ(job.stream(updater, 256), OtaStatus::Ok);
   EXPECT_EQ(job.finish(updater), OtaStatus::Ok);
+}
+
+TEST(OtaUpdate, AListThatChangesAfterBeginIsCaughtNotApplied) {
+  for (const auto change : {std::size_t{0}, std::size_t{1}}) {
+    auto device = Device{};
+    auto updater = make_updater(device);
+    auto job = Update{};
+    ASSERT_EQ(job.begin(updater), OtaStatus::Ok);
+    if (change == 0u) {
+      job.relocs[3] = 12u;  // a word the signature did not name (and out of order)
+    } else {
+      job.relocs[5] = 0xFFFFFFFFu;  // garbage, as if the buffer had been reused for image data
+    }
+    auto status = job.stream(updater, 256);
+    if (status == OtaStatus::Ok) {
+      status = job.finish(updater, false);
+    }
+    EXPECT_TRUE(status == OtaStatus::BadRelocs || status == OtaStatus::BadSignature) << change;
+    EXPECT_EQ(device.table().slots[1].state, SlotState::Empty) << change;
+    EXPECT_EQ(device.table().active, 0u) << change;
+  }
+}
+
+TEST(OtaUpdate, AnImageOfWholePagesNeedsNothingFlushedByFinish) {
+  auto device = Device{};
+  auto updater = make_updater(device);
+  auto job = Update{};
+  job.prefix.assign(kPagedPrefix.begin(), kPagedPrefix.end());
+  job.image.assign(kPagedImage.begin(), kPagedImage.end());
+  job.signature.assign(kPagedSignature.begin(), kPagedSignature.end());
+  job.relocs.assign(kPagedRelocs.begin(), kPagedRelocs.end());
+  ASSERT_EQ(job.begin(updater), OtaStatus::Ok);
+  ASSERT_EQ(job.stream(updater, 256), OtaStatus::Ok);
+  ASSERT_EQ(job.finish(updater), OtaStatus::Ok);
+  const auto stored = device.flash.read_view(0x20000u, 512u);
+  EXPECT_EQ(read_u32_le(&stored[508]), read_u32_le(kPagedImage.data() + 508) + 0x10000u);  // the last word moved
+  EXPECT_EQ(device.table().slots[1].image_size, 512u);
+}
+
+TEST(OtaUpdate, TheUpdateGoesToASlotThatCanBeRewritten) {
+  constexpr auto slots = std::array{Slot{0x10000u, 0x8000u}, Slot{0x18000u, 0x8000u}, Slot{0x20000u, 0x8000u}};
+  auto rec = make_default_record(slots);
+  ASSERT_EQ(mark_written(rec, 0u, 100u, 1u), TableError::None);
+  ASSERT_EQ(activate(rec, 0u, false), TableError::None);
+  ASSERT_EQ(mark_written(rec, 1u, 100u, 1u), TableError::None);
+  ASSERT_EQ(activate(rec, 1u, true), TableError::None);  // 1 is a Trial and 0 its fallback (protected)
+  const auto running = static_cast<std::uint32_t>(kFlashXipBase) + 0x18000u;
+  EXPECT_EQ(OtaUpdater<TestFlash>::inactive_slot(rec, running), 2u);  // not slot 0, which would be refused as busy
+  rec.slots[2].state = SlotState::Bad;
+  EXPECT_EQ(OtaUpdater<TestFlash>::inactive_slot(rec, running), 2u);
+}
+
+TEST(OtaUpdate, ARunningSlotThatIsNotTheActiveOneIsNotUpdatedFrom) {
+  auto device = Device{};
+  auto updater = make_updater(device, kSlotBVectors);  // booted by the GP15 override: B runs, A is active
+  auto job = Update{};
+  EXPECT_EQ(job.begin(updater), OtaStatus::BadState);
 }
 
 TEST(OtaUpdate, ADeviceWithoutATableCannotBeUpdated) {

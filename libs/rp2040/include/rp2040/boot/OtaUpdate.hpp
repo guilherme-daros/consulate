@@ -33,10 +33,14 @@
 // client where they are (file offset 160 + image size, 4 bytes each), or serves the three parts separately. `relocs`
 // must stay alive until finish() or abort(): the updater keeps a span, not a copy.
 //
-// What it guarantees, like the bootloader: pages are programmed in order and read back (so flash holds exactly the
-// relocated bytes that were hashed), the slot is Empty in the table from before the first erase until a good signature
-// has been checked, and an update that dies half way (power cut, lost connection) leaves the running image and the
-// table as they were. It writes only to the slot that is not running, never to a protected one.
+// What it guarantees, like the bootloader: pages are programmed in order and read back, and the relocation offsets are
+// hashed as they are applied (so flash holds exactly the relocated bytes that were signed, even if the caller's list
+// changes); the target slot is Empty in the table from before the first erase until a good signature has been checked.
+// An update that dies half way (power cut, lost connection) leaves the running image and the active slot untouched; the
+// target slot stays Empty (whatever older image it held is gone, and so is its role as a way back). It writes only to a
+// slot that is not running and not protected.
+//
+// Cost: about 0.7 KB of state in the object, and about 3 KB of stack inside finish() for the signature check.
 //
 // Flash writes go through hal::Flash: interrupts are masked for an erase / program (a few milliseconds each) and the
 // second core must not be executing from flash then (park it first, as for confirm()). An erase of the whole slot is
@@ -73,17 +77,28 @@ class OtaUpdater {
     std::copy(public_key.begin(), public_key.end(), key_.begin());
   }
 
-  // The slot an update would go to: the first one that is not running, or nothing.
+  OtaUpdater(const OtaUpdater&) = delete;
+  OtaUpdater& operator=(const OtaUpdater&) = delete;
+
+  // The slot an update would go to: the first one that is not running and can be rewritten (else the first one that is
+  // not running, which begin() will then refuse as busy), or nothing.
   [[nodiscard]] static std::optional<std::uint8_t> inactive_slot(const TableRecord& rec,
                                                                  std::uint32_t vector_base) noexcept {
     const auto running = slot_containing(rec, vector_base);
     const auto avoid = running.has_value() ? *running : rec.active;
+    auto first = std::optional<std::uint8_t>{};
     for (auto i = std::uint8_t{0u}; i < rec.slot_count; ++i) {
-      if (i != avoid) {
-        return i;
+      if (i == avoid) {
+        continue;
+      }
+      if (!is_protected(rec, i)) {
+        return i;  // a slot that can be rewritten
+      }
+      if (!first.has_value()) {
+        first = i;  // otherwise the first other one, so that begin() reports SlotBusy
       }
     }
-    return std::nullopt;
+    return first;
   }
 
   [[nodiscard]] bool busy() const noexcept { return state_ == State::Receiving; }
@@ -108,20 +123,22 @@ class OtaUpdater {
         header->reloc_count > header->image_size / 4u || (header->link_base % hal::kFlashSectorSize) != 0u) {
       return OtaStatus::BadHeader;
     }
+    // An early look; flush() checks and hashes each offset again as it is applied, because the caller owns the list.
     auto minimum = std::uint64_t{0u};
-    auto reloc_hash = Sha256{};
     for (const auto offset : relocs) {
       if ((offset & 3u) != 0u || offset < minimum || static_cast<std::uint64_t>(offset) + 4u > header->image_size) {
         return OtaStatus::BadRelocs;
       }
       minimum = static_cast<std::uint64_t>(offset) + 1u;
-      auto word = std::array<std::uint8_t, 4>{};
-      write_u32_le(word.data(), offset);
-      reloc_hash.update(word);
     }
 
     if (!store_.load()) {
       return OtaStatus::NoTable;
+    }
+    // Running a slot that is not the active one (the GP15 override) is not a state to update from.
+    const auto running = slot_containing(store_.record(), vector_base_);
+    if (running.has_value() && *running != store_.record().active) {
+      return OtaStatus::BadState;
     }
     const auto target = inactive_slot(store_.record(), vector_base_);
     if (!target.has_value()) {
@@ -146,7 +163,8 @@ class OtaUpdater {
     header_ = *header;
     std::copy(prefix.begin(), prefix.end(), prefix_.begin());
     relocs_ = relocs;
-    reloc_digest_ = reloc_hash.finish();
+    reloc_hash_ = Sha256{};
+    next_min_ = 0u;
     image_hash_ = Sha256{};
     slot_ = *target;
     slot_offset_ = entry.offset;
@@ -202,10 +220,14 @@ class OtaUpdater {
         return status;
       }
     }
+    if (next_reloc_ != relocs_.size()) {
+      abort();
+      return OtaStatus::BadRelocs;  // offsets that never fell inside a page that was written
+    }
     auto outer = Sha256{};
     outer.update(prefix_);
     outer.update(image_hash_.finish());
-    outer.update(reloc_digest_);
+    outer.update(reloc_hash_.finish());  // the offsets as they were applied, not as they were announced
     if (!ed25519::verify(key_, outer.finish(), signature)) {
       abort();
       return OtaStatus::BadSignature;
@@ -231,8 +253,21 @@ class OtaUpdater {
     std::copy_n(page_.begin(), fill_, page.begin());
     auto in_page = std::array<std::uint16_t, kMaxPageRelocs>{};
     auto count = std::size_t{0u};
-    while (next_reloc_ < relocs_.size() && relocs_[next_reloc_] < programmed_ + page.size()) {
-      in_page[count++] = static_cast<std::uint16_t>(relocs_[next_reloc_++] - programmed_);
+    while (next_reloc_ < relocs_.size()) {
+      const auto offset = relocs_[next_reloc_];  // read once: the list is the caller's
+      if (offset >= programmed_ + page.size()) {
+        break;
+      }
+      if (offset < next_min_ || offset < programmed_ || (offset & 3u) != 0u || count == in_page.size() ||
+          static_cast<std::uint64_t>(offset) + 4u > header_.image_size) {
+        return OtaStatus::BadRelocs;  // not the list that begin() saw
+      }
+      auto word = std::array<std::uint8_t, 4>{};
+      write_u32_le(word.data(), offset);
+      reloc_hash_.update(word);
+      next_min_ = offset + 1u;
+      in_page[count++] = static_cast<std::uint16_t>(offset - programmed_);
+      ++next_reloc_;
     }
     if (!relocate_page(std::span{page}.first(fill_), {in_page.data(), count}, delta_)) {
       return OtaStatus::BadRelocs;
@@ -286,7 +321,8 @@ class OtaUpdater {
   SignedHeader header_{};
   std::array<std::uint8_t, kSignedPrefixBytes> prefix_{};
   std::span<const std::uint32_t> relocs_{};
-  std::array<std::uint8_t, 32> reloc_digest_{};
+  Sha256 reloc_hash_{};
+  std::uint32_t next_min_ = 0u;
   Sha256 image_hash_{};
   std::uint8_t slot_ = 0u;
   std::uint32_t slot_offset_ = 0u;
