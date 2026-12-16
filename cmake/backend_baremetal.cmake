@@ -160,11 +160,18 @@ function(add_rp2040_demo BASE_NAME)
   )
 endfunction()
 
-# Defines <BaseName>App -> output/<BaseName>App.bin (linked at 0x10008000 for UartBootloader).
+# Defines <BaseName>App -> output/<BaseName>App.bin (linked at slot A, 0x10008000, for UartBootloader), or with SLOT_B
+# <BaseName>AppB -> output/<BaseName>AppB.bin (linked at slot B, 0x10100000).
 function(add_rp2040_bootloaded_app BASE_NAME)
-  cmake_parse_arguments(APP "USB_STDIO;FAULT_REPORT" "" "SOURCES" ${ARGN})
+  cmake_parse_arguments(APP "USB_STDIO;FAULT_REPORT;SLOT_B" "" "SOURCES" ${ARGN})
 
+  # Slot A (the default in rp2040_app.ld) builds <Name>App; slot B builds <Name>AppB, linked at 0x10100000.
   set(TARGET_NAME "${BASE_NAME}App")
+  set(SLOT_LINK_OPTIONS "")
+  if(APP_SLOT_B)
+    set(TARGET_NAME "${BASE_NAME}AppB")
+    set(SLOT_LINK_OPTIONS "-Wl,--defsym=__slot_origin=0x10100000" "-Wl,--defsym=__slot_length=1024K")
+  endif()
 
   set(FAULT_OBJS "")
   if(APP_FAULT_REPORT)
@@ -188,6 +195,7 @@ function(add_rp2040_bootloaded_app BASE_NAME)
   )
   target_link_options(${TARGET_NAME} PRIVATE
     "-T${BOOT_DIR}/rp2040_app.ld"
+    ${SLOT_LINK_OPTIONS}
     "-Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}.map"
     "-Wl,--print-memory-usage"
   )

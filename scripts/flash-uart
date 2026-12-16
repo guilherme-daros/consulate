@@ -35,6 +35,7 @@ CMD_VERIFY = 0x04
 CMD_BOOT = 0x05
 CMD_BOOTSEL = 0x06
 CMD_FAULT = 0x07
+CMD_SLOT = 0x08
 
 STATUS_NAMES = {
     0x00: "Ok",
@@ -233,6 +234,61 @@ def wait_until_present(path: str, timeout_s: float) -> bool:
     return True
 
 
+SLOT_NAMES = "AB"
+
+
+def select_slot(port: PosixSerial, index: int) -> tuple[int, int, int] | None:
+    """Makes slot `index` the target of ping/erase/write/verify/boot. Returns (slot count, base, size), or None if the
+    bootloader has no slots (older bootloaders answer UnknownCommand) or `index` does not exist."""
+    status, payload = send_command(port, CMD_SLOT, 1, bytes([index]))
+    if status != 0 or len(payload) != 12:
+        return None
+    count, base, size = struct.unpack("<III", payload)
+    return count, base, size
+
+
+def slot_name(index: int) -> str:
+    return SLOT_NAMES[index] if index < len(SLOT_NAMES) else str(index)
+
+
+def list_slots(port: PosixSerial) -> list[tuple[int, int]]:
+    """(base, size) of every slot, or [] for a bootloader without slots. Leaves the last slot targeted."""
+    first = select_slot(port, 0)
+    if first is None:
+        return []
+    slots = [(first[1], first[2])]
+    for index in range(1, first[0]):
+        info = select_slot(port, index)
+        if info is None:
+            break
+        slots.append((info[1], info[2]))
+    return slots
+
+
+def choose_slot(port: PosixSerial, image: bytes, wanted: str | None, fallback: tuple[int, int]) -> tuple[int, int, str]:
+    """Targets the slot the image was linked for, found from its reset vector (apps run in place from flash, so an
+    image only works in the slot it was linked at). Returns (base, size, label). `wanted` ("a"/"b") only checks that
+    the image really belongs there."""
+    slots = list_slots(port)
+    if not slots:
+        if wanted is not None:
+            raise RuntimeError("--slot needs a bootloader with application slots; reflash the bootloader")
+        return fallback[0], fallback[1], ""
+    if len(image) < 8:
+        raise RuntimeError("Binary is too small to hold a vector table")
+    reset = struct.unpack_from("<I", image, 4)[0] & ~1
+    found = next((i for i, (base, size) in enumerate(slots) if base <= reset < base + size), None)
+    ranges = ", ".join(f"{slot_name(i)} 0x{base:08x}..0x{base + size - 1:08x}" for i, (base, size) in enumerate(slots))
+    if found is None:
+        raise RuntimeError(f"The image's reset vector 0x{reset:08x} is in no slot ({ranges}); was it linked for one?")
+    if wanted is not None and slot_name(found).lower() != wanted:
+        raise RuntimeError(
+            f"The image is linked for slot {slot_name(found)} (reset vector 0x{reset:08x}), not slot {wanted.upper()}"
+        )
+    select_slot(port, found)
+    return slots[found][0], slots[found][1], slot_name(found)
+
+
 FAULT_REGISTERS = ("r0", "r1", "r2", "r3", "r12", "lr", "pc", "xpsr", "sp")
 
 
@@ -292,6 +348,13 @@ def main() -> None:
     parser.add_argument("--timeout", type=float, default=30.0, help="Wait timeout in seconds (default: 30)")
     parser.add_argument("--ping", action="store_true", help="Ping the bootloader and print slot info, then exit")
     parser.add_argument("--bootsel", action="store_true", help="Reboot Pico into USB BOOTSEL mode and exit")
+    parser.add_argument(
+        "--slot",
+        choices=("a", "b"),
+        type=str.lower,
+        help="Check that the image belongs in this application slot. Without it the slot is found from the image's "
+        "reset vector (build slot B images with the <Name>AppB targets).",
+    )
     parser.add_argument("--no-boot", action="store_true", help="Flash & verify, but stay in bootloader without booting")
     args = parser.parse_args()
 
@@ -333,6 +396,14 @@ def main() -> None:
             report_last_fault(port, app_base)
 
         if args.ping:
+            slots = list_slots(port)
+            if slots:
+                names = (f"{slot_name(i)} 0x{base:08x} ({size // 1024} KB)" for i, (base, size) in enumerate(slots))
+                print("Slots: " + ", ".join(names))
+                # Listing retargets the bootloader; put it back on the slot it started with.
+                for index, (base, _) in enumerate(slots):
+                    if base == app_base:
+                        select_slot(port, index)
             return
 
         seq = 1
@@ -346,6 +417,9 @@ def main() -> None:
         image = bin_path.read_bytes()
         if not image:
             raise RuntimeError(f"Binary file is empty: {bin_path}")
+        app_base, app_max, slot_label = choose_slot(port, image, args.slot, (app_base, app_max))
+        if slot_label:
+            print(f"Flashing slot {slot_label}: 0x{app_base:08x}, {app_max // 1024} KB")
         if len(image) > app_max:
             raise RuntimeError(f"Binary size ({len(image)} B) exceeds app slot ({app_max} B)")
 

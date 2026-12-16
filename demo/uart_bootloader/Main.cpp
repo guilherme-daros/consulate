@@ -18,8 +18,11 @@
 
 // Standalone bare-metal RP2040 Serial Bootloader (zero pico-sdk, zero newlib).
 //
-// Lives in the first 32 KB of Flash (0x10000000..0x10007FFF) and programs/boots
-// applications in the remaining 2,016 KB App Slot (0x10008000..0x101FFFFF).
+// Lives in the first 32 KB of Flash (0x10000000..0x10007FFF) and programs/boots applications in two slots:
+//   slot A  0x10008000..0x100FFFFF  (992 KB)   built as <Name>App.bin
+//   slot B  0x10100000..0x101FFFFF  (1024 KB)  built as <Name>AppB.bin
+// Apps run in place from flash, so an image is linked for exactly one slot; `flash-uart` picks the slot from the
+// image's reset vector.
 //
 // Accepts the framed CRC32 protocol over EITHER:
 //   - Built-in USB CDC-ACM (2e8a:000a -> /dev/ttyACM0 via regular USB cable)
@@ -27,6 +30,7 @@
 //
 // Controls & LED:
 //   GP14 (Pin 19) -> Optional: pull LOW to force bootloader mode indefinitely
+//   GP15 (Pin 20) -> Slot select at power-up: leave open (pull-up) to boot slot A, pull LOW to boot slot B
 //   GP25 (LED)    -> Solid ON during 3s auto-boot window; fast 5 Hz blink in flash mode
 //
 // Host flasher:
@@ -38,6 +42,7 @@ namespace {
 inline constexpr std::uint32_t kBaudRate = 115200u;
 inline constexpr std::uint64_t kAutoBootWindowUs = 3'000'000u;  // 3 seconds
 inline constexpr unsigned kForceBootPin = 14u;
+inline constexpr unsigned kSlotSelectPin = 15u;
 
 struct BootUartPlatform {
   std::uint32_t clock_hz() const noexcept { return rp2040::hal::Clocks{}.peri_clock_hz(); }
@@ -108,13 +113,13 @@ template <typename LedT>
 struct BootloaderActions {
   LedT& led;
 
-  [[noreturn]] void boot_app() const noexcept {
+  [[noreturn]] void boot_app(std::uintptr_t app_xip_base) const noexcept {
     led.off();
     // Cleanly tear down USB and UART0 so the loaded app sees a fresh hardware state
     // and the host observes a clean USB detach before the app re-enumerates (if it uses USB).
     rp2040::hal::Nvic{}.disable<rp2040::hal::Irq::UsbCtrl>();
     rp2040::hal::Resets{}.reset_block<rp2040::hal::ResetBlock::UsbCtrl, rp2040::hal::ResetBlock::Uart0>();
-    rp2040::boot::chainload_app(rp2040::boot::kAppXipBase);
+    rp2040::boot::chainload_app(app_xip_base);
   }
 
   [[noreturn]] void enter_bootsel() const noexcept {
@@ -189,7 +194,7 @@ struct BootloaderStateMachine {
       ctx.transport.set_active(ActiveChannel::Uart);
       ctx.engine.feed_byte(ev.byte);
     };
-    constexpr auto boot_app = [](const Context& ctx) noexcept { ctx.actions.boot_app(); };
+    constexpr auto boot_app = [](const Context& ctx) noexcept { ctx.actions.boot_app(ctx.engine.target_base()); };
     constexpr auto toggle_led = [](Context& ctx, const Tick& ev) noexcept {
       ctx.last_blink_us = ev.now_us;
       ctx.led.toggle();
@@ -224,6 +229,12 @@ int main() {
   auto force_pin = rp2040::hal::GpioPin<kForceBootPin>{};
   force_pin.init_input(rp2040::hal::Pull::Up).set_hysteresis(true);
 
+  // GP15 with internal pull-up: short to GND to boot slot B instead of slot A (read once, at power-up).
+  auto select_pin = rp2040::hal::GpioPin<kSlotSelectPin>{};
+  select_pin.init_input(rp2040::hal::Pull::Up).set_hysteresis(true);
+  rp2040::hal::Timer{}.busy_wait_us(1'000u);  // let the pull-up settle before reading
+  const auto boot_slot = select_pin.read_in() ? std::size_t{0u} : std::size_t{1u};
+
   // Bring up USB CDC-ACM (enumerates as 2e8a:000a -> /dev/ttyACM0 over normal USB cable).
   auto usb = rp2040::usb::UsbSerial{};
 
@@ -242,7 +253,7 @@ int main() {
   auto transport = DualSerialTransport{usb, uart, timer};
   auto flash = rp2040::hal::Flash{};
   auto actions = BootloaderActions{led};
-  auto engine = rp2040::boot::UartBootloaderEngine{transport, flash, actions};
+  auto engine = rp2040::boot::UartBootloaderEngine{transport, flash, actions, rp2040::boot::kDefaultSlots, boot_slot};
 
   const auto boot_deadline_us = timer.now_us() + kAutoBootWindowUs;
   const auto now_us = timer.now_us();

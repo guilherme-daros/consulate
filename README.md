@@ -99,6 +99,11 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 # WSL2: the same in one command (attach the Pico, flash, re-attach the new app's USB port, open a monitor)
 ./scripts/flash-uart --attach --wait --monitor output/ShellApp.bin
 
+# Two application slots: slot A (0x10008000, <Name>App) and slot B (0x10100000, <Name>AppB). flash-uart finds the slot from
+# the image, and the bootloader boots A unless GP15 is held low at power-up (GP14 low keeps the bootloader running).
+./scripts/flash-uart --attach --wait --monitor output/ShellApp.bin     # slot A
+./scripts/flash-uart --attach --wait --monitor output/ShellAppB.bin    # slot B (set with --ping: "Slots: A ..., B ...")
+
 # Use a specific host compiler or Release mode
 ./scripts/build --tests --compiler clang++ --release
 
