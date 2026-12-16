@@ -155,3 +155,67 @@ TEST(EnvTest, ErrorsHaveMessages) {
   EXPECT_EQ(shell::to_string(shell::EnvError::NoSlot), "environment is full (no free variable slot)");
   EXPECT_EQ(shell::to_string(shell::EnvError::None), "ok");
 }
+
+TEST(EnvTest, CanBeConstructedInAConstantExpression) {
+  // The arrays are constructed before the base class takes spans of them, so this is a valid constant expression.
+  constexpr auto constructed = [] {
+    auto env = shell::Env<2, 8>{};
+    (void)env;
+    return true;
+  }();
+  static_assert(constructed);
+  EXPECT_TRUE(constructed);
+}
+
+TEST(EnvTest, SettingFromAnotherVariablesValueCopiesIt) {
+  auto env = shell::Env<4, 64>{};
+  ASSERT_EQ(env.set("a", "1"), shell::EnvError::None);
+  ASSERT_EQ(env.set("b", "hello"), shell::EnvError::None);
+  ASSERT_EQ(env.set("c", "xy"), shell::EnvError::None);
+
+  // New name: the value is appended after the existing text.
+  EXPECT_EQ(env.set("d", *env.get("b")), shell::EnvError::None);
+  EXPECT_EQ(dump(env), (Lines{"a=1", "b=hello", "c=xy", "d=hello"}));
+
+  // Replacing with a value that lives in a later entry (the gap opens, and the text moves with the shifted tail).
+  EXPECT_EQ(env.set("a", *env.get("b")), shell::EnvError::None);
+  EXPECT_EQ(dump(env), (Lines{"a=hello", "b=hello", "c=xy", "d=hello"}));
+
+  // Shrinking with the source in a later entry: copy first, then close the gap.
+  EXPECT_EQ(env.set("b", *env.get("c")), shell::EnvError::None);
+  EXPECT_EQ(dump(env), (Lines{"a=hello", "b=xy", "c=xy", "d=hello"}));
+
+  // Source in an earlier entry.
+  EXPECT_EQ(env.set("d", *env.get("c")), shell::EnvError::None);
+  EXPECT_EQ(dump(env), (Lines{"a=hello", "b=xy", "c=xy", "d=xy"}));
+}
+
+TEST(EnvTest, SettingAVariableToPartOfItsOwnValue) {
+  auto env = shell::Env<4, 64>{};
+  ASSERT_EQ(env.set("a", "abcdef"), shell::EnvError::None);
+  ASSERT_EQ(env.set("z", "tail"), shell::EnvError::None);
+
+  const auto whole = *env.get("a");
+  EXPECT_EQ(env.set("a", whole.substr(2, 3)), shell::EnvError::None);  // "cde", overlapping the old text
+  EXPECT_EQ(dump(env), (Lines{"a=cde", "z=tail"}));
+
+  EXPECT_EQ(env.set("a", *env.get("a")), shell::EnvError::None);  // identical text
+  EXPECT_EQ(dump(env), (Lines{"a=cde", "z=tail"}));
+
+  const auto grow_from = *env.get("a");
+  EXPECT_EQ(env.set("a", std::string_view{grow_from.data(), grow_from.size()}.substr(0, 2)), shell::EnvError::None);
+  EXPECT_EQ(dump(env), (Lines{"a=cd", "z=tail"}));
+}
+
+TEST(EnvTest, ViewsThatStraddleTheValueBeingReplacedAreRefusedUntouched) {
+  auto env = shell::Env<4, 64>{};
+  ASSERT_EQ(env.set("a", "12345"), shell::EnvError::None);
+  ASSERT_EQ(env.set("b", "67890"), shell::EnvError::None);
+
+  // A view that starts in a's value and runs on into b's key: part of it would move while it is being copied.
+  const auto a_value = *env.get("a");
+  const auto straddling = std::string_view{a_value.data() + 3, 5};
+  EXPECT_EQ(env.set("a", straddling), shell::EnvError::Aliased);
+  EXPECT_EQ(dump(env), (Lines{"a=12345", "b=67890"}));
+  EXPECT_EQ(shell::to_string(shell::EnvError::Aliased), "value overlaps the environment's own storage");
+}

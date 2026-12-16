@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <type_traits>
 
 #include "consulate/io/Commands.hpp"
 #include "consulate/io/Format.hpp"
@@ -95,6 +96,7 @@ class ShellBase {
         break;
       }
       case LineEvent::Cancel:
+        history_.reset_navigation();  // the abandoned line is gone, so any history browsing ends with it
         print_prompt(out);
         break;
       case LineEvent::Complete:
@@ -155,7 +157,40 @@ class ShellBase {
   }
 
   // Tokenizes and runs one line, returning the command's status (`kOk` on success). Errors are reported on `out`.
+  // A handler must not call `execute()` itself: the tokens it was given live in storage the nested call would reuse,
+  // so a nested call is refused with `kFail`.
   int execute(std::string_view line, io::OutputStream out) {
+    if (executing_) {
+      out.write("Error: a command cannot run another line\r\n");
+      return kFail;
+    }
+    executing_ = true;
+    const auto status = execute_line(line, out);
+    executing_ = false;
+    return status;
+  }
+
+ protected:
+  ShellBase(LineEditorBase& editor, HistoryBase& history, EnvBase& env, std::span<char> scratch,
+            std::span<std::string_view> tokens) noexcept
+      : editor_(editor), history_(history), env_(env), scratch_(scratch), tokens_(tokens) {
+    builtins_ = {
+        Node{"help", "list commands, or describe one", "[command [subcommand]]", 0u, 255u, &run_help, this},
+        Node{"?", "alias for help", "[command [subcommand]]", 0u, 255u, &run_help, this},
+        Node{"history", "show the commands typed so far", "", 0u, 0u, &run_history, this},
+        Node{"set", "set an environment variable", "<name> [value]", 1u, 2u, &run_set, this},
+        Node{"unset", "remove an environment variable", "<name>", 1u, 1u, &run_unset, this},
+        Node{"printenv", "show environment variables", "[name]", 0u, 1u, &run_printenv, this},
+        Node{"echo", "print the arguments", "[args...]", 0u, 255u, &run_echo, this},
+    };
+  }
+  ~ShellBase() = default;
+
+  [[nodiscard]] std::span<const Node> builtin_nodes() const noexcept { return builtins_; }
+  void attach_tables(std::span<const std::span<const Node>> tables) noexcept { tables_ = tables; }
+
+ private:
+  int execute_line(std::string_view line, io::OutputStream out) {
     const auto parsed = tokenize(line, scratch_, tokens_, env_.resolver());
     if (!parsed.ok()) {
       out.write("Error: ");
@@ -205,26 +240,6 @@ class ShellBase {
     return status;
   }
 
- protected:
-  ShellBase(LineEditorBase& editor, HistoryBase& history, EnvBase& env, std::span<char> scratch,
-            std::span<std::string_view> tokens) noexcept
-      : editor_(editor), history_(history), env_(env), scratch_(scratch), tokens_(tokens) {
-    builtins_ = {
-        Node{"help", "list commands, or describe one", "[command [subcommand]]", 0u, 255u, &run_help, this},
-        Node{"?", "alias for help", "[command [subcommand]]", 0u, 255u, &run_help, this},
-        Node{"history", "show the commands typed so far", "", 0u, 0u, &run_history, this},
-        Node{"set", "set an environment variable", "<name> [value]", 1u, 2u, &run_set, this},
-        Node{"unset", "remove an environment variable", "<name>", 1u, 1u, &run_unset, this},
-        Node{"printenv", "show environment variables", "[name]", 0u, 1u, &run_printenv, this},
-        Node{"echo", "print the arguments", "[args...]", 0u, 255u, &run_echo, this},
-    };
-  }
-  ~ShellBase() = default;
-
-  [[nodiscard]] std::span<const Node> builtin_nodes() const noexcept { return builtins_; }
-  void attach_tables(std::span<const std::span<const Node>> tables) noexcept { tables_ = tables; }
-
- private:
   static constexpr std::size_t kBuiltinCount = 7u;
   static constexpr std::size_t kListColumnLimit = 64u;
 
@@ -527,25 +542,43 @@ class ShellBase {
   std::span<const std::span<const Node>> tables_;
   std::array<Node, kBuiltinCount> builtins_{};
   std::string_view prompt_ = "> ";
+  bool executing_ = false;
 };
 
-// A shell with storage sized by `C` that searches `Registries` (in order) before its built-in commands. The registries
-// are held by reference and must outlive the shell.
+// The storage of a shell. It is a base class listed before `ShellBase`, so every array exists (its lifetime has begun)
+// by the time `ShellBase` takes references and spans to them.
+template <Config C>
+struct ShellStorage {
+  LineEditor<C.line_bytes> line_editor{};
+  History<C.history_bytes, C.history_entries> command_history{};
+  Env<C.env_slots, C.env_bytes> variables{};
+  std::array<char, C.scratch_bytes> scratch{};
+  std::array<std::string_view, C.max_args> tokens{};
+};
+
+// A shell with storage sized by `C` that searches `Registries` (in order) before its built-in commands.
+//
+// The registries are held by reference and must outlive the shell, so they must be named objects: passing a temporary
+// (`Shell{TupleRegistry{...}}`) is rejected at compile time because it would be destroyed while the shell still points
+// into it. That includes a temporary `SectionRegistry`; give it a name.
 template <Config C, NodeRegistry... Registries>
-class Shell final : public ShellBase {
+class Shell final : private ShellStorage<C>, public ShellBase {
+  static_assert(C.max_args >= 1u, "Config::max_args must allow at least the command name");
+  static_assert(C.scratch_bytes >= C.line_bytes,
+                "Config::scratch_bytes must be at least line_bytes, or a plain line could fail to tokenize");
+
  public:
   explicit Shell(const Registries&... registries)
-      : ShellBase(editor_, history_, env_, scratch_, tokens_),
+      : ShellBase(this->line_editor, this->command_history, this->variables, this->scratch, this->tokens),
         registry_tables_{registries.nodes()..., builtin_nodes()} {
     attach_tables(registry_tables_);
   }
 
+  Shell(Registries&&...)
+    requires(sizeof...(Registries) > 0u)
+  = delete;  // a temporary registry would dangle
+
  private:
-  LineEditor<C.line_bytes> editor_{};
-  History<C.history_bytes, C.history_entries> history_{};
-  Env<C.env_slots, C.env_bytes> env_{};
-  std::array<char, C.scratch_bytes> scratch_{};
-  std::array<std::string_view, C.max_args> tokens_{};
   std::array<std::span<const Node>, sizeof...(Registries) + 1u> registry_tables_;
 };
 
@@ -553,10 +586,15 @@ template <NodeRegistry... Registries>
 Shell(const Registries&...) -> Shell<Config{}, Registries...>;
 
 // Chooses a non-default configuration: `auto sh = shell::make_shell<shell::Config{.max_args = 8}>(commands);`
+// The registries must be named objects, as for `Shell`.
 template <Config C, NodeRegistry... Registries>
 [[nodiscard]] Shell<C, Registries...> make_shell(const Registries&... registries) {
   return Shell<C, Registries...>{registries...};
 }
+
+template <Config C, typename... Registries>
+  requires((!std::is_lvalue_reference_v<Registries>) || ...)
+void make_shell(Registries&&...) = delete;  // a temporary registry would dangle
 
 }  // namespace consulate::shell
 

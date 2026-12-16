@@ -91,14 +91,27 @@ TEST(TokenizerTest, BackslashEscapesOutsideQuotes) {
 TEST(TokenizerTest, ExpandsVariables) {
   EXPECT_EQ(parse("echo $USER").tokens, (Tokens{"echo", "root"}));
   EXPECT_EQ(parse("echo ${USER}x").tokens, (Tokens{"echo", "rootx"}));
-  EXPECT_EQ(parse("echo $USERx").tokens, (Tokens{"echo", ""}));  // longest name wins, USERx is unset
+  EXPECT_EQ(parse("echo $USERx").tokens, (Tokens{"echo"}));  // longest name wins, USERx is unset and the word vanishes
   EXPECT_EQ(parse("echo $PATH_1/lib").tokens, (Tokens{"echo", "/bin/lib"}));
 }
 
-TEST(TokenizerTest, UnsetVariableExpandsToNothingAndEmptyBareTokenIsKept) {
-  const auto parsed = parse("a $NOPE b");
-  EXPECT_EQ(parsed.tokens, (Tokens{"a", "", "b"}));
-  EXPECT_EQ(parse("a $EMPTY b").tokens, (Tokens{"a", "", "b"}));
+TEST(TokenizerTest, AWordThatIsOnlyAnEmptyExpansionDisappears) {
+  EXPECT_EQ(parse("a $NOPE b").tokens, (Tokens{"a", "b"}));
+  EXPECT_EQ(parse("a $EMPTY b").tokens, (Tokens{"a", "b"}));
+  EXPECT_EQ(parse("a ${NOPE} b").tokens, (Tokens{"a", "b"}));
+  EXPECT_EQ(parse("a $NOPE$EMPTY b").tokens, (Tokens{"a", "b"}));
+  EXPECT_EQ(parse("$NOPE").result.count, 0u);
+  EXPECT_EQ(parse("$NOPE $EMPTY").result.count, 0u);
+}
+
+TEST(TokenizerTest, QuotedOrAttachedEmptyExpansionsStayAsArguments) {
+  EXPECT_EQ(parse("a \"$NOPE\" b").tokens, (Tokens{"a", "", "b"}));
+  EXPECT_EQ(parse("a '$NOPE' b").tokens, (Tokens{"a", "$NOPE", "b"}));
+  EXPECT_EQ(parse("a $NOPE\"\" b").tokens, (Tokens{"a", "", "b"}));
+  EXPECT_EQ(parse("a $NOPE'' b").tokens, (Tokens{"a", "", "b"}));
+  EXPECT_EQ(parse("a x$NOPE b").tokens, (Tokens{"a", "x", "b"}));
+  EXPECT_EQ(parse("a $NOPEx$USER b").tokens, (Tokens{"a", "root", "b"}));
+  EXPECT_EQ(parse("a \\$NOPE b").tokens, (Tokens{"a", "$NOPE", "b"}));
 }
 
 TEST(TokenizerTest, LoneDollarIsLiteral) {
@@ -144,8 +157,9 @@ TEST(TokenizerTest, WithoutResolverVariablesExpandToNothing) {
   auto tokens = std::array<std::string_view, 4>{};
   const auto result = shell::tokenize("a $USER b", scratch, tokens);
   ASSERT_TRUE(result.ok());
-  EXPECT_EQ(result.count, 3u);
-  EXPECT_EQ(tokens[1], "");
+  EXPECT_EQ(result.count, 2u);  // $USER expands to nothing without a resolver, so that word vanishes
+  EXPECT_EQ(tokens[0], "a");
+  EXPECT_EQ(tokens[1], "b");
 }
 
 TEST(TokenizerTest, TokensSurviveReuseOfTheInputLine) {

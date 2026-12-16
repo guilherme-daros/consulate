@@ -144,3 +144,13 @@ TEST(HistoryTest, ClearForgetsEverything) {
   EXPECT_TRUE(history.add("b"));
   EXPECT_EQ(dump(history), (Lines{"b"}));
 }
+
+TEST(HistoryTest, CanBeConstructedInAConstantExpression) {
+  constexpr auto constructed = [] {
+    auto history = shell::History<16, 3>{};
+    (void)history;
+    return true;
+  }();
+  static_assert(constructed);
+  EXPECT_TRUE(constructed);
+}

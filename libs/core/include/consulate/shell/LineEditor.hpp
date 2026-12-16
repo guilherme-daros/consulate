@@ -371,16 +371,20 @@ class LineEditorBase {
   bool last_was_cr_ = false;
 };
 
+// The arrays live in a base class listed before `LineEditorBase`, so they exist (and their lifetime has begun) by the
+// time `LineEditorBase` takes spans of them.
 template <std::size_t Capacity>
-class LineEditor final : public LineEditorBase {
+struct LineEditorStorage {
+  std::array<char, Capacity> text{};
+  std::array<char, Capacity> saved{};
+};
+
+template <std::size_t Capacity>
+class LineEditor final : private LineEditorStorage<Capacity>, public LineEditorBase {
   static_assert(Capacity > 0u, "LineEditor needs room for at least one character");
 
  public:
-  constexpr LineEditor() noexcept : LineEditorBase(line_, stash_) {}
-
- private:
-  std::array<char, Capacity> line_{};
-  std::array<char, Capacity> stash_{};
+  constexpr LineEditor() noexcept : LineEditorBase(this->text, this->saved) {}
 };
 
 }  // namespace consulate::shell

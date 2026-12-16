@@ -32,6 +32,21 @@ int main() {
 #elif defined(TEST_FAIL_SHELL_HANDLER_BAD_RETURN)
   auto commands = shell::TupleRegistry{shell::Command{"a", "", "", 0, 0, [] { return std::string{}; }}};
   (void)commands;
+#elif defined(TEST_FAIL_SHELL_TEMPORARY_REGISTRY)
+  auto sh = shell::Shell{shell::TupleRegistry{shell::Command{"a", "", "", 0, 0, [] {}}}};
+  (void)sh;
+#elif defined(TEST_FAIL_SHELL_TEMPORARY_REGISTRY_MAKE)
+  auto sh = shell::make_shell<shell::Config{}>(shell::TupleRegistry{shell::Command{"a", "", "", 0, 0, [] {}}});
+  (void)sh;
+#elif defined(TEST_FAIL_SHELL_BOOL_HANDLER)
+  auto commands = shell::TupleRegistry{shell::Command{"a", "", "", 0, 0, [] { return true; }}};
+  (void)commands;
+#elif defined(TEST_FAIL_SHELL_CONFIG_NO_ARGS)
+  auto sh = shell::make_shell<shell::Config{.max_args = 0}>();
+  (void)sh;
+#elif defined(TEST_FAIL_SHELL_CONFIG_SMALL_SCRATCH)
+  auto sh = shell::make_shell<shell::Config{.line_bytes = 64, .scratch_bytes = 32}>();
+  (void)sh;
 #elif defined(TEST_FAIL_SHELL_NOT_A_REGISTRY)
   auto not_a_registry = 42;
   auto sh = shell::Shell{not_a_registry};

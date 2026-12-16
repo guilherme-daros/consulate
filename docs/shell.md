@@ -95,8 +95,10 @@ registry is empty. Section order is link order, so command listings from `Sectio
 
 - Words are separated by spaces or tabs. `'single quotes'` keep everything literally; `"double quotes"` keep spaces and
   expand variables, with `\"`, `\\`, `\$` as escapes; outside quotes `\x` yields `x`.
-- `$name` and `${name}` expand from the shell's environment. An unset variable expands to nothing. A `$` that cannot
-  start a name is literal. `#` at the start of a word begins a comment.
+- `$name` and `${name}` expand from the shell's environment. An unset or empty variable expands to nothing, and a word
+  that is only such an expansion disappears, as in POSIX shells (`echo $NOPE x` has one argument). Quote it to keep an
+  empty argument (`"$NOPE"`, `""`). A `$` that cannot start a name is literal. `#` at the start of a word begins a
+  comment.
 - Errors (`unterminated quote`, `too many arguments`, `line too long after expansion`, ...) are printed as
   `Error: ...`; the line is not run.
 
@@ -146,10 +148,10 @@ Measured on the RP2040 (Cortex-M0+, GCC 14, `-Os`):
 | | |
 | --- | --- |
 | Shell code in flash (`demo/shell`, all built-ins, completion, history) | about 8 KB |
-| `Shell` object, default `Config` | 1,696 B of RAM |
-| `Shell` object, `line_bytes=64, scratch=128, max_args=8, history 128 B x 4, env 4 x 128 B` | 1,080 B of RAM |
+| `Shell` object, default `Config` | 1,700 B of RAM |
+| `Shell` object, `line_bytes=64, scratch=128, max_args=8, history 128 B x 4, env 4 x 128 B` | 1,084 B of RAM |
 | One command `Node` | 44 B (flash for section commands, RAM for `TupleRegistry` commands) |
-| Whole `ShellDemoBareMetal` image (shell + USB CDC stack + 3 section commands + 2 stateful commands) | 25,028 B flash, 2,892 B static RAM |
+| Whole `ShellDemoBareMetal` image (shell + USB CDC stack + 3 section commands + 2 stateful commands) | 25,472 B flash, 2,892 B static RAM |
 
 The `Shell` object lives wherever you create it (the demo keeps it on the stack of `main`, so it is not in the static RAM
 figure). The built image links with no `malloc`, `printf`, `operator new` or unresolved symbol.
@@ -163,10 +165,24 @@ figure). The built image links with no `malloc`, `printf`, `operator new` or unr
   context pointer), so the shell never sees handler types.
 - **No throwing or libc helpers.** `std::string_view::find` and `substr` need `memchr` and an exception, neither of
   which exists in the freestanding runtime, so the shell uses `detail::find_char` and `detail::slice`.
-- **Section alignment.** A section node must name its alignment explicitly (`gnu::aligned(alignof(shell::Node))`).
-  Without it GCC on x86-64 rounds each object up to 32 bytes, and the registry's view of the section as an array of
-  `Node` breaks. `gnu::used` keeps the node through `--gc-sections`; keep it `constexpr` so it stays read-only.
+- **Section nodes.** A node needs `gnu::section("consulate_cmds")` and an explicit `gnu::aligned(alignof(shell::Node))`.
+  Without the alignment GCC on x86-64 rounds each object up to 32 bytes and the registry's view of the section as an
+  array of `Node` breaks (it reports no commands if the section is not a whole number of nodes long). `gnu::used`
+  only stops the compiler discarding the object; what keeps the section through `--gc-sections` is `KEEP` in the
+  RP2040 linker scripts, or GNU ld's default of keeping a section that a `__start_` symbol refers to. A host link with
+  `-Wl,-z,start-stop-gc` would drop it. Declare nodes `constexpr` (read-only on firmware; a position-independent host
+  executable may still place the section in a writable segment, which is harmless).
 - **Not interrupt-safe.** Call `poll()` / `feed()` from the main loop (or one task), not from an ISR.
+- **Not re-entrant.** The tokens passed to a handler live in storage that `execute()` reuses, so a handler that calls
+  `execute()` is refused (`kFail`, "a command cannot run another line").
+- **Registries must be named objects.** The shell keeps spans into its registries, so `Shell{TupleRegistry{...}}` and
+  `make_shell<C>(TupleRegistry{...})` are rejected at compile time (a deleted overload). This includes a temporary
+  `SectionRegistry`.
+- **Checks that are not made.** `min_args <= max_args` is not verified for any command. `Config` is checked for
+  `max_args >= 1` and `scratch_bytes >= line_bytes` only.
+- **Aliasing in `Env::set`.** A value that points into the environment's own storage (say `set("a", *get("b"))`) is
+  copied correctly when it lies wholly before, inside or after the value being replaced. A view that straddles those
+  regions is refused with `EnvError::Aliased` and nothing changes.
 
 ## Tests
 

@@ -19,7 +19,9 @@
 //   - "double quotes" keep spaces; inside them `\"`, `\\` and `\$` are escapes and `$var` / `${var}` expand.
 //   - Outside quotes, `\x` yields `x` (so `\ ` is a literal space) and `$var` / `${var}` expand.
 //   - `$name` takes the longest run of [A-Za-z0-9_]; a `$` not followed by a name character or `{` is literal.
-//   - An unset variable expands to nothing. `""` and `''` produce an empty token.
+//   - An unset or empty variable expands to nothing, and a word that is only such an expansion disappears (as in POSIX
+//     shells: `echo $NOPE x` has one argument). Quote it to keep an empty argument: `""`, `''` and `"$NOPE"` all
+//     produce an empty token.
 //   - A `#` that starts a token begins a comment that runs to the end of the line.
 //
 // The tokens are copied (and expanded) into the caller's scratch buffer, so the input line can be reused at once.
@@ -179,11 +181,16 @@ class ScratchWriter {
   auto result = TokenizeResult{};
 
   auto in_token = false;
+  auto token_quoted = false;  // the token contains a quote or an escape, so an empty result is a real argument
   auto token_start = std::size_t{0u};
 
   // Closes the token being built (if any) and stores its view. Returns false when `tokens` is full.
   const auto finish_token = [&]() noexcept {
     if (!in_token) {
+      return true;
+    }
+    if (out.size() == token_start && !token_quoted) {
+      in_token = false;  // nothing but an expansion that came out empty: the word vanishes
       return true;
     }
     if (result.count >= tokens.size()) {
@@ -197,6 +204,7 @@ class ScratchWriter {
   const auto begin_token = [&]() noexcept {
     if (!in_token) {
       in_token = true;
+      token_quoted = false;
       token_start = out.size();
     }
   };
@@ -223,6 +231,10 @@ class ScratchWriter {
     }
 
     begin_token();
+
+    if (ch == '\'' || ch == '"' || ch == '\\') {
+      token_quoted = true;
+    }
 
     if (ch == '\'') {
       const auto close = detail::find_char(line, '\'', pos + 1u);

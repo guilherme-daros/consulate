@@ -26,13 +26,21 @@
 // taking `(Args, OutputStream)`, `(Args)` or `()` and returning `void` or `int`. It receives no context, so state
 // belongs in globals or in a `TupleRegistry` command instead. Keep `min_args <= max_args`: nothing checks it.
 //
-// All three attributes are needed:
-//   - `section("consulate_cmds")` is how the linker gathers the nodes;
-//   - `used` keeps a node alive through `--gc-sections` even though nothing refers to it;
+// What each attribute is for:
+//   - `section("consulate_cmds")` is how the linker gathers the nodes into one array.
 //   - `aligned(alignof(Node))` keeps the entries exactly `sizeof(Node)` apart. The registry reads the section as an
 //     array, and without an explicit alignment GCC on x86-64 rounds each object up to 32 bytes, which breaks that.
-// Keep the node `constexpr` (read-only): mixing read-only and writable objects in one section can make the linker
-// reject the link.
+//     `SectionRegistry` reports an empty list if the section is not a whole number of nodes long.
+//   - `used` stops the compiler discarding the object, which nothing refers to and which has internal linkage. It does
+//     NOT make the linker keep the section: under `--gc-sections` that is done by `KEEP(*(consulate_cmds))` in the
+//     RP2040 linker scripts, and on a host by GNU ld's default of keeping a section that a `__start_` symbol refers
+//     to. A host link with `-Wl,-z,start-stop-gc` (and probably lld) would drop the section and leave the registry
+//     empty; `gnu::retain` fixes that where the compiler supports it, but arm-none-eabi-gcc 14 does not, so it is
+//     not part of the recipe.
+// Declare every node `constexpr`. On firmware that places them in read-only flash; a position-independent host
+// executable may still put the section in a writable segment because the nodes contain relocated pointers, which is
+// harmless. Do not mix `constexpr` nodes with non-const ones in the same section, since the section flags then differ.
+// `min_args <= max_args` is not checked.
 //
 // The registry reads the `__start_consulate_cmds` / `__stop_consulate_cmds` symbols. GNU ld and lld define them
 // automatically for a section whose name is a valid C identifier; bare-metal linker scripts must provide them (see
@@ -55,7 +63,14 @@ class SectionRegistry {
     if (first == nullptr || last == nullptr || last < first) {
       return {};
     }
-    return {first, static_cast<std::size_t>(last - first)};
+    // A length that is not a whole number of nodes means the entries are not `sizeof(Node)` apart (typically a node
+    // declared without `gnu::aligned`). Reading them as an array would yield garbage, so report none instead.
+    const auto bytes =
+        static_cast<std::size_t>(reinterpret_cast<const char*>(last) - reinterpret_cast<const char*>(first));
+    if (bytes % sizeof(Node) != 0u) {
+      return {};
+    }
+    return {first, bytes / sizeof(Node)};
   }
 };
 

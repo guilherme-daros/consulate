@@ -126,17 +126,21 @@ class HistoryBase {
   std::size_t cursor_ = 0u;
 };
 
+// The arrays live in a base class listed before `HistoryBase`, so they exist (and their lifetime has begun) by the time
+// `HistoryBase` takes spans of them.
 template <std::size_t Bytes, std::size_t Entries>
-class History final : public HistoryBase {
+struct HistoryStorage {
+  std::array<char, Bytes> text{};
+  std::array<HistoryBase::Entry, Entries> index{};
+};
+
+template <std::size_t Bytes, std::size_t Entries>
+class History final : private HistoryStorage<Bytes, Entries>, public HistoryBase {
   static_assert(Entries > 0u, "History needs at least one entry");
   static_assert(Bytes > 0u && Bytes <= 65535u, "History text pool must be 1..65535 bytes");
 
  public:
-  constexpr History() noexcept : HistoryBase(pool_, entries_) {}
-
- private:
-  std::array<char, Bytes> pool_{};
-  std::array<Entry, Entries> entries_{};
+  constexpr History() noexcept : HistoryBase(this->text, this->index) {}
 };
 
 }  // namespace consulate::shell
