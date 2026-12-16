@@ -110,6 +110,8 @@ TEST(SlotTableRecord, GarbageNeverDecodesToAnInvalidSelection) {
   }
 }
 
+constexpr auto all_bootable_fn = [](std::size_t) { return true; };
+
 // ---- state machine ------------------------------------------------------------------------------------------------
 
 TEST(SlotTableMachine, ProtectsTheRunningImageAndTheRollbackTarget) {
@@ -120,6 +122,17 @@ TEST(SlotTableMachine, ProtectsTheRunningImageAndTheRollbackTarget) {
       is_protected(with_states(SlotState::Confirmed, SlotState::Trial, 1u, 0u), 0u));  // fallback during a trial
   EXPECT_TRUE(is_protected(with_states(SlotState::Confirmed, SlotState::Trial, 1u, 0u), 1u));
   EXPECT_FALSE(is_protected(with_states(SlotState::Confirmed, SlotState::Confirmed, 1u, 0u), 0u));  // confirmed: free
+}
+
+TEST(SlotTableMachine, TheFallbackStaysProtectedWhileTheActiveSlotIsNotConfirmed) {
+  // A force-erased running slot: plan_boot would boot the fallback, so it is the only bootable image.
+  auto rec = with_states(SlotState::Confirmed, SlotState::Trial, 1u, 0u);
+  ASSERT_EQ(begin_rewrite(rec, 1u, true), TableError::None);
+  EXPECT_EQ(rec.slots[1].state, SlotState::Empty);
+  EXPECT_EQ(rec.fallback, 0u);
+  EXPECT_TRUE(is_protected(rec, 0u));
+  EXPECT_EQ(begin_rewrite(rec, 0u, false), TableError::Busy);
+  EXPECT_EQ(plan_boot(rec, all_bootable_fn).slot, 0u);
 }
 
 TEST(SlotTableMachine, RewriteEmptiesTheSlotAndDropsItAsFallback) {
@@ -174,6 +187,14 @@ TEST(SlotTableMachine, ActivateNeedsAnImageAndTracksTheFallback) {
   EXPECT_EQ(activate(rec, 2u, false), TableError::BadSlot);
   auto zero = rec;
   EXPECT_EQ(activate(zero, 0u, true, 0u), TableError::BadState);  // a trial of zero boots would roll back at once
+}
+
+TEST(SlotTableMachine, ATrialOfTheOnlyGoodImageIsRefused) {
+  auto rec = with_states(SlotState::Confirmed, SlotState::Empty);
+  const auto before = rec;
+  EXPECT_EQ(activate(rec, 0u, true), TableError::BadState);
+  EXPECT_EQ(rec, before);
+  EXPECT_EQ(activate(rec, 0u, false), TableError::None);  // re-activating it as Confirmed is harmless
 }
 
 TEST(SlotTableMachine, ActivatingWhileATrialIsRunningKeepsTheEarlierFallback) {
@@ -389,6 +410,36 @@ TEST(SlotTableStoreTest, CommitsSurviveAReloadAndTheJournalRollsOverBetweenSecto
   // 204 records at 32 per sector: a sector is erased about every 32 commits, not on every one.
   EXPECT_GE(flash.erase_count() - erases_after_format, 6u);
   EXPECT_LE(flash.erase_count() - erases_after_format, 8u);
+}
+
+// A write that lands but reports failure (the worst case for a flash driver) must not let two cells share a seq.
+class FailAfterWriteFlash : public SimulatedFlash<kFlashBytes> {
+ public:
+  std::expected<void, FlashError> program(std::uint32_t offset, std::span<const std::uint8_t> data) {
+    const auto result = SimulatedFlash<kFlashBytes>::program(offset, data);
+    if (fail_next_) {
+      fail_next_ = false;
+      return std::unexpected(FlashError::RomLookupFailed);
+    }
+    return result;
+  }
+  bool fail_next_ = false;
+};
+
+TEST(SlotTableStoreTest, ACellThatWroteButReportedFailureDoesNotShadowTheNextCommit) {
+  auto flash = FailAfterWriteFlash{};
+  auto store = SlotTableStore{flash};
+  ASSERT_TRUE(store.load_or_format(kSlots));
+  auto failed = store.record();
+  failed.slots[0].build_id = 111u;
+  flash.fail_next_ = true;
+  EXPECT_FALSE(store.commit(failed));
+  auto good = store.record();
+  good.slots[0].build_id = 222u;
+  ASSERT_TRUE(store.commit(good));
+  auto reread = SlotTableStore{flash};
+  ASSERT_TRUE(reread.load());
+  EXPECT_EQ(reread.record().slots[0].build_id, 222u);  // the later commit wins after a reboot
 }
 
 TEST(SlotTableStoreTest, ATornCellIsSkippedAndTheNewestValidRecordWins) {

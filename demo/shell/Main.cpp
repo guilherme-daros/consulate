@@ -66,10 +66,10 @@ int cmd_reset(shell::Args, io::OutputStream out) {
   return shell::kOk;
 }
 
-// ---- Application slots (see rp2040/boot/SlotTable.hpp)
-// ------------------------------------------------------------------ The bootloader activates an update as a trial;
-// this app confirms itself once a terminal has connected (so USB works), or by hand with `slot confirm`. Booting it
-// without ever opening a terminal therefore lets the bootloader roll back.
+// ---- Application slots (see rp2040/boot/SlotTable.hpp) ----
+//
+// The bootloader activates an update as a trial; this app confirms itself once a terminal has connected (so USB works),
+// or by hand with `slot confirm`. Booting it without ever opening a terminal therefore lets the bootloader roll back.
 
 constexpr std::string_view state_name(rp2040::boot::SlotState state) {
   using rp2040::boot::SlotState;

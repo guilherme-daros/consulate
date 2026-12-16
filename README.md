@@ -60,7 +60,7 @@ consulate/
 
 ## Firmware Footprint Comparison
 
-All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptions -Os` (zero `pico-sdk`, zero `newlib`, zero `malloc`, zero `printf`). Bootloader Apps (`*App.bin`) omit the 256-byte `boot2` stage and link directly at `0x10008000` for flashing via `UartBootloaderDemoBareMetal` (`scripts/flash-uart`).
+All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptions -Os` (zero `pico-sdk`, zero `newlib`, zero `malloc`, zero `printf`). Bootloader Apps (`*App.bin`) omit the 256-byte `boot2` stage and link directly at their slot (`0x10010000` for slot A) for flashing via `UartBootloaderDemoBareMetal` (`scripts/flash-uart`).
 
 | Demo | Bare-Metal `.uf2` (Flash / BSS) | `pico-sdk` `.uf2` (Flash / BSS) | Bootloader App `.bin` (Flash / BSS) | Bare-Metal vs `pico-sdk` |
 | --- | ---: | ---: | ---: | ---: |

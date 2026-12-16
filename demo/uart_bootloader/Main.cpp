@@ -261,7 +261,7 @@ int main() {
   auto flash = rp2040::hal::Flash{};
   auto actions = BootloaderActions{led};
   // The slot table decides what boots (and is created on the very first boot). If flash is too broken to hold a table
-  // the bootloader just stays up for the host.
+  // there are no slots: nothing auto-boots and the host can only reach BOOTSEL (power-cycling retries the format).
   auto table = rp2040::boot::SlotTableStore{flash};
   (void)table.load_or_format(rp2040::boot::kDefaultSlots);
   auto engine = rp2040::boot::UartBootloaderEngine{transport, flash, actions, table, boot_other_slot};
