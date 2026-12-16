@@ -1,0 +1,563 @@
+#ifndef CONSULATE_SHELL_SHELL_HPP
+#define CONSULATE_SHELL_SHELL_HPP
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string_view>
+
+#include "consulate/io/Commands.hpp"
+#include "consulate/io/Format.hpp"
+#include "consulate/shell/Command.hpp"
+#include "consulate/shell/Env.hpp"
+#include "consulate/shell/History.hpp"
+#include "consulate/shell/LineEditor.hpp"
+#include "consulate/shell/Registry.hpp"
+#include "consulate/shell/Tokenizer.hpp"
+
+// U-Boot-style interactive shell for a serial console: line editing, history, tab completion, quoting, environment
+// variables, nested commands and generated help. Zero heap, no exceptions, no printf.
+//
+//   struct consulate::io::DefaultSource { using type = rp2040::usb::UsbSerial; };
+//   struct consulate::io::DefaultSink { using type = rp2040::usb::UsbSerial; };
+//
+//   auto commands = shell::TupleRegistry{shell::Command{"led", "control the LED", "<on|off>", 1, 1, led_handler}};
+//   auto section = shell::SectionRegistry{};              // optional: `constexpr` nodes in the consulate_cmds section
+//   auto sh = shell::Shell{commands, section};
+//   sh.print_prompt();
+//   for (;;) {
+//     sh.poll();                                          // drains the DefaultSource, runs complete lines
+//   }
+//
+// Sizes are template parameters (`shell::Shell<shell::Config{.history_entries = 4}, ...>` via `make_shell`), so a
+// firmware pays RAM only for what it asks for. All logic lives in the non-template `ShellBase`.
+//
+// Built-in commands: `help [command [subcommand]]` (also `?`), `history`, `set <name> [value]`, `unset <name>`,
+// `printenv [name]`, `echo [args...]`. A registry command with the same name takes precedence over a built-in.
+//
+// Line syntax is described in Tokenizer.hpp (quotes, escapes, `$var` expansion, `#` comments). Lines end with CR, LF or
+// CRLF; output uses CRLF so it displays correctly on any terminal.
+
+namespace consulate::shell {
+
+// Compile-time sizing of a shell instance (all RAM it needs is a few arrays of these sizes).
+struct Config {
+  std::size_t line_bytes = 128u;     // longest line that can be typed
+  std::size_t scratch_bytes = 256u;  // room for the line after quote removal and $variable expansion
+  std::size_t max_args = 16u;        // most words on a line, including the command name
+  std::size_t history_bytes = 256u;  // text of remembered lines
+  std::size_t history_entries = 8u;  // number of remembered lines
+  std::size_t env_slots = 8u;        // number of variables
+  std::size_t env_bytes = 256u;      // text of all variable names and values
+};
+
+class ShellBase {
+ public:
+  ShellBase(const ShellBase&) = delete;
+  ShellBase& operator=(const ShellBase&) = delete;
+
+  void set_prompt(std::string_view prompt) noexcept { prompt_ = prompt; }
+  [[nodiscard]] std::string_view prompt() const noexcept { return prompt_; }
+  void print_prompt(io::OutputStream out) const noexcept { out.write(prompt_); }
+
+  // Prints the prompt to the compile-time `io::DefaultSink`.
+  template <typename Sink = io::DefaultSink>
+  void print_prompt() const noexcept {
+    static_assert(
+        requires { sizeof(Sink); },
+        "No default sink configured. Define: struct consulate::io::DefaultSink { using type = YourSink; };");
+    if constexpr (requires { sizeof(Sink); }) {
+      using Target = typename io::detail::ResolveStaticSink<Sink>::type;
+      static_assert(io::detail::StaticWriteSink<Target>, "DefaultSink target must provide a static write().");
+      if constexpr (io::detail::StaticWriteSink<Target>) {
+        print_prompt(io::detail::make_static_output_stream<Target>());
+      }
+    }
+  }
+
+  [[nodiscard]] EnvBase& env() noexcept { return env_; }
+  [[nodiscard]] const EnvBase& env() const noexcept { return env_; }
+  [[nodiscard]] HistoryBase& history() noexcept { return history_; }
+  [[nodiscard]] const HistoryBase& history() const noexcept { return history_; }
+  [[nodiscard]] LineEditorBase& editor() noexcept { return editor_; }
+
+  // Processes one received byte: edits the line, and on Enter runs it and prints the next prompt.
+  void feed(std::uint8_t byte, io::OutputStream out) {
+    switch (editor_.feed(byte, out)) {
+      case LineEvent::None:
+        break;
+      case LineEvent::Line: {
+        const auto line = editor_.line();
+        history_.add(line);
+        (void)execute(line, out);
+        print_prompt(out);
+        break;
+      }
+      case LineEvent::Cancel:
+        print_prompt(out);
+        break;
+      case LineEvent::Complete:
+        complete(out);
+        break;
+      case LineEvent::HistoryPrev:
+        if (!history_.browsing()) {
+          editor_.stash();
+        }
+        if (const auto entry = history_.prev(); entry.has_value()) {
+          editor_.replace(*entry, out);
+        }
+        break;
+      case LineEvent::HistoryNext:
+        if (const auto entry = history_.next(); entry.has_value()) {
+          editor_.replace(history_.browsing() ? *entry : editor_.stashed(), out);
+        }
+        break;
+    }
+  }
+
+  // Drains `source` into the shell; returns the number of bytes consumed.
+  template <io::ByteSource Source, io::WriteSink Sink>
+  std::size_t poll(Source& source, Sink& sink) {
+    const auto out = io::detail::make_output_stream(sink);
+    auto consumed = std::size_t{0u};
+    while (const auto byte = source.read_byte()) {
+      feed(*byte, out);
+      ++consumed;
+    }
+    return consumed;
+  }
+
+  // Same, using the compile-time `io::DefaultSource` and `io::DefaultSink`.
+  template <typename Source = io::DefaultSource, typename Sink = io::DefaultSink>
+  std::size_t poll() {
+    static_assert(
+        requires { sizeof(Source); },
+        "No default source configured. Define: struct consulate::io::DefaultSource { using type = YourSource; };");
+    static_assert(
+        requires { sizeof(Sink); },
+        "No default sink configured. Define: struct consulate::io::DefaultSink { using type = YourSink; };");
+    auto consumed = std::size_t{0u};
+    if constexpr (requires { sizeof(Source); } && requires { sizeof(Sink); }) {
+      using SourceTarget = typename io::detail::ResolveStaticSink<Source>::type;
+      using SinkTarget = typename io::detail::ResolveStaticSink<Sink>::type;
+      static_assert(io::StaticByteSource<SourceTarget>, "DefaultSource target must provide a static read_byte().");
+      static_assert(io::detail::StaticWriteSink<SinkTarget>, "DefaultSink target must provide a static write().");
+      if constexpr (io::StaticByteSource<SourceTarget> && io::detail::StaticWriteSink<SinkTarget>) {
+        const auto out = io::detail::make_static_output_stream<SinkTarget>();
+        while (const auto byte = SourceTarget::read_byte()) {
+          feed(*byte, out);
+          ++consumed;
+        }
+      }
+    }
+    return consumed;
+  }
+
+  // Tokenizes and runs one line, returning the command's status (`kOk` on success). Errors are reported on `out`.
+  int execute(std::string_view line, io::OutputStream out) {
+    const auto parsed = tokenize(line, scratch_, tokens_, env_.resolver());
+    if (!parsed.ok()) {
+      out.write("Error: ");
+      out.write(to_string(parsed.error));
+      out.write("\r\n");
+      return kFail;
+    }
+    if (parsed.count == 0u) {
+      return kOk;
+    }
+    const auto words = Args{tokens_.data(), parsed.count};
+
+    const Node* node = find_root(words[0]);
+    if (node == nullptr) {
+      out.write("Unknown command '");
+      out.write(words[0]);
+      out.write("' - try 'help'\r\n");
+      return kFail;
+    }
+    auto used = std::size_t{1u};
+    while (node->is_group()) {
+      if (used == words.size()) {
+        print_node_help(words.first(used), *node, out);
+        return kFail;
+      }
+      const Node* child = find_child(*node, words[used]);
+      if (child == nullptr) {
+        out.write("Unknown subcommand '");
+        out.write(words[used]);
+        out.write("'\r\n");
+        print_node_help(words.first(used), *node, out);
+        return kFail;
+      }
+      node = child;
+      ++used;
+    }
+
+    const auto args = words.subspan(used);
+    if (args.size() < node->min_args || args.size() > node->max_args) {
+      print_usage(words.first(used), *node, out);
+      return kUsage;
+    }
+    const auto status = node->invoke(node->ctx, args, out);
+    if (status == kUsage) {
+      print_usage(words.first(used), *node, out);
+    }
+    return status;
+  }
+
+ protected:
+  ShellBase(LineEditorBase& editor, HistoryBase& history, EnvBase& env, std::span<char> scratch,
+            std::span<std::string_view> tokens) noexcept
+      : editor_(editor), history_(history), env_(env), scratch_(scratch), tokens_(tokens) {
+    builtins_ = {
+        Node{"help", "list commands, or describe one", "[command [subcommand]]", 0u, 255u, &run_help, this},
+        Node{"?", "alias for help", "[command [subcommand]]", 0u, 255u, &run_help, this},
+        Node{"history", "show the commands typed so far", "", 0u, 0u, &run_history, this},
+        Node{"set", "set an environment variable", "<name> [value]", 1u, 2u, &run_set, this},
+        Node{"unset", "remove an environment variable", "<name>", 1u, 1u, &run_unset, this},
+        Node{"printenv", "show environment variables", "[name]", 0u, 1u, &run_printenv, this},
+        Node{"echo", "print the arguments", "[args...]", 0u, 255u, &run_echo, this},
+    };
+  }
+  ~ShellBase() = default;
+
+  [[nodiscard]] std::span<const Node> builtin_nodes() const noexcept { return builtins_; }
+  void attach_tables(std::span<const std::span<const Node>> tables) noexcept { tables_ = tables; }
+
+ private:
+  static constexpr std::size_t kBuiltinCount = 7u;
+  static constexpr std::size_t kListColumnLimit = 64u;
+
+  // ---- Lookup ---------------------------------------------------------------------------------------------------
+
+  [[nodiscard]] const Node* find_root(std::string_view name) const noexcept {
+    for (const auto& table : tables_) {
+      for (const auto& node : table) {
+        if (node.name == name) {
+          return &node;
+        }
+      }
+    }
+    return nullptr;
+  }
+
+  [[nodiscard]] static const Node* find_child(const Node& group, std::string_view name) noexcept {
+    for (const auto& child : group.subcommands()) {
+      if (child.name == name) {
+        return &child;
+      }
+    }
+    return nullptr;
+  }
+
+  // True if an earlier table (or an earlier entry of the same table) already provides a command with this name.
+  [[nodiscard]] bool is_shadowed(const Node& node) const noexcept { return find_root(node.name) != &node; }
+
+  // Calls fn(const Node&) for every distinct root command, in registration order.
+  template <typename Fn>
+  void for_each_root(Fn&& fn) const {
+    for (const auto& table : tables_) {
+      for (const auto& node : table) {
+        if (!is_shadowed(node)) {
+          fn(node);
+        }
+      }
+    }
+  }
+
+  // ---- Help -----------------------------------------------------------------------------------------------------
+
+  static void write_path(Args words, io::OutputStream out) noexcept {
+    for (auto i = std::size_t{0u}; i < words.size(); ++i) {
+      if (i != 0u) {
+        out.write_char(' ');
+      }
+      out.write(words[i]);
+    }
+  }
+
+  static void print_usage(Args path, const Node& node, io::OutputStream out) noexcept {
+    out.write("Usage: ");
+    write_path(path, out);
+    if (node.is_group()) {
+      out.write(" <subcommand> [args]");
+    } else if (!node.usage.empty()) {
+      out.write_char(' ');
+      out.write(node.usage);
+    }
+    out.write("\r\n");
+  }
+
+  static void print_row(const Node& node, std::size_t name_width, io::OutputStream out) noexcept {
+    out.write("  ");
+    out.write(node.name);
+    out.write_repeated(' ', name_width - node.name.size());
+    out.write(" - ");
+    out.write(node.help);
+    out.write("\r\n");
+  }
+
+  // Describes a command, or lists the subcommands of a group.
+  void print_node_help(Args path, const Node& node, io::OutputStream out) const noexcept {
+    write_path(path, out);
+    out.write(" - ");
+    out.write(node.help);
+    out.write("\r\n");
+    print_usage(path, node, out);
+    if (!node.is_group()) {
+      return;
+    }
+    out.write("Subcommands:\r\n");
+    auto width = std::size_t{0u};
+    for (const auto& child : node.subcommands()) {
+      width = child.name.size() > width ? child.name.size() : width;
+    }
+    for (const auto& child : node.subcommands()) {
+      print_row(child, width, out);
+    }
+  }
+
+  void print_all_help(io::OutputStream out) const noexcept {
+    out.write("Commands:\r\n");
+    auto width = std::size_t{0u};
+    for_each_root([&](const Node& node) { width = node.name.size() > width ? node.name.size() : width; });
+    for_each_root([&](const Node& node) { print_row(node, width, out); });
+  }
+
+  // ---- Tab completion -----------------------------------------------------------------------------------------
+
+  static std::size_t common_prefix_length(std::string_view a, std::string_view b) noexcept {
+    auto length = std::size_t{0u};
+    while (length < a.size() && length < b.size() && a[length] == b[length]) {
+      ++length;
+    }
+    return length;
+  }
+
+  // Calls fn(const Node&) for every command that can follow `completed` (the finished words before the cursor).
+  // Returns false when that position takes no command name (unknown word, or a command whose arguments follow).
+  template <typename Fn>
+  bool for_each_candidate(Args completed, Fn&& fn) const {
+    if (completed.empty()) {
+      for_each_root(fn);
+      return true;
+    }
+    const Node* node = find_root(completed[0]);
+    for (auto i = std::size_t{1u}; node != nullptr && node->is_group() && i < completed.size(); ++i) {
+      node = find_child(*node, completed[i]);
+    }
+    // `node` is now the node the last completed word named; only a group has subcommands to offer.
+    if (node == nullptr || !node->is_group()) {
+      return false;
+    }
+    for (const auto& child : node->subcommands()) {
+      fn(child);
+    }
+    return true;
+  }
+
+  void complete(io::OutputStream out) {
+    const auto before = detail::slice(editor_.line(), 0u, editor_.cursor());
+
+    // Split the text before the cursor into finished words and the word being typed.
+    auto words = std::array<std::string_view, 8>{};
+    auto word_count = std::size_t{0u};
+    auto current = std::string_view{};
+    for (auto pos = std::size_t{0u}; pos < before.size();) {
+      if (before[pos] == ' ' || before[pos] == '\t') {
+        ++pos;
+        continue;
+      }
+      auto end = pos;
+      while (end < before.size() && before[end] != ' ' && before[end] != '\t') {
+        ++end;
+      }
+      const auto word = detail::slice(before, pos, end - pos);
+      if (end == before.size()) {
+        current = word;  // the cursor is at the end of this word: it is the one being completed
+      } else if (word_count < words.size()) {
+        words[word_count++] = word;
+      } else {
+        out.write_char('\a');
+        return;
+      }
+      pos = end;
+    }
+
+    auto count = std::size_t{0u};
+    auto first = std::string_view{};
+    auto common = std::size_t{0u};
+    const auto offers_names = for_each_candidate(Args{words.data(), word_count}, [&](const Node& node) {
+      if (!node.name.starts_with(current)) {
+        return;
+      }
+      common = count == 0u ? node.name.size()
+                           : (common < common_prefix_length(first, node.name) ? common
+                                                                              : common_prefix_length(first, node.name));
+      first = count == 0u ? node.name : first;
+      ++count;
+    });
+    if (!offers_names || count == 0u) {
+      out.write_char('\a');
+      return;
+    }
+
+    const auto extension = detail::slice(first, current.size(), common - current.size());
+    if (count == 1u) {
+      editor_.insert(extension, out);
+      editor_.insert(" ", out);
+      return;
+    }
+    if (!extension.empty()) {
+      editor_.insert(extension, out);
+      return;
+    }
+
+    // Ambiguous and nothing more can be added: show the candidates, then redraw the prompt and line.
+    auto width = std::size_t{0u};
+    (void)for_each_candidate(Args{words.data(), word_count}, [&](const Node& node) {
+      if (node.name.starts_with(current) && node.name.size() > width) {
+        width = node.name.size();
+      }
+    });
+    out.write("\r\n");
+    auto column = std::size_t{0u};
+    (void)for_each_candidate(Args{words.data(), word_count}, [&](const Node& node) {
+      if (!node.name.starts_with(current)) {
+        return;
+      }
+      if (column != 0u && column + width + 2u > kListColumnLimit) {
+        out.write("\r\n");
+        column = 0u;
+      }
+      out.write(node.name);
+      out.write_repeated(' ', width + 2u - node.name.size());
+      column += width + 2u;
+    });
+    out.write("\r\n");
+    print_prompt(out);
+    editor_.redraw(out);
+  }
+
+  // ---- Built-in commands ----------------------------------------------------------------------------------------
+
+  static int run_help(void* ctx, Args args, io::OutputStream out) {
+    const auto& self = *static_cast<const ShellBase*>(ctx);
+    if (args.empty()) {
+      self.print_all_help(out);
+      return kOk;
+    }
+    const Node* node = self.find_root(args[0]);
+    auto used = std::size_t{1u};
+    while (node != nullptr && node->is_group() && used < args.size()) {
+      node = find_child(*node, args[used]);
+      ++used;
+    }
+    if (node == nullptr) {
+      out.write("No help for '");
+      write_path(args.first(used), out);
+      out.write("'\r\n");
+      return kFail;
+    }
+    self.print_node_help(args.first(used), *node, out);
+    return kOk;
+  }
+
+  static int run_history(void* ctx, Args, io::OutputStream out) {
+    const auto& history = static_cast<const ShellBase*>(ctx)->history_;
+    for (auto i = std::size_t{0u}; i < history.size(); ++i) {
+      io::print(out, "{:>4}  ", i + 1u);
+      out.write(history.at(i));
+      out.write("\r\n");
+    }
+    return kOk;
+  }
+
+  static int run_set(void* ctx, Args args, io::OutputStream out) {
+    auto& env = static_cast<ShellBase*>(ctx)->env_;
+    const auto error = env.set(args[0], args.size() > 1u ? args[1] : std::string_view{});
+    if (error != EnvError::None) {
+      out.write("set: ");
+      out.write(to_string(error));
+      out.write("\r\n");
+      return kFail;
+    }
+    return kOk;
+  }
+
+  static int run_unset(void* ctx, Args args, io::OutputStream) {
+    static_cast<ShellBase*>(ctx)->env_.unset(args[0]);
+    return kOk;
+  }
+
+  static int run_printenv(void* ctx, Args args, io::OutputStream out) {
+    const auto& env = static_cast<const ShellBase*>(ctx)->env_;
+    if (args.empty()) {
+      for (auto i = std::size_t{0u}; i < env.size(); ++i) {
+        out.write(env.key_at(i));
+        out.write_char('=');
+        out.write(env.value_at(i));
+        out.write("\r\n");
+      }
+      return kOk;
+    }
+    const auto value = env.get(args[0]);
+    if (!value.has_value()) {
+      out.write("## Error: \"");
+      out.write(args[0]);
+      out.write("\" not defined\r\n");
+      return kFail;
+    }
+    out.write(*value);
+    out.write("\r\n");
+    return kOk;
+  }
+
+  static int run_echo(void*, Args args, io::OutputStream out) {
+    write_path(args, out);
+    out.write("\r\n");
+    return kOk;
+  }
+
+  LineEditorBase& editor_;
+  HistoryBase& history_;
+  EnvBase& env_;
+  std::span<char> scratch_;
+  std::span<std::string_view> tokens_;
+  std::span<const std::span<const Node>> tables_;
+  std::array<Node, kBuiltinCount> builtins_{};
+  std::string_view prompt_ = "> ";
+};
+
+// A shell with storage sized by `C` that searches `Registries` (in order) before its built-in commands. The registries
+// are held by reference and must outlive the shell.
+template <Config C, NodeRegistry... Registries>
+class Shell final : public ShellBase {
+ public:
+  explicit Shell(const Registries&... registries)
+      : ShellBase(editor_, history_, env_, scratch_, tokens_),
+        registry_tables_{registries.nodes()..., builtin_nodes()} {
+    attach_tables(registry_tables_);
+  }
+
+ private:
+  LineEditor<C.line_bytes> editor_{};
+  History<C.history_bytes, C.history_entries> history_{};
+  Env<C.env_slots, C.env_bytes> env_{};
+  std::array<char, C.scratch_bytes> scratch_{};
+  std::array<std::string_view, C.max_args> tokens_{};
+  std::array<std::span<const Node>, sizeof...(Registries) + 1u> registry_tables_;
+};
+
+template <NodeRegistry... Registries>
+Shell(const Registries&...) -> Shell<Config{}, Registries...>;
+
+// Chooses a non-default configuration: `auto sh = shell::make_shell<shell::Config{.max_args = 8}>(commands);`
+template <Config C, NodeRegistry... Registries>
+[[nodiscard]] Shell<C, Registries...> make_shell(const Registries&... registries) {
+  return Shell<C, Registries...>{registries...};
+}
+
+}  // namespace consulate::shell
+
+#endif

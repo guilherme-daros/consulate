@@ -27,6 +27,14 @@ SECTIONS {
     . = ALIGN(4);
   } > FLASH
 
+  /* Shell commands declared as `constexpr shell::Node` in this section (consulate/shell/Section.hpp): one node per command,
+   * read in place from flash by shell::SectionRegistry. Empty if no command is declared. */
+  consulate_cmds : ALIGN(4) {
+    PROVIDE_HIDDEN(__start_consulate_cmds = .);
+    KEEP(*(consulate_cmds))
+    PROVIDE_HIDDEN(__stop_consulate_cmds = .);
+  } > FLASH
+
   /* 4. Global C++ constructor table */
   .init_array : ALIGN(4) {
     __init_array_start = .;
