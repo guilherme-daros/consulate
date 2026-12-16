@@ -170,7 +170,13 @@ int main() {
   // A HardFault ends in a watchdog reboot; say so once a terminal is listening.
   auto fault = rp2040::boot::take_fault(rp2040::hal::Watchdog{});
 
+  // Terminals (and tools such as ModemManager that probe new serial ports) often send noise just as they attach, and a
+  // previous session may have left a half-typed line behind. So for a moment after the link comes up the input is
+  // thrown away; only then does the banner and the first prompt appear.
+  constexpr auto kSettleTime = 300ms;
   auto link = io::EdgeDetector{};
+  auto settle = time::Periodic{kSettleTime, timer.now_us()};
+  auto settling = false;
   auto waiting_blink = time::Periodic{500ms, timer.now_us()};
 
   while (true) {
@@ -178,13 +184,12 @@ int main() {
     const auto connected = usb.connected();
 
     if (link.update(connected) == io::Edge::Rising) {
-      io::println();
-      io::println("Consulate RP2040 shell - type 'help' (Tab completes, Up/Down browse history)");
-      if (fault.has_value()) {
-        io::println("*** HardFault at pc=0x{:08x} lr=0x{:08x}; the board was rebooted", fault->pc, fault->lr);
-        fault.reset();
-      }
-      sh.print_prompt();
+      settle = time::Periodic{kSettleTime, timer.now_us()};
+      settling = true;
+      sh.reset_line();
+    }
+    if (!connected) {
+      settling = false;
     }
 
     // Slow LED heartbeat while waiting for a terminal to connect.
@@ -192,7 +197,20 @@ int main() {
       led.toggle();
     }
 
-    if (connected) {
+    if (settling) {
+      while (usb.read_byte().has_value()) {
+      }
+      if (settle.due(timer.now_us())) {
+        settling = false;
+        io::println();
+        io::println("Consulate RP2040 shell - type 'help' (Tab completes, Up/Down browse history)");
+        if (fault.has_value()) {
+          io::println("*** HardFault at pc=0x{:08x} lr=0x{:08x}; the board was rebooted", fault->pc, fault->lr);
+          fault.reset();
+        }
+        sh.print_prompt();
+      }
+    } else if (connected) {
       sh.poll();
     }
   }

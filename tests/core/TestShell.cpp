@@ -632,3 +632,26 @@ TEST(ShellConfigTest, DefaultShellFitsTheDocumentedFootprint) {
   auto b = shell::Shell{};
   EXPECT_LT(sizeof(a), sizeof(b));
 }
+
+namespace {
+
+TEST(ShellTest, ResetLineDropsAHalfTypedLineAndAHalfReceivedEscapeSequence) {
+  auto seen = std::vector<std::string>{};
+  auto commands =
+      shell::TupleRegistry{shell::Command{"led", "control the LED", "<on|off>", 1, 1, [&](shell::Args args) {
+                                            seen.emplace_back(args[0]);
+                                            return shell::kOk;
+                                          }}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+
+  // The previous terminal left "junk" typed and an unfinished ESC [ sequence behind.
+  session.type("junk\x1b[");
+  sh.reset_line();
+  session.line("led on");
+
+  EXPECT_EQ(seen, (std::vector<std::string>{"on"}));
+  EXPECT_FALSE(session.terminal().contains("Unknown command"));
+}
+
+}  // namespace
