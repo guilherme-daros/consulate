@@ -14,6 +14,7 @@
 #include "rp2040/boot/Layout.hpp"
 #include "rp2040/boot/Relocate.hpp"
 #include "rp2040/boot/Sha256.hpp"
+#include "rp2040/boot/Signing.hpp"
 #include "rp2040/boot/SlotTable.hpp"
 #include "rp2040/hal/Bootrom.hpp"
 #include "rp2040/hal/Flash.hpp"
@@ -446,12 +447,6 @@ class UartBootloaderEngine {
     send_response(ctx, Status::Ok, seq, info);
   }
 
-  // The key id a signed image names: the first four bytes of SHA-256(public key), little-endian.
-  [[nodiscard]] static std::uint32_t key_id_of(std::span<const std::uint8_t> key) noexcept {
-    const auto digest = Sha256::hash(key);
-    return read_u32_le(digest.data());
-  }
-
   static void select_slot(Context& ctx, std::size_t index) noexcept {
     ctx.auth = Context::Auth::None;  // a signed install belongs to the slot it began in
     ctx.target = index;
@@ -555,20 +550,14 @@ class UartBootloaderEngine {
       send_response(ctx, Status::InvalidLength, seq, {});
       return;
     }
-    // magic "RPIM", header version 1, SHA-256, Ed25519, this bootloader's key; reserved bytes and flags zero.
-    const auto size = read_u32_le(&payload[12]);
-    const auto relocs = read_u32_le(&payload[20]);
-    const auto link_base = read_u32_le(&payload[16]);
-    auto reserved_zero = true;
-    for (auto i = std::size_t{32u}; i < 64u; ++i) {
-      reserved_zero = reserved_zero && payload[i] == 0u;
-    }
-    const auto wellformed = read_u32_le(&payload[0]) == 0x4D495052u && read_u16_le(&payload[4]) == 1u &&
-                            payload[6] == 1u && payload[7] == 1u && reserved_zero;
-    if (!wellformed || read_u32_le(&payload[8]) != ctx.key_id) {
+    const auto header = parse_signed_header(std::span<const std::uint8_t, kSignedPrefixBytes>{payload});
+    if (!header.has_value() || header->key_id != ctx.key_id) {
       send_response(ctx, Status::BadSignature, seq, {});
       return;
     }
+    const auto size = header->image_size;
+    const auto relocs = header->reloc_count;
+    const auto link_base = header->link_base;
     if (size == 0u || size > ctx.app_max_size || relocs > size / 4u || (link_base % hal::kFlashSectorSize) != 0u) {
       send_response(ctx, Status::OutOfBounds, seq, {});
       return;
@@ -579,7 +568,7 @@ class UartBootloaderEngine {
     ctx.auth_size = size;
     ctx.auth_reloc_count = relocs;
     ctx.auth_link_base = link_base;
-    ctx.auth_build_id = read_u32_le(&payload[28]);
+    ctx.auth_build_id = header->build_id;
     ctx.hashed_bytes = 0u;
     ctx.hashed_relocs = 0u;
     ctx.next_reloc_min = 0u;
