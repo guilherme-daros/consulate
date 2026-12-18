@@ -76,9 +76,10 @@ def erase_slot(port: PosixSerial, letter: str, sector_size: int, table: dict) ->
             try:
                 check_ok(status, f"ERASE @ 0x{number * sector_size:06x}")
             except ToolError as exc:
-                raise ToolError(
-                    str(exc), f"slot {letter.upper()} is marked empty and only partly erased: run slot erase again, or flash a new image"
-                ) from None
+                if number == 0:
+                    raise  # nothing was changed yet
+                partial = f"slot {letter.upper()} is marked empty and only partly erased: run slot erase again, or flash a new image"
+                raise ToolError(str(exc), f"{exc.hint}; {partial}" if exc.hint else partial) from None
             seq = (seq + 1) & 0xFF
             step.progress(number + 1, sectors, f"{number + 1}/{ui.plural(sectors, 'sector')}")
         step.ok(f"slot {letter.upper()} at {log.value(f'0x{base:08x}')}: {ui.plural(sectors, 'sector')} ({ui.format_size(size)})")
