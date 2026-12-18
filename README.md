@@ -37,11 +37,13 @@ consulate/
 │   ├── shell/Main.cpp         # U-Boot-style serial shell over USB CDC (see docs/shell.md)
 │   └── uart_bootloader/Main.cpp  # Standalone RP2040 USB+UART Bootloader (0x10000000..0x1000BFFF)
 ├── scripts/
-│   ├── build
-│   ├── flash-uf2
-│   ├── flash-uart
-│   ├── attach-serial
-│   └── internal/              # pad_boot2, elf2uf2, svd2mmio (toolchain & codegen helpers)
+│   ├── build                  # build + test + clean
+│   ├── flash                  # firmware to a board: .uf2 (BOOTSEL), .bin / .rpimg (bootloader or OTA app)
+│   ├── slot                   # the slot table: status, confirm, rollback, activate, ping, bootsel
+│   ├── monitor                # serial monitor on a board's port
+│   ├── attach-serial          # WSL2: list / attach / detach the Pico with usbipd-win
+│   ├── rpimg                  # .rpimg images and keys: inspect, build, keygen
+│   └── internal/              # libraries (ui, bootproto, slots, wsl_usb, ...) and toolchain & codegen helpers
 ├── libs/
 │   ├── mmio/include/mmio/     # Access.hpp, AtomicOps.hpp, Field.hpp, Register.hpp
 │   ├── core/include/consulate/ # io/{Format,Commands}.hpp, shell/*.hpp, sync/RingBuffer.hpp, async/Async.hpp
@@ -60,7 +62,7 @@ consulate/
 
 ## Firmware Footprint Comparison
 
-All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptions -Os` (zero `pico-sdk`, zero `newlib`, zero `malloc`, zero `printf`). Bootloader Apps (`*App.bin`) omit the 256-byte `boot2` stage and link directly at their slot (`0x10010000` for slot A) for flashing via `UartBootloaderDemoBareMetal` (`scripts/flash-uart`).
+All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptions -Os` (zero `pico-sdk`, zero `newlib`, zero `malloc`, zero `printf`). Bootloader Apps (`*App.bin`) omit the 256-byte `boot2` stage and link directly at their slot (`0x10010000` for slot A) for flashing via `UartBootloaderDemoBareMetal` (`scripts/flash`).
 
 | Demo | Bare-Metal `.uf2` (Flash / BSS) | `pico-sdk` `.uf2` (Flash / BSS) | Bootloader App `.bin` (Flash / BSS) | Bare-Metal vs `pico-sdk` |
 | --- | ---: | ---: | ---: | ---: |
@@ -87,32 +89,33 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 # Cross-compile pico-sdk comparison demos (*DemoPicoSdk.uf2)
 ./scripts/build --picosdk
 
-# Flash any built .uf2 to a Pico in BOOTSEL mode from WSL2 and attach serial monitor
-./scripts/flash-uf2 output/UsbSerialDemoBareMetal.uf2 --wait
+# Flash any built .uf2 to a Pico in BOOTSEL mode from WSL2 and attach serial monitor (`flash` picks the way from the file)
+./scripts/flash output/UsbSerialDemoBareMetal.uf2 --wait
 ./scripts/attach-serial --wait --monitor
 
 # Or flash the standalone USB+UART Bootloader once via BOOTSEL, then upload apps over USB (/dev/ttyACM0) or UART0 (/dev/ttyUSB0)
-./scripts/flash-uf2 output/UartBootloaderDemoBareMetal.uf2 --wait
+./scripts/flash output/UartBootloaderDemoBareMetal.uf2 --wait
 ./scripts/attach-serial --wait
-./scripts/flash-uart /dev/ttyACM0 output/BlinkApp.bin --wait
+./scripts/flash /dev/ttyACM0 output/BlinkApp.bin --wait
 
 # WSL2: the same in one command (attach the Pico, flash, re-attach the new app's USB port, open a monitor)
-./scripts/flash-uart --attach --wait --monitor output/ShellApp.bin
+./scripts/flash --attach --wait --monitor output/ShellApp.bin
 
-# Two application slots: slot A (0x10010000, <Name>App) and slot B (0x10108000, <Name>AppB), 992 KB each. flash-uart finds
+# Two application slots: slot A (0x10010000, <Name>App) and slot B (0x10108000, <Name>AppB), 992 KB each. flash finds
 # the slot from the image. A slot table in flash (0x1000C000) remembers which slot boots and in which state each slot is
 # (GP14 low keeps the bootloader running; GP15 low boots the *inactive* slot once).
-./scripts/flash-uart --attach --wait --monitor output/ShellApp.bin     # slot A, active at once
-./scripts/flash-uart --attach --wait --monitor output/ShellAppB.bin    # slot B ("--ping" lists the slots)
+./scripts/flash --attach --wait --monitor output/ShellApp.bin     # slot A, active at once
+./scripts/flash --attach --wait --monitor output/ShellAppB.bin    # slot B ("slot ... ping" lists the slots)
 # Flashing the running slot needs --force (there is no way back while it is being rewritten). The safe update flashes
 # the OTHER slot as a trial: the app has 3 boots to confirm itself, otherwise the bootloader boots the old slot again.
-./scripts/flash-uart --attach --wait --monitor output/ShellAppB.bin --trial
-./scripts/flash-uart --attach --wait output/ShellApp.rpimg --trial   # one relocatable file: goes to the slot that is not running
-./scripts/rpimg-inspect output/ShellApp.rpimg                        # header, checks, --rebase / --dump-relocs
-./scripts/ota-push --attach --wait output/ShellApp.rpimg                 # update a running OtaApp over USB (docs/slot-table.md)
+./scripts/flash --attach --wait --monitor output/ShellAppB.bin --trial
+./scripts/flash --attach --wait output/ShellApp.rpimg --trial   # one relocatable file: goes to the slot that is not running
+./scripts/rpimg inspect output/ShellApp.rpimg                        # header, checks, --rebase / --dump-relocs
+./scripts/flash --attach --wait output/ShellApp.rpimg                 # same command: when OtaApp answers instead of the bootloader it is updated over USB (docs/slot-table.md)
 # Images are signed with the INSECURE development key by default; the bootloader checks that signature (docs/slot-table.md).
-./scripts/internal/mkkey mykey && cmake -DCONSULATE_SIGNING_KEY=$PWD/mykey.key -DCONSULATE_BOOT_PUBLIC_KEY=$PWD/mykey.pub .   # your own
-./scripts/flash-uart /dev/ttyACM0 --status      # slot states; also --confirm, --rollback, --activate a|b
+./scripts/rpimg keygen mykey && cmake -DCONSULATE_SIGNING_KEY=$PWD/mykey.key -DCONSULATE_BOOT_PUBLIC_KEY=$PWD/mykey.pub .   # your own
+./scripts/slot /dev/ttyACM0 status      # slot states; also confirm, rollback, activate a|b [--trial], ping, bootsel
+./scripts/monitor --attach --wait      # just a serial monitor on the Pico (WSL2); `monitor /dev/ttyUSB0` for any port
 
 # Use a specific host compiler or Release mode
 ./scripts/build --tests --compiler clang++ --release
@@ -123,13 +126,13 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 
 ### What the scripts print
 
-Every host script (`build`, `flash-uart`, `ota-push`, `flash-uf2`, `attach-serial`, `rpimg-inspect`, `mkimage`, `mkkey`) prints
+Every host script (`build`, `flash`, `slot`, `monitor`, `attach-serial`, `rpimg`) prints
 the same way, from `scripts/internal/ui.py`: a heading, then one line per step with a status tag, a label, its values and
 how long it took. ASCII only. Colour means status (green done, yellow warning or trial, red failure, cyan values, grey
 detail) and appears only on a terminal; a pipe or a log gets the same lines without escape codes.
 
 ```
-flash-uart  ShellApp.rpimg
+flash  ShellApp.rpimg
 
  [ ok ] Device     Pico on /dev/ttyACM0 (bootloader v2)
  [ ok ] Target     slot B  0x10108000  992 KB  (A is active)

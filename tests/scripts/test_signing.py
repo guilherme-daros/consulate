@@ -1,4 +1,4 @@
-"""Ed25519 and image signing: scripts/internal/{ed25519.py,mkkey,mkimage} and scripts/rpimg-inspect --pubkey."""
+"""Ed25519 and image signing: scripts/internal/ed25519.py and `rpimg keygen / build / inspect --pubkey`."""
 
 import os
 import json
@@ -17,8 +17,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "internal"))
 import ed25519  # noqa: E402
 import rpimg  # noqa: E402
 
-INSPECT = ROOT / "scripts" / "rpimg-inspect"
-MKKEY = ROOT / "scripts" / "internal" / "mkkey"
+RPIMG = ROOT / "scripts" / "rpimg"
 DEV_KEY = ROOT / "scripts" / "keys" / "dev.key"
 DEV_PUB = ROOT / "libs" / "rp2040" / "boot" / "keys" / "dev.pub"
 
@@ -142,14 +141,14 @@ class SignedImages(unittest.TestCase):
         ).digest()
         self.assertEqual(parsed.header.digest, expect)
 
-    def test_mkkey_and_the_committed_development_key(self):
-        result = subprocess.run([sys.executable, str(MKKEY), str(self.dir / "k")], capture_output=True, text=True)
+    def test_keygen_and_the_committed_development_key(self):
+        result = subprocess.run([sys.executable, str(RPIMG), "keygen", str(self.dir / "k")], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         seed, pub = rpimg.read_key_file(self.dir / "k.key"), rpimg.read_key_file(self.dir / "k.pub")
         self.assertEqual(ed25519.public_key(seed), pub)
         mode = (self.dir / "k.key").stat().st_mode
         self.assertEqual(mode & 0o077, 0, "the private key must not be group/world readable")
-        again = subprocess.run([sys.executable, str(MKKEY), str(self.dir / "k")], capture_output=True, text=True)
+        again = subprocess.run([sys.executable, str(RPIMG), "keygen", str(self.dir / "k")], capture_output=True, text=True)
         self.assertNotEqual(again.returncode, 0)  # does not overwrite
         # The development key pair in the repository belongs together, and says it is insecure.
         self.assertEqual(ed25519.public_key(rpimg.read_key_file(DEV_KEY)), rpimg.read_key_file(DEV_PUB))
@@ -167,7 +166,7 @@ class SignedImages(unittest.TestCase):
         unsigned.write_bytes(rpimg.pack_rpimg(tiny_image()))
 
         def run(*args):
-            return subprocess.run([sys.executable, str(INSPECT), *map(str, args)], capture_output=True, text=True)
+            return subprocess.run([sys.executable, str(RPIMG), "inspect", *map(str, args)], capture_output=True, text=True)
 
         self.assertEqual(run("--verify-only", signed).returncode, 0)
         self.assertEqual(run("--verify-only", "--pubkey", pub, signed).returncode, 0)

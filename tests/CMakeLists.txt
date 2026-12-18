@@ -126,7 +126,7 @@ add_compile_fail_test(ShellBoolHandler            core/TestShellCompileFail.cpp 
 add_compile_fail_test(ShellConfigNoArgs           core/TestShellCompileFail.cpp TEST_FAIL_SHELL_CONFIG_NO_ARGS          "max_args must allow")
 add_compile_fail_test(ShellConfigSmallScratch     core/TestShellCompileFail.cpp TEST_FAIL_SHELL_CONFIG_SMALL_SCRATCH    "scratch_bytes must be at least line_bytes")
 
-# ---- Host scripts: the .rpimg format / inspector, and flash-uart against the real bootloader engine over a pty ----
+# ---- Host scripts: the .rpimg format / inspector, and flash / slot against the real bootloader and OTA engines over a pty ----
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
   add_test(NAME scripts.rpimg COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_rpimg.py")
@@ -134,19 +134,20 @@ if(Python3_FOUND)
   add_test(NAME scripts.ui COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_ui.py")
   add_test(NAME scripts.attach_serial COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_attach_serial.py")
   add_test(NAME scripts.flash_uf2 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_flash_uf2.py")
+  add_test(NAME scripts.monitor COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_monitor.py")
   add_test(NAME scripts.build COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_build.py")
   if(UNIX)
     add_executable(bootloader-sim tools/bootloader_sim.cpp)
     target_link_libraries(bootloader-sim PRIVATE consulate::rp2040)
     target_compile_options(bootloader-sim PRIVATE -Wall -Wextra -Wpedantic -Werror)
-    add_test(NAME scripts.flash_uart_e2e COMMAND "${Python3_EXECUTABLE}"
-             "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_flash_uart_e2e.py")
-    set_tests_properties(scripts.flash_uart_e2e PROPERTIES ENVIRONMENT "BOOTLOADER_SIM=$<TARGET_FILE:bootloader-sim>")
+    add_test(NAME scripts.flash_bootloader_e2e COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_flash_bootloader_e2e.py")
+    set_tests_properties(scripts.flash_bootloader_e2e PROPERTIES ENVIRONMENT "BOOTLOADER_SIM=$<TARGET_FILE:bootloader-sim>")
     add_executable(ota-sim tools/ota_sim.cpp)
     target_link_libraries(ota-sim PRIVATE consulate::rp2040)
     target_compile_options(ota-sim PRIVATE -Wall -Wextra -Wpedantic -Werror)
-    add_test(NAME scripts.ota_push_e2e COMMAND "${Python3_EXECUTABLE}"
-             "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_ota_push_e2e.py")
-    set_tests_properties(scripts.ota_push_e2e PROPERTIES ENVIRONMENT "OTA_SIM=$<TARGET_FILE:ota-sim>")
+    add_test(NAME scripts.flash_ota_e2e COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_flash_ota_e2e.py")
+    set_tests_properties(scripts.flash_ota_e2e PROPERTIES ENVIRONMENT "OTA_SIM=$<TARGET_FILE:ota-sim>")
   endif()
 endif()

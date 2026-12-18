@@ -16,7 +16,7 @@
 
 // Over-the-air update demo: this application replaces itself with a signed .rpimg that arrives over USB CDC.
 //
-// It runs from either application slot of the bootloader's table. `scripts/ota-push` sends a signed `.rpimg` (any app
+// It runs from either application slot of the bootloader's table. `scripts/flash` sends a signed `.rpimg` (any app
 // built by this repository) as frames (see rp2040/boot/OtaReceiver.hpp); this app checks the signature while the
 // image streams into the slot that is NOT running (rp2040/boot/OtaUpdate.hpp), marks it the one to boot, and resets.
 // The bootloader then starts the new image as a trial. Nothing is printed: the link carries binary frames.

@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""Everything about relocatable application images (.rpimg; the format is in scripts/internal/rpimg.py) and their keys.
+
+  rpimg inspect output/ShellApp.rpimg                    # header, sizes, checks
+  rpimg inspect a.rpimg b.rpimg --verify-only            # exit status only (CI, OTA server)
+  rpimg inspect app.rpimg --json
+  rpimg inspect app.rpimg --dump-relocs                  # every relocated word: offset, value, value after rebasing
+  rpimg inspect app.rpimg --rebase 0x10108000 -o B.bin   # the bytes as they would sit in the slot at that address
+  rpimg inspect app.rpimg --pubkey dev.pub               # also require a valid signature by this key
+  rpimg build A.elf B.elf -o app.rpimg [--version N] [--build-id N] [--key K]   # one application linked for both slots
+  rpimg keygen NAME                                      # NAME.key (private seed, keep it secret) and NAME.pub
+  rpimg keygen --show NAME.key                           # the public key and key id of a private key
+
+`inspect` exits 0 when every file passes every check, 1 otherwise. Key files are text: `#` comment lines and one line of
+64 hex digits; the public key goes into the bootloader (libs/rp2040/boot/keys/, see docs/slot-table.md). Standard library only.
+"""
+
+import argparse
+import json
+import os
+import struct
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "internal"))
+import rpimg  # noqa: E402
+import ui  # noqa: E402
+from ui import ToolError, log  # noqa: E402
+
+HASH_NAMES = {rpimg.HASH_SHA256: "SHA-256"}
+SIG_NAMES = {rpimg.SIG_NONE: "none", rpimg.SIG_ED25519: "Ed25519"}
+
+
+def describe(path: Path, public_key: bytes | None = None) -> dict:
+    blob = path.read_bytes()
+    info: dict = {"file": str(path), "size": len(blob), "problems": []}
+    try:
+        parsed = rpimg.parse_rpimg(blob)
+    except rpimg.ImageError as exc:
+        info["problems"].append(str(exc))
+        return info
+    h = parsed.header
+    info.update(
+        header_version=h.version,
+        hash=HASH_NAMES.get(h.hash_id, f"unknown ({h.hash_id})"),
+        signature_type=SIG_NAMES.get(h.sig_id, f"unknown ({h.sig_id})"),
+        key_id=h.key_id,
+        image_size=h.image_size,
+        link_base=f"0x{h.link_base:08x}",
+        relocations=h.reloc_count,
+        app_version=h.app_version,
+        build_id=f"0x{h.build_id:08x}",
+        image_crc32=f"0x{rpimg.crc32(parsed.image):08x}",
+        digest=h.digest.hex(),
+        signature=h.signature.hex() if h.sig_id else None,
+    )
+    if len(parsed.image) >= 8:
+        sp, reset = struct.unpack_from("<II", parsed.image, 0)
+        info.update(initial_sp=f"0x{sp:08x}", reset_vector=f"0x{reset:08x}")
+    if parsed.relocs:
+        info.update(first_reloc=f"0x{parsed.relocs[0]:x}", last_reloc=f"0x{parsed.relocs[-1]:x}")
+    info["problems"] = rpimg.check_image(parsed, public_key)
+    if public_key is not None and h.sig_id == rpimg.SIG_ED25519:
+        info["signature_verified"] = not any("signature" in p or "key id" in p for p in info["problems"])
+    info["_parsed"] = parsed
+    return info
+
+
+def signature_summary(info):
+    text = f"{info['signature_type']}"
+    if info["key_id"]:
+        text += f" (key id 0x{info['key_id']:08x}"
+        if "signature_verified" in info:
+            text += ", verified" if info["signature_verified"] else ", NOT verified"
+        text += ")"
+    return text
+
+
+def relocation_summary(info):
+    if not info["relocations"]:
+        return f"{info['relocations']}"
+    return f"{info['relocations']} (offsets {info['first_reloc']}..{info['last_reloc']})"
+
+
+def print_problems(info: dict) -> None:
+    for problem in info["problems"]:
+        log.phase("Checks").fail(problem)
+
+
+def print_report(info: dict) -> None:
+    log.heading("rpimg inspect", info["file"])
+    if "header_version" not in info:
+        print_problems(info)
+        return
+    rows = [
+        ("header version", info["header_version"]),
+        ("hash", info["hash"]),
+        ("signature", signature_summary(info)),
+        ("image", f"{info['image_size']} B linked at {info['link_base']}, CRC32 {info['image_crc32']}"),
+        ("vectors", f"SP {info.get('initial_sp')}, reset {info.get('reset_vector')}"),
+        ("relocations", relocation_summary(info)),
+        ("app version", info["app_version"]),
+        ("build id", info["build_id"]),
+        ("digest", info["digest"]),
+    ]
+    log.fields([(name, value) for name, value in rows], indent=2)
+    log.note("")
+    if info["problems"]:
+        print_problems(info)
+    else:
+        log.phase("Checks").ok("all passed", took=False)
+
+
+def cmd_inspect(args: argparse.Namespace) -> int:
+    if args.output and args.rebase is None:
+        raise ToolError("-o goes with --rebase")
+    if args.rebase is not None and len(args.files) != 1:
+        raise ToolError("--rebase takes exactly one file")
+
+    public_key = rpimg.read_key_file(args.pubkey) if args.pubkey else None
+    reports = [describe(path, public_key) for path in args.files]
+    failed = any(r["problems"] for r in reports)
+    if args.verify_only:
+        return 1 if failed else 0
+
+    if args.json:
+        print(json.dumps([{k: v for k, v in r.items() if k != "_parsed"} for r in reports], indent=2))
+    else:
+        for report in reports:
+            print_report(report)
+
+    for report in reports:
+        parsed = report.get("_parsed")
+        if parsed is None or report["problems"]:
+            continue
+        delta = None if args.rebase is None else (args.rebase - parsed.header.link_base) & 0xFFFFFFFF
+        if args.dump_relocs:
+            log.note(f"\n{report['file']}: relocated words" + ("" if delta is None else f" (rebased by 0x{delta:08x})"))
+            for offset in parsed.relocs:
+                (word,) = struct.unpack_from("<I", parsed.image, offset)
+                after = "" if delta is None else f" -> 0x{(word + delta) & 0xFFFFFFFF:08x}"
+                log.note(f"  0x{offset:06x}: 0x{word:08x}{after}")
+        if delta is not None:
+            moved = rpimg.relocate(parsed.image, parsed.relocs, delta)
+            if args.output:
+                args.output.write_bytes(moved)
+                log.note(f"\nwrote {len(moved)} B for the slot at 0x{args.rebase:08x}: {args.output}")
+            else:
+                log.note(f"\nat 0x{args.rebase:08x}: {len(moved)} B, CRC32 0x{rpimg.crc32(moved):08x}")
+    return 1 if failed else 0
+
+
+def cmd_build(args: argparse.Namespace) -> int:
+    """Turns one application, linked for two different slots, into a relocatable .rpimg. Every word that differs by exactly
+    the distance between the slots is an address that has to move with the image; any other difference is an error. The
+    file is linked for the lower slot; the bootloader adds (slot base - link base) to the listed words when it installs it."""
+    a = rpimg.elf_flat_image(Path(args.elf_a).read_bytes())
+    b = rpimg.elf_flat_image(Path(args.elf_b).read_bytes())
+    if b[0] < a[0]:
+        a, b = b, a  # the file is linked for the lower slot
+    img = rpimg.build_image(a, b)
+    build_id = rpimg.crc32(img.data) if args.build_id is None else args.build_id
+    sign = key_id = None
+    if args.key:
+        seed = rpimg.read_key_file(args.key)
+        key_id = rpimg.key_id_of(rpimg.ed25519.public_key(seed))
+
+        def sign(digest):
+            return rpimg.ed25519.sign(seed, digest)
+
+    blob = rpimg.pack_rpimg(img, app_version=args.version, build_id=build_id, sign=sign, key_id=key_id or 0)
+    public_key = rpimg.ed25519.public_key(seed) if args.key else None
+    problems = rpimg.check_image(rpimg.parse_rpimg(blob), public_key)
+    if problems:
+        raise ToolError("; ".join(problems))
+    Path(args.output).write_bytes(blob)
+    log.note(f"{args.output}: {len(img.data)} B linked at 0x{img.link_base:08x}, {len(img.relocs)} address words")
+    return 0
+
+
+def cmd_keygen(args: argparse.Namespace) -> int:
+    if args.show:
+        pub = rpimg.ed25519.public_key(rpimg.read_key_file(args.name))
+        log.fields([("public key", log.value(pub.hex())), ("key id", log.value(f"0x{rpimg.key_id_of(pub):08x}"))], indent=0)
+        return 0
+    key_path, pub_path = Path(args.name + ".key"), Path(args.name + ".pub")
+    if not args.force and (key_path.exists() or pub_path.exists()):
+        raise ToolError(f"{key_path} or {pub_path} already exists", "--force overwrites them")
+    seed = os.urandom(32)
+    pub = rpimg.ed25519.public_key(seed)
+    key_path.unlink(missing_ok=True)  # an existing file would keep its old, perhaps wider, permissions
+    fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(f"# Ed25519 private key (seed). Keep it secret.\n{seed.hex()}\n")
+    pub_path.write_text(f"# Ed25519 public key, key id 0x{rpimg.key_id_of(pub):08x}\n{pub.hex()}\n")
+    log.note(f"wrote {key_path} and {pub_path} (key id {log.value(f'0x{rpimg.key_id_of(pub):08x}')})")
+    return 0
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True, metavar="{inspect,build,keygen}")
+
+    inspect = commands.add_parser("inspect", help="show and check .rpimg files")
+    inspect.add_argument("files", nargs="+", type=Path, help=".rpimg files")
+    inspect.add_argument("--json", action="store_true", help="machine-readable output")
+    inspect.add_argument("--verify-only", action="store_true", help="print nothing; the exit status is the result")
+    inspect.add_argument("--dump-relocs", action="store_true", help="list every relocated word")
+    inspect.add_argument("--rebase", type=lambda v: int(v, 0), metavar="ADDR", help="show the image as installed at ADDR")
+    inspect.add_argument("--pubkey", type=Path, help="also require a valid signature by this public key file")
+    inspect.add_argument("-o", "--output", type=Path, help="with --rebase: write the rebased image here")
+    inspect.set_defaults(run=cmd_inspect)
+
+    build = commands.add_parser("build", help="make a relocatable .rpimg from one application linked for two slots")
+    build.add_argument("elf_a", help="the application linked for one slot")
+    build.add_argument("elf_b", help="the same application linked for the other slot")
+    build.add_argument("-o", "--output", required=True, help="the .rpimg to write")
+    build.add_argument("--version", type=lambda v: int(v, 0), default=0, help="application version (u32)")
+    build.add_argument("--build-id", type=lambda v: int(v, 0), default=None, help="build id (u32, default: image CRC32)")
+    build.add_argument("--key", type=Path, help="sign with this Ed25519 private key file (see keygen)")
+    build.set_defaults(run=cmd_build)
+
+    keygen = commands.add_parser("keygen", help="make an Ed25519 key pair for signing images")
+    keygen.add_argument("name", help="base name of the new key pair, or with --show the private key file")
+    keygen.add_argument("--show", action="store_true", help="print the public key of an existing private key")
+    keygen.add_argument("--force", action="store_true", help="overwrite existing files")
+    keygen.set_defaults(run=cmd_keygen)
+
+    for sub in (inspect, build, keygen):
+        ui.add_arguments(sub)
+    args = parser.parse_args()
+    ui.configure(args)
+    sys.exit(args.run(args))
+
+
+if __name__ == "__main__":
+    ui.run(main)

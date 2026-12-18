@@ -1,4 +1,4 @@
-"""scripts/flash-uf2 against a fake powershell.exe and wslpath: the steps, and what it says when something is missing."""
+"""scripts/flash with a .uf2 against a fake powershell.exe and wslpath: the steps, and what it says when something is missing."""
 
 import os
 import stat
@@ -12,7 +12,7 @@ os.environ.pop("FORCE_COLOR", None)  # the scripts are run in a pipe: plain line
 os.environ["NO_COLOR"] = "1"
 
 ROOT = Path(__file__).resolve().parents[2]
-FLASH_UF2 = ROOT / "scripts" / "flash-uf2"
+FLASH = ROOT / "scripts" / "flash"
 
 FAKE_POWERSHELL = """#!/usr/bin/env python3
 import os, sys
@@ -45,13 +45,13 @@ class FlashUf2(unittest.TestCase):
 
     def run_script(self, *args, mode="ok"):
         env = {**os.environ, "PATH": self.tools + os.pathsep + os.environ["PATH"], "FAKE_PICO": mode}
-        return subprocess.run([sys.executable, str(FLASH_UF2), *args], capture_output=True, text=True, env=env, timeout=60)
+        return subprocess.run([sys.executable, str(FLASH), *args], capture_output=True, text=True, env=env, timeout=60)
 
     def test_a_flash_is_a_few_steps_and_a_done_line(self):
         result = self.run_script(str(self.uf2))
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.splitlines()
-        self.assertEqual(lines[0], "flash-uf2  App.uf2")
+        self.assertEqual(lines[0], "flash  App.uf2")
         for step in ("[ ok ] Drive", "[ ok ] Bootloader", "[ ok ] Copy"):
             self.assertTrue(any(step in line for line in lines), step + "\n" + result.stdout)
         self.assertIn("E: (RPI-RP2)", result.stdout)
@@ -75,11 +75,18 @@ class FlashUf2(unittest.TestCase):
         missing = self.run_script(str(self.uf2.with_name("Nope.uf2")))
         self.assertEqual(missing.returncode, 1)
         self.assertIn("does not exist", missing.stderr)
-        wrong = self.uf2.with_name("App.bin")
+        wrong = self.uf2.with_name("App.txt")
         wrong.write_bytes(b"x")
         refused = self.run_script(str(wrong))
         self.assertEqual(refused.returncode, 2)
-        self.assertIn("is not a .uf2 file", refused.stderr)
+        self.assertIn("expected a .uf2, .bin or .rpimg file", refused.stderr)
+
+    def test_a_uf2_takes_no_serial_port_or_monitor(self):
+        for extra in (("/dev/ttyACM0",), ("--monitor",), ("--attach",)):
+            args = (*extra, str(self.uf2)) if extra[0].startswith("/dev") else (str(self.uf2), *extra)
+            result = self.run_script(*args)
+            self.assertEqual(result.returncode, 2, extra)
+            self.assertIn("goes to the BOOTSEL drive", result.stderr)
 
     def test_a_bad_drive_letter_is_refused(self):
         result = self.run_script(str(self.uf2), "--drive", "EE")

@@ -1,5 +1,5 @@
-// The real bootloader engine over a pseudo-terminal, with simulated flash, so scripts/flash-uart can be tested end to
-// end on the host (tests/scripts/test_flash_uart_e2e.py). Prints the terminal's path on the first line.
+// The real bootloader engine over a pseudo-terminal, with simulated flash, so scripts/flash can be tested end to
+// end on the host (tests/scripts/test_flash_bootloader_e2e.py). Prints the terminal's path on the first line.
 //   SIGUSR1: power cycle (a new engine reads the slot table again and boots what it says)
 //   Boot / auto-boot decisions are reported on stdout as "BOOT 0x..." / "AUTOBOOT 0x...".
 #include <fcntl.h>

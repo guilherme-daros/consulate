@@ -6,7 +6,7 @@ confirm itself, the bootloader boots the previous slot again. Nothing is copied:
 is one table record.
 
 Code: `libs/rp2040/include/rp2040/boot/` — `Layout.hpp` (addresses), `SlotTable.hpp` (records, state machine, flash
-journal), `UartBootProtocol.hpp` (host commands), `AppSlot.hpp` (what an application calls). Host tool: `scripts/flash-uart`.
+journal), `UartBootProtocol.hpp` (host commands), `AppSlot.hpp` (what an application calls). Host tool: `scripts/flash`.
 
 ## Flash layout
 
@@ -20,7 +20,7 @@ journal), `UartBootProtocol.hpp` (host commands), `AppSlot.hpp` (what an applica
 
 The addresses are the *defaults a blank table is formatted with*; the table stores each slot's offset and size, so the
 bootloader code does not depend on them. Applications are not position-independent, so an image only runs in the slot it
-was linked for (`flash-uart` picks the slot from the image's reset vector).
+was linked for (`flash` picks the slot from the image's reset vector).
 
 ## Slot states
 
@@ -29,7 +29,7 @@ was linked for (`flash-uart` picks the slot from the image's reset vector).
 
 - **Erasing or writing a slot** makes it `Empty` first (so a power cut never leaves a `Written` slot holding half an
   image). The running slot, and the fallback while a trial runs, are protected: the bootloader answers `SlotBusy` unless
-  the host passes the force flag (`flash-uart --force`).
+  the host passes the force flag (`flash --force`).
 - **`Verify`** marks a slot `Written` (with the image size and CRC32).
 - **`Activate(slot, trial)`** makes a `Written` or `Confirmed` slot the one to boot. Without `trial` it is `Confirmed` at
   once (the development workflow); with `trial` it gets `boots_left = 3`, and the slot that was active becomes the
@@ -56,10 +56,10 @@ so a corrupt record cannot make the bootloader erase or boot the wrong place.
 ## Using it
 
 ```sh
-./scripts/flash-uart --attach --wait --monitor output/ShellApp.bin          # first install: slot A, active at once
-./scripts/flash-uart --attach --wait --monitor output/ShellAppB.bin --trial # update: the other slot, as a trial
-./scripts/flash-uart /dev/ttyACM0 --status                                  # states, active / fallback, boots left
-./scripts/flash-uart /dev/ttyACM0 --confirm | --rollback | --activate a
+./scripts/flash --attach --wait --monitor output/ShellApp.bin          # first install: slot A, active at once
+./scripts/flash --attach --wait --monitor output/ShellAppB.bin --trial # update: the other slot, as a trial
+./scripts/slot /dev/ttyACM0 status                                  # states, active / fallback, boots left
+./scripts/slot /dev/ttyACM0 confirm | rollback | activate a
 ```
 
 In the Shell demo `slot status | confirm | rollback` do the same from the device, and it confirms itself the first time a
@@ -78,11 +78,11 @@ adds `slot base - link base` to those words in the 256-byte page buffer it alrea
 nothing to copy afterwards and the OTA server can serve a single file.
 
 - **How the list is made.** Every application is linked twice from the same objects, for slot A and slot B
-  (`<Name>App` and `<Name>AppB`), and `scripts/internal/mkimage` takes as relocations the words that differ by exactly the
+  (`<Name>App` and `<Name>AppB`), and `scripts/rpimg build` takes as relocations the words that differ by exactly the
   distance between the slots; any other difference fails the build, so an address the two builds disagree on in any other way cannot
   ship.
   The method is exact for the two real slot bases only (both 32 KB aligned; the linker script's largest alignment is
-  256 B), and `mkimage` re-runs the `rpimg-inspect` checks on what it writes. (The
+  256 B), and `rpimg build` re-runs the `rpimg inspect` checks on what it writes. (The
   obvious alternative, `--emit-relocs`, is not enough: the linker writes absolute addresses of its own, such as the veneers
   RAM-resident code uses to call flash functions, and gives them no relocation record.)
 - **File format**: see `scripts/internal/rpimg.py` — a 160-byte header (magic, hash and signature ids, key id, link base, sizes,
@@ -91,23 +91,23 @@ nothing to copy afterwards and the OTA server can serve a single file.
   separately so a device can check them while they stream in, page by page, with each page's offsets interleaved.
 - **Protocol**: `Relocs` (0x0D) sends the in-page offsets for the next `Write`; `Verify` takes an optional link base and
   build id, which the table keeps. The CRC the table stores is that of the *relocated* image as it sits in flash.
-- **`flash-uart app.rpimg`** installs into the slot that is not running (or `--slot`); `rpimg-inspect` prints and checks a
+- **`flash app.rpimg`** installs into the slot that is not running (or `--slot`); `rpimg inspect` prints and checks a
   file (`--verify-only` for CI, `--json`, `--dump-relocs`, `--rebase ADDR -o out.bin`).
-- **Tests**: `tests/scripts/` (format and inspector; `flash-uart` against the real engine over a pty) and the
+- **Tests**: `tests/scripts/` (format and inspector; `flash` against the real engine over a pty) and the
   `Relocate*` / `Relocs` engine tests. The strongest check is in the build itself: both slot builds must agree.
 
 ## Signed images
 
-`mkimage --key K` signs the digest with Ed25519 (RFC 8032; `scripts/internal/ed25519.py` is a pure-Python implementation,
+`rpimg build --key K` signs the digest with Ed25519 (RFC 8032; `scripts/internal/ed25519.py` is a pure-Python implementation,
 checked against the RFC vectors and the `cryptography` package). The bootloader carries the matching public key and
 checks it before a slot can become Written.
 
-- **Keys.** `scripts/internal/mkkey NAME` writes `NAME.key` (private, mode 600) and `NAME.pub`. The key id stored in the image
+- **Keys.** `scripts/rpimg keygen NAME` writes `NAME.key` (private, mode 600) and `NAME.pub`. The key id stored in the image
   is the first four bytes of SHA-256(public key). The repository holds a development pair, `scripts/keys/dev.key` and
   `libs/rp2040/boot/keys/dev.pub`, **marked INSECURE: the private half is public.** CMake signs every application with it
   and builds it into the bootloader by default (`CONSULATE_SIGNING_KEY`, `CONSULATE_BOOT_PUBLIC_KEY`; an empty value
   leaves signing out). Use your own pair for anything that matters.
-- **Install flow.** `flash-uart` sends `SignedBegin` (the 64 header bytes the digest covers), then the pages as usual (each
+- **Install flow.** `flash` sends `SignedBegin` (the 64 header bytes the digest covers), then the pages as usual (each
   page's `Relocs` too, even when the slot is the link base), then `Signature`, then `Verify`. The bootloader hashes what it
   receives (the page as sent, before relocation; the relocation offsets as absolute image offsets), insists on
   pages in order, whole except the last, the link base and counts the header named, and only a good signature lets
@@ -127,13 +127,13 @@ checks it before a slot can become Written.
 - **Cost.** About 8 KB of bootloader code and a verification of roughly a second at 125 MHz (two 256-bit scalar
   multiplications on a core with no 64-bit multiply; not yet timed on hardware). `Signature` waits that long for its
   reply, and the install is not complete before it.
-- `rpimg-inspect --pubkey K file.rpimg` verifies a file against a public key; the exit status says whether it does.
+- `rpimg inspect --pubkey K file.rpimg` verifies a file against a public key; the exit status says whether it does.
 
 ## Over-the-air updates (the application side)
 
 `rp2040/boot/OtaUpdate.hpp` lets the running application install a signed update into the slot that is not running, with
 the same guarantees as a signed UART install. **There is no network code in the repository yet** (no Wi-Fi driver): the
-library takes bytes from whatever fetches them. The `Ota` demo (`demo/ota`, `scripts/ota-push`, below) feeds it over USB
+library takes bytes from whatever fetches them. The `Ota` demo (`demo/ota`, `scripts/flash`, below) feeds it over USB
 serial, which exercises everything but the radio. A Wi-Fi (or UART bridge, or USB) client only has to call:
 
 ```cpp
@@ -166,11 +166,11 @@ update.finish(signature, /*trial=*/true);  // verify, mark Written, make it the 
 `OtaApp` (`demo/ota/Main.cpp`) is an application whose only job is to take an update. `OtaReceiver`
 (`rp2040/boot/OtaReceiver.hpp`) turns a byte stream into `OtaUpdater` calls, so any transport can reuse it: frames of
 `tag | u16 length | payload` (`P` header prefix, `R` relocation offsets, `S` start, `W` image bytes, `F` signature, `A`
-abort), each answered by one status byte (`OtaStatus`, 0 = Ok). `scripts/ota-push` is the host end.
+abort), each answered by one status byte (`OtaStatus`, 0 = Ok). `scripts/flash` is the host end.
 
 ```bash
-./scripts/flash-uart --attach --wait --monitor output/OtaApp.rpimg          # install the OTA app itself, once
-./scripts/ota-push --attach --wait --monitor output/ShellApp.rpimg          # then update it over USB with another app
+./scripts/flash --attach --wait --monitor output/OtaApp.rpimg          # install the OTA app itself, once
+./scripts/flash --attach --wait --monitor output/ShellApp.rpimg          # then update it over USB with another app
 ```
 
 The LED shows the running slot (one flash every 2.4 s for A, two for B; steady while an update is being received). The

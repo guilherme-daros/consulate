@@ -1,4 +1,4 @@
-"""scripts/flash-uart against the real bootloader engine (tests/tools/bootloader_sim.cpp) over a pseudo-terminal."""
+"""scripts/flash and scripts/slot against the real bootloader engine (tests/tools/bootloader_sim.cpp) over a pseudo-terminal."""
 
 import os
 import re
@@ -19,7 +19,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "internal"))
 import rpimg  # noqa: E402
 
-FLASH_UART = ROOT / "scripts" / "flash-uart"
+FLASH = ROOT / "scripts" / "flash"
+SLOT = ROOT / "scripts" / "slot"
 SIM = Path(os.environ.get("BOOTLOADER_SIM", ""))
 BASE_A, BASE_B = 0x10010000, 0x10108000
 
@@ -34,7 +35,7 @@ def program(base: int, size: int = 1500) -> bytes:
     return struct.pack(f"<{len(words)}I", *words)
 
 
-class FlashUartEndToEnd(unittest.TestCase):
+class BootloaderEndToEnd(unittest.TestCase):
     def sim_env(self):
         return {}
 
@@ -65,16 +66,22 @@ class FlashUartEndToEnd(unittest.TestCase):
         os.kill(self.sim.pid, signal.SIGUSR1)
         time.sleep(0.3)
 
-    def flash(self, *args, ok=True):
+    def run_tool(self, tool, *args, ok=True):
         result = subprocess.run(
-            [sys.executable, str(FLASH_UART), self.port, *map(str, args)], capture_output=True, text=True, timeout=60
+            [sys.executable, str(tool), self.port, *map(str, args)], capture_output=True, text=True, timeout=60
         )
         if ok:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
+    def flash(self, file, *args, ok=True):
+        return self.run_tool(FLASH, file, *args, ok=ok)
+
+    def slot(self, *args, ok=True):
+        return self.run_tool(SLOT, *args, ok=ok)
+
     def table(self):
-        out = self.flash("--status").stdout
+        out = self.slot("status").stdout
         rows = {}
         for line in out.splitlines():
             m = re.match(
@@ -121,7 +128,7 @@ class FlashUartEndToEnd(unittest.TestCase):
     def test_trial_that_never_confirms_rolls_back_to_the_old_slot(self):
         self.flash(self.rpimg)
         self.flash(self.rpimg, "--trial")
-        for _ in range(2):  # flash-uart's own Boot was the first of the three trial boots
+        for _ in range(2):  # flash's own Boot was the first of the three trial boots
             self.power_cycle()
         self.assertEqual(self.table()["B"]["state"], "trial")
         self.power_cycle()
@@ -132,11 +139,11 @@ class FlashUartEndToEnd(unittest.TestCase):
     def test_confirm_and_rollback_commands(self):
         self.flash(self.rpimg)
         self.flash(self.rpimg, "--trial")
-        self.flash("--confirm")
+        self.slot("confirm")
         self.assertEqual(self.table()["B"]["state"], "confirmed")
-        self.flash("--rollback")
+        self.slot("rollback")
         self.assertIn("active", self.table()["A"]["marks"])
-        self.assertNotEqual(self.flash("--activate", "a", "--trial", ok=False).returncode, 0)  # the only good image
+        self.assertNotEqual(self.slot("activate", "a", "--trial", ok=False).returncode, 0)  # the only good image
 
     def test_a_damaged_image_is_refused_before_anything_is_erased(self):
         blob = bytearray(self.rpimg.read_bytes())
@@ -156,6 +163,22 @@ class FlashUartEndToEnd(unittest.TestCase):
         result = self.flash(path)
         self.assertIn("does not check signatures", result.stdout)
         self.assertEqual(self.table()["A"]["crc"], self.crc_a)
+
+    def test_the_probe_finds_the_bootloader_for_a_signed_file_and_ota_only_mode_does_not(self):
+        path = Path(self.tmp.name) / "signed.rpimg"
+        path.write_bytes(signed(rpimg.build_image((BASE_A, program(BASE_A)), (BASE_B, program(BASE_B)))))
+        refused = self.flash(path, "--via", "ota", ok=False)
+        self.assertIn("no answer from the board", refused.stderr)
+        result = self.flash(path)
+        self.assertIn("bootloader v", result.stdout)
+
+    def test_a_slot_command_names_what_it_does_and_unknown_ones_are_refused(self):
+        self.flash(self.rpimg)
+        self.assertIn("slot  status", self.slot("status").stdout)
+        refused = self.slot("explode", ok=False)
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("unknown command", refused.stderr)
+        self.assertEqual(self.slot("activate", ok=False).returncode, 2)  # which slot?
 
     def test_running_slot_needs_force(self):
         self.flash(self.bin_a)
@@ -177,7 +200,7 @@ def signed(image, seed=SEED, sign_digest=None):
     )
 
 
-class SignedInstalls(FlashUartEndToEnd):
+class SignedInstalls(BootloaderEndToEnd):
     """The same bootloader, built with a public key (and optionally refusing everything unsigned)."""
 
     require = False
@@ -239,6 +262,7 @@ class RequireSigned(SignedInstalls):
     test_confirm_and_rollback_commands = None
     test_running_slot_needs_force = None
     test_a_signed_file_installs_unsigned_on_a_bootloader_without_a_key = None
+    test_a_slot_command_names_what_it_does_and_unknown_ones_are_refused = None
 
 
 if __name__ == "__main__":

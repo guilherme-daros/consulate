@@ -1,5 +1,5 @@
 // The real OTA receiver and updater (what demo/ota runs) over a pseudo-terminal, with simulated flash, so
-// scripts/ota-push can be tested end to end on the host (tests/scripts/test_ota_push_e2e.py). Prints the terminal's
+// scripts/flash can be tested end to end on the host (tests/scripts/test_flash_ota_e2e.py). Prints the terminal's
 // path on the first line. The device "runs" slot A (confirmed, with an image of its own) and trusts the public key in
 // OTA_SIM_KEY (64 hex digits).
 //   SIGUSR1: print the slot table as lines "TABLE <slot> <state> <crc> <size> active|-" followed by "END"

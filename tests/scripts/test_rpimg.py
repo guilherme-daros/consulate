@@ -1,4 +1,4 @@
-"""Tests for scripts/internal/rpimg.py (the .rpimg format), mkimage's pairing logic and rpimg-inspect."""
+"""Tests for scripts/internal/rpimg.py (the .rpimg format), `rpimg build`'s pairing logic and `rpimg inspect`."""
 
 import os
 import json
@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "internal"))
 import rpimg  # noqa: E402
 
-INSPECT = ROOT / "scripts" / "rpimg-inspect"
+RPIMG = ROOT / "scripts" / "rpimg"
 BASE_A, BASE_B = 0x10010000, 0x10108000
 
 
@@ -129,7 +129,7 @@ class Inspect(unittest.TestCase):
         self.truncated.write_bytes(self.good.read_bytes()[:100])
 
     def run_tool(self, *args):
-        return subprocess.run([sys.executable, str(INSPECT), *map(str, args)], capture_output=True, text=True)
+        return subprocess.run([sys.executable, str(RPIMG), "inspect", *map(str, args)], capture_output=True, text=True)
 
     def test_exit_status_and_verify_only(self):
         self.assertEqual(self.run_tool("--verify-only", self.good).returncode, 0)

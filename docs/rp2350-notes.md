@@ -12,7 +12,7 @@ RP2350 does, so on that chip a lot of our bootloader becomes optional:
 | Our feature (RP2040) | RP2350 equivalent (verify) | Consequence |
 | --- | --- | --- |
 | Slot table, active slot, trial boots, rollback | Boot ROM partition table, A/B partitions, "try before you buy" / flash-update boot, rollback protection via a version counter in OTP | The ROM can pick and roll back partitions; our table could shrink to app-level state (confirm flag) or go away |
-| Device-side relocation so one image runs in either slot | QMI address translation (ATRANS): the flash window is remapped per 4 KB, so every slot is linked at one address | No relocation: link once, run anywhere. `mkimage`'s relocation list becomes unused |
+| Device-side relocation so one image runs in either slot | QMI address translation (ATRANS): the flash window is remapped per 4 KB, so every slot is linked at one address | No relocation: link once, run anywhere. `rpimg build`'s relocation list becomes unused |
 | Ed25519 signature checked by our bootloader | Boot ROM secure boot: SHA-256 + ECDSA secp256k1, public-key hash in OTP, signature block inside the image definition | A real root of trust (the RP2040 has none). The algorithm differs from Ed25519 |
 | Software SHA-256 / CRC | Hardware SHA-256 block | Faster hashing, smaller bootloader |
 | Our 32-48 KB bootloader owns boot2 | No boot2: the boot ROM configures QSPI and reads an image definition block | `boot2_w25q080.S`, `pad_boot2` and the `.boot2` section go away; images need the image-definition block instead |
@@ -49,7 +49,7 @@ RP2350 does, so on that chip a lot of our bootloader becomes optional:
 - **Watchdog scratch registers and reboot API.** The boot ROM uses some scratch registers differently, and the RP2350 has
   `rom_reboot` with flags for boot-to-partition and flash-update. Our `reboot_to` / magic-in-SCRATCH4 scheme needs rewriting.
 - **UF2 family id and `elf2uf2`.** The RP2350 uses different family ids (Arm secure, Arm non-secure, RISC-V). `scripts/internal/elf2uf2`
-  and `flash-uf2` must learn them. USB IDs for BOOTSEL differ too (`attach-serial` filters on them).
+  and `flash` must learn them. USB IDs for BOOTSEL differ too (`attach-serial` filters on them).
 - **Linker scripts.** Image definition block near the start of the image, no `.boot2`, a different RAM size, possibly a stack and the
   fault slot at different addresses.
 - **Wi-Fi.** The Pico 2 W uses the same CYW43439, so the planned `libs/rp2040/wifi` work should be written so it ports unchanged.
