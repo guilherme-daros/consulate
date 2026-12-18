@@ -288,6 +288,10 @@ int main() {
   engine.set_signing_key(kBootPublicKey, CONSULATE_BOOT_REQUIRE_SIGNED != 0);
 #endif
 
+  if (engine.other_slot_selected()) {
+    led.off();  // GP15 held from power-up: the same sign that the override was taken as when it is shorted later
+  }
+
   const auto boot_deadline_us = timer.now_us() + kAutoBootWindowUs;
   const auto now_us = timer.now_us();
 
