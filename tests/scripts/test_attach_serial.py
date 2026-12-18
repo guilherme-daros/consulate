@@ -8,6 +8,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+os.environ.pop("FORCE_COLOR", None)  # the scripts are run in a pipe: plain lines, whatever the machine sets
+os.environ["NO_COLOR"] = "1"
+
 ROOT = Path(__file__).resolve().parents[2]
 ATTACH = ROOT / "scripts" / "attach-serial"
 USBIPD_FALLBACK = "/mnt/c/Program Files/usbipd-win/usbipd.exe"
@@ -36,7 +39,6 @@ class AttachSerial(unittest.TestCase):
 
     def run_script(self, *args, path=True):
         env = {**os.environ, "PATH": self.tmp.name + os.pathsep + os.environ["PATH"] if path else "/usr/bin:/bin"}
-        env.pop("NO_COLOR", None)
         return subprocess.run(
             [sys.executable, str(ATTACH), *args], capture_output=True, text=True, env=env, timeout=60
         )

@@ -184,6 +184,64 @@ class LiveTerminal(unittest.TestCase):
         self.assertTrue(out.getvalue().rstrip("\n").splitlines()[-1].endswith("done"))
 
 
+class NestedSteps(unittest.TestCase):
+    def test_a_step_inside_a_step_never_shares_a_line_with_it(self):
+        out = FakeTerminal()
+        log = ui.Ui(out, io.StringIO(), color=False, live=True)
+        outer = log.phase("Monitor", "attaching the port")
+        inner = log.phase("Attach", "2-2")
+        inner.ok("2-2 -> /dev/ttyACM0")
+        outer.ok("monitoring")
+        shown = out.getvalue().replace("\x1b[K", "")
+        for piece in shown.split("\r"):  # every redraw is one step, at most one tag per drawn line
+            for line in piece.split("\n"):
+                self.assertLessEqual(len(re.findall(r"\[ (?:\.\.|ok) \]", line)), 1, repr(line))
+        lines = shown.rstrip("\n").split("\n")
+        self.assertTrue(lines[-1].split("\r")[-1].endswith("[ ok ] Monitor    monitoring"), lines[-1])
+        self.assertTrue(any(line.split("\r")[-1].endswith("[ ok ] Attach     2-2 -> /dev/ttyACM0") for line in lines))
+
+    def test_the_outer_step_is_drawn_again_when_the_inner_one_ends(self):
+        out = FakeTerminal()
+        log = ui.Ui(out, io.StringIO(), color=False, live=True)
+        outer = log.phase("Monitor", "waiting")
+        log.phase("Attach").ok("done")
+        outer.update("still waiting")
+        self.assertTrue(out.getvalue().replace("\x1b[K", "").split("\r")[-1].startswith(" [ .. ] Monitor    still waiting"))
+        outer.ok("monitoring")
+
+
+class OutputThatFails(unittest.TestCase):
+    def test_a_closed_stdout_does_not_turn_an_error_into_a_traceback(self):
+        err, saved = io.StringIO(), sys.stdout
+        sys.stdout = None
+        try:
+            log = ui.Ui(None, err, color=False, live=False)
+            log.phase("Erase").ok("done")
+            log.error("it broke", "try again")
+        finally:
+            sys.stdout = saved
+        self.assertIn("error: it broke", err.getvalue())
+
+    def test_a_broken_pipe_is_ignored(self):
+        log = ui.Ui(_Broken(), _Broken(), color=False, live=False)
+        log.heading("tool", "x")
+        log.phase("Erase").ok("done")
+        log.error("it broke")
+
+    def test_quiet_wins_over_verbose(self):
+        log, out, _ = make(verbose=True, quiet=True)
+        log.debug("chatter")
+        self.assertEqual(out.getvalue(), "")
+
+
+class _Broken(io.StringIO):
+    def write(self, text):
+        raise BrokenPipeError(32, "Broken pipe")
+
+    def flush(self):
+        raise BrokenPipeError(32, "Broken pipe")
+
+
 class Arguments(unittest.TestCase):
     def test_the_shared_options_configure_the_shared_instance(self):
         parser = argparse.ArgumentParser()

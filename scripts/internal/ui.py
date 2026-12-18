@@ -134,17 +134,44 @@ class Phase:
         self._log._finish_phase(self, kind, detail or self.detail, elapsed)
 
 
+class _Stream:
+    """A stream that never raises on output: a closed stdout (None), a broken pipe (`| head`) or a full disk must not turn
+    a status line into a traceback."""
+
+    def __init__(self, stream) -> None:
+        self._stream = stream
+
+    def write(self, text: str) -> None:
+        if self._stream is not None:
+            try:
+                self._stream.write(text)
+            except (OSError, ValueError):
+                pass
+
+    def flush(self) -> None:
+        if self._stream is not None:
+            try:
+                self._stream.flush()
+            except (OSError, ValueError):
+                pass
+
+    def isatty(self) -> bool:
+        return _is_terminal(self._stream)
+
+
 class Ui:
     def __init__(self, out=None, err=None, *, color=None, verbose: bool = False, quiet: bool = False, live=None):
-        self.out = sys.stdout if out is None else out
-        self.err = sys.stderr if err is None else err
-        self.color_out = wants_color(self.out) if color is None else color
-        self.color_err = wants_color(self.err) if color is None else color
+        out = sys.stdout if out is None else out
+        err = sys.stderr if err is None else err
+        self.color_out = wants_color(out) if color is None else color
+        self.color_err = wants_color(err) if color is None else color
         # A running step is rewritten in place only where there is a terminal to rewrite.
-        self.live = (_is_terminal(self.out) and os.environ.get("TERM") != "dumb") if live is None else live
+        self.live = (_is_terminal(out) and os.environ.get("TERM") != "dumb") if live is None else live
+        self.out = _Stream(out)
+        self.err = _Stream(err)
+        self._stack: list = []  # the steps whose line is on screen without a newline: the last is the visible one
         self.verbose = verbose
         self.quiet = quiet
-        self._running = None  # the Phase whose line is on screen without a newline
 
     # ---- styling -----------------------------------------------------------------------------------------------------
 
@@ -169,6 +196,10 @@ class Ui:
     def bar(self, done: int, total: int, style: str = "green", width: int = 20) -> str:
         filled = width if total <= 0 else min(width, done * width // total)
         return self.paint("[" + "#" * filled + "-" * (width - filled) + "]", style)
+
+    @property
+    def _running(self):
+        return self._stack[-1] if self._stack else None
 
     # ---- plain lines -------------------------------------------------------------------------------------------------
 
@@ -205,7 +236,7 @@ class Ui:
 
     def debug(self, text: str) -> None:
         """Detail from the tools underneath (usbipd, cmake); only with -v."""
-        if self.verbose:
+        if self.verbose and not self.quiet:
             self._write("       " + self.dim(text), self.out)
 
     def warn(self, text: str, hint: str = "", lines=()) -> None:
@@ -241,7 +272,9 @@ class Ui:
     def phase(self, label: str, detail: str = "") -> Phase:
         step = Phase(self, label, detail)
         if not self.quiet and self.live:
-            self._running = step
+            if self._stack:
+                self.out.write("\r\x1b[K")  # a step inside a step: the outer one comes back when this one ends
+            self._stack.append(step)
             self.out.write(self._phase_line("run", label, detail, None))
             self.out.flush()
         return step
@@ -261,15 +294,18 @@ class Ui:
             self.out.flush()
 
     def _finish_phase(self, step: Phase, kind: str, detail: str, elapsed) -> None:
-        was_running = self._running is step
+        was_running = step in self._stack
         if was_running:
-            self._running = None
+            self._stack.remove(step)
+        outer = self._running
         if self.quiet and kind not in ("warn", "fail"):
             if was_running and self.live:
                 self.out.write("\r\x1b[K")
             return
         clear = "\r\x1b[K" if was_running and self.live else ""
         self.out.write(clear + self._phase_line(kind, step.label, detail, elapsed) + "\n")
+        if outer is not None and self.live and not self.quiet:
+            self.out.write(self._phase_line("run", outer.label, outer.detail, None))
         self.out.flush()
 
     # ---- tables ------------------------------------------------------------------------------------------------------
@@ -306,7 +342,7 @@ log = Ui()
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     group = parser.add_argument_group("output")
     group.add_argument("-v", "--verbose", action="store_true", help="also show what the tools underneath say")
-    group.add_argument("-q", "--quiet", action="store_true", help="only warnings and errors")
+    group.add_argument("-q", "--quiet", action="store_true", help="only warnings, errors and results")
     group.add_argument("--no-color", action="store_true", help="no colour (NO_COLOR does the same)")
 
 
