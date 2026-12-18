@@ -123,6 +123,38 @@ def push(port, parsed, trial: bool, timeout: float) -> None:
     print(f"Signature OK, installed ({time.monotonic() - started:.2f}s on the device).")
 
 
+# The bootloader holds the board for about 3 s after a reset (it enumerates as the same USB device as the app), so
+# attaching earlier would grab an entry that disappears when the app takes over.
+BOOT_WINDOW_S = 4.5
+
+
+def monitor_after_reset(flash_uart, attach, usbipd: str, port_path: str, args) -> None:
+    """WSL2: waits out the bootloader's window, then (re)attaches the app's port, retrying if the device re-enumerates
+    under us, and hands the terminal to a serial monitor."""
+    flash_uart.wait_until_gone(port_path, 5.0)
+    print(f"Waiting {BOOT_WINDOW_S:.1f}s for the bootloader to start the new image...")
+    time.sleep(BOOT_WINDOW_S)
+    deadline = time.monotonic() + args.timeout
+    while True:
+        dev = attach.wait_for_device(usbipd, None, None, max(deadline - time.monotonic(), 0.0))
+        if dev is None:
+            raise SystemExit("The app's USB serial port did not show up on Windows")
+        try:
+            tty = attach.attach_device(usbipd, dev, allow_uac=not args.no_uac)
+        except attach.AttachError as exc:
+            if time.monotonic() >= deadline:
+                raise SystemExit(f"Error: {exc}")
+            print("The device changed while attaching; trying again...")
+            time.sleep(1.0)
+            continue
+        if tty:
+            break
+        if time.monotonic() >= deadline:
+            raise SystemExit("The app attached, but no serial device node appeared in WSL")
+    print(f"Monitoring {tty} @ {args.baud}...")
+    attach.launch_monitor(tty, args.baud)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Push a signed .rpimg to a running OtaApp over USB serial.")
     parser.add_argument("paths", nargs="+", metavar="[port] image.rpimg", help="serial device (not with --attach) and the .rpimg")
@@ -175,10 +207,13 @@ def main() -> None:
 
     print("The board resets into the new image" + (" as a trial (it must confirm itself)." if not args.no_trial else "."))
     if args.monitor:
-        monitor_args = argparse.Namespace(
-            attach=args.attach, monitor_uart=False, timeout=args.timeout, no_uac=args.no_uac, baud=args.baud
-        )
-        flash_uart.open_monitor(monitor_args, port_path, attach, usbipd)
+        if args.attach:
+            monitor_after_reset(flash_uart, attach, usbipd, port_path, args)
+        else:
+            monitor_args = argparse.Namespace(
+                attach=False, monitor_uart=False, timeout=args.timeout, no_uac=args.no_uac, baud=args.baud
+            )
+            flash_uart.open_monitor(monitor_args, port_path, attach, usbipd)
 
 
 if __name__ == "__main__":
