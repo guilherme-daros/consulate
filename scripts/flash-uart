@@ -36,6 +36,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "internal"))
 import rpimg  # noqa: E402
+import ui  # noqa: E402
+from ui import log  # noqa: E402
 
 MAGIC = b"\x52\x50"  # "RP"
 
@@ -201,16 +203,23 @@ def send_command(port: PosixSerial, cmd: int, seq: int, payload: bytes = b"", ti
     return read_response(port, seq, timeout=timeout)
 
 
+class ToolError(RuntimeError):
+    """A failure with something to do about it: the message says what happened, the hint what to try."""
+
+    def __init__(self, message: str, hint: str = "") -> None:
+        super().__init__(message)
+        self.hint = hint
+
+
 def check_ok(status: int, action: str) -> None:
     if status != 0:
         name = STATUS_NAMES.get(status, f"0x{status:02x}")
-        hint = STATUS_HINTS.get(status)
-        raise RuntimeError(
-            f"{action} failed: bootloader returned {name} (0x{status:02x})" + (f": {hint}" if hint else "")
+        raise ToolError(
+            f"{action} failed: the bootloader returned {name} (0x{status:02x})", STATUS_HINTS.get(status, "")
         )
 
 
-def sync_ping(port: PosixSerial, wait: bool, timeout_s: float) -> tuple[int, int, int, int, int]:
+def sync_ping(port: PosixSerial, wait: bool, timeout_s: float, step=None) -> tuple[int, int, int, int, int]:
     deadline = time.monotonic() + (timeout_s if wait else 2.5)
     seq = 0
     printed_wait = False
@@ -225,12 +234,12 @@ def sync_ping(port: PosixSerial, wait: bool, timeout_s: float) -> tuple[int, int
         except TimeoutError:
             seq = (seq + 1) & 0xFF
             if time.monotonic() >= deadline:
-                raise TimeoutError(
-                    "No response from RP2040 UART bootloader. "
-                    "Reset/power-cycle the Pico (or pull GP14 low) and retry with --wait."
+                raise ToolError(
+                    "no answer from the RP2040 UART bootloader",
+                    "reset or power-cycle the Pico (or pull GP14 low) and retry with --wait",
                 )
-            if not printed_wait:
-                print("Waiting for RP2040 UART bootloader (reset or power-cycle Pico)...")
+            if not printed_wait and step is not None:
+                step.update("waiting for the bootloader (reset or power-cycle the Pico)")
                 printed_wait = True
 
 
@@ -336,14 +345,35 @@ def read_table(port: PosixSerial) -> dict | None:
     return {"active": active, "fallback": fallback, "seq": seq, "slots": slots}
 
 
+def state_text(slot: dict) -> str:
+    """The state, coloured: trial in yellow, confirmed in green, empty and bad as they are."""
+    state = slot["state"]
+    if state == "trial":
+        return log.paint("trial", "yellow") + log.dim(f" ({slot['boots_left']} left)")
+    return log.paint(state, {"confirmed": "green", "bad": "red", "empty": "dim"}.get(state, "bold"))
+
+
 def print_table(table: dict) -> None:
-    print(f"Slot table (record #{table['seq']}):")
+    rows = []
     for i, slot in enumerate(table["slots"]):
-        extra = f" ({slot['boots_left']} boots left)" if slot["state"] == "trial" else ""
-        image = f", image {slot['image_size']} B crc 0x{slot['image_crc']:08x}" if slot["image_size"] else ""
-        marks = (" <- active" if i == table["active"] else "") + (" <- fallback" if i == table["fallback"] else "")
-        size_kb = slot["size"] // 1024
-        print(f"  {slot_name(i)}  0x{slot['base']:08x}  {size_kb:4d} KB  {slot['state']}{extra}{image}{marks}")
+        role = " ".join(
+            word for word, which in (("active", table["active"]), ("fallback", table["fallback"])) if which == i
+        )
+        image = (
+            f"{slot['image_size']} B  " + log.value(f"crc 0x{slot['image_crc']:08x}") if slot["image_size"] else ""
+        )
+        rows.append(
+            [
+                log.bold(f"> {slot_name(i)}") if i == table["active"] else f"  {slot_name(i)}",
+                log.value(f"0x{slot['base']:08x}"),
+                f"{slot['size'] // 1024} KB",
+                state_text(slot),
+                image,
+                log.bold(role) if i == table["active"] else role,
+            ]
+        )
+    log.note("\n" + log.bold("Slot table") + log.dim(f" (record #{table['seq']})") + "\n")
+    log.table(["SLOT", "ADDRESS", "SIZE", "STATE", "IMAGE", "ROLE"], rows, marker_width=0)
 
 
 def slot_letter(value: str) -> int:
@@ -354,17 +384,17 @@ def inactive_slot(table: dict | None, wanted: str | None) -> int:
     """Where a relocatable image goes: --slot if given, otherwise the slot that is not running (the active one when
     nothing runs there yet, e.g. a fresh device)."""
     if table is None:
-        raise RuntimeError("A relocatable .rpimg needs a bootloader with a slot table; reflash the bootloader")
+        raise ToolError("a relocatable .rpimg needs a bootloader with a slot table", "reflash the bootloader")
     if wanted:
         index = slot_letter(wanted)
         if index >= len(table["slots"]):
-            raise RuntimeError(f"There is no slot {wanted.upper()}")
+            raise ToolError(f"there is no slot {wanted.upper()}")
         return index
     active = table["active"]
     if table["slots"][active]["state"] in ("trial", "confirmed"):
         others = [i for i in range(len(table["slots"])) if i != active]
         if not others:
-            raise RuntimeError("There is no second slot to install into")
+            raise ToolError("there is no second slot to install into")
         return others[0]
     return active
 
@@ -378,15 +408,15 @@ def choose_slot(
     slots = list_slots(port)
     if not slots:
         if wanted is not None:
-            raise RuntimeError("--slot needs a bootloader with application slots; reflash the bootloader")
+            raise ToolError("--slot needs a bootloader with application slots", "reflash the bootloader")
         return fallback[0], fallback[1], "", -1
     if len(image) < 8:
-        raise RuntimeError("Binary is too small to hold a vector table")
+        raise ToolError("the binary is too small to hold a vector table")
     reset = struct.unpack_from("<I", image, 4)[0] & ~1
     found = next((i for i, (base, size) in enumerate(slots) if base <= reset < base + size), None)
     ranges = ", ".join(f"{slot_name(i)} 0x{base:08x}..0x{base + size - 1:08x}" for i, (base, size) in enumerate(slots))
     if found is None:
-        raise RuntimeError(f"The image's reset vector 0x{reset:08x} is in no slot ({ranges}); was it linked for one?")
+        raise ToolError(f"the image's reset vector 0x{reset:08x} is in no slot ({ranges})", "was it linked for a slot? build the <Name>App and <Name>AppB targets")
     if wanted is not None and slot_name(found).lower() != wanted:
         raise RuntimeError(
             f"The image is linked for slot {slot_name(found)} (reset vector 0x{reset:08x}), not slot {wanted.upper()}"
@@ -411,12 +441,17 @@ def report_last_fault(port: PosixSerial, app_base: int) -> None:
     if status != 0 or len(payload) != 4 * len(FAULT_REGISTERS):
         return
     regs = dict(zip(FAULT_REGISTERS, struct.unpack("<9I", payload)))
-    who = "The bootloader itself" if regs["pc"] < app_base else "The previous application"
-    print(f"{who} ended in a HardFault (the board was rebooted):")
-    print(f"  pc=0x{regs['pc']:08x} lr=0x{regs['lr']:08x} sp=0x{regs['sp']:08x} xpsr=0x{regs['xpsr']:08x}")
-    print("  " + " ".join(f"{name}=0x{regs[name]:08x}" for name in ("r0", "r1", "r2", "r3", "r12")))
-    image = "bootloader" if regs["pc"] < app_base else "app"
-    print(f"  find the line: arm-none-eabi-addr2line -f -e <{image}>.elf 0x{regs['pc']:08x}")
+    bootloader = regs["pc"] < app_base
+    who = "the bootloader itself" if bootloader else "the previous application"
+    image = "bootloader" if bootloader else "app"
+    log.warn(
+        f"Fault      {who} ended in a HardFault (the board was rebooted)",
+        lines=[
+            f"pc=0x{regs['pc']:08x} lr=0x{regs['lr']:08x} sp=0x{regs['sp']:08x} xpsr=0x{regs['xpsr']:08x}",
+            " ".join(f"{name}=0x{regs[name]:08x}" for name in ("r0", "r1", "r2", "r3", "r12")),
+            f"find the line: arm-none-eabi-addr2line -f -e <{image}>.elf 0x{regs['pc']:08x}",
+        ],
+    )
 
 
 def main() -> None:
@@ -488,7 +523,10 @@ def main() -> None:
         help="Allow overwriting the slot that is running (or the only way back from a trial). There is no rollback "
         "while it is being rewritten.",
     )
+    ui.add_arguments(parser)
     args = parser.parse_args()
+    ui.configure(args)
+    started_at = time.monotonic()
 
     try:
         port_path, binary = split_paths(args.paths)
@@ -514,22 +552,25 @@ def main() -> None:
         usbipd = attach.find_usbipd()
         dev = attach.wait_for_device(usbipd, None, None, args.timeout if args.wait else 0.0)
         if dev is None:
-            raise RuntimeError("No Raspberry Pi USB serial device found on Windows (is the bootloader running?)")
-        print(f"Found {dev.busid} ({dev.vidpid}) [{dev.state_label}]: {dev.description}")
+            raise ToolError(
+                "no Raspberry Pi USB serial device found on Windows",
+                "is the bootloader running? reset the Pico, or pass --wait to give it time",
+            )
+        log.debug(f"found {dev.busid} ({dev.vidpid}) [{dev.state_label}]: {dev.description}")
         tty = attach.attach_device(usbipd, dev, allow_uac=not args.no_uac)
         if not tty:
-            raise RuntimeError("The Pico attached, but no serial device node appeared")
+            raise ToolError("the Pico attached, but no serial device node appeared", "check `dmesg | tail` and `lsusb` in WSL")
         port_path = port_path or tty
     if not port_path:
         parser.error("Provide a serial port (e.g. /dev/ttyACM0), or pass --attach")
 
+    mode = next((flag for flag in ("ping", "bootsel", "status", "activate", "confirm", "rollback") if getattr(args, flag)), "")
+    log.heading("flash-uart", Path(args.binary).name if args.binary else (f"--{mode}" if mode else ""))
     with PosixSerial(port_path, args.baud) as port:
-        proto_ver, app_base, app_max, page_size, sector_size = sync_ping(port, args.wait, args.timeout)
-        print(
-            f"Connected: RP2040 UART Bootloader v{proto_ver} | "
-            f"app_base=0x{app_base:08x} max={app_max // 1024} KB "
-            f"page={page_size} B sector={sector_size} B"
-        )
+        with log.phase("Device", "looking for the bootloader") as step:
+            proto_ver, app_base, app_max, page_size, sector_size = sync_ping(port, args.wait, args.timeout, step)
+            step.ok(f"Pico on {log.value(port_path)} " + log.dim(f"(bootloader v{proto_ver})"))
+        log.debug(f"app_base=0x{app_base:08x} max={app_max // 1024} KB page={page_size} B sector={sector_size} B")
 
         table = None if args.bootsel else read_table(port)
         if not args.bootsel:
@@ -539,7 +580,7 @@ def main() -> None:
 
         if table_commands:
             if table is None:
-                raise RuntimeError("This bootloader has no slot table; reflash the bootloader")
+                raise ToolError("this bootloader has no slot table", "reflash the bootloader")
             run_table_command(port, args, table)
             return
 
@@ -549,7 +590,7 @@ def main() -> None:
             slots = list_slots(port)
             if slots:
                 names = (f"{slot_name(i)} 0x{base:08x} ({size // 1024} KB)" for i, (base, size) in enumerate(slots))
-                print("Slots: " + ", ".join(names))
+                log.note("Slots: " + ", ".join(log.value(name) for name in names))
                 # Listing retargets the bootloader; put it back on the slot it started with.
                 for index, (base, _) in enumerate(slots):
                     if base == app_base:
@@ -560,18 +601,17 @@ def main() -> None:
         if args.bootsel:
             status, _ = send_command(port, CMD_BOOTSEL, seq, b"")
             check_ok(status, "BOOTSEL")
-            print("Pico rebooted into USB BOOTSEL mode.")
+            log.phase("BOOTSEL").ok("the Pico rebooted into USB BOOTSEL mode", took=False)
             return
 
         if table is None and list_slots(port):
-            print("Warning: this bootloader has slots but its slot table did not answer; the image will not be "
-                  "activated for power-up.")
+            log.warn("this bootloader has slots but its slot table did not answer; the image will not be activated for power-up")
         if args.trial and table is None:
-            raise RuntimeError("--trial needs a bootloader with a slot table")
+            raise ToolError("--trial needs a bootloader with a slot table", "reflash the bootloader")
         bin_path = Path(args.binary)
         raw = bin_path.read_bytes()
         if not raw:
-            raise RuntimeError(f"Binary file is empty: {bin_path}")
+            raise ToolError(f"{bin_path} is empty")
         relocs: list[int] = []
         link_base = build_id = 0
         signed = False
@@ -579,14 +619,14 @@ def main() -> None:
             packed = rpimg.parse_rpimg(raw)
             problems = rpimg.check_image(packed)
             if problems:
-                raise RuntimeError(f"{bin_path} is not a valid image: " + "; ".join(problems))
+                raise ToolError(f"{bin_path} is not a valid image: " + "; ".join(problems), "rebuild it with ./scripts/build --baremetal")
             image, relocs = packed.image, packed.relocs
             signed = packed.header.sig_id == rpimg.SIG_ED25519
             link_base, build_id = packed.header.link_base, packed.header.build_id
             slot_index = inactive_slot(table, args.slot)
             info = select_slot(port, slot_index)
             if info is None:
-                raise RuntimeError(f"The bootloader has no slot {slot_name(slot_index)}")
+                raise ToolError(f"the bootloader has no slot {slot_name(slot_index)}")
             _, app_base, app_max = info
             slot_label = slot_name(slot_index)
         else:
@@ -595,10 +635,14 @@ def main() -> None:
         # What the slot will hold: the bootloader adds (slot base - link base) to each address word as it writes.
         delta = (app_base - link_base) & 0xFFFFFFFF if relocs else 0
         installed = rpimg.relocate(image, relocs, delta) if relocs else image
-        if slot_label:
-            print(f"Flashing slot {slot_label}: 0x{app_base:08x}, {app_max // 1024} KB")
-        if len(image) > app_max:
-            raise RuntimeError(f"Binary size ({len(image)} B) exceeds app slot ({app_max} B)")
+        with log.phase("Target") as step:
+            if len(image) > app_max:
+                raise ToolError(f"the image is {len(image)} B but the slot holds {app_max} B")
+            where = f"slot {log.bold(slot_label)}  " if slot_label else ""
+            note = ""
+            if table is not None and slot_label and table["active"] != slot_index:
+                note = log.dim(f"  ({slot_name(table['active'])} is active)")
+            step.ok(where + log.value(f"0x{app_base:08x}") + f"  {app_max // 1024} KB" + note, took=False)
 
         if signed:
             # A bootloader without a key (or an older one) does not know SignedBegin: find out before erasing anything.
@@ -606,20 +650,20 @@ def main() -> None:
             status, _ = send_command(port, CMD_SIGNED_BEGIN, seq, b"")
             seq = (seq + 1) & 0xFF
             if status == 0x02:
-                print("Warning: this bootloader does not check signatures; installing the image unsigned.")
+                log.phase("Signature").warn("not checked: this bootloader does not check signatures; installing the image unsigned")
                 signed = False
 
         erase_size = ((len(image) + sector_size - 1) // sector_size) * sector_size
         total_sectors = erase_size // sector_size
-        for sector_idx in range(total_sectors):
-            offset = sector_idx * sector_size
-            erase_req = struct.pack("<II", offset, sector_size) + (b"\x01" if args.force else b"")
-            status, _ = send_command(port, CMD_ERASE, seq, erase_req, timeout=5.0)
-            check_ok(status, f"ERASE @ 0x{offset:06x}")
-            seq = (seq + 1) & 0xFF
-            sys.stdout.write(f"\rErasing 0x{app_base:08x}: {sector_idx + 1}/{total_sectors} sectors")
-            sys.stdout.flush()
-        print(f" ({erase_size} bytes erased).")
+        with log.phase("Erase") as step:
+            for sector_idx in range(total_sectors):
+                offset = sector_idx * sector_size
+                erase_req = struct.pack("<II", offset, sector_size) + (b"\x01" if args.force else b"")
+                status, _ = send_command(port, CMD_ERASE, seq, erase_req, timeout=5.0)
+                check_ok(status, f"ERASE @ 0x{offset:06x}")
+                seq = (seq + 1) & 0xFF
+                step.progress(sector_idx + 1, total_sectors, f"{sector_idx + 1}/{ui.plural(total_sectors, 'sector')}")
+            step.ok(f"{ui.plural(total_sectors, 'sector')} ({ui.format_size(erase_size)})")
         if signed:
             # The bootloader hashes what it receives and checks the signature before the slot can become Written.
             status, _ = send_command(port, CMD_SIGNED_BEGIN, seq, packed.raw_header[: rpimg.SIGNED_PREFIX])
@@ -627,55 +671,61 @@ def main() -> None:
             seq = (seq + 1) & 0xFF
 
         total_pages = (len(image) + page_size - 1) // page_size
-        t0 = time.monotonic()
-        for page_idx in range(total_pages):
-            offset = page_idx * page_size
-            chunk = image[offset : offset + page_size]
-            if (delta or signed) and any(offset <= r < offset + page_size for r in relocs):
-                in_page = [r - offset for r in relocs if offset <= r < offset + page_size]
-                reloc_req = struct.pack("<I", link_base) + b"".join(struct.pack("<H", r) for r in in_page)
-                status, _ = send_command(port, CMD_RELOCS, seq, reloc_req, timeout=2.0)
-                check_ok(status, f"RELOCS @ 0x{offset:06x}")
+        with log.phase("Write") as step:
+            t0 = time.monotonic()
+            for page_idx in range(total_pages):
+                offset = page_idx * page_size
+                chunk = image[offset : offset + page_size]
+                if (delta or signed) and any(offset <= r < offset + page_size for r in relocs):
+                    in_page = [r - offset for r in relocs if offset <= r < offset + page_size]
+                    reloc_req = struct.pack("<I", link_base) + b"".join(struct.pack("<H", r) for r in in_page)
+                    status, _ = send_command(port, CMD_RELOCS, seq, reloc_req, timeout=2.0)
+                    check_ok(status, f"RELOCS @ 0x{offset:06x}")
+                    seq = (seq + 1) & 0xFF
+                status, _ = send_command(port, CMD_WRITE, seq, struct.pack("<I", offset) + chunk, timeout=2.0)
+                check_ok(status, f"WRITE @ 0x{offset:06x}")
                 seq = (seq + 1) & 0xFF
-            status, _ = send_command(port, CMD_WRITE, seq, struct.pack("<I", offset) + chunk, timeout=2.0)
-            check_ok(status, f"WRITE @ 0x{offset:06x}")
-            seq = (seq + 1) & 0xFF
-            pct = ((page_idx + 1) * 100) // total_pages
-            sys.stdout.write(f"\rWriting {bin_path.name}: {page_idx + 1}/{total_pages} pages ({pct}%)")
-            sys.stdout.flush()
-        elapsed = time.monotonic() - t0
-        print(f"\nWrote {len(image)} bytes in {elapsed:.2f}s ({len(image) / max(elapsed, 1e-3) / 1024.0:.1f} KB/s).")
+                step.progress(page_idx + 1, total_pages, log.value(ui.format_size(len(image))))
+            elapsed = time.monotonic() - t0
+            speed = len(image) / max(elapsed, 1e-3) / 1024.0
+            step.ok(f"{log.value(ui.format_size(len(image)))}  {log.bar(1, 1)} 100%  " + log.dim(f"{speed:.1f} KB/s"))
 
         if signed:
-            print("Checking the signature (the bootloader takes a moment)...")
-            t_sig = time.monotonic()
-            status, _ = send_command(port, CMD_SIGNATURE, seq, packed.header.signature, timeout=30.0)
-            check_ok(status, "SIGNATURE")
-            print(f"Signature OK ({time.monotonic() - t_sig:.2f}s on the device).")
-            seq = (seq + 1) & 0xFF
+            # The device checks the signature with its own key; a few seconds on the RP2040.
+            with log.phase("Signature", "checking on the device (a few seconds)") as step:
+                status, _ = send_command(port, CMD_SIGNATURE, seq, packed.header.signature, timeout=30.0)
+                check_ok(status, "SIGNATURE")
+                seq = (seq + 1) & 0xFF
+                step.ok(f"Ed25519, key {log.value(f'0x{packed.header.key_id:08x}')}")
         expected_crc = zlib.crc32(installed) & 0xFFFFFFFF
         verify_req = struct.pack("<II", len(image), expected_crc)
         if table is not None:
             verify_req += struct.pack("<II", link_base, build_id)
-        status, payload = send_command(port, CMD_VERIFY, seq, verify_req, timeout=5.0)
-        check_ok(status, "VERIFY")
-        (device_crc,) = struct.unpack("<I", payload)
-        print(f"Verified CRC32: 0x{device_crc:08x} (MATCH)")
-        seq = (seq + 1) & 0xFF
-
-        if table is not None and slot_index >= 0 and not args.no_activate:
-            status, _ = send_command(port, CMD_ACTIVATE, seq, bytes([slot_index, 1 if args.trial else 0]))
-            check_ok(status, "ACTIVATE")
+        with log.phase("Verify") as step:
+            status, payload = send_command(port, CMD_VERIFY, seq, verify_req, timeout=5.0)
+            check_ok(status, "VERIFY")
+            (device_crc,) = struct.unpack("<I", payload)
             seq = (seq + 1) & 0xFF
-            if args.trial:
-                print(f"Slot {slot_label} activated as a trial: the app must confirm itself within 3 boots.")
-            else:
-                print(f"Slot {slot_label} is now the active slot.")
+            step.ok("CRC32 " + log.value(f"0x{device_crc:08x}") + " matches", took=False)
+
+        activated = ""
+        if table is not None and slot_index >= 0 and not args.no_activate:
+            activated = f"Slot {slot_label} is active" + (" " + log.paint("(trial)", "yellow") if args.trial else "")
+            with log.phase("Activate") as step:
+                status, _ = send_command(port, CMD_ACTIVATE, seq, bytes([slot_index, 1 if args.trial else 0]))
+                check_ok(status, "ACTIVATE")
+                seq = (seq + 1) & 0xFF
+                if args.trial:
+                    step.ok(log.paint("trial", "yellow") + log.dim(" (the app must confirm itself within 3 boots)"), took=False)
+                else:
+                    step.ok(f"slot {slot_label} is now the active slot", took=False)
 
         if not args.no_boot:
-            status, _ = send_command(port, CMD_BOOT, seq, b"")
-            check_ok(status, "BOOT")
-            print(f"Booting application at 0x{app_base:08x}!")
+            with log.phase("Boot") as step:
+                status, _ = send_command(port, CMD_BOOT, seq, b"")
+                check_ok(status, "BOOT")
+                step.ok(log.value(f"0x{app_base:08x}"), took=False)
+        log.done(log.bold("Done") + f" in {time.monotonic() - started_at:.1f} s." + (f" {activated}." if activated else ""))
 
     if (args.monitor or args.monitor_uart) and not args.no_boot:
         open_monitor(args, port_path, attach, usbipd)
@@ -699,7 +749,7 @@ def run_table_command(port: PosixSerial, args: argparse.Namespace, table: dict) 
     after = read_table(port)
     if after:
         print_table(after)
-    print("It takes effect at the next boot: reset the board.")
+    log.note("\nIt takes effect at the next boot: reset the board.")
 
 
 def open_monitor(args: argparse.Namespace, port_path: str, attach, usbipd: str) -> None:
@@ -711,7 +761,7 @@ def open_monitor(args: argparse.Namespace, port_path: str, attach, usbipd: str) 
     if args.monitor_uart:
         if not wait_until_present(port_path, args.timeout):
             raise RuntimeError(f"{port_path} did not come back after booting the app")
-        print(f"Monitoring {port_path} @ {args.baud}...")
+        log.note(f"Monitoring {port_path} @ {args.baud}...")
         attach.launch_monitor(port_path, args.baud)
         return
 
@@ -727,7 +777,7 @@ def open_monitor(args: argparse.Namespace, port_path: str, attach, usbipd: str) 
         tty = port_path
         if not wait_until_present(tty, args.timeout):
             raise RuntimeError(f"{tty} did not come back after booting the app")
-    print(f"Monitoring {tty} @ {args.baud}...")
+    log.note(f"Monitoring {tty} @ {args.baud}...")
     attach.launch_monitor(tty, args.baud)
 
 
@@ -735,8 +785,8 @@ if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:
-        print("\nInterrupted.", file=sys.stderr)
+        log.warn("interrupted")
         sys.exit(130)
     except Exception as exc:  # includes attach-serial's AttachError
-        print(f"Error: {exc}", file=sys.stderr)
+        log.error(str(exc), getattr(exc, "hint", ""))
         sys.exit(1)

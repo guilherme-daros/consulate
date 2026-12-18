@@ -68,6 +68,11 @@ def _is_terminal(stream) -> bool:
         return False
 
 
+def plural(count: int, word: str) -> str:
+    """'1 sector', '8 sectors'."""
+    return f"{count} {word}" if count == 1 else f"{count} {word}s"
+
+
 def format_duration(seconds: float) -> str:
     return f"{seconds:.2f} s" if seconds < 10 else f"{seconds:.1f} s"
 
@@ -203,8 +208,10 @@ class Ui:
         if self.verbose:
             self._write("       " + self.dim(text), self.out)
 
-    def warn(self, text: str, hint: str = "") -> None:
+    def warn(self, text: str, hint: str = "", lines=()) -> None:
         self._write(" " + self.paint("[warn]", "yellow", err=True) + " " + text, self.err)
+        for extra in lines:
+            self._write("        " + extra, self.err)
         if hint:
             self._write("        " + self.paint("hint:", "yellow", "bold", err=True) + " " + hint, self.err)
 

@@ -106,6 +106,11 @@ class PlainOutput(unittest.TestCase):
         plain = re.sub(r"\x1b\[[0-9;]*m", "", out.getvalue()).splitlines()
         self.assertEqual([line.index("trial") if "trial" in line else line.index("confirmed") for line in plain[1:]], [6, 6])
 
+    def test_plurals(self):
+        self.assertEqual(ui.plural(1, "sector"), "1 sector")
+        self.assertEqual(ui.plural(8, "sector"), "8 sectors")
+        self.assertEqual(ui.plural(0, "sector"), "0 sectors")
+
     def test_sizes_and_durations(self):
         self.assertEqual(ui.format_size(512), "512 B")
         self.assertEqual(ui.format_size(31248), "30.5 KB")
