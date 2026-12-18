@@ -121,4 +121,39 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 ./scripts/build --clean
 ```
 
+### What the scripts print
+
+Every host script (`build`, `flash-uart`, `ota-push`, `flash-uf2`, `attach-serial`, `rpimg-inspect`, `mkimage`, `mkkey`) prints
+the same way, from `scripts/internal/ui.py`: a heading, then one line per step with a status tag, a label, its values and
+how long it took. ASCII only. Colour means status (green done, yellow warning or trial, red failure, cyan values, grey
+detail) and appears only on a terminal; a pipe or a log gets the same lines without escape codes.
+
+```
+flash-uart  ShellApp.rpimg
+
+ [ ok ] Device     Pico on /dev/ttyACM0 (bootloader v2)
+ [ ok ] Target     slot B  0x10108000  992 KB  (A is active)
+ [ ok ] Erase      8 sectors (32.0 KB)                        0.32 s
+ [ ok ] Write      30.5 KB  [####################] 100%  87.8 KB/s  0.35 s
+ [ ok ] Signature  Ed25519, key 0xb1b1f2b2                    2.71 s
+ [ ok ] Verify     CRC32 0x81307369 matches
+ [ ok ] Activate   trial (the app must confirm itself within 3 boots)
+ [ ok ] Boot       0x10108000
+
+Done in 4.1 s. Slot B is active (trial).
+```
+
+A failure goes to stderr and says what to do next; the step that failed is marked on stdout:
+
+```
+ [fail] Signature  failed
+   error: the signature was refused by the device: BadSignature
+   hint:  the signature does not match the image: build with the private key that matches the key in the app
+```
+
+- `-v` also shows what the tools underneath say (usbipd, cmake, ninja); `-q` shows only warnings and errors.
+- `NO_COLOR=1` or `--no-color` turns colour off, `FORCE_COLOR=1` turns it on in a pipe.
+- `./scripts/build` logs cmake, ninja and ctest to `build/<step>.log` and shows the excerpt of a failing step; `--raw`
+  streams everything as before, and so does a build with `CI` set (GitHub Actions does), so CI logs keep every line.
+
 See [docs/architecture.md](docs/architecture.md) for design details on the hybrid `requires` + `static_assert` safety model and hardware/host backend separation, [docs/pico-examples-comparison.md](docs/pico-examples-comparison.md) for current `pico-examples` coverage, and [docs/parity-roadmap.md](docs/parity-roadmap.md) for the phased plan to reach full RP2040 & Pico W parity.
