@@ -191,6 +191,7 @@ class BootloaderEndToEnd(unittest.TestCase):
         self.assertEqual(self.table(), before)  # nothing touched
         result = self.slot("erase", "a", "--force")
         self.assertIn("[ ok ] Erase", result.stdout)
+        self.assertIn("248 sectors", result.stdout)  # every sector of the slot, not just the first
         t = self.table()
         self.assertEqual(t["A"]["state"], "empty")
         self.assertIsNone(t["A"]["crc"])
@@ -202,6 +203,19 @@ class BootloaderEndToEnd(unittest.TestCase):
         result = self.slot("erase", "a", "--force")
         self.assertIn("is the active slot", result.stdout + result.stderr)
         self.assertEqual(self.table()["A"]["state"], "empty")
+
+    def test_erasing_a_trial_slot_says_the_confirmed_one_takes_over(self):
+        self.flash(self.rpimg)
+        self.flash(self.rpimg, "--trial")  # B is the trial, A the confirmed fallback
+        result = self.slot("erase", "b", "--force")
+        self.assertIn("falls back to slot A", result.stdout + result.stderr)
+        self.assertNotIn("stay in the bootloader", result.stdout + result.stderr)
+
+    def test_erasing_the_rollback_target_of_a_trial_warns(self):
+        self.flash(self.rpimg)
+        self.flash(self.rpimg, "--trial")
+        result = self.slot("erase", "a", "--force")
+        self.assertIn("rollback target of the trial in slot B", result.stdout + result.stderr)
 
     def test_slot_erase_and_force_are_used_together_only(self):
         self.assertEqual(self.slot("erase", ok=False).returncode, 2)  # which slot?
@@ -292,6 +306,8 @@ class RequireSigned(SignedInstalls):
     test_a_slot_command_names_what_it_does_and_unknown_ones_are_refused = None
     test_slot_erase_refuses_without_force_and_empties_the_slot_with_it = None
     test_erasing_the_active_slot_warns_that_nothing_will_boot = None
+    test_erasing_a_trial_slot_says_the_confirmed_one_takes_over = None
+    test_erasing_the_rollback_target_of_a_trial_warns = None
 
 
 if __name__ == "__main__":

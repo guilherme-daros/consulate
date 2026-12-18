@@ -10,7 +10,7 @@
   slot /dev/ttyACM0 bootsel              # reboot the board into USB BOOTSEL mode
   slot /dev/ttyACM0 erase b --force      # empty slot B (the image in it is gone); refuses without --force
 
-Everything takes effect at the next boot. Putting an image into a slot is ./scripts/flash.
+Everything but erase takes effect at the next boot (erase is immediate and permanent). Putting an image into a slot is ./scripts/flash.
 """
 
 import argparse
@@ -44,6 +44,20 @@ def parse_positionals(parser: argparse.ArgumentParser, paths: list[str]) -> tupl
     return port, command, letter
 
 
+def warn_about_consequences(table: dict, index: int, letter: str) -> None:
+    """Says what the next boot will do once this slot is gone."""
+    slots, active, fallback = table["slots"], table["active"], table["fallback"]
+    name = letter.upper()
+    if index == active:
+        back = fallback if fallback != index and fallback < len(slots) and slots[fallback]["state"] == "confirmed" else None
+        if back is not None:
+            log.warn(f"slot {name} is the active slot: the next boot falls back to slot {slot_name(back)}")
+        else:
+            log.warn(f"slot {name} is the active slot: the board will stay in the bootloader until a new image is flashed")
+    elif index == fallback and slots[active]["state"] != "confirmed":
+        log.warn(f"slot {name} is the rollback target of the trial in slot {slot_name(active)}: it has nothing to fall back to now")
+
+
 def erase_slot(port: PosixSerial, letter: str, sector_size: int, table: dict) -> None:
     """Erases every sector of the slot, with the bootloader's own protection lifted (the caller has the --force). The
     bootloader marks the slot empty in the table as the first sector goes."""
@@ -52,17 +66,19 @@ def erase_slot(port: PosixSerial, letter: str, sector_size: int, table: dict) ->
     if info is None:
         raise ToolError(f"the bootloader has no slot {letter.upper()}")
     _, base, size = info
-    if index == table["active"]:
-        log.warn(
-            f"slot {letter.upper()} is the active slot: the board will stay in the bootloader until a new image is flashed"
-        )
+    warn_about_consequences(table, index, letter)
     sectors = size // sector_size
     seq = 3
     with log.phase("Erase", f"slot {letter.upper()}") as step:
         for number in range(sectors):
             request = struct.pack("<II", number * sector_size, sector_size) + b"\x01"
             status, _ = send_command(port, CMD_ERASE, seq, request, timeout=5.0)
-            check_ok(status, f"ERASE @ 0x{number * sector_size:06x}")
+            try:
+                check_ok(status, f"ERASE @ 0x{number * sector_size:06x}")
+            except ToolError as exc:
+                raise ToolError(
+                    str(exc), f"slot {letter.upper()} is marked empty and only partly erased: run slot erase again, or flash a new image"
+                ) from None
             seq = (seq + 1) & 0xFF
             step.progress(number + 1, sectors, f"{number + 1}/{ui.plural(sectors, 'sector')}")
         step.ok(f"slot {letter.upper()} at {log.value(f'0x{base:08x}')}: {ui.plural(sectors, 'sector')} ({ui.format_size(size)})")
