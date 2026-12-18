@@ -115,7 +115,7 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 ./scripts/flash --attach --wait output/ShellApp.rpimg                 # same command: when OtaApp answers instead of the bootloader it is updated over USB (docs/slot-table.md)
 # Images are signed with the INSECURE development key by default; the bootloader checks that signature (docs/slot-table.md).
 ./scripts/rpimg keygen mykey && cmake -DCONSULATE_SIGNING_KEY=$PWD/mykey.key -DCONSULATE_BOOT_PUBLIC_KEY=$PWD/mykey.pub .   # your own
-./scripts/slot /dev/ttyACM0 status      # slot states; also confirm, rollback, activate a|b [--trial], ping, bootsel
+./scripts/slot /dev/ttyACM0 status      # slot states; also confirm, rollback, activate a|b [--trial], ping, bootsel, erase a|b --force
 ./scripts/monitor --attach --wait      # just a serial monitor on the Pico (WSL2); `monitor /dev/ttyUSB0` for any port
 
 # Use a specific host compiler or Release mode

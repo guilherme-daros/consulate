@@ -60,6 +60,7 @@ so a corrupt record cannot make the bootloader erase or boot the wrong place.
 ./scripts/flash --attach --wait --monitor output/ShellAppB.bin --trial # update: the other slot, as a trial
 ./scripts/slot /dev/ttyACM0 status                                  # states, active / fallback, boots left
 ./scripts/slot /dev/ttyACM0 confirm | rollback | activate a
+./scripts/slot /dev/ttyACM0 erase b --force                               # empty a slot (refuses without --force; the running slot too)
 ```
 
 In the Shell demo `slot status | confirm | rollback` do the same from the device, and it confirms itself the first time a

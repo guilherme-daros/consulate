@@ -8,11 +8,13 @@
   slot /dev/ttyACM0 activate b --trial   # boot slot B next, as a trial
   slot /dev/ttyACM0 ping                 # the table and the slot addresses
   slot /dev/ttyACM0 bootsel              # reboot the board into USB BOOTSEL mode
+  slot /dev/ttyACM0 erase b --force      # empty slot B (the image in it is gone); refuses without --force
 
 Everything takes effect at the next boot. Putting an image into a slot is ./scripts/flash.
 """
 
 import argparse
+import struct
 import sys
 from pathlib import Path
 
@@ -20,12 +22,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "internal"))
 import bootproto  # noqa: E402
 import ui  # noqa: E402
 import wsl_usb  # noqa: E402
-from bootproto import CMD_ACTIVATE, CMD_BOOTSEL, CMD_CONFIRM, CMD_ROLLBACK, check_ok, send_command  # noqa: E402
+from bootproto import CMD_ACTIVATE, CMD_BOOTSEL, CMD_CONFIRM, CMD_ERASE, CMD_ROLLBACK, check_ok, send_command  # noqa: E402
 from serialport import PosixSerial  # noqa: E402
 from slots import list_slots, print_table, read_table, select_slot, slot_letter, slot_name  # noqa: E402
 from ui import ToolError, log  # noqa: E402
 
-COMMANDS = ("status", "ping", "confirm", "rollback", "activate", "bootsel")
+COMMANDS = ("status", "ping", "confirm", "rollback", "activate", "bootsel", "erase")
 
 
 def parse_positionals(parser: argparse.ArgumentParser, paths: list[str]) -> tuple[str | None, str, str | None]:
@@ -34,12 +36,39 @@ def parse_positionals(parser: argparse.ArgumentParser, paths: list[str]) -> tupl
     command = paths.pop(0) if paths else "status"
     if command not in COMMANDS:
         parser.error(f"unknown command '{command}' (choose from {', '.join(COMMANDS)})")
-    letter = paths.pop(0).lower() if paths and command == "activate" else None
+    letter = paths.pop(0).lower() if paths and command in ("activate", "erase") else None
     if paths:
         parser.error(f"unexpected argument '{paths[0]}'")
-    if command == "activate" and letter not in ("a", "b"):
-        parser.error("activate takes a slot: a or b")
+    if command in ("activate", "erase") and letter not in ("a", "b"):
+        parser.error(f"{command} takes a slot: a or b")
     return port, command, letter
+
+
+def erase_slot(port: PosixSerial, letter: str, sector_size: int, table: dict) -> None:
+    """Erases every sector of the slot, with the bootloader's own protection lifted (the caller has the --force). The
+    bootloader marks the slot empty in the table as the first sector goes."""
+    index = slot_letter(letter)
+    info = select_slot(port, index)
+    if info is None:
+        raise ToolError(f"the bootloader has no slot {letter.upper()}")
+    _, base, size = info
+    if index == table["active"]:
+        log.warn(
+            f"slot {letter.upper()} is the active slot: the board will stay in the bootloader until a new image is flashed"
+        )
+    sectors = size // sector_size
+    seq = 3
+    with log.phase("Erase", f"slot {letter.upper()}") as step:
+        for number in range(sectors):
+            request = struct.pack("<II", number * sector_size, sector_size) + b"\x01"
+            status, _ = send_command(port, CMD_ERASE, seq, request, timeout=5.0)
+            check_ok(status, f"ERASE @ 0x{number * sector_size:06x}")
+            seq = (seq + 1) & 0xFF
+            step.progress(number + 1, sectors, f"{number + 1}/{ui.plural(sectors, 'sector')}")
+        step.ok(f"slot {letter.upper()} at {log.value(f'0x{base:08x}')}: {ui.plural(sectors, 'sector')} ({ui.format_size(size)})")
+    after = read_table(port)
+    if after:
+        print_table(after)
 
 
 def main() -> None:
@@ -50,12 +79,19 @@ def main() -> None:
                         + ", ".join(COMMANDS) + " (default: status). `activate` takes a slot, a or b.")
     wsl_usb.add_link_arguments(parser)
     parser.add_argument("--trial", action="store_true", help="With activate: the slot is a trial, the app has 3 boots to confirm itself.")
+    parser.add_argument("--force", action="store_true", help="With erase: required. The image in the slot is deleted, even the running one.")
     ui.add_arguments(parser)
     args = parser.parse_args()
     ui.configure(args)
     port_path, command, letter = parse_positionals(parser, list(args.paths))
     if args.trial and command != "activate":
         parser.error("--trial goes with activate")
+    if args.force and command != "erase":
+        parser.error("--force goes with erase")
+    if command == "erase" and not args.force:
+        raise ToolError(
+            f"slot erase deletes the image in slot {letter.upper()}", "add --force to confirm (the running slot can be erased too)"
+        )
 
     if args.attach:
         _, tty = wsl_usb.attach_pico(args, "is the bootloader running? reset the Pico, or pass --wait to give it time")
@@ -99,6 +135,9 @@ def main() -> None:
             print_table(table)
             return
 
+        if command == "erase":
+            erase_slot(port, letter, sector_size, table)
+            return
         if command == "activate":
             status, _ = send_command(port, CMD_ACTIVATE, 2, bytes([slot_letter(letter), 1 if args.trial else 0]))
             check_ok(status, f"ACTIVATE {letter.upper()}")
