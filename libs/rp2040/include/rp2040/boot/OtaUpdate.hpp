@@ -22,7 +22,7 @@
 //
 // There is no radio here: whatever fetches the bytes (Wi-Fi, a UART bridge, a test) feeds them in. The sequence is
 //
-//   auto update = OtaUpdater{flash, public_key, running_vector_base()};
+//   auto update = OtaUpdater{flash, public_key, running_image_address()};
 //   update.begin(header_prefix, relocs);          // the first 64 bytes of the .rpimg and its relocation offsets
 //   while (more) { update.write(chunk); }         // the image, any chunk size
 //   update.finish(signature, /*trial=*/true);     // verify, mark the slot Written, make it the one to boot
@@ -70,10 +70,10 @@ enum class OtaStatus : std::uint8_t {
 template <typename FlashBackend>
 class OtaUpdater {
  public:
-  // `running_vector_base`: the XIP address of the running image's vector table (running_vector_base() on the device).
+  // `running_address`: any flash address inside the running image (running_image_address() on the device).
   OtaUpdater(FlashBackend& flash, std::span<const std::uint8_t, ed25519::kPublicKeyBytes> public_key,
-             std::uint32_t running_vector_base) noexcept
-      : flash_{flash}, store_{flash}, vector_base_{running_vector_base}, key_id_{boot::key_id_of(public_key)} {
+             std::uint32_t running_address) noexcept
+      : flash_{flash}, store_{flash}, running_address_{running_address}, key_id_{boot::key_id_of(public_key)} {
     std::copy(public_key.begin(), public_key.end(), key_.begin());
   }
 
@@ -83,8 +83,8 @@ class OtaUpdater {
   // The slot an update would go to: the first one that is not running and can be rewritten (else the first one that is
   // not running, which begin() will then refuse as busy), or nothing.
   [[nodiscard]] static std::optional<std::uint8_t> inactive_slot(const TableRecord& rec,
-                                                                 std::uint32_t vector_base) noexcept {
-    const auto running = slot_containing(rec, vector_base);
+                                                                 std::uint32_t address) noexcept {
+    const auto running = slot_containing(rec, address);
     const auto avoid = running.has_value() ? *running : rec.active;
     auto first = std::optional<std::uint8_t>{};
     for (auto i = std::uint8_t{0u}; i < rec.slot_count; ++i) {
@@ -136,11 +136,11 @@ class OtaUpdater {
       return OtaStatus::NoTable;
     }
     // Running a slot that is not the active one (the GP15 override) is not a state to update from.
-    const auto running = slot_containing(store_.record(), vector_base_);
+    const auto running = slot_containing(store_.record(), running_address_);
     if (running.has_value() && *running != store_.record().active) {
       return OtaStatus::BadState;
     }
-    const auto target = inactive_slot(store_.record(), vector_base_);
+    const auto target = inactive_slot(store_.record(), running_address_);
     if (!target.has_value()) {
       return OtaStatus::NoSlot;
     }
@@ -313,7 +313,7 @@ class OtaUpdater {
 
   FlashBackend& flash_;
   SlotTableStore<FlashBackend> store_;
-  std::uint32_t vector_base_;
+  std::uint32_t running_address_;
   std::uint32_t key_id_;
   std::array<std::uint8_t, ed25519::kPublicKeyBytes> key_{};
   State state_ = State::Idle;

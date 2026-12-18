@@ -133,11 +133,11 @@ checks it before a slot can become Written.
 
 `rp2040/boot/OtaUpdate.hpp` lets the running application install a signed update into the slot that is not running, with
 the same guarantees as a signed UART install. **There is no network code in the repository yet** (no Wi-Fi driver): the
-library takes bytes from whatever fetches them, so today it is exercised by host tests and by nothing on a device. A Wi-Fi
-(or UART bridge, or USB) client only has to call:
+library takes bytes from whatever fetches them. The `Ota` demo (`demo/ota`, `scripts/ota-push`, below) feeds it over USB
+serial, which exercises everything but the radio. A Wi-Fi (or UART bridge, or USB) client only has to call:
 
 ```cpp
-auto update = rp2040::boot::OtaUpdater{flash, public_key, rp2040::boot::running_vector_base()};
+auto update = rp2040::boot::OtaUpdater{flash, public_key, rp2040::boot::running_image_address()};
 update.begin(header_prefix, relocs);   // first 64 bytes of the .rpimg, and its relocation offsets
 update.write(chunk);                   // the image, any chunk size, in order
 update.finish(signature, /*trial=*/true);  // verify, mark Written, make it the one to boot; then reboot
@@ -160,10 +160,27 @@ update.finish(signature, /*trial=*/true);  // verify, mark Written, make it the 
   `confirm()`. Updates are not rate-limited and there is no anti-rollback version check (see "What it protects").
 - **Not done.** The network client, downloading and retrying, version policy, and a demo that triggers an update.
 
+
+### Trying it: the `Ota` demo over USB
+
+`OtaApp` (`demo/ota/Main.cpp`) is an application whose only job is to take an update. `OtaReceiver`
+(`rp2040/boot/OtaReceiver.hpp`) turns a byte stream into `OtaUpdater` calls, so any transport can reuse it: frames of
+`tag | u16 length | payload` (`P` header prefix, `R` relocation offsets, `S` start, `W` image bytes, `F` signature, `A`
+abort), each answered by one status byte (`OtaStatus`, 0 = Ok). `scripts/ota-push` is the host end.
+
+```bash
+./scripts/flash-uart --attach --wait --monitor output/OtaApp.rpimg          # install the OTA app itself, once
+./scripts/ota-push --attach --wait --monitor output/ShellApp.rpimg          # then update it over USB with another app
+```
+
+The LED shows the running slot (one flash every 2.4 s for A, two for B; steady while an update is being received). The
+update is a trial: the new app has three boots to confirm itself, which the Shell and `Ota` demos do once a terminal is
+connected. The key the app trusts is the bootloader's (`CONSULATE_BOOT_PUBLIC_KEY`).
+
 ## Notes
 
 - Flash writes from an application (`confirm()`, later the OTA writer) mask interrupts for a few milliseconds per
   erase/program, and the second core must not be executing from flash meanwhile: park it first.
 - The table counts trial boots with one record per boot; flash endurance (100k cycles per sector, spread over 2 sectors of
   32 records) is not a concern for this.
-- Not covered here yet: signed images and the OTA client.
+- Not covered here yet: a network client (the OTA library is driven over USB serial by the `Ota` demo).

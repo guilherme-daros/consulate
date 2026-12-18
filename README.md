@@ -109,6 +109,7 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 ./scripts/flash-uart --attach --wait --monitor output/ShellAppB.bin --trial
 ./scripts/flash-uart --attach --wait output/ShellApp.rpimg --trial   # one relocatable file: goes to the slot that is not running
 ./scripts/rpimg-inspect output/ShellApp.rpimg                        # header, checks, --rebase / --dump-relocs
+./scripts/ota-push --attach --wait output/ShellApp.rpimg                 # update a running OtaApp over USB (docs/slot-table.md)
 # Images are signed with the INSECURE development key by default; the bootloader checks that signature (docs/slot-table.md).
 ./scripts/internal/mkkey mykey && cmake -DCONSULATE_SIGNING_KEY=$PWD/mykey.key -DCONSULATE_BOOT_PUBLIC_KEY=$PWD/mykey.pub .   # your own
 ./scripts/flash-uart /dev/ttyACM0 --status      # slot states; also --confirm, --rollback, --activate a|b
