@@ -39,7 +39,8 @@
 //
 // Controls & LED:
 //   GP14 (Pin 19) -> Optional: pull LOW to force bootloader mode indefinitely
-//   GP15 (Pin 20) -> Pull LOW at power-up to boot the slot that is NOT active, once, without changing the table
+//   GP15 (Pin 20) -> Pull LOW at any point of the 3s window to boot the slot that is NOT active, once, without
+//                    changing the table (the LED goes dark to confirm it); if that slot is empty, stay in the bootloader
 //   GP25 (LED)    -> Solid ON during 3s auto-boot window; fast 5 Hz blink in flash mode
 //
 // Host flasher:
@@ -146,7 +147,7 @@ struct BootloaderActions {
   void clear_fault() const noexcept { rp2040::boot::clear_fault(rp2040::boot::__fault_slot); }
 };
 
-template <typename TimerT, typename LedT, typename ForcePinT, typename EngineT>
+template <typename TimerT, typename LedT, typename ForcePinT, typename SelectPinT, typename EngineT>
 struct BootloaderStateMachine {
   struct Startup {};
   struct AutoBootWait {};
@@ -170,6 +171,7 @@ struct BootloaderStateMachine {
     BootloaderActions<LedT>& actions;
     LedT& led;
     ForcePinT& force_pin;
+    SelectPinT& select_pin;
     std::uint64_t boot_deadline_us = 0u;
     std::uint64_t last_blink_us = 0u;
   };
@@ -187,6 +189,12 @@ struct BootloaderStateMachine {
     constexpr auto enter_flash_requested = [](const Context& ctx) noexcept {
       return ctx.usb.connected() || !ctx.force_pin.read_in() || ctx.engine.host_synced();
     };
+    // GP15 low at any point of the window selects the other slot, like GP14 holding the bootloader: the engine latches it.
+    constexpr auto other_slot_requested = [](const Context& ctx) noexcept {
+      return !ctx.select_pin.read_in() && !ctx.engine.other_slot_selected();
+    };
+    // The other slot has nothing to boot: stay in the bootloader, as when GP15 is held at power-up.
+    constexpr auto nothing_to_boot = [](const Context& ctx) noexcept { return !ctx.engine.auto_boot_ready(); };
     constexpr auto boot_window_expired = [](const Context& ctx, const Tick& ev) noexcept {
       return ev.now_us >= ctx.boot_deadline_us;
     };
@@ -203,6 +211,11 @@ struct BootloaderStateMachine {
       ctx.transport.set_active(ActiveChannel::Uart);
       ctx.engine.feed_byte(ev.byte);
     };
+    // The LED goes dark for the rest of the window (it is solid ON before) to show the override was taken.
+    constexpr auto use_other_slot = [](Context& ctx) noexcept {
+      ctx.engine.use_other_slot();
+      ctx.led.off();
+    };
     // Spends a trial boot or records a rollback in the slot table, then starts the slot the table chose.
     constexpr auto boot_app = [](Context& ctx) noexcept { ctx.actions.boot_app(ctx.engine.commit_auto_boot()); };
     constexpr auto toggle_led = [](Context& ctx, const Tick& ev) noexcept {
@@ -218,6 +231,8 @@ struct BootloaderStateMachine {
         auto_boot_wait + event<UsbByte>                         / feed_usb,
         auto_boot_wait + event<UartByte>                        / feed_uart,
         auto_boot_wait + event<Tick>     [enter_flash_requested]                  = flash_mode,
+        auto_boot_wait + event<Tick>     [other_slot_requested] / use_other_slot,
+        auto_boot_wait + event<Tick>     [nothing_to_boot]                        = flash_mode,
         auto_boot_wait + event<Tick>     [boot_window_expired]  / boot_app,
         auto_boot_wait                   [host_synced]                            = flash_mode,
 
@@ -239,8 +254,8 @@ int main() {
   auto force_pin = rp2040::hal::GpioPin<kForceBootPin>{};
   force_pin.init_input(rp2040::hal::Pull::Up).set_hysteresis(true);
 
-  // GP15 with internal pull-up: short to GND to boot the inactive slot instead of the active one (read once, at
-  // power-up).
+  // GP15 with internal pull-up: short to GND to boot the inactive slot instead of the active one, at any point of the
+  // boot window (read here once for a pin held from power-up, and again on every tick of the window).
   auto select_pin = rp2040::hal::GpioPin<kSlotSelectPin>{};
   select_pin.init_input(rp2040::hal::Pull::Up).set_hysteresis(true);
   rp2040::hal::Timer{}.busy_wait_us(1'000u);  // let the pull-up settle before reading
@@ -276,8 +291,9 @@ int main() {
   const auto boot_deadline_us = timer.now_us() + kAutoBootWindowUs;
   const auto now_us = timer.now_us();
 
-  using SmDef = BootloaderStateMachine<decltype(timer), decltype(led), decltype(force_pin), decltype(engine)>;
-  auto ctx = SmDef::Context{usb, transport, engine, actions, led, force_pin, boot_deadline_us, now_us};
+  using SmDef = BootloaderStateMachine<decltype(timer), decltype(led), decltype(force_pin), decltype(select_pin),
+                                       decltype(engine)>;
+  auto ctx = SmDef::Context{usb, transport, engine, actions, led, force_pin, select_pin, boot_deadline_us, now_us};
   auto sm = boost::sml::sm<SmDef>{ctx};
   sm.process_event(SmDef::Start{});
 

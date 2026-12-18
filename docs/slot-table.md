@@ -66,8 +66,10 @@ In the Shell demo `slot status | confirm | rollback` do the same from the device
 terminal connects. An application that never calls `rp2040::boot::confirm()` can only be flashed without `--trial`.
 Flashing the *running* slot (the development loop) needs `--force`.
 
-Manual overrides: GP14 low keeps the bootloader running; GP15 low boots the slot that is **not** active, once, without
-changing the table.
+Manual overrides, both with an internal pull-up and both usable at any moment of the 3 s boot window (or held from
+power-up): GP14 low keeps the bootloader running; GP15 low boots the slot that is **not** active, once, without changing
+the table (no trial boot is spent, nothing is rolled back; the LED goes dark to show it was taken). If that slot holds no
+image the bootloader stays running instead.
 
 ## One image for either slot (`.rpimg`)
 
