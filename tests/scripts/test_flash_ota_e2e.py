@@ -135,11 +135,12 @@ class FlashOverOta(unittest.TestCase):
             refused = self.push(signed_file, "--via", "ota", flag, ok=False)
             self.assertEqual(refused.returncode, 2, flag)
             self.assertIn("only apply to the bootloader", refused.stderr)
-            # without --via the flag rules out OTA, so the OtaApp is never asked: nothing answers as a bootloader
+            # without --via the probe still finds the OtaApp, and says the flag cannot apply instead of dropping it
             auto = self.push(signed_file, flag, ok=False)
-            self.assertIn("no answer from the RP2040 UART bootloader", auto.stderr)
-            self.assertIn(f"{flag} only applies to the bootloader, so OtaApp was not tried", auto.stderr)
-            self.assertEqual(self.table()["B"][0], "empty")
+            self.assertIn("OtaApp answered", auto.stdout)
+            self.assertIn(f"{flag} only applies to the bootloader, but an OtaApp answered", auto.stderr)
+            self.assertNotIn("no answer", auto.stderr)
+            self.assertEqual(self.table()["B"][0], "empty")  # nothing was sent
 
     def test_the_probe_finds_the_ota_app_and_the_bootloader_only_mode_does_not(self):
         signed_file = self.write("app.rpimg", signed(self.image))

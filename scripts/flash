@@ -128,7 +128,7 @@ def flash_serial(args: argparse.Namespace, port_path: str | None, path: Path, st
         )
     if args.via == "ota":
         ways = {"ota"}
-    elif args.via == "bootloader" or not signed or bootloader_only_options(args):
+    elif args.via == "bootloader" or not signed:
         ways = {"bootloader"}
     else:
         ways = {"bootloader", "ota"}
@@ -137,11 +137,6 @@ def flash_serial(args: argparse.Namespace, port_path: str | None, path: Path, st
         if parsed is not None and not signed and args.via == "auto"
         else ""
     )
-    if signed and args.via == "auto" and bootloader_only_options(args):
-        unsigned_note = (
-            f"\n{', '.join(bootloader_only_options(args))} only applies to the bootloader, so OtaApp was not tried; "
-            "drop it to update a running OtaApp"
-        )
 
     if args.attach:
         _, tty = wsl_usb.attach_pico(args, "is the board running its bootloader or OtaApp? reset it, or pass --wait to give it time")
@@ -180,6 +175,11 @@ def flash_serial(args: argparse.Namespace, port_path: str | None, path: Path, st
                 step.ok(f"Pico on {log.value(port_path)} " + log.dim(f"(bootloader v{proto_ver})"))
 
         if kind == "ota":
+            if bootloader_only_options(args):  # found out only now, which is why the probe still looked: say so, touch nothing
+                raise ToolError(
+                    f"{', '.join(bootloader_only_options(args))} only applies to the bootloader, but an OtaApp answered on {port_path}",
+                    "an OTA update installs into the other slot as a trial and resets: drop the option, or reset the board into its bootloader",
+                )
             ota.push(port, parsed, trial=not args.no_trial)
             log.done(
                 log.bold("Done") + f" in {time.monotonic() - started_at:.1f} s. The board resets into the new image"
