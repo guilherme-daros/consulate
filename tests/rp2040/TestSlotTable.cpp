@@ -114,6 +114,26 @@ constexpr auto all_bootable_fn = [](std::size_t) { return true; };
 
 // ---- state machine ------------------------------------------------------------------------------------------------
 
+TEST(SlotTableMachine, AnyAddressInsideASlotIdentifiesItButSRAMAndTheTableDoNot) {
+  // The app finds its slot from the address of its own code, not from SCB.VTOR: the startup code moves the vector table
+  // to SRAM, so VTOR never points into a slot while the app runs.
+  const auto rec = fresh();
+  const auto base = static_cast<std::uint32_t>(kFlashXipBase);
+  const auto& a = rec.slots[0];
+  const auto& b = rec.slots[1];
+
+  EXPECT_EQ(slot_containing(rec, base + a.offset), 0u);
+  EXPECT_EQ(slot_containing(rec, base + a.offset + a.size / 2u), 0u);
+  EXPECT_EQ(slot_containing(rec, base + a.offset + a.size - 1u), 0u);
+  EXPECT_EQ(slot_containing(rec, base + b.offset + 0x1234u), 1u);
+
+  EXPECT_FALSE(slot_containing(rec, base + a.offset + a.size).has_value() &&
+               *slot_containing(rec, base + a.offset + a.size) == 0u)
+      << "one past the end of A is not A";
+  EXPECT_FALSE(slot_containing(rec, 0x2000'0000u).has_value()) << "a RAM vector table is inside no slot";
+  EXPECT_FALSE(slot_containing(rec, base).has_value()) << "the bootloader area is inside no slot";
+}
+
 TEST(SlotTableMachine, ProtectsTheRunningImageAndTheRollbackTarget) {
   EXPECT_FALSE(is_protected(fresh(), 0u));  // nothing runnable yet
   EXPECT_TRUE(is_protected(with_states(SlotState::Confirmed, SlotState::Empty), 0u));

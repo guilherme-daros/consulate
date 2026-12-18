@@ -98,7 +98,7 @@ int cmd_slot(shell::Args args, io::OutputStream out) {
     out.write("no slot table (this image was not started by the bootloader)\r\n");
     return shell::kFail;
   }
-  const auto running = rp2040::boot::slot_containing(*table, rp2040::boot::running_vector_base());
+  const auto running = rp2040::boot::slot_containing(*table, rp2040::boot::running_image_address());
   switch (*choice) {
     case 0u:
       for (auto i = std::uint8_t{0u}; i < table->slot_count; ++i) {
