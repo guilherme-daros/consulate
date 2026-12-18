@@ -648,8 +648,10 @@ def main() -> None:
 
         if signed:
             print("Checking the signature (the bootloader takes a moment)...")
+            t_sig = time.monotonic()
             status, _ = send_command(port, CMD_SIGNATURE, seq, packed.header.signature, timeout=30.0)
             check_ok(status, "SIGNATURE")
+            print(f"Signature OK ({time.monotonic() - t_sig:.2f}s on the device).")
             seq = (seq + 1) & 0xFF
         expected_crc = zlib.crc32(installed) & 0xFFFFFFFF
         verify_req = struct.pack("<II", len(image), expected_crc)
