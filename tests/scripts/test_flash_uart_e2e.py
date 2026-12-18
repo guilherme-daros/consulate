@@ -75,8 +75,8 @@ class FlashUartEndToEnd(unittest.TestCase):
         rows = {}
         for line in out.splitlines():
             m = re.match(
-                r"\s+([AB])\s+0x([0-9a-f]+)\s+\d+ KB\s+(\w+)(?: \((\d+) boots left\))?"
-                r"(?:, image (\d+) B crc 0x([0-9a-f]+))?(.*)",
+                r"\s*(?:>\s*)?([AB])\s+0x([0-9a-f]+)\s+\d+ KB\s+(\w+)(?: \((\d+) left\))?"
+                r"\s*(?:(\d+) B\s+crc 0x([0-9a-f]+))?(.*)",
                 line,
             )
             if m:
