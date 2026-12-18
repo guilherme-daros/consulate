@@ -180,6 +180,33 @@ class BootloaderEndToEnd(unittest.TestCase):
         self.assertIn("unknown command", refused.stderr)
         self.assertEqual(self.slot("activate", ok=False).returncode, 2)  # which slot?
 
+    def test_slot_erase_refuses_without_force_and_empties_the_slot_with_it(self):
+        self.flash(self.rpimg)
+        self.flash(self.rpimg)  # slot A, then slot B: both hold an image
+        before = self.table()
+        refused = self.slot("erase", "a", ok=False)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("slot erase deletes the image in slot A", refused.stderr)
+        self.assertIn("--force", refused.stderr)
+        self.assertEqual(self.table(), before)  # nothing touched
+        result = self.slot("erase", "a", "--force")
+        self.assertIn("[ ok ] Erase", result.stdout)
+        t = self.table()
+        self.assertEqual(t["A"]["state"], "empty")
+        self.assertIsNone(t["A"]["crc"])
+        self.assertEqual(t["B"]["state"], before["B"]["state"])  # the other slot is as it was
+        self.assertEqual(t["B"]["crc"], before["B"]["crc"])
+
+    def test_erasing_the_active_slot_warns_that_nothing_will_boot(self):
+        self.flash(self.rpimg)
+        result = self.slot("erase", "a", "--force")
+        self.assertIn("is the active slot", result.stdout + result.stderr)
+        self.assertEqual(self.table()["A"]["state"], "empty")
+
+    def test_slot_erase_and_force_are_used_together_only(self):
+        self.assertEqual(self.slot("erase", ok=False).returncode, 2)  # which slot?
+        self.assertEqual(self.slot("status", "--force", ok=False).returncode, 2)
+
     def test_running_slot_needs_force(self):
         self.flash(self.bin_a)
         refused = self.flash(self.bin_a, ok=False)
@@ -263,6 +290,8 @@ class RequireSigned(SignedInstalls):
     test_running_slot_needs_force = None
     test_a_signed_file_installs_unsigned_on_a_bootloader_without_a_key = None
     test_a_slot_command_names_what_it_does_and_unknown_ones_are_refused = None
+    test_slot_erase_refuses_without_force_and_empties_the_slot_with_it = None
+    test_erasing_the_active_slot_warns_that_nothing_will_boot = None
 
 
 if __name__ == "__main__":
