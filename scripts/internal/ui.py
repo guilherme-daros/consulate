@@ -29,6 +29,7 @@ import argparse
 import os
 import re
 import sys
+import threading
 import time
 
 _STYLES = {"bold": "1", "dim": "90", "red": "31", "green": "32", "yellow": "33", "cyan": "36"}
@@ -36,6 +37,12 @@ _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 LABEL_WIDTH = 10  # the step names ("Signature", "Activate") fit in this
 TIMING_COLUMN = 58  # where a step's time starts, when the line before it is shorter
+
+# A step that has run for a while shows a bouncing bar in its tag and a counting time, so it does not look stuck.
+FRAMES = ("=   ", " =  ", "  = ", "   =", "  = ", " =  ")
+FRAMES_PER_SECOND = 8
+ANIMATE_AFTER = 0.3  # a step shorter than this keeps the still "[ .. ]"
+COUNT_AFTER = 1.0  # from here on the time it has taken so far is shown, and counts up
 
 _TAGS = {
     "run": ("[ .. ]", "dim"),
@@ -90,7 +97,7 @@ class Phase:
         self._log = log
         self.label = label
         self.detail = detail
-        self.started = time.monotonic()
+        self.started = log._clock()
         self.finished = False
         self._percent = -1
 
@@ -130,7 +137,7 @@ class Phase:
         if self.finished:
             return
         self.finished = True
-        elapsed = time.monotonic() - self.started if took else None
+        elapsed = self._log._clock() - self.started if took else None
         self._log._finish_phase(self, kind, detail or self.detail, elapsed)
 
 
@@ -160,7 +167,10 @@ class _Stream:
 
 
 class Ui:
-    def __init__(self, out=None, err=None, *, color=None, verbose: bool = False, quiet: bool = False, live=None):
+    def __init__(
+        self, out=None, err=None, *, color=None, verbose: bool = False, quiet: bool = False, live=None, animate=None,
+        clock=time.monotonic,
+    ):
         out = sys.stdout if out is None else out
         err = sys.stderr if err is None else err
         self.color_out = wants_color(out) if color is None else color
@@ -169,6 +179,10 @@ class Ui:
         self.live = (_is_terminal(out) and os.environ.get("TERM") != "dumb") if live is None else live
         self.out = _Stream(out)
         self.err = _Stream(err)
+        self._clock = clock
+        self._lock = threading.RLock()
+        self._animate = self.live if animate is None else animate and self.live
+        self._ticker = None
         self._stack: list = []  # the steps whose line is on screen without a newline: the last is the visible one
         self.verbose = verbose
         self.quiet = quiet
@@ -205,15 +219,16 @@ class Ui:
 
     def _write(self, text: str, stream) -> None:
         """A whole line, kept clear of a running step's line."""
-        running = self._running
-        if running is not None and self.live:
-            self.out.write("\r\x1b[K")
-        stream.write(text + "\n")
-        if running is not None and self.live:
-            self.out.write(self._phase_line("run", running.label, running.detail, None))
-        stream.flush()
-        if stream is not self.out:
-            self.out.flush()
+        with self._lock:
+            running = self._running
+            if running is not None and self.live:
+                self.out.write("\r\x1b[K")
+            stream.write(text + "\n")
+            if running is not None and self.live:
+                self.out.write(self._running_line(running))
+            stream.flush()
+            if stream is not self.out:
+                self.out.flush()
 
     def heading(self, tool: str, subject: str = "", target: str = "") -> None:
         if self.quiet:
@@ -272,41 +287,74 @@ class Ui:
     def phase(self, label: str, detail: str = "") -> Phase:
         step = Phase(self, label, detail)
         if not self.quiet and self.live:
-            if self._stack:
-                self.out.write("\r\x1b[K")  # a step inside a step: the outer one comes back when this one ends
-            self._stack.append(step)
-            self.out.write(self._phase_line("run", label, detail, None))
-            self.out.flush()
+            with self._lock:
+                if self._stack:
+                    self.out.write("\r\x1b[K")  # a step inside a step: the outer one comes back when this one ends
+                self._stack.append(step)
+                self.out.write(self._running_line(step))
+                self.out.flush()
+                self._start_ticker()
         return step
 
-    def _phase_line(self, kind: str, label: str, detail: str, elapsed) -> str:
-        """The step's line, without a newline."""
+    def _running_line(self, step: Phase) -> str:
+        """A step that is still going: the still tag at first, then the bouncing bar and the time so far."""
+        age = self._clock() - step.started
+        frame = None
+        if self._animate and age >= ANIMATE_AFTER:
+            frame = FRAMES[int(age * FRAMES_PER_SECOND) % len(FRAMES)]
+        line = self._phase_line("run", step.label, step.detail, None, frame)
+        if age >= COUNT_AFTER:  # tenths of a second: hundredths would only flicker
+            line += " " * max(2, TIMING_COLUMN - visible_len(line)) + self.dim(f"{age:.1f} s")
+        return line
+
+    def _start_ticker(self) -> None:
+        """Redraws the running step a few times a second. Ends by itself when no step is running."""
+        if not self._animate or self._ticker is not None:
+            return
+        self._ticker = threading.Thread(target=self._tick_loop, name="ui-ticker", daemon=True)
+        self._ticker.start()
+
+    def _tick_loop(self) -> None:
+        while True:
+            time.sleep(1 / FRAMES_PER_SECOND)
+            with self._lock:
+                if not self._stack:
+                    self._ticker = None
+                    return
+                self._redraw()
+
+    def _phase_line(self, kind: str, label: str, detail: str, elapsed, frame=None) -> str:
+        """The step's line, without a newline. `frame` replaces the dots of a running step with a frame of the bar."""
         tag, style = _TAGS[kind]
+        if frame is not None:
+            tag, style = "[" + frame + "]", "yellow"
         text = " " + self.paint(tag, style) + " " + f"{label:<{LABEL_WIDTH}} " + detail
         if elapsed is not None and elapsed >= 0.005:
             text += " " * max(2, TIMING_COLUMN - visible_len(text)) + self.dim(format_duration(elapsed))
         return text
 
     def _redraw(self) -> None:
-        step = self._running
-        if step is not None and self.live and not self.quiet:
-            self.out.write("\r\x1b[K" + self._phase_line("run", step.label, step.detail, None))
-            self.out.flush()
+        with self._lock:
+            step = self._running
+            if step is not None and self.live and not self.quiet:
+                self.out.write("\r\x1b[K" + self._running_line(step))
+                self.out.flush()
 
     def _finish_phase(self, step: Phase, kind: str, detail: str, elapsed) -> None:
-        was_running = step in self._stack
-        if was_running:
-            self._stack.remove(step)
-        outer = self._running
-        if self.quiet and kind not in ("warn", "fail"):
-            if was_running and self.live:
-                self.out.write("\r\x1b[K")
-            return
-        clear = "\r\x1b[K" if was_running and self.live else ""
-        self.out.write(clear + self._phase_line(kind, step.label, detail, elapsed) + "\n")
-        if outer is not None and self.live and not self.quiet:
-            self.out.write(self._phase_line("run", outer.label, outer.detail, None))
-        self.out.flush()
+        with self._lock:
+            was_running = step in self._stack
+            if was_running:
+                self._stack.remove(step)
+            outer = self._running
+            if self.quiet and kind not in ("warn", "fail"):
+                if was_running and self.live:
+                    self.out.write("\r\x1b[K")
+                return
+            clear = "\r\x1b[K" if was_running and self.live else ""
+            self.out.write(clear + self._phase_line(kind, step.label, detail, elapsed) + "\n")
+            if outer is not None and self.live and not self.quiet:
+                self.out.write(self._running_line(outer))
+            self.out.flush()
 
     # ---- tables ------------------------------------------------------------------------------------------------------
 

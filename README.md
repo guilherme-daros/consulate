@@ -151,6 +151,7 @@ A failure goes to stderr and says what to do next; the step that failed is marke
    hint:  the signature does not match the image: build with the private key that matches the key in the app
 ```
 
+- On a terminal a step that runs longer than a moment shows a bouncing bar (`[=   ]`) and the time so far, so a wait never looks stuck; a pipe or log still gets only the finished lines.
 - `-v` also shows what the tools underneath say (usbipd, cmake, ninja); `-q` shows only warnings, errors and the result (a table or a report); `-q` wins over `-v`.
 - `NO_COLOR=1` or `--no-color` turns colour off, `FORCE_COLOR=1` turns it on in a pipe.
 - `./scripts/build` logs cmake, ninja and ctest to `build/<step>.log` and shows the excerpt of a failing step; `--raw`

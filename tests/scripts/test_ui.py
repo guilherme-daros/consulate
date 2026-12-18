@@ -4,6 +4,7 @@ import argparse
 import io
 import re
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -208,6 +209,98 @@ class NestedSteps(unittest.TestCase):
         outer.update("still waiting")
         self.assertTrue(out.getvalue().replace("\x1b[K", "").split("\r")[-1].startswith(" [ .. ] Monitor    still waiting"))
         outer.ok("monitoring")
+
+
+class Clock:
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+class Manual(ui.Ui):
+    """A live Ui whose redraws the test makes itself, on a clock the test moves."""
+
+    def _start_ticker(self):
+        pass
+
+
+def animated():
+    clock, out = Clock(), FakeTerminal()
+    return Manual(out, io.StringIO(), color=False, live=True, animate=True, clock=clock), out, clock
+
+
+def last_drawn(out):
+    return out.getvalue().replace("\x1b[K", "").split("\r")[-1]
+
+
+class Animation(unittest.TestCase):
+    def test_a_short_step_keeps_the_still_tag(self):
+        log, out, clock = animated()
+        log.phase("Erase", "8 sectors")
+        clock.now += 0.2
+        log._redraw()
+        self.assertEqual(last_drawn(out), " [ .. ] Erase      8 sectors")
+
+    def test_a_longer_step_shows_the_bouncing_bar(self):
+        log, out, clock = animated()
+        log.phase("Signature", "waiting")
+        seen = []
+        for _ in range(12):
+            clock.now += 0.125
+            log._redraw()
+            if clock.now - 100.0 < 1.0:
+                seen.append(last_drawn(out)[:8])
+        self.assertIn(" [=   ] ", seen)
+        self.assertIn(" [   =] ", seen)
+        self.assertGreaterEqual(len(set(seen)), 4)  # it moves
+        self.assertTrue(all(len(frame) == 8 for frame in seen))  # the tag is always six characters wide
+
+    def test_the_time_so_far_counts_up_after_a_second(self):
+        log, out, clock = animated()
+        log.phase("Signature", "waiting")
+        clock.now += 0.9
+        log._redraw()
+        self.assertNotIn(" s", last_drawn(out))
+        clock.now += 1.3
+        log._redraw()
+        self.assertTrue(last_drawn(out).rstrip().endswith("2.2 s"), last_drawn(out))
+        self.assertIn("Signature  waiting", last_drawn(out))
+
+    def test_a_finished_step_settles_on_its_tag_and_final_time(self):
+        log, out, clock = animated()
+        step = log.phase("Signature")
+        clock.now += 2.5
+        log._redraw()
+        step.ok("Ed25519")
+        self.assertTrue(last_drawn(out).startswith(" [ ok ] Signature  Ed25519"), last_drawn(out))
+        self.assertTrue(last_drawn(out).rstrip().endswith(ui.format_duration(2.5)))
+
+    def test_nothing_animates_on_a_pipe_or_when_quiet(self):
+        for kwargs in ({"live": False}, {"live": True, "quiet": True}):
+            out, clock = FakeTerminal(), Clock()
+            log = Manual(out, io.StringIO(), color=False, animate=True, clock=clock, **kwargs)
+            step = log.phase("Erase")
+            clock.now += 5
+            log._redraw()
+            step.ok("done")
+            self.assertNotIn("[=", out.getvalue())
+
+    def test_the_ticker_redraws_a_running_step_and_ends_with_it(self):
+        out = FakeTerminal()
+        log = ui.Ui(out, io.StringIO(), color=False, live=True, animate=True)
+        step = log.phase("Wait", "for the board")
+        deadline = time.monotonic() + 3
+        while "[=" not in out.getvalue() and "[ =" not in out.getvalue() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        step.ok("done")
+        self.assertRegex(out.getvalue(), r"\[ ?=")
+        ticker = log._ticker
+        if ticker is not None:
+            ticker.join(2)
+        self.assertIsNone(log._ticker)
+        self.assertTrue(last_drawn(out).startswith(" [ ok ] Wait"), last_drawn(out))
 
 
 class OutputThatFails(unittest.TestCase):
