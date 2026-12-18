@@ -18,6 +18,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "internal"))
 import rpimg  # noqa: E402
+import ui  # noqa: E402
+from ui import log  # noqa: E402
 
 HASH_NAMES = {rpimg.HASH_SHA256: "SHA-256"}
 SIG_NAMES = {rpimg.SIG_NONE: "none", rpimg.SIG_ED25519: "Ed25519"}
@@ -74,11 +76,15 @@ def relocation_summary(info):
     return f"{info['relocations']} (offsets {info['first_reloc']}..{info['last_reloc']})"
 
 
+def print_problems(info: dict) -> None:
+    for problem in info["problems"]:
+        log.phase("Checks").fail(problem)
+
+
 def print_report(info: dict) -> None:
-    print(info["file"])
+    log.heading("rpimg-inspect", info["file"])
     if "header_version" not in info:
-        for problem in info["problems"]:
-            print(f"  PROBLEM: {problem}")
+        print_problems(info)
         return
     rows = [
         ("header version", info["header_version"]),
@@ -91,13 +97,12 @@ def print_report(info: dict) -> None:
         ("build id", info["build_id"]),
         ("digest", info["digest"]),
     ]
-    for name, value in rows:
-        print(f"  {name:<15} {value}")
+    log.fields([(name, value) for name, value in rows], indent=2)
+    log.note("")
     if info["problems"]:
-        for problem in info["problems"]:
-            print(f"  PROBLEM: {problem}")
+        print_problems(info)
     else:
-        print("  checks          all passed")
+        log.phase("Checks").ok("all passed", took=False)
 
 
 def main() -> None:
@@ -120,7 +125,8 @@ def main() -> None:
     try:
         public_key = rpimg.read_key_file(args.pubkey) if args.pubkey else None
     except (rpimg.ImageError, OSError) as exc:
-        sys.exit(f"rpimg-inspect: {exc}")
+        log.error(str(exc))
+        sys.exit(1)
     reports = [describe(path, public_key) for path in args.files]
     failed = any(r["problems"] for r in reports)
     if args.verify_only:
@@ -138,18 +144,18 @@ def main() -> None:
             continue
         delta = None if args.rebase is None else (args.rebase - parsed.header.link_base) & 0xFFFFFFFF
         if args.dump_relocs:
-            print(f"{report['file']}: relocated words" + ("" if delta is None else f" (rebased by 0x{delta:08x})"))
+            log.note(f"\n{report['file']}: relocated words" + ("" if delta is None else f" (rebased by 0x{delta:08x})"))
             for offset in parsed.relocs:
                 (word,) = struct.unpack_from("<I", parsed.image, offset)
                 after = "" if delta is None else f" -> 0x{(word + delta) & 0xFFFFFFFF:08x}"
-                print(f"  0x{offset:06x}: 0x{word:08x}{after}")
+                log.note(f"  0x{offset:06x}: 0x{word:08x}{after}")
         if delta is not None:
             moved = rpimg.relocate(parsed.image, parsed.relocs, delta)
             if args.output:
                 args.output.write_bytes(moved)
-                print(f"wrote {len(moved)} B for the slot at 0x{args.rebase:08x}: {args.output}")
+                log.note(f"\nwrote {len(moved)} B for the slot at 0x{args.rebase:08x}: {args.output}")
             else:
-                print(f"at 0x{args.rebase:08x}: {len(moved)} B, CRC32 0x{rpimg.crc32(moved):08x}")
+                log.note(f"\nat 0x{args.rebase:08x}: {len(moved)} B, CRC32 0x{rpimg.crc32(moved):08x}")
     sys.exit(1 if failed else 0)
 
 

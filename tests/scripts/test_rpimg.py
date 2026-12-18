@@ -142,7 +142,7 @@ class Inspect(unittest.TestCase):
         self.assertEqual(report[0]["problems"], [])
         self.assertEqual(report[0]["relocations"], 3)
         self.assertTrue(report[1]["problems"])
-        self.assertIn("PROBLEM", self.run_tool(self.bad).stdout)
+        self.assertIn("[fail] Checks", self.run_tool(self.bad).stdout)
 
     def test_rebase_writes_the_other_slots_image(self):
         out = Path(self.dir.name) / "b.bin"

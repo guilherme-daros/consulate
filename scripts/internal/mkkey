@@ -15,6 +15,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rpimg  # noqa: E402
+import ui  # noqa: E402
+from ui import log  # noqa: E402
 
 
 def main() -> None:
@@ -26,12 +28,13 @@ def main() -> None:
 
     if args.show:
         pub = rpimg.ed25519.public_key(rpimg.read_key_file(args.name))
-        print(f"public key {pub.hex()}\nkey id     0x{rpimg.key_id_of(pub):08x}")
+        log.fields([("public key", log.value(pub.hex())), ("key id", log.value(f"0x{rpimg.key_id_of(pub):08x}"))], indent=0)
         return
 
     key_path, pub_path = Path(args.name + ".key"), Path(args.name + ".pub")
     if not args.force and (key_path.exists() or pub_path.exists()):
-        sys.exit(f"mkkey: {key_path} or {pub_path} exists (--force overwrites)")
+        log.error(f"{key_path} or {pub_path} already exists", "--force overwrites them")
+        sys.exit(1)
     seed = os.urandom(32)
     pub = rpimg.ed25519.public_key(seed)
     key_path.unlink(missing_ok=True)  # an existing file would keep its old, perhaps wider, permissions
@@ -39,11 +42,12 @@ def main() -> None:
     with os.fdopen(fd, "w") as f:
         f.write(f"# Ed25519 private key (seed). Keep it secret.\n{seed.hex()}\n")
     pub_path.write_text(f"# Ed25519 public key, key id 0x{rpimg.key_id_of(pub):08x}\n{pub.hex()}\n")
-    print(f"wrote {key_path} and {pub_path} (key id 0x{rpimg.key_id_of(pub):08x})")
+    log.note(f"wrote {key_path} and {pub_path} (key id {log.value(f'0x{rpimg.key_id_of(pub):08x}')})")
 
 
 if __name__ == "__main__":
     try:
         main()
-    except rpimg.ImageError as exc:
-        sys.exit(f"mkkey: {exc}")
+    except (rpimg.ImageError, OSError) as exc:
+        log.error(str(exc))
+        sys.exit(1)
