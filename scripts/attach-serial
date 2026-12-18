@@ -13,6 +13,10 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "internal"))
+import ui  # noqa: E402
+from ui import log  # noqa: E402
+
 USBIPD_FALLBACK = "/mnt/c/Program Files/usbipd-win/usbipd.exe"
 POWERSHELL_FALLBACK = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 
@@ -23,6 +27,26 @@ BOOTSEL_PIDS = {"0003", "000f"}  # RP2040 / RP2350 BOOTSEL
 
 class AttachError(Exception):
     """A failure with a message meant for the user; `main` prints it and exits 1."""
+
+    def __init__(self, message: str, hint: str = "") -> None:
+        super().__init__(message)
+        self.hint = hint
+
+
+def run_usbipd(command: list[str]) -> subprocess.CompletedProcess:
+    """Runs usbipd with its output captured: its `usbipd: info:` lines are chatter, shown with -v (and with a failure)."""
+    res = subprocess.run(command, capture_output=True, text=True, check=False)
+    for line in (res.stdout + res.stderr).splitlines():
+        if line.strip():
+            log.debug(line.strip())
+    return res
+
+
+def usbipd_complaint(res: subprocess.CompletedProcess) -> str:
+    """What usbipd said when it failed: its error lines, without the info lines."""
+    lines = [line.strip() for line in (res.stdout + res.stderr).splitlines() if line.strip()]
+    errors = [line for line in lines if "error" in line.lower()]
+    return "\n".join(errors or lines[-3:])
 
 
 @dataclass
@@ -60,10 +84,10 @@ def find_usbipd() -> str:
     exe = find_exe("usbipd.exe", USBIPD_FALLBACK)
     if not exe:
         raise AttachError(
-            "usbipd.exe not found.\n"
-            "Install usbipd-win on Windows (PowerShell as Admin):\n"
+            "usbipd.exe was not found",
+            "install usbipd-win on Windows (PowerShell as Admin):\n"
             "  winget install --interactive --exact dorssel.usbipd-win\n"
-            "Then open a new terminal and re-run this script."
+            "then open a new terminal and run this again",
         )
     return exe
 
@@ -176,37 +200,38 @@ def select_device(
     return None
 
 
-def bind_device(usbipd: str, busid: str, allow_uac: bool) -> None:
-    print(f"Device {busid} is not shared with WSL yet; binding...")
-    res = subprocess.run([usbipd, "bind", "--busid", busid], capture_output=True, text=True, check=False)
+def bind_device(usbipd: str, busid: str, allow_uac: bool, step=None) -> None:
+    if step is not None:
+        step.update(f"sharing {busid} with WSL (once)")
+    res = run_usbipd([usbipd, "bind", "--busid", busid])
     if res.returncode == 0:
         return
 
     if not allow_uac:
         raise AttachError(
-            f"Binding BUSID {busid} requires Windows Administrator privileges.\n"
-            f"Run this once in an elevated Windows PowerShell:\n"
-            f"  usbipd bind --busid {busid}"
+            f"binding {busid} needs Windows Administrator privileges",
+            f"run this once in an elevated Windows PowerShell:\n  usbipd bind --busid {busid}",
         )
 
     ps = find_exe("powershell.exe", POWERSHELL_FALLBACK)
     if not ps:
         raise AttachError(
-            f"Need Admin privileges to bind {busid}, and powershell.exe was not found.\n"
-            f"Run in elevated Windows PowerShell: usbipd bind --busid {busid}"
+            f"binding {busid} needs Administrator privileges, and powershell.exe was not found",
+            f"run in an elevated Windows PowerShell: usbipd bind --busid {busid}",
         )
 
-    print("Requesting Windows UAC elevation for one-time `usbipd bind`...")
+    if step is not None:
+        step.update("asking Windows for permission (UAC), once")
     # Pass usbipd path via Windows format if needed, or rely on Windows PATH (`usbipd`).
     ps_cmd = (
         f"$p = Start-Process -FilePath 'usbipd' -ArgumentList 'bind','--busid','{busid}' "
         f"-Verb RunAs -Wait -PassThru; exit $p.ExitCode"
     )
-    elev = subprocess.run([ps, "-NoProfile", "-Command", ps_cmd], check=False)
+    elev = run_usbipd([ps, "-NoProfile", "-Command", ps_cmd])
     if elev.returncode != 0:
         raise AttachError(
-            f"Elevated bind failed (exit {elev.returncode}).\n"
-            f"Try running manually in an Admin PowerShell: usbipd bind --busid {busid}"
+            f"the elevated bind failed (exit {elev.returncode})",
+            f"try it by hand in an Admin PowerShell: usbipd bind --busid {busid}",
         )
 
 
@@ -226,13 +251,15 @@ def wait_for_tty(before: set[str], timeout_s: float) -> str | None:
 
 def print_devices(devices: list[UsbDevice]) -> None:
     if not devices:
-        print("No connected USB devices reported by usbipd.")
+        log.note("No connected USB devices reported by usbipd.")
         return
-    print(f"{'BUSID':<8} {'VID:PID':<10} {'STATE':<12} DEVICE")
+    rows = []
     for d in devices:
-        marker = "*" if (d.vid == RPI_VID and d.pid not in BOOTSEL_PIDS) else " "
-        print(f"{d.busid:<8} {d.vidpid:<10} {d.state_label:<12} {d.description} {marker}")
-    print("\n(* = auto-selected Raspberry Pi serial candidate)")
+        candidate = d.vid == RPI_VID and d.pid not in BOOTSEL_PIDS
+        state = log.paint(d.state_label, {"Attached": "green", "Shared": "yellow"}.get(d.state_label, "dim"))
+        rows.append([log.value(d.busid), d.vidpid, state, d.description + (log.bold("  *") if candidate else "")])
+    log.table(["BUSID", "VID:PID", "STATE", "DEVICE"], rows, marker_width=0)
+    log.note(log.dim("\n* = the Raspberry Pi serial device that would be attached"))
 
 
 def launch_monitor(tty: str, baud: int) -> None:
@@ -248,11 +275,9 @@ def launch_monitor(tty: str, baud: int) -> None:
         os.execvp("minicom", ["minicom", "-b", str(baud), "-D", tty])
     if shutil.which("screen"):
         os.execvp("screen", ["screen", tty, str(baud)])
-    print(
-        f"No serial monitor (tio/picocom/minicom/screen) installed.\n"
-        f"Install one with: sudo apt install tio\n"
-        f"Or read raw output with: cat {tty}",
-        file=sys.stderr,
+    log.error(
+        "no serial monitor (tio, picocom, minicom or screen) is installed",
+        f"install one with: sudo apt install tio\nor read the raw output with: cat {tty}",
     )
     sys.exit(1)
 
@@ -268,40 +293,39 @@ def wait_for_device(
         if dev is not None or time.monotonic() >= deadline:
             return dev
         if not printed_wait and not quiet:
-            print("Waiting for Raspberry Pi Pico USB serial device on Windows...")
+            log.note(log.dim("waiting for the Pico's USB serial device on Windows..."))
             printed_wait = True
         time.sleep(0.5)
 
 
 def attach_device(usbipd: str, dev: UsbDevice, allow_uac: bool = True, tty_timeout_s: float = 8.0) -> str | None:
     """Binds (once) and attaches `dev` to WSL2 and returns its /dev/tty* node, or None if none appeared."""
-    if not dev.shared:
-        bind_device(usbipd, dev.busid, allow_uac=allow_uac)
+    with log.phase("Attach", f"{dev.busid} to WSL2") as step:
+        if not dev.shared:
+            bind_device(usbipd, dev.busid, allow_uac=allow_uac, step=step)
 
-    before_ttys = set(glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyUSB*"))
+        before_ttys = set(glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyUSB*"))
 
-    if not dev.attached:
-        print(f"Attaching {dev.busid} to WSL2...")
-        res = subprocess.run([usbipd, "attach", "--wsl", "--busid", dev.busid], check=False)
-        if res.returncode != 0:
-            raise AttachError(f"usbipd attach failed (exit {res.returncode}).")
-    else:
-        print(f"Device {dev.busid} is already attached to WSL2.")
+        if not dev.attached:
+            step.update(f"attaching {dev.busid}")
+            res = run_usbipd([usbipd, "attach", "--wsl", "--busid", dev.busid])
+            if res.returncode != 0:
+                raise AttachError(
+                    f"usbipd could not attach {dev.busid} (exit {res.returncode})\n" + usbipd_complaint(res),
+                    "the device may have re-enumerated (the Pico restarting); try again",
+                )
 
-    tty = wait_for_tty(before_ttys, timeout_s=tty_timeout_s)
-    if not tty:
-        print(
-            "Attached to WSL2, but no /dev/ttyACM* or /dev/ttyUSB* node appeared yet.\n"
-            "Check `dmesg | tail -n 20` and `lsusb` in WSL.",
-            file=sys.stderr,
-        )
-        return None
-    print(f"Ready: {tty}")
+        tty = wait_for_tty(before_ttys, timeout_s=tty_timeout_s)
+        if not tty:
+            step.fail("attached, but no /dev/ttyACM* or /dev/ttyUSB* node appeared")
+            log.warn("check `dmesg | tail -n 20` and `lsusb` in WSL")
+            return None
+        already = " (was already attached)" if dev.attached else ""
+        step.ok(f"{log.value(dev.busid)} -> {log.value(tty)} " + log.dim(f"({dev.description}){already}"), took=not dev.attached)
     if not os.access(tty, os.R_OK | os.W_OK):
-        print(
-            f"Note: Current user lacks read/write access to {tty}.\n"
-            f"  Quick fix:     sudo chmod a+rw {tty}\n"
-            f"  Permanent fix: sudo usermod -aG dialout $USER  (then restart WSL)"
+        log.warn(
+            f"the current user cannot read and write {tty}",
+            f"quick fix: sudo chmod a+rw {tty}\npermanent: sudo usermod -aG dialout $USER (then restart WSL)".replace("\n", "\n        "),
         )
     return tty
 
@@ -332,7 +356,9 @@ def main() -> None:
     )
     parser.add_argument("--baud", type=int, default=115200, help="Baud rate for --monitor (default: 115200).")
     parser.add_argument("--no-uac", action="store_true", help="Do not trigger Windows UAC prompt for `usbipd bind`.")
+    ui.add_arguments(parser)
     args = parser.parse_args()
+    ui.configure(args)
 
     usbipd = find_usbipd()
 
@@ -342,35 +368,39 @@ def main() -> None:
 
     dev = wait_for_device(usbipd, args.busid, args.vidpid, args.timeout if args.wait else 0.0)
     if dev is None:
-        message = "No matching USB serial device found on Windows."
         bootsel = [d for d in list_devices(usbipd) if d.vid == RPI_VID and d.pid in BOOTSEL_PIDS]
         if bootsel:
-            message += (
-                f"\nNote: Found Pico in BOOTSEL mode ({bootsel[0].busid} {bootsel[0].vidpid}). "
-                "Flash a firmware with USB stdio enabled first, or pass --wait."
+            hint = (
+                f"a Pico in BOOTSEL mode is there ({bootsel[0].busid} {bootsel[0].vidpid}): "
+                "flash firmware with USB serial first, or pass --wait"
             )
         else:
-            message += "\nRun with --list to inspect connected USB devices, or pass --busid <ID>."
-        raise AttachError(message)
+            hint = "run with --list to see the connected USB devices, or pass --busid <ID>"
+        raise AttachError("no matching USB serial device found on Windows", hint)
 
-    print(f"Found {dev.busid} ({dev.vidpid}) [{dev.state_label}]: {dev.description}")
+    log.heading("attach-serial", dev.busid)
+    log.debug(f"found {dev.busid} ({dev.vidpid}) [{dev.state_label}]: {dev.description}")
 
     if args.detach:
         if not dev.attached:
-            print("Device is already detached.")
+            log.note("The device is already detached.")
             return
-        res = subprocess.run([usbipd, "detach", "--busid", dev.busid], check=False)
+        res = run_usbipd([usbipd, "detach", "--busid", dev.busid])
+        if res.returncode == 0:
+            log.phase("Detach").ok(f"{log.value(dev.busid)} is back with Windows", took=False)
+        else:
+            log.error(f"usbipd could not detach {dev.busid}\n" + usbipd_complaint(res))
         sys.exit(res.returncode)
 
     if args.auto_attach:
         if not dev.shared:
             bind_device(usbipd, dev.busid, allow_uac=not args.no_uac)
-        print(f"Starting usbipd auto-attach loop for {dev.busid} (Ctrl+C to stop)...")
+        log.note(f"Re-attaching {dev.busid} whenever the Pico restarts (Ctrl+C to stop)...")
         try:
             res = subprocess.run([usbipd, "attach", "--wsl", "--auto-attach", "--busid", dev.busid], check=False)
             sys.exit(res.returncode)
         except KeyboardInterrupt:
-            print("\nStopped auto-attach.")
+            log.note("\nStopped.")
             return
 
     tty = attach_device(usbipd, dev, allow_uac=not args.no_uac)
@@ -382,5 +412,5 @@ if __name__ == "__main__":
     try:
         main()
     except AttachError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        log.error(str(exc), exc.hint)
         sys.exit(1)
