@@ -137,6 +137,11 @@ def flash_serial(args: argparse.Namespace, port_path: str | None, path: Path, st
         if parsed is not None and not signed and args.via == "auto"
         else ""
     )
+    if signed and args.via == "auto" and bootloader_only_options(args):
+        unsigned_note = (
+            f"\n{', '.join(bootloader_only_options(args))} only applies to the bootloader, so OtaApp was not tried; "
+            "drop it to update a running OtaApp"
+        )
 
     if args.attach:
         _, tty = wsl_usb.attach_pico(args, "is the board running its bootloader or OtaApp? reset it, or pass --wait to give it time")
