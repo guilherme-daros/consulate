@@ -14,8 +14,17 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "internal"))
+import ui  # noqa: E402
+from ui import log  # noqa: E402
+
 BOOTSEL_LABELS = ("RPI-RP2", "RP2350")
 POWERSHELL_FALLBACK = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+
+
+def fail(message: str, hint: str = "", code: int = 1) -> None:
+    log.error(message, hint)
+    sys.exit(code)
 
 
 def find_powershell() -> str | None:
@@ -59,8 +68,7 @@ def detect_pico_drive() -> tuple[str, str] | None:
 def normalize_drive(raw: str) -> str:
     cleaned = raw.strip().rstrip(":/\\").upper()
     if not re.fullmatch(r"[A-Z]", cleaned):
-        print(f"Error: Invalid Windows drive letter '{raw}'. Expected e.g. 'E' or 'E:'.", file=sys.stderr)
-        sys.exit(2)
+        fail(f"'{raw}' is not a Windows drive letter", "use a single letter, e.g. --drive E or --drive E:", code=2)
     return cleaned
 
 
@@ -95,31 +103,23 @@ def wait_for_drive(explicit_drive: str | None, timeout_s: float) -> tuple[str, s
             break
 
         if not printed_wait:
-            print("Waiting for Pico in BOOTSEL mode (RPI-RP2 / RP2350)...")
+            log.note(log.dim("waiting for a Pico in BOOTSEL mode (RPI-RP2 / RP2350)..."))
             printed_wait = True
         time.sleep(0.5)
 
     if find_powershell() is None:
-        print(
-            "Error: powershell.exe not found; cannot auto-detect drive letter. "
-            "Pass it explicitly with --drive (e.g. --drive E).",
-            file=sys.stderr,
-        )
-    else:
-        print(
-            "Error: No RPI-RP2 / RP2350 drive found. Hold BOOTSEL while plugging in the Pico, "
-            "or pass --drive <LETTER>.",
-            file=sys.stderr,
-        )
-    sys.exit(1)
+        fail("powershell.exe was not found, so the drive letter cannot be detected", "pass it with --drive (e.g. --drive E)")
+    fail(
+        "no RPI-RP2 / RP2350 drive found",
+        "hold BOOTSEL while plugging the Pico in, then try again (or pass --wait, or --drive <LETTER>)",
+    )
 
 
 def run_powershell(script: str, env_extra: dict[str, str]) -> subprocess.CompletedProcess[str]:
     """Run a PowerShell snippet; values are passed via environment variables so no quoting is needed."""
     ps = find_powershell()
     if not ps:
-        print("Error: powershell.exe not found; use --mount for the drvfs path.", file=sys.stderr)
-        sys.exit(1)
+        fail("powershell.exe was not found", "use --mount for the drvfs path")
     env = dict(os.environ)
     env.update(env_extra)
     # WSLENV forwards the listed variables from WSL into the Windows process.
@@ -142,16 +142,11 @@ def flash_via_powershell(uf2_path: Path, drive_letter: str, force: bool) -> None
         env,
     )
     if info.returncode == 0:
-        print(f"Bootloader: {info.stdout.strip()}")
+        log.phase("Bootloader").ok(info.stdout.strip(), took=False)
     elif not force:
-        print(
-            f"Error: INFO_UF2.TXT not found on {drive_letter}:. Refusing to flash an unrecognized drive "
-            "(pass --force to override).",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+        fail(f"INFO_UF2.TXT is not on {drive_letter}:, so this does not look like a Pico", "pass --force to flash it anyway")
 
-    print(f"Copying {uf2_path.name} ({uf2_path.stat().st_size} bytes) -> {drive_letter}:\\ via PowerShell...")
+    step = log.phase("Copy", f"{uf2_path.name} ({ui.format_size(uf2_path.stat().st_size)}) via PowerShell")
     # The Pico reboots as soon as the last block lands, so Copy-Item can fail while the drive vanishes.
     # That is success; only a failure while the drive is still present is a real error.
     copy = run_powershell(
@@ -161,9 +156,10 @@ def flash_via_powershell(uf2_path: Path, drive_letter: str, force: bool) -> None
         env,
     )
     if copy.returncode != 0:
-        print(f"Error: PowerShell copy failed:\n{copy.stderr.strip()}", file=sys.stderr)
-        sys.exit(copy.returncode)
-    print("Flash complete! The Pico should now reboot into the new firmware.")
+        step.fail("failed")
+        fail("the PowerShell copy failed\n" + copy.stderr.strip(), code=copy.returncode)
+    step.ok(f"{uf2_path.name} -> {log.value(drive_letter + ':')}")
+    log.done(log.bold("Done") + ". The Pico reboots into the new firmware.")
 
 
 def main() -> None:
@@ -178,21 +174,22 @@ def main() -> None:
     parser.add_argument("--timeout", type=float, default=30.0, help="Seconds to wait when --wait is set (default: 30).")
     parser.add_argument("--force", action="store_true", help="Skip INFO_UF2.TXT safety check.")
     parser.add_argument("--keep-mounted", action="store_true", help="Do not unmount after flashing (with --mount).")
+    ui.add_arguments(parser)
     args = parser.parse_args()
+    ui.configure(args)
 
     uf2_path: Path = args.uf2.resolve()
     if not uf2_path.is_file():
-        print(f"Error: UF2 file not found: {uf2_path}", file=sys.stderr)
-        sys.exit(1)
+        fail(f"{uf2_path} does not exist", "build it with ./scripts/build --baremetal; the files are in output/")
     if uf2_path.suffix.lower() != ".uf2":
-        print(f"Error: Expected a .uf2 file, got: {uf2_path.name}", file=sys.stderr)
-        sys.exit(2)
+        fail(f"{uf2_path.name} is not a .uf2 file", "flash-uf2 takes the .uf2 files from output/", code=2)
 
     explicit_drive = normalize_drive(args.drive) if args.drive else None
     drive_letter, label = wait_for_drive(explicit_drive, args.timeout if args.wait else 0.0)
     mount_point: Path = args.mount_point
 
-    print(f"Found target drive {drive_letter}: ({label})")
+    log.heading("flash-uf2", uf2_path.name)
+    log.phase("Drive").ok(f"{log.value(drive_letter + ':')} " + log.dim(f"({label})"), took=False)
 
     if not args.mount:
         flash_via_powershell(uf2_path, drive_letter, args.force)
@@ -205,31 +202,27 @@ def main() -> None:
     unmount_quiet(mount_point)
 
     try:
-        print(f"Mounting {drive_letter}: at {mount_point}...")
-        run_cmd(["sudo", "mount", "-t", "drvfs", f"{drive_letter}:", str(mount_point)])
+        with log.phase("Mount", f"{drive_letter}: at {mount_point}") as step:
+            run_cmd(["sudo", "mount", "-t", "drvfs", f"{drive_letter}:", str(mount_point)])
+            step.ok(f"{drive_letter}: at {log.value(str(mount_point))}", took=False)
 
         info_file = mount_point / "INFO_UF2.TXT"
         if not info_file.is_file():
             if not args.force:
-                print(
-                    f"Error: {info_file} not found on {drive_letter}:. Refusing to flash an unrecognized drive "
-                    "(pass --force to override).",
-                    file=sys.stderr,
-                )
-                sys.exit(1)
+                fail(f"{info_file} is not on {drive_letter}:, so this does not look like a Pico", "pass --force to flash it anyway")
         else:
             first_line = info_file.read_text(errors="replace").splitlines()[0].strip()
-            print(f"Bootloader: {first_line}")
+            log.phase("Bootloader").ok(first_line, took=False)
 
         dest = mount_point / uf2_path.name
-        print(f"Copying {uf2_path.name} ({uf2_path.stat().st_size} bytes) -> {dest}...")
-        # Use cp + sync rather than shutil.copy2 since drvfs metadata chmod/utime can fail once the Pico reboots.
-        run_cmd(["cp", str(uf2_path), str(dest)])
-        subprocess.run(["sync"], check=False)
-        print("Flash complete! The Pico should now reboot into the new firmware.")
+        with log.phase("Copy", f"{uf2_path.name} ({ui.format_size(uf2_path.stat().st_size)})") as step:
+            # Use cp + sync rather than shutil.copy2 since drvfs metadata chmod/utime can fail once the Pico reboots.
+            run_cmd(["cp", str(uf2_path), str(dest)])
+            subprocess.run(["sync"], check=False)
+            step.ok(f"{uf2_path.name} -> {log.value(str(dest))}")
+        log.done(log.bold("Done") + ". The Pico reboots into the new firmware.")
     except subprocess.CalledProcessError as exc:
-        print(f"Error: Command failed with exit code {exc.returncode}: {' '.join(exc.cmd)}", file=sys.stderr)
-        sys.exit(exc.returncode)
+        fail(f"a command failed with exit code {exc.returncode}: {' '.join(exc.cmd)}", code=exc.returncode)
     finally:
         if not args.keep_mounted:
             unmount_quiet(mount_point)
