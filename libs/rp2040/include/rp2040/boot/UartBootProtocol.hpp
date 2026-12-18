@@ -194,8 +194,9 @@ class UartBootloaderEngine {
 
   // With a slot table: geometry and states come from `table` (already loaded or formatted). The engine boots what the
   // table says (see plan_boot): `boot_other` instead targets the slot that is not active, once, without touching the
-  // table (the GP15 override). Host commands then keep the table up to date (Erase empties a slot, Verify marks it
-  // Written, Activate / Confirm / Rollback change the state machine) and refuse to overwrite the running image.
+  // table (the GP15 override; use_other_slot() does the same later, while the boot window is still open). Host commands
+  // then keep the table up to date (Erase empties a slot, Verify marks it Written, Activate / Confirm / Rollback change
+  // the state machine) and refuse to overwrite the running image.
   UartBootloaderEngine(Transport& transport, FlashBackend& flash, Actions& actions, SlotTableStore<FlashBackend>& table,
                        bool boot_other = false) noexcept
       : ctx_{transport, flash, actions, 0u, 0u}, sm_{ctx_} {
@@ -207,9 +208,7 @@ class UartBootloaderEngine {
     }
     select_slot(ctx_, rec.active);
     if (boot_other && ctx_.slot_count > 1u) {
-      const auto other = (static_cast<std::size_t>(rec.active) + 1u) % ctx_.slot_count;
-      select_slot(ctx_, other);
-      ctx_.auto_ready = image_ok(ctx_, other);
+      use_other_slot();
       return;
     }
     ctx_.plan = plan_boot(rec, [this](std::size_t index) noexcept { return image_ok(ctx_, index); });
@@ -219,6 +218,24 @@ class UartBootloaderEngine {
       select_slot(ctx_, ctx_.plan.slot);
     }
   }
+
+  // The GP15 override: the slot that is not active becomes the one that boots, once, without touching the table (no trial
+  // boot is spent and nothing is rolled back). Callable at any point before the automatic boot, and again with no further
+  // effect; it does nothing without a table or a second slot. Whether the other slot holds an image that can boot shows in
+  // auto_boot_ready(): when it does not, the caller should stay in the bootloader, as it does at power-up.
+  void use_other_slot() noexcept {
+    if (ctx_.table == nullptr || ctx_.slot_count < 2u) {
+      return;
+    }
+    const auto other = (static_cast<std::size_t>(ctx_.table->record().active) + 1u) % ctx_.slot_count;
+    select_slot(ctx_, other);
+    ctx_.plan_applies = false;
+    ctx_.auto_ready = image_ok(ctx_, other);
+    ctx_.other_slot = true;
+  }
+
+  // Whether the override is in effect (use_other_slot() was called, or the engine was built with `boot_other`).
+  [[nodiscard]] bool other_slot_selected() const noexcept { return ctx_.other_slot; }
 
   // Makes this bootloader check signed images (SignedBegin / Signature) against `key`. With `require_signed` it
   // refuses to write anything that is not signed with it. The key is copied.
@@ -287,6 +304,7 @@ class UartBootloaderEngine {
     BootPlan plan{};
     bool plan_applies = false;  // `plan` is the table's decision for an automatic boot (not the GP15 override)
     bool auto_ready = false;
+    bool other_slot = false;  // the GP15 override is in effect
 
     bool host_synced = false;
     bool frame_done = false;

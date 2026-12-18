@@ -103,7 +103,8 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 
 # Two application slots: slot A (0x10010000, <Name>App) and slot B (0x10108000, <Name>AppB), 992 KB each. flash finds
 # the slot from the image. A slot table in flash (0x1000C000) remembers which slot boots and in which state each slot is
-# (GP14 low keeps the bootloader running; GP15 low boots the *inactive* slot once).
+# (GP14 low keeps the bootloader running; GP15 low boots the *inactive* slot once; either can be shorted at any point
+# of the 3 s boot window).
 ./scripts/flash --attach --wait --monitor output/ShellApp.bin     # slot A, active at once
 ./scripts/flash --attach --wait --monitor output/ShellAppB.bin    # slot B ("slot ... ping" lists the slots)
 # Flashing the running slot needs --force (there is no way back while it is being rewritten). The safe update flashes

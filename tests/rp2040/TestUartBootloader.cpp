@@ -688,6 +688,88 @@ TEST(UartBootloaderTable, SlotOverrideBootsTheOtherSlotOnceWithoutTouchingTheTab
   rig.reboot([&](auto& engine) { EXPECT_EQ(engine.commit_auto_boot(), kFlashXipBase + 0x10000u); });
 }
 
+namespace {
+
+// Slot 0 holds a confirmed image and is active; slot 1 holds an installed image that was never activated.
+void install_both(TableRig& rig) {
+  rig.reboot([&](auto& engine) {
+    install(rig, engine, 0x10000u);
+    ASSERT_EQ(rig.send(engine, Command::Activate, activate_payload(0u, false)).status, Status::Ok);
+    pick_slot(rig, engine, 1u);
+    install(rig, engine, 0x20000u);
+  });
+}
+
+}  // namespace
+
+TEST(UartBootloaderTable, TheOverrideCanBeTakenAfterPowerUpAndBootsTheOtherSlotWithoutTouchingTheTable) {
+  auto rig = TableRig{};
+  install_both(rig);
+  const auto seq_before = rig.store->record().seq;
+  rig.reboot([&](auto& engine) {
+    ASSERT_TRUE(engine.auto_boot_ready());
+    EXPECT_FALSE(engine.other_slot_selected());
+    engine.use_other_slot();  // GP15 went low while the boot window was open
+    EXPECT_TRUE(engine.other_slot_selected());
+    ASSERT_TRUE(engine.auto_boot_ready());
+    EXPECT_EQ(engine.commit_auto_boot(), kFlashXipBase + 0x20000u);
+  });
+  EXPECT_EQ(rig.store->record().seq, seq_before);
+  rig.reboot([&](auto& engine) { EXPECT_EQ(engine.commit_auto_boot(), kFlashXipBase + 0x10000u); });
+}
+
+TEST(UartBootloaderTable, ALateOverrideSpendsNoTrialBootAndTheTrialStillRunsNextTime) {
+  auto rig = TableRig{};
+  install_both(rig);
+  rig.reboot([&](auto& engine) {
+    ASSERT_EQ(rig.send(engine, Command::Activate, activate_payload(1u, true)).status, Status::Ok);
+  });
+  const auto trial_before = rig.store->record();
+  rig.reboot([&](auto& engine) {  // the trial slot is active; GP15 asks for the other one (the confirmed fallback)
+    engine.use_other_slot();
+    EXPECT_EQ(engine.commit_auto_boot(), kFlashXipBase + 0x10000u);
+  });
+  EXPECT_EQ(rig.store->record().seq, trial_before.seq);
+  EXPECT_EQ(rig.store->record().slots[1].boots_left, trial_before.slots[1].boots_left);
+  rig.reboot([&](auto& engine) {  // without the override the trial boots and spends one of its boots
+    EXPECT_EQ(engine.commit_auto_boot(), kFlashXipBase + 0x20000u);
+    EXPECT_EQ(read_table(rig, engine).slots[1].boots_left, kDefaultTrialBoots - 1u);
+  });
+}
+
+TEST(UartBootloaderTable, ALateOverrideOnAnEmptySlotLeavesNothingToBootSoTheCallerStaysInTheBootloader) {
+  auto rig = TableRig{};
+  rig.reboot([&](auto& engine) {
+    install(rig, engine, 0x10000u);
+    ASSERT_EQ(rig.send(engine, Command::Activate, activate_payload(0u, false)).status, Status::Ok);
+  });
+  rig.reboot([&](auto& engine) {
+    ASSERT_TRUE(engine.auto_boot_ready());
+    engine.use_other_slot();
+    EXPECT_TRUE(engine.other_slot_selected());
+    EXPECT_FALSE(engine.auto_boot_ready());
+  });
+}
+
+TEST(UartBootloaderTable, TakingTheOverrideTwiceChangesNothingFurther) {
+  auto rig = TableRig{};
+  install_both(rig);
+  rig.reboot([&](auto& engine) {
+    engine.use_other_slot();
+    engine.use_other_slot();
+    EXPECT_EQ(engine.commit_auto_boot(), kFlashXipBase + 0x20000u);  // not flipped back to the active slot
+  });
+}
+
+TEST(UartBootloaderTable, TheOverrideDoesNothingWithoutATableOrASecondSlot) {
+  MockTransport transport;
+  SimulatedFlash<256u * 1024u> flash;
+  SlotBootActions actions;
+  UartBootloaderEngine engine(transport, flash, actions, std::span<const Slot>{kTableSlots}, 0u);
+  engine.use_other_slot();  // no table: the slots are fixed by the caller
+  EXPECT_FALSE(engine.other_slot_selected());
+}
+
 TEST(UartBootloaderTable, ABootCommandSpendsATrialBoot) {
   auto rig = TableRig{};
   rig.reboot([&](auto& engine) {
