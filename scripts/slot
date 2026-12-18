@@ -14,7 +14,6 @@ Everything takes effect at the next boot. Putting an image into a slot is ./scri
 
 import argparse
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "internal"))
@@ -81,11 +80,12 @@ def main() -> None:
         # A crash in any slot is "the app"; only an address below the first slot is the bootloader's.
         lowest = min((slot["base"] for slot in table["slots"]), default=app_base) if table else app_base
         bootproto.report_last_fault(port, lowest)
-        if table is None:
+        if command != "ping" and table is None:
             raise ToolError("this bootloader has no slot table", "reflash the bootloader")
 
         if command == "ping":
-            print_table(table)
+            if table:
+                print_table(table)
             slots = list_slots(port)
             if slots:
                 names = (f"{slot_name(i)} 0x{base:08x} ({size // 1024} KB)" for i, (base, size) in enumerate(slots))

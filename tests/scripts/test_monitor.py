@@ -5,6 +5,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -122,6 +123,30 @@ class AfterReset(unittest.TestCase):
         with self.assertRaises(ui.ToolError) as caught:
             monitor_module.monitor_after_reset("/nonexistent/ttyACM0", baud=9600, timeout=0.0, attach=True)
         self.assertIn("USB serial", caught.exception.hint)
+
+    def test_without_uart_it_waits_for_the_port_to_go_and_come_back(self):
+        with tempfile.TemporaryDirectory() as directory:
+            port = Path(directory) / "ttyACM0"
+            port.write_text("")
+            seen = []
+            real_wait = wsl_usb.wait_until_gone
+
+            def gone(path, timeout_s):
+                real_wait(path, timeout_s)
+                seen.append(os.path.exists(path))  # it only returns once the node is really gone
+
+            def bring_back():
+                port.write_text("")
+
+            def take_away():
+                port.unlink()
+                threading.Timer(0.1, bring_back).start()
+
+            threading.Timer(0.05, take_away).start()
+            with mock.patch.object(wsl_usb, "wait_until_gone", gone):
+                monitor_module.monitor_after_reset(str(port), baud=115200, timeout=5)
+            self.assertEqual(seen, [False])
+            self.assertEqual(self.launched, [(str(port), 115200)])
 
     def test_without_attach_it_waits_for_the_port_to_come_back(self):
         with tempfile.TemporaryDirectory() as directory:

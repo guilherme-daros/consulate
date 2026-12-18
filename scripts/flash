@@ -29,10 +29,10 @@ import uf2  # noqa: E402
 import ui  # noqa: E402
 import wsl_usb  # noqa: E402
 from serialport import PosixSerial  # noqa: E402
-from slots import list_slots, read_table  # noqa: E402
+from slots import read_table  # noqa: E402
 from ui import ToolError, log  # noqa: E402
 
-PROBE_ROUNDS_WITHOUT_WAIT_S = 2.5  # how long to look for an answer when --wait is not given
+PROBE_ROUNDS_WITHOUT_WAIT_S = 5.0  # how long to look for an answer when --wait is not given
 
 
 def split_paths(paths: list[str]) -> tuple[str | None, str]:
@@ -46,10 +46,16 @@ def split_paths(paths: list[str]) -> tuple[str | None, str]:
     return None, paths[0]
 
 
+def bootloader_only_options(args: argparse.Namespace) -> list[str]:
+    """The options that only mean something to the bootloader: giving one rules out an OTA update, which would ignore it."""
+    return [flag for flag, given in (("--slot", args.slot), ("--no-boot", args.no_boot),
+                                     ("--no-activate", args.no_activate), ("--force", args.force)) if given]
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Flash a .uf2 (BOOTSEL drive), or a .bin / .rpimg (over serial, through the bootloader or an OtaApp).",
-        epilog="Slot table commands (--status, --confirm, --rollback, --activate) are in ./scripts/slot.",
+        epilog="Slot table commands (status, confirm, rollback, activate) are in ./scripts/slot.",
     )
     parser.add_argument("paths", nargs="+", metavar="[port] file", help="the firmware file; a serial device (e.g. /dev/ttyACM0) "
                         "before it, or --attach to find one. A .uf2 takes no port.")
@@ -122,7 +128,7 @@ def flash_serial(args: argparse.Namespace, port_path: str | None, path: Path, st
         )
     if args.via == "ota":
         ways = {"ota"}
-    elif args.via == "bootloader" or not signed:
+    elif args.via == "bootloader" or not signed or bootloader_only_options(args):
         ways = {"bootloader"}
     else:
         ways = {"bootloader", "ota"}
@@ -213,6 +219,8 @@ def main() -> None:
         parser.error("--trial and --no-trial exclude each other")
     if args.trial and args.no_activate:
         parser.error("--trial cannot be combined with --no-activate")
+    if args.via == "ota" and bootloader_only_options(args):
+        parser.error(f"{', '.join(bootloader_only_options(args))} only apply to the bootloader, not to --via ota")
     if not path.is_file():
         raise ToolError(f"{path} does not exist", "build it with ./scripts/build --baremetal; the files are in output/")
     suffix = path.suffix.lower()
