@@ -86,7 +86,7 @@ class OtaPush(unittest.TestCase):
 
     def test_a_signed_image_installs_into_the_other_slot_as_a_trial(self):
         result = self.push(self.write("app.rpimg", signed(self.image)))
-        self.assertIn("Signature OK", result.stdout)
+        self.assertIn("installed as a trial", result.stdout)
         self.assertEqual(self.sim.stdout.readline().strip(), "INSTALLED")
         t = self.table()
         self.assertEqual(t["B"], ("trial", self.crc_b, len(program(BASE_B)), True))

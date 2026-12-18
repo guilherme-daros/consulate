@@ -23,28 +23,31 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "internal"))
 import rpimg  # noqa: E402
+import ui  # noqa: E402
+from ui import log  # noqa: E402
 
 CHUNK = 512  # the device's frame payload limit
 
+# What the device answered (rp2040/boot/OtaReceiver.hpp), and what to do about it.
 STATUS_NAMES = {
-    0x00: "Ok",
-    0x01: "NoTable (this app was not started by the bootloader)",
-    0x02: "NoSlot",
-    0x03: "SlotBusy (the other slot is the only way back from a trial)",
-    0x04: "BadHeader",
-    0x05: "WrongKey (the image is signed by a key this device does not trust)",
-    0x06: "TooLarge (the image does not fit the slot)",
-    0x07: "BadRelocs",
-    0x08: "BadState (out of order, or the slot table changed)",
-    0x09: "TooMuchData",
-    0x0A: "Incomplete",
-    0x0B: "FlashFailed",
-    0x0C: "TableFailed",
-    0x0D: "BadSignature (the signature does not match the image)",
-    0x0E: "BadImage (no sane vector table)",
-    0xF0: "BadFrame",
-    0xF1: "TooManyRelocs (more relocation offsets than the device can hold)",
-    0xF2: "BadOrder",
+    0x00: ("Ok", ""),
+    0x01: ("NoTable", "this app was not started by the bootloader: install it with flash-uart first"),
+    0x02: ("NoSlot", "there is no slot other than the running one"),
+    0x03: ("SlotBusy", "the other slot is the only way back from a trial: confirm or roll back first"),
+    0x04: ("BadHeader", "the file is not a signed .rpimg this device understands"),
+    0x05: ("WrongKey", "the image is signed by a key this device does not trust: sign it with the matching private key"),
+    0x06: ("TooLarge", "the image does not fit the slot"),
+    0x07: ("BadRelocs", "the relocation list is damaged: rebuild the image"),
+    0x08: ("BadState", "out of order, or the slot table changed during the update: try again"),
+    0x09: ("TooMuchData", "more bytes than the header announced: rebuild the image"),
+    0x0A: ("Incomplete", "the image ended early: rebuild it"),
+    0x0B: ("FlashFailed", "an erase, write or read-back failed: try again, and check the board"),
+    0x0C: ("TableFailed", "the slot table could not be written: try again"),
+    0x0D: ("BadSignature", "the signature does not match the image: build with the private key that matches the key in the app"),
+    0x0E: ("BadImage", "the image has no sane vector table: rebuild it"),
+    0xF0: ("BadFrame", "the link is out of step: reconnect and try again"),
+    0xF1: ("TooManyRelocs", "the image has more relocations than OtaApp can hold (kMaxRelocs in demo/ota/Main.cpp)"),
+    0xF2: ("BadOrder", "the link is out of step: reconnect and try again"),
 }
 
 
@@ -58,7 +61,11 @@ def load_script(name: str):
 
 
 class DeviceError(Exception):
-    pass
+    """A failure with something to do about it: the message says what happened, the hint what to try."""
+
+    def __init__(self, message: str, hint: str = "") -> None:
+        super().__init__(message)
+        self.hint = hint
 
 
 def exchange(port, tag: str, payload: bytes = b"", timeout: float = 5.0) -> int:
@@ -68,16 +75,21 @@ def exchange(port, tag: str, payload: bytes = b"", timeout: float = 5.0) -> int:
 
 
 def expect_ok(port, what: str, tag: str, payload: bytes = b"", timeout: float = 5.0) -> None:
-    status = exchange(port, tag, payload, timeout)
+    try:
+        status = exchange(port, tag, payload, timeout)
+    except TimeoutError:
+        raise DeviceError(
+            f"no reply from the board for {what}", "it may have reset or the cable come loose: reconnect and try again"
+        )
     if status != 0:
-        raise DeviceError(f"{what}: {STATUS_NAMES.get(status, f'status 0x{status:02x}')}")
+        name, hint = STATUS_NAMES.get(status, (f"status 0x{status:02x}", ""))
+        raise DeviceError(f"{what} was refused by the device: {name}", hint)
 
 
-def wait_for_app(port, timeout: float) -> None:
+def wait_for_app(port, timeout: float, step) -> None:
     """Pings (an 'abort' frame, which is harmless) until an OtaApp answers. A terminal that just opened the port may
     have left a half-sent frame behind; the device drops it after 200 ms, so a failed try is followed by a short wait."""
     deadline = time.monotonic() + timeout
-    printed = False
     while True:
         port.flush_input()
         try:
@@ -86,41 +98,42 @@ def wait_for_app(port, timeout: float) -> None:
         except TimeoutError:
             pass
         if time.monotonic() >= deadline:
-            raise DeviceError("no answer: is the board running OtaApp (output/OtaApp.rpimg), and is this its port?")
-        if not printed:
-            print("Waiting for OtaApp...")
-            printed = True
+            raise DeviceError(
+                "no answer from the board",
+                "is it running OtaApp (output/OtaApp.rpimg), and is this its port? with --attach, add --wait",
+            )
+        step.update("waiting for OtaApp to answer")
         time.sleep(0.3)
 
 
-def push(port, parsed, trial: bool, timeout: float) -> None:
+def push(port, port_path: str, parsed, trial: bool, timeout: float) -> None:
     header, relocs = parsed.header, parsed.relocs
-    wait_for_app(port, timeout)
+    with log.phase("Device", "looking for OtaApp") as step:
+        wait_for_app(port, timeout, step)
+        step.ok(f"{log.value(port_path)} " + log.dim("(OtaApp answered)"), took=False)
 
-    expect_ok(port, "header", "P", parsed.raw_header[:64])
-    per_frame = CHUNK // 4
-    for at in range(0, len(relocs), per_frame):
-        piece = relocs[at : at + per_frame]
-        expect_ok(port, "relocation offsets", "R", struct.pack(f"<{len(piece)}I", *piece))
-    print(f"Erasing the other slot for {header.image_size} bytes (this takes a moment)...")
-    started = time.monotonic()
-    expect_ok(port, "start", "S", timeout=30.0)
-    print(f"Erased in {time.monotonic() - started:.2f}s.")
+    with log.phase("Erase", "the other slot") as step:
+        expect_ok(port, "the header", "P", parsed.raw_header[:64])
+        per_frame = CHUNK // 4
+        for at in range(0, len(relocs), per_frame):
+            piece = relocs[at : at + per_frame]
+            expect_ok(port, "the relocation offsets", "R", struct.pack(f"<{len(piece)}I", *piece))
+        expect_ok(port, "the start of the update", "S", timeout=30.0)  # erases the target slot: a few ms per sector
+        step.ok(f"the other slot, for {ui.format_size(header.image_size)}")
 
-    started = time.monotonic()
     image = parsed.image
-    for at in range(0, len(image), CHUNK):
-        expect_ok(port, f"write @ 0x{at:06x}", "W", image[at : at + CHUNK])
-        done = min(at + CHUNK, len(image))
-        sys.stdout.write(f"\rSending: {done}/{len(image)} bytes ({done * 100 // len(image)}%)")
-        sys.stdout.flush()
-    elapsed = time.monotonic() - started
-    print(f"\nSent in {elapsed:.2f}s ({len(image) / max(elapsed, 1e-3) / 1024.0:.1f} KB/s).")
+    with log.phase("Send") as step:
+        started = time.monotonic()
+        for at in range(0, len(image), CHUNK):
+            expect_ok(port, f"the image at 0x{at:06x}", "W", image[at : at + CHUNK])
+            step.progress(min(at + CHUNK, len(image)), len(image), log.value(ui.format_size(len(image))))
+        speed = len(image) / max(time.monotonic() - started, 1e-3) / 1024.0
+        step.ok(f"{log.value(ui.format_size(len(image)))}  {log.bar(1, 1)} 100%  " + log.dim(f"{speed:.1f} KB/s"))
 
-    print("Checking the signature on the device...")
-    started = time.monotonic()
-    expect_ok(port, "finish", "F", header.signature + bytes([1 if trial else 0]), timeout=30.0)
-    print(f"Signature OK, installed ({time.monotonic() - started:.2f}s on the device).")
+    with log.phase("Signature", "checking on the device (a few seconds)") as step:
+        expect_ok(port, "the signature", "F", header.signature + bytes([1 if trial else 0]), timeout=30.0)
+        mode = " as a " + log.paint("trial", "yellow") if trial else ""
+        step.ok(f"Ed25519, key {log.value(f'0x{header.key_id:08x}')}; installed{mode}")
 
 
 # The bootloader holds the board for about 3 s after a reset (it enumerates as the same USB device as the app), so
@@ -131,27 +144,30 @@ BOOT_WINDOW_S = 4.5
 def monitor_after_reset(flash_uart, attach, usbipd: str, port_path: str, args) -> None:
     """WSL2: waits out the bootloader's window, then (re)attaches the app's port, retrying if the device re-enumerates
     under us, and hands the terminal to a serial monitor."""
-    flash_uart.wait_until_gone(port_path, 5.0)
-    print(f"Waiting {BOOT_WINDOW_S:.1f}s for the bootloader to start the new image...")
-    time.sleep(BOOT_WINDOW_S)
+    with log.phase("Reset", "the board restarts") as step:
+        flash_uart.wait_until_gone(port_path, 5.0)
+        step.update(f"waiting {BOOT_WINDOW_S:.1f}s for the bootloader to start the new image")
+        time.sleep(BOOT_WINDOW_S)
+        step.ok("the new image is starting", took=False)
     deadline = time.monotonic() + args.timeout
-    while True:
-        dev = attach.wait_for_device(usbipd, None, None, max(deadline - time.monotonic(), 0.0))
-        if dev is None:
-            raise SystemExit("The app's USB serial port did not show up on Windows")
-        try:
-            tty = attach.attach_device(usbipd, dev, allow_uac=not args.no_uac)
-        except attach.AttachError as exc:
+    with log.phase("Monitor", "attaching the app's port") as step:
+        while True:
+            dev = attach.wait_for_device(usbipd, None, None, max(deadline - time.monotonic(), 0.0), quiet=True)
+            if dev is None:
+                raise DeviceError("the app's USB serial port did not show up on Windows", "does the new app have USB serial?")
+            try:
+                tty = attach.attach_device(usbipd, dev, allow_uac=not args.no_uac)
+            except attach.AttachError as exc:
+                if time.monotonic() >= deadline:
+                    raise DeviceError(str(exc))
+                step.update("the device changed while attaching; trying again")
+                time.sleep(1.0)
+                continue
+            if tty:
+                break
             if time.monotonic() >= deadline:
-                raise SystemExit(f"Error: {exc}")
-            print("The device changed while attaching; trying again...")
-            time.sleep(1.0)
-            continue
-        if tty:
-            break
-        if time.monotonic() >= deadline:
-            raise SystemExit("The app attached, but no serial device node appeared in WSL")
-    print(f"Monitoring {tty} @ {args.baud}...")
+                raise DeviceError("the app attached, but no serial device node appeared in WSL", "check `dmesg | tail` in WSL")
+        step.ok(f"{log.value(tty)} " + log.dim("(ctrl-t q quits tio)"), took=False)
     attach.launch_monitor(tty, args.baud)
 
 
@@ -165,7 +181,9 @@ def main() -> None:
     parser.add_argument("--no-trial", action="store_true", help="make the new image confirmed at once instead of a trial")
     parser.add_argument("--no-uac", action="store_true", help="with --attach: no Windows UAC prompt for `usbipd bind`")
     parser.add_argument("--baud", type=int, default=115200, help="monitor baud rate (default: 115200)")
+    ui.add_arguments(parser)
     args = parser.parse_args()
+    ui.configure(args)
 
     if len(args.paths) > 2:
         parser.error("expected [port] image.rpimg")
@@ -177,10 +195,15 @@ def main() -> None:
     if parsed.header.sig_id != rpimg.SIG_ED25519:
         problems.append("the image is not signed (the device only installs signed images)")
     if problems:
-        raise SystemExit(f"{image_path}: " + "; ".join(problems))
-    print(
-        f"{image_path.name}: {parsed.header.image_size} bytes, {parsed.header.reloc_count} relocations, "
-        f"build id 0x{parsed.header.build_id:08x}, key id 0x{parsed.header.key_id:08x}"
+        raise DeviceError(f"{image_path} cannot be pushed: " + "; ".join(problems), "build a signed image with ./scripts/build --baremetal")
+    started_at = time.monotonic()
+    log.heading("ota-push", image_path.name)
+    log.note(
+        log.dim(
+            f"{ui.format_size(parsed.header.image_size)}, {ui.plural(parsed.header.reloc_count, 'relocation')}, "
+            f"build id 0x{parsed.header.build_id:08x}, key id 0x{parsed.header.key_id:08x}"
+        )
+        + "\n"
     )
 
     flash_uart = load_script("flash-uart")
@@ -190,22 +213,22 @@ def main() -> None:
         usbipd = attach.find_usbipd()
         dev = attach.wait_for_device(usbipd, None, None, args.timeout if args.wait else 0.0)
         if dev is None:
-            raise SystemExit("No Raspberry Pi USB serial device found on Windows (is OtaApp running?)")
-        print(f"Found {dev.busid} ({dev.vidpid}) [{dev.state_label}]: {dev.description}")
+            raise DeviceError("no Raspberry Pi USB serial device found on Windows", "is OtaApp running? pass --wait to give it time")
+        log.debug(f"found {dev.busid} ({dev.vidpid}) [{dev.state_label}]: {dev.description}")
         tty = attach.attach_device(usbipd, dev, allow_uac=not args.no_uac)
         if not tty:
-            raise SystemExit("The Pico attached, but no serial device node appeared")
+            raise DeviceError("the Pico attached, but no serial device node appeared", "check `dmesg | tail` in WSL")
         port_path = port_path or tty
     if not port_path:
         parser.error("provide a serial port (e.g. /dev/ttyACM0), or pass --attach")
 
     with flash_uart.PosixSerial(port_path, args.baud) as port:
-        try:
-            push(port, parsed, trial=not args.no_trial, timeout=args.timeout if args.wait else 5.0)
-        except (DeviceError, TimeoutError) as exc:
-            raise SystemExit(f"Error: {exc}")
+        push(port, port_path, parsed, trial=not args.no_trial, timeout=args.timeout if args.wait else 5.0)
 
-    print("The board resets into the new image" + (" as a trial (it must confirm itself)." if not args.no_trial else "."))
+    log.done(
+        log.bold("Done") + f" in {time.monotonic() - started_at:.1f} s. The board resets into the new image"
+        + (" as a trial: it must confirm itself." if not args.no_trial else ".")
+    )
     if args.monitor:
         if args.attach:
             monitor_after_reset(flash_uart, attach, usbipd, port_path, args)
@@ -220,5 +243,8 @@ if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:
-        print("\nInterrupted.", file=sys.stderr)
+        log.warn("interrupted")
         sys.exit(130)
+    except Exception as exc:  # DeviceError, timeouts, attach-serial's AttachError
+        log.error(str(exc), getattr(exc, "hint", ""))
+        sys.exit(1)
