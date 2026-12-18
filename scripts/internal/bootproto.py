@@ -49,8 +49,8 @@ STATUS_NAMES = {
 
 STATUS_HINTS = {
     0x09: "that slot is the running image (or the only way back from a trial); add --force to overwrite it anyway",
-    0x0A: "the slot is not in a state that allows this (see --status)",
-    0x0B: "there is no confirmed slot to go back to (see --status)",
+    0x0A: "the slot is not in a state that allows this (see ./scripts/slot status)",
+    0x0B: "there is no confirmed slot to go back to (see ./scripts/slot status)",
     0x0C: "the bootloader could not write its slot table (flash fault?); power-cycle and retry",
     0x0D: "this bootloader only installs signed images: build one with rpimg build --key (or the install was out of order)",
     0x0E: "the signature is not valid for the key built into this bootloader (wrong key id, or the file was changed)",
