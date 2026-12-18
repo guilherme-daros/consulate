@@ -16,6 +16,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rpimg  # noqa: E402
+import ui  # noqa: E402
+from ui import log  # noqa: E402
 
 
 def main() -> None:
@@ -49,12 +51,12 @@ def main() -> None:
     if problems:
         raise rpimg.ImageError("; ".join(problems))
     Path(args.output).write_bytes(blob)
-    print(f"{args.output}: {len(img.data)} B linked at 0x{img.link_base:08x}, {len(img.relocs)} address words")
+    log.note(f"{args.output}: {len(img.data)} B linked at 0x{img.link_base:08x}, {len(img.relocs)} address words")
 
 
 if __name__ == "__main__":
     try:
         main()
-    except rpimg.ImageError as exc:
-        print(f"mkimage: {exc}", file=sys.stderr)
+    except (rpimg.ImageError, OSError) as exc:
+        log.error(str(exc))
         sys.exit(1)
