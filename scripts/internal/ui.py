@@ -230,6 +230,12 @@ class Ui:
             for extra in rest:
                 self._write("          " + extra, self.err)
 
+    def block(self, lines, *, err: bool = True, indent: int = 6) -> None:
+        """Lines of output from another program (a compiler error, a test failure), set apart and dimmed."""
+        stream = self.err if err else self.out
+        for line in lines:
+            self._write(" " * indent + self.paint(line.rstrip(), "dim", err=err), stream)
+
     # ---- steps -------------------------------------------------------------------------------------------------------
 
     def phase(self, label: str, detail: str = "") -> Phase:

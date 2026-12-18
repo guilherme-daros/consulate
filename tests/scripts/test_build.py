@@ -1,0 +1,125 @@
+"""scripts/build with a fake cmake and ctest: a summary by default, the failing excerpt, and the raw stream."""
+
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+BUILD = Path(__file__).resolve().parents[2] / "scripts" / "build"
+
+FAKE_CMAKE = """#!/usr/bin/env python3
+import os, sys
+if "--build" in sys.argv:
+    print("[1/3] Building CXX object a.o")
+    print("[2/3] Building CXX object b.o")
+    print("b.cpp:7:3: warning: unused variable 'x' [-Wunused-variable]")
+    if os.environ.get("FAKE_FAIL") == "compile":
+        print("FAILED: [code=1] c.o")
+        print("/usr/bin/c++ " + "-I/some/long/include/path " * 12 + "-o c.o -c c.cpp")
+        print("c.cpp:3:1: error: expected ';' at end of declaration")
+        sys.exit(1)
+    print("[3/3] Linking CXX executable app")
+else:
+    print("-- Configuring done")
+"""
+
+FAKE_CTEST = """#!/usr/bin/env python3
+import os, sys
+print("Test project /somewhere")
+if os.environ.get("FAKE_FAIL") == "test":
+    print("The following tests FAILED:")
+    print("\\t  3 - Widget.Breaks (Failed)")
+    print("0% tests passed, 1 tests failed out of 12")
+    sys.exit(8)
+print("100% tests passed, 0 tests failed out of 12")
+"""
+
+
+class Build(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        tools = Path(self.tmp.name) / "bin"
+        tools.mkdir()
+        for name, body in (("cmake", FAKE_CMAKE), ("ctest", FAKE_CTEST)):
+            tool = tools / name
+            tool.write_text(body)
+            tool.chmod(tool.stat().st_mode | stat.S_IXUSR)
+        self.work = Path(self.tmp.name) / "work"
+        self.work.mkdir()
+        self.tools = str(tools)
+
+    def run_build(self, *args, **env):
+        environment = {**os.environ, "PATH": self.tools + os.pathsep + os.environ["PATH"], **env}
+        environment.pop("CI", None)
+        environment.pop("NO_COLOR", None)
+        environment.update({k: v for k, v in env.items()})
+        return subprocess.run(
+            [sys.executable, str(BUILD), *args], cwd=self.work, capture_output=True, text=True, env=environment, timeout=60
+        )
+
+    def test_the_default_is_one_line_per_step_with_the_counts(self):
+        result = self.run_build("--tests")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[0], "build  host tests")
+        self.assertTrue(any("[ ok ] Configure  done" in line for line in lines), result.stdout)
+        self.assertTrue(any("[ ok ] Compile    3 steps, 1 warning" in line for line in lines), result.stdout)
+        self.assertTrue(any("[ ok ] Test       12 tests passed" in line for line in lines), result.stdout)
+        self.assertNotIn("Building CXX", result.stdout)
+
+    def test_the_full_output_is_kept_in_a_log(self):
+        self.run_build("--tests")
+        log = (self.work / "build" / "compile-host.log").read_text()
+        self.assertIn("Building CXX object a.o", log)
+        self.assertIn("unused variable", log)
+
+    def test_a_compile_failure_shows_the_cause_and_where_the_log_is(self):
+        result = self.run_build("--tests", FAKE_FAIL="compile")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("[fail] Compile", result.stdout)
+        self.assertIn("FAILED: [code=1] c.o", result.stderr)
+        self.assertIn("error: expected ';'", result.stderr)
+        self.assertNotIn("Building CXX object a.o", result.stderr)  # only from the first sign of the cause
+        self.assertNotIn("-I/some/long/include/path", result.stderr)  # not the echoed command line
+        self.assertIn("error: compile failed (exit 1)", result.stderr)
+        self.assertIn("build/compile-host.log", result.stderr)
+        self.assertNotIn("[ ok ] Test", result.stdout)
+
+    def test_a_failing_test_stops_with_its_exit_status_and_the_names_of_the_failures(self):
+        result = self.run_build("--tests", FAKE_FAIL="test")
+        self.assertEqual(result.returncode, 8)
+        self.assertIn("[fail] Test", result.stdout)
+        self.assertIn("Widget.Breaks", result.stderr)
+
+    def test_raw_streams_everything_and_prints_no_steps(self):
+        result = self.run_build("--tests", "--raw")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("[1/3] Building CXX object a.o", result.stdout)
+        self.assertIn("100% tests passed", result.stdout)
+        self.assertNotIn("[ ok ]", result.stdout)
+
+    def test_ci_means_raw(self):
+        result = self.run_build("--tests", CI="true")
+        self.assertIn("Building CXX object", result.stdout)
+        self.assertNotIn("[ ok ]", result.stdout)
+
+    def test_verbose_shows_the_tools_output_between_the_steps(self):
+        result = self.run_build("--tests", "-v")
+        self.assertIn("Building CXX object a.o", result.stdout)
+        self.assertIn("[ ok ] Compile", result.stdout)
+
+    def test_clean_deletes_the_folders(self):
+        (self.work / "build").mkdir()
+        (self.work / "output").mkdir()
+        result = self.run_build("--clean")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.work / "build").exists() or (self.work / "output").exists())
+        self.assertIn("[ ok ] Clean", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
