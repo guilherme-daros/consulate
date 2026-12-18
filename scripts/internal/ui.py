@@ -3,7 +3,7 @@
 One look for every tool: a heading, then one line per step with a status tag, a short label, its values and how long
 it took, and errors that say what to do next. ASCII only.
 
-    flash-uart  ShellApp.rpimg -> slot B
+    flash  ShellApp.rpimg -> slot B
 
      [ ok ] Device     Pico on /dev/ttyACM0 (bootloader v2)
      [ ok ] Erase      8 sectors                                  0.32 s
@@ -18,7 +18,7 @@ escape codes. NO_COLOR turns colour off, FORCE_COLOR turns it on, --no-color doe
     ui.add_arguments(parser)          # -v / --verbose, -q / --quiet, --no-color
     ui.configure(args)                # after parse_args()
 
-    log.heading("flash-uart", "app.bin", "slot B")
+    log.heading("flash", "app.bin", "slot B")
     with log.phase("Erase") as step:
         ...
         step.ok("8 sectors")          # the time it took is added; leaving the block without it marks the step failed
@@ -401,3 +401,31 @@ def configure(args: argparse.Namespace) -> Ui:
     if getattr(args, "no_color", False):
         log.color_out = log.color_err = False
     return log
+
+
+class ToolError(Exception):
+    """A failure with something to do about it: the message says what happened, the hint what to try."""
+
+    def __init__(self, message: str, hint: str = "") -> None:
+        super().__init__(message)
+        self.hint = hint
+
+
+def run(main) -> None:
+    """The end of every script: runs `main`, and turns what escapes it into one `error:` (with its hint) and exit status 1
+    (130 for ctrl-C). `-v` adds the traceback of an error nobody expected."""
+    try:
+        main()
+    except KeyboardInterrupt:
+        log.warn("interrupted")
+        sys.exit(130)
+    except ToolError as exc:
+        log.error(str(exc), exc.hint)
+        sys.exit(1)
+    except Exception as exc:  # timeouts, OS errors, a protocol mismatch: say what, not a traceback
+        log.error(str(exc) or type(exc).__name__)
+        if log.verbose:
+            import traceback
+
+            traceback.print_exc()
+        sys.exit(1)

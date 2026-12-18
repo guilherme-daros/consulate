@@ -1,4 +1,4 @@
-"""Shared code for the relocatable application image format (.rpimg): mkimage, rpimg-inspect and flash-uart.
+"""Shared code for the relocatable application image format (.rpimg): rpimg build, rpimg inspect and flash.
 
 An .rpimg holds one application linked for a nominal slot address plus the list of words that contain absolute flash
 addresses, so the same file can be installed in either slot: the loader adds (slot base - link base) to every

@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Shows and changes what the bootloader boots: the slot table of the A/B application slots (docs/slot-table.md).
+
+  slot /dev/ttyACM0                      # the slot table: which slot is active, the state of each, boots left of a trial
+  slot --attach --wait status            # WSL2: attach the Pico first
+  slot /dev/ttyACM0 confirm              # the running trial slot becomes confirmed
+  slot /dev/ttyACM0 rollback             # go back to the previous confirmed slot
+  slot /dev/ttyACM0 activate b --trial   # boot slot B next, as a trial
+  slot /dev/ttyACM0 ping                 # the table and the slot addresses
+  slot /dev/ttyACM0 bootsel              # reboot the board into USB BOOTSEL mode
+
+Everything takes effect at the next boot. Putting an image into a slot is ./scripts/flash.
+"""
+
+import argparse
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "internal"))
+import bootproto  # noqa: E402
+import ui  # noqa: E402
+import wsl_usb  # noqa: E402
+from bootproto import CMD_ACTIVATE, CMD_BOOTSEL, CMD_CONFIRM, CMD_ROLLBACK, check_ok, send_command  # noqa: E402
+from serialport import PosixSerial  # noqa: E402
+from slots import list_slots, print_table, read_table, select_slot, slot_letter, slot_name  # noqa: E402
+from ui import ToolError, log  # noqa: E402
+
+COMMANDS = ("status", "ping", "confirm", "rollback", "activate", "bootsel")
+
+
+def parse_positionals(parser: argparse.ArgumentParser, paths: list[str]) -> tuple[str | None, str, str | None]:
+    """[port] [command [slot]]: the port is the argument that is a /dev node; the command defaults to status."""
+    port = paths.pop(0) if paths and paths[0].startswith("/dev/") else None
+    command = paths.pop(0) if paths else "status"
+    if command not in COMMANDS:
+        parser.error(f"unknown command '{command}' (choose from {', '.join(COMMANDS)})")
+    letter = paths.pop(0).lower() if paths and command == "activate" else None
+    if paths:
+        parser.error(f"unexpected argument '{paths[0]}'")
+    if command == "activate" and letter not in ("a", "b"):
+        parser.error("activate takes a slot: a or b")
+    return port, command, letter
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Show or change the bootloader's slot table: " + ", ".join(COMMANDS) + ".",
+    )
+    parser.add_argument("paths", nargs="*", metavar="[port] [command]", help="a serial device (e.g. /dev/ttyACM0, or --attach), then one of: "
+                        + ", ".join(COMMANDS) + " (default: status). `activate` takes a slot, a or b.")
+    wsl_usb.add_link_arguments(parser)
+    parser.add_argument("--trial", action="store_true", help="With activate: the slot is a trial, the app has 3 boots to confirm itself.")
+    ui.add_arguments(parser)
+    args = parser.parse_args()
+    ui.configure(args)
+    port_path, command, letter = parse_positionals(parser, list(args.paths))
+    if args.trial and command != "activate":
+        parser.error("--trial goes with activate")
+
+    if args.attach:
+        _, tty = wsl_usb.attach_pico(args, "is the bootloader running? reset the Pico, or pass --wait to give it time")
+        port_path = port_path or tty
+    if not port_path:
+        parser.error("provide a serial port (e.g. /dev/ttyACM0), or pass --attach")
+
+    log.heading("slot", command + (f" {letter}" if letter else ""))
+    with PosixSerial(port_path, args.baud) as port:
+        with log.phase("Device", "looking for the bootloader") as step:
+            proto_ver, app_base, app_max, page_size, sector_size = bootproto.sync_ping(port, args.wait, args.timeout, step)
+            step.ok(f"Pico on {log.value(port_path)} " + log.dim(f"(bootloader v{proto_ver})"))
+        log.debug(f"app_base=0x{app_base:08x} max={app_max // 1024} KB page={page_size} B sector={sector_size} B")
+
+        if command == "bootsel":
+            status, _ = send_command(port, CMD_BOOTSEL, 1, b"")
+            check_ok(status, "BOOTSEL")
+            log.phase("BOOTSEL").ok("the Pico rebooted into USB BOOTSEL mode", took=False)
+            return
+
+        table = read_table(port)
+        # A crash in any slot is "the app"; only an address below the first slot is the bootloader's.
+        lowest = min((slot["base"] for slot in table["slots"]), default=app_base) if table else app_base
+        bootproto.report_last_fault(port, lowest)
+        if table is None:
+            raise ToolError("this bootloader has no slot table", "reflash the bootloader")
+
+        if command == "ping":
+            print_table(table)
+            slots = list_slots(port)
+            if slots:
+                names = (f"{slot_name(i)} 0x{base:08x} ({size // 1024} KB)" for i, (base, size) in enumerate(slots))
+                log.note("Slots: " + ", ".join(log.value(name) for name in names))
+                # Listing retargets the bootloader; put it back on the slot it started with.
+                for index, (base, _) in enumerate(slots):
+                    if base == app_base:
+                        select_slot(port, index)
+            return
+        if command == "status":
+            print_table(table)
+            return
+
+        if command == "activate":
+            status, _ = send_command(port, CMD_ACTIVATE, 2, bytes([slot_letter(letter), 1 if args.trial else 0]))
+            check_ok(status, f"ACTIVATE {letter.upper()}")
+        elif command == "confirm":
+            status, _ = send_command(port, CMD_CONFIRM, 2, b"")
+            check_ok(status, "CONFIRM")
+        else:
+            status, _ = send_command(port, CMD_ROLLBACK, 2, b"")
+            check_ok(status, "ROLLBACK")
+        after = read_table(port)
+        if after:
+            print_table(after)
+        log.note("\nIt takes effect at the next boot: reset the board.")
+
+
+if __name__ == "__main__":
+    ui.run(main)

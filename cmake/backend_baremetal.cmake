@@ -11,10 +11,10 @@ set(SCRIPTS_DIR "${CONSULATE_ROOT}/scripts")
 
 # Image signing (docs/slot-table.md, "Signed images"). The bootloader checks signed images against CONSULATE_BOOT_PUBLIC_KEY;
 # every application's .rpimg is signed with CONSULATE_SIGNING_KEY. The defaults are the development key pair, which is
-# INSECURE on purpose (its private half is in the repository): make your own with scripts/internal/mkkey for anything
+# INSECURE on purpose (its private half is in the repository): make your own with scripts/rpimg keygen for anything
 # real. Set a variable to the empty string to leave signing out (the bootloader without a key, the images unsigned).
 set(CONSULATE_SIGNING_KEY "${CONSULATE_ROOT}/scripts/keys/dev.key" CACHE FILEPATH
-    "Ed25519 private key (see scripts/internal/mkkey) that signs the application .rpimg files; empty: unsigned")
+    "Ed25519 private key (see scripts/rpimg keygen) that signs the application .rpimg files; empty: unsigned")
 set(CONSULATE_BOOT_PUBLIC_KEY "${CONSULATE_ROOT}/libs/rp2040/boot/keys/dev.pub" CACHE FILEPATH
     "Ed25519 public key built into the bootloader; empty: the bootloader does not check signatures")
 option(CONSULATE_BOOT_REQUIRE_SIGNED "The bootloader refuses to install anything that is not signed with its key" OFF)
@@ -199,9 +199,9 @@ endfunction()
 # Defines, for one application, from one set of object files:
 #   <BaseName>App   -> output/<BaseName>App.bin   linked for slot A (0x10010000)
 #   <BaseName>AppB  -> output/<BaseName>AppB.bin  linked for slot B (0x10108000)
-#   output/<BaseName>App.rpimg  the relocatable image (scripts/internal/mkimage): slot A's build plus the list of address
+#   output/<BaseName>App.rpimg  the relocatable image (scripts/rpimg build): slot A's build plus the list of address
 #                               words that differ in slot B's build, so one file installs into either slot.
-# The two .bin files still work on their own; flash-uart picks the slot from the image's reset vector.
+# The two .bin files still work on their own; scripts/flash picks the slot from the image's reset vector.
 function(add_rp2040_bootloaded_app BASE_NAME)
   cmake_parse_arguments(APP "USB_STDIO;FAULT_REPORT" "" "SOURCES" ${ARGN})
 
@@ -273,9 +273,9 @@ function(add_rp2040_bootloaded_app BASE_NAME)
   endif()
   add_custom_command(
     OUTPUT "${RPIMG_FILE}"
-    COMMAND "${Python3_EXECUTABLE}" "${SCRIPTS_DIR}/internal/mkimage"
+    COMMAND "${Python3_EXECUTABLE}" "${SCRIPTS_DIR}/rpimg" build
             "$<TARGET_FILE:${BASE_NAME}App>" "$<TARGET_FILE:${BASE_NAME}AppB>" -o "${RPIMG_FILE}" ${SIGN_ARGS}
-    DEPENDS ${BASE_NAME}App ${BASE_NAME}AppB "${SCRIPTS_DIR}/internal/mkimage" "${SCRIPTS_DIR}/internal/rpimg.py"
+    DEPENDS ${BASE_NAME}App ${BASE_NAME}AppB "${SCRIPTS_DIR}/rpimg" "${SCRIPTS_DIR}/internal/rpimg.py"
             ${SIGN_DEPS}
     COMMENT "Relocatable image ${BASE_NAME}App.rpimg"
     VERBATIM

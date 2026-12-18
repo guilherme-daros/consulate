@@ -25,7 +25,7 @@
 // Lives in the first 48 KB of Flash (0x10000000..0x1000BFFF) and programs/boots applications in two slots:
 //   slot A  0x10010000..0x10107FFF  (992 KB)  built as <Name>App.bin
 //   slot B  0x10108000..0x101FFFFF  (992 KB)  built as <Name>AppB.bin
-// Apps run in place from flash, so an image is linked for exactly one slot; `flash-uart` picks the slot from the
+// Apps run in place from flash, so an image is linked for exactly one slot; `flash` picks the slot from the
 // image's reset vector.
 //
 // A slot table (two sectors at 0x1000C000, see rp2040/boot/SlotTable.hpp) records which slot is active and each slot's
@@ -44,7 +44,7 @@
 //
 // Host flasher:
 //   ./scripts/attach-serial --wait
-//   ./scripts/flash-uart /dev/ttyACM0 output/BlinkApp.bin --wait
+//   ./scripts/flash /dev/ttyACM0 output/BlinkApp.bin --wait
 
 namespace {
 

@@ -1,4 +1,4 @@
-"""scripts/ota-push against the real OTA receiver and updater (tests/tools/ota_sim.cpp) over a pseudo-terminal."""
+"""scripts/flash against the real OTA receiver and updater (tests/tools/ota_sim.cpp) over a pseudo-terminal."""
 
 import os
 import re
@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "internal"))
 import rpimg  # noqa: E402
 
-OTA_PUSH = ROOT / "scripts" / "ota-push"
+FLASH = ROOT / "scripts" / "flash"
 SIM = Path(os.environ.get("OTA_SIM", ""))
 BASE_A, BASE_B = 0x10010000, 0x10108000
 SEED = bytes(range(32))
@@ -43,7 +43,7 @@ def signed(image, seed=SEED, sign_digest=None):
     )
 
 
-class OtaPush(unittest.TestCase):
+class FlashOverOta(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -68,7 +68,7 @@ class OtaPush(unittest.TestCase):
 
     def push(self, path, *args, ok=True):
         result = subprocess.run(
-            [sys.executable, str(OTA_PUSH), self.port, str(path), *args], capture_output=True, text=True, timeout=120
+            [sys.executable, str(FLASH), self.port, str(path), *args], capture_output=True, text=True, timeout=120
         )
         if ok:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -118,9 +118,23 @@ class OtaPush(unittest.TestCase):
 
     def test_an_unsigned_image_is_not_sent(self):
         unsigned = self.write("plain.rpimg", rpimg.pack_rpimg(self.image))
-        refused = self.push(unsigned, ok=False)
+        refused = self.push(unsigned, "--via", "ota", ok=False)
         self.assertIn("not signed", refused.stderr)
         self.assertEqual(self.table()["B"][0], "empty")
+
+    def test_an_unsigned_image_aimed_at_a_board_without_a_bootloader_says_why_it_was_not_tried_over_ota(self):
+        unsigned = self.write("plain.rpimg", rpimg.pack_rpimg(self.image))
+        refused = self.push(unsigned, ok=False)
+        self.assertIn("no answer from the RP2040 UART bootloader", refused.stderr)
+        self.assertIn("OtaApp needs a signed one", refused.stderr)
+        self.assertEqual(self.table()["B"][0], "empty")
+
+    def test_the_probe_finds_the_ota_app_and_the_bootloader_only_mode_does_not(self):
+        signed_file = self.write("app.rpimg", signed(self.image))
+        refused = self.push(signed_file, "--via", "bootloader", ok=False)
+        self.assertIn("no answer from the RP2040 UART bootloader", refused.stderr)
+        result = self.push(signed_file)
+        self.assertIn("OtaApp answered", result.stdout)
 
     def test_half_a_frame_left_on_the_line_is_dropped(self):
         fd = os.open(self.port, os.O_RDWR | os.O_NOCTTY)

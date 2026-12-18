@@ -84,7 +84,7 @@ if(DEMO_BACKEND STREQUAL "baremetal")
   add_rp2040_bootloaded_app(AsyncConsole SOURCES async_console/Main.cpp     USB_STDIO)
   add_rp2040_bootloaded_app(AsyncMulticore SOURCES async_multicore/Main.cpp USB_STDIO)
   add_rp2040_bootloaded_app(Shell      SOURCES shell/Main.cpp               USB_STDIO FAULT_REPORT)
-  # Installs signed .rpimg files sent over USB (scripts/ota-push); needs the key the bootloader trusts.
+  # Installs signed .rpimg files sent over USB (scripts/flash); needs the key the bootloader trusts.
   if(CONSULATE_BOOT_PUBLIC_KEY)
     consulate_boot_public_key_header("${CONSULATE_BOOT_PUBLIC_KEY}" "${CMAKE_CURRENT_BINARY_DIR}/ota")
     add_rp2040_bootloaded_app(Ota      SOURCES ota/Main.cpp                 USB_STDIO)

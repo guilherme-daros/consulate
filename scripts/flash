@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""Puts firmware on a Pico, whatever state it is in: the file and the board decide how.
+
+  flash output/BlinkDemoBareMetal.uf2 --wait                # a board in BOOTSEL mode: copied through Windows PowerShell
+  flash /dev/ttyACM0 output/BlinkApp.bin                    # a board running the bootloader: erase, write, verify, boot
+  flash --attach --wait --monitor output/ShellApp.rpimg     # WSL2: attach the Pico, flash, re-attach the app, open a monitor
+  flash --attach --wait output/ShellApp.rpimg               # a running OtaApp answers instead of the bootloader: it is updated over USB
+
+A .uf2 goes to the BOOTSEL drive. A .bin or .rpimg goes over serial to whatever answers there: the bootloader
+(libs/rp2040/include/rp2040/boot/UartBootProtocol.hpp) or, for a signed .rpimg, the OTA demo app (OtaReceiver.hpp), told
+apart by a probe; --via bootloader|ota skips the probe. Slot table commands (status, confirm, rollback) are `slot`.
+
+Both serial paths install into the slot that is not running, as a trial over OTA (the app must confirm itself) and
+confirmed at once through the bootloader; --trial and --no-trial override that.
+"""
+
+import argparse
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "internal"))
+import bootflash  # noqa: E402
+import bootproto  # noqa: E402
+import monitor  # noqa: E402
+import ota  # noqa: E402
+import rpimg  # noqa: E402
+import uf2  # noqa: E402
+import ui  # noqa: E402
+import wsl_usb  # noqa: E402
+from serialport import PosixSerial  # noqa: E402
+from slots import list_slots, read_table  # noqa: E402
+from ui import ToolError, log  # noqa: E402
+
+PROBE_ROUNDS_WITHOUT_WAIT_S = 2.5  # how long to look for an answer when --wait is not given
+
+
+def split_paths(paths: list[str]) -> tuple[str | None, str]:
+    """Maps the positionals to (port, file): `[port] file`; the port is the argument that is a /dev node."""
+    if not paths or len(paths) > 2:
+        raise ValueError("expected [port] file")
+    if len(paths) == 2:
+        return paths[0], paths[1]
+    if paths[0].startswith("/dev/"):
+        raise ValueError("expected a file to flash after the port")
+    return None, paths[0]
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Flash a .uf2 (BOOTSEL drive), or a .bin / .rpimg (over serial, through the bootloader or an OtaApp).",
+        epilog="Slot table commands (--status, --confirm, --rollback, --activate) are in ./scripts/slot.",
+    )
+    parser.add_argument("paths", nargs="+", metavar="[port] file", help="the firmware file; a serial device (e.g. /dev/ttyACM0) "
+                        "before it, or --attach to find one. A .uf2 takes no port.")
+    wsl_usb.add_link_arguments(parser)
+    parser.add_argument("--via", choices=("auto", "bootloader", "ota"), default="auto",
+                        help="what is on the other end of the serial port (default: probe for both).")
+    parser.add_argument("-m", "--monitor", action="store_true",
+                        help="After the new app starts, wait for its USB serial port (re-attaching it with --attach) and open a monitor.")
+    parser.add_argument("--monitor-uart", action="store_true",
+                        help="Like --monitor, but watch the port used for flashing (an app that logs on UART0 through a USB-serial adapter).")
+    parser.add_argument("--slot", choices=("a", "b"), type=str.lower,
+                        help="Bootloader: check that the image belongs in this slot. Without it the slot is found from the image.")
+    parser.add_argument("--trial", action="store_true", help="Install as a trial: the app has 3 boots to confirm itself (rp2040::boot::confirm).")
+    parser.add_argument("--no-trial", action="store_true", help="Install as confirmed at once (the default through the bootloader).")
+    parser.add_argument("--no-boot", action="store_true", help="Bootloader: flash and verify, but stay in the bootloader.")
+    parser.add_argument("--no-activate", action="store_true", help="Bootloader: leave the slot table alone (the image will not boot at power-up).")
+    parser.add_argument("--force", action="store_true",
+                        help="Bootloader: overwrite the slot that is running. .uf2: flash a drive without INFO_UF2.TXT.")
+    parser.add_argument("-d", "--drive", metavar="LETTER", help=".uf2: the Windows drive letter of the BOOTSEL drive (default: detect it).")
+    ui.add_arguments(parser)
+    return parser
+
+
+def flash_uf2(args: argparse.Namespace, path: Path) -> None:
+    explicit = uf2.normalize_drive(args.drive) if args.drive else None
+    drive, label = uf2.wait_for_drive(explicit, args.timeout if args.wait else 0.0)
+    log.heading("flash", path.name)
+    log.phase("Drive").ok(f"{log.value(drive + ':')} " + log.dim(f"({label})"), took=False)
+    uf2.flash(path, drive, args.force)
+
+
+def probe_both(port: PosixSerial, wait: bool, timeout: float, step) -> tuple[str, tuple | None]:
+    """Asks the bootloader, then the OTA app, until one answers: returns ("bootloader", its ping) or ("ota", None). A
+    frame meant for one is half a frame for the other, so each probe is followed by a short wait for the device to drop it."""
+    deadline = time.monotonic() + (timeout if wait else PROBE_ROUNDS_WITHOUT_WAIT_S)
+    waiting = False
+    while True:
+        device = bootproto.try_ping(port)
+        if device is not None:
+            return "bootloader", device
+        time.sleep(0.25)
+        if ota.probe(port):
+            return "ota", None
+        time.sleep(0.25)
+        if time.monotonic() >= deadline:
+            raise ToolError(
+                "no answer from the board",
+                "is it running the bootloader (reset it, or pull GP14 low) or OtaApp? with --attach, add --wait",
+            )
+        if not waiting:
+            step.update("waiting for the bootloader or OtaApp to answer")
+            waiting = True
+
+
+def flash_serial(args: argparse.Namespace, port_path: str | None, path: Path, started_at: float) -> None:
+    raw = path.read_bytes()
+    if not raw:
+        raise ToolError(f"{path} is empty")
+    parsed = None
+    if raw[:4] == rpimg.MAGIC:
+        parsed = rpimg.parse_rpimg(raw)
+        problems = rpimg.check_image(parsed)
+        if problems:
+            raise ToolError(f"{path} is not a valid image: " + "; ".join(problems), "rebuild it with ./scripts/build --baremetal")
+    signed = parsed is not None and parsed.header.sig_id == rpimg.SIG_ED25519
+    if args.via == "ota" and not signed:
+        raise ToolError(
+            f"{path} cannot be pushed over OTA: " + ("it is not signed" if parsed else "it is not a .rpimg"),
+            "OtaApp only installs signed .rpimg files: build one with ./scripts/build --baremetal",
+        )
+    if args.via == "ota":
+        ways = {"ota"}
+    elif args.via == "bootloader" or not signed:
+        ways = {"bootloader"}
+    else:
+        ways = {"bootloader", "ota"}
+    unsigned_note = (
+        "\nan unsigned image can only go through the bootloader (OtaApp needs a signed one)"
+        if parsed is not None and not signed and args.via == "auto"
+        else ""
+    )
+
+    if args.attach:
+        _, tty = wsl_usb.attach_pico(args, "is the board running its bootloader or OtaApp? reset it, or pass --wait to give it time")
+        port_path = port_path or tty
+    if not port_path:
+        raise ToolError("no serial port to use", "give one (e.g. /dev/ttyACM0), or pass --attach")
+
+    log.heading("flash", path.name)
+    if parsed is not None and "ota" in ways:
+        log.note(
+            log.dim(
+                f"{ui.format_size(parsed.header.image_size)}, {ui.plural(parsed.header.reloc_count, 'relocation')}, "
+                f"build id 0x{parsed.header.build_id:08x}, key id 0x{parsed.header.key_id:08x}"
+            )
+            + "\n"
+        )
+    boots = False
+    with PosixSerial(port_path, args.baud) as port:
+        with log.phase("Device", "looking for the bootloader" if ways == {"bootloader"} else "looking for the board") as step:
+            device = None
+            if ways == {"bootloader"}:
+                try:
+                    device = bootproto.sync_ping(port, args.wait, args.timeout, step)
+                except ToolError as exc:
+                    raise ToolError(str(exc), exc.hint + unsigned_note) from None
+                kind = "bootloader"
+            elif ways == {"ota"}:
+                ota.wait_for_app(port, args.timeout if args.wait else 5.0, step)
+                kind = "ota"
+            else:
+                kind, device = probe_both(port, args.wait, args.timeout, step)
+            if kind == "ota":
+                step.ok(f"{log.value(port_path)} " + log.dim("(OtaApp answered)"), took=False)
+            else:
+                proto_ver, app_base, app_max, page_size, sector_size = device
+                step.ok(f"Pico on {log.value(port_path)} " + log.dim(f"(bootloader v{proto_ver})"))
+
+        if kind == "ota":
+            ota.push(port, parsed, trial=not args.no_trial)
+            log.done(
+                log.bold("Done") + f" in {time.monotonic() - started_at:.1f} s. The board resets into the new image"
+                + (" as a trial: it must confirm itself." if not args.no_trial else ".")
+            )
+            boots = True
+        else:
+            log.debug(f"app_base=0x{app_base:08x} max={app_max // 1024} KB page={page_size} B sector={sector_size} B")
+            table = read_table(port)
+            # A crash in any slot is "the app"; only an address below the first slot is the bootloader's.
+            lowest = min((slot["base"] for slot in table["slots"]), default=app_base) if table else app_base
+            bootproto.report_last_fault(port, lowest)
+            args.trial = args.trial and not args.no_trial
+            activated = bootflash.install(port, path, args, (app_base, app_max, page_size, sector_size), table)
+            log.done(log.bold("Done") + f" in {time.monotonic() - started_at:.1f} s." + (f" {activated}." if activated else ""))
+            boots = not args.no_boot
+
+    if (args.monitor or args.monitor_uart) and boots:
+        monitor.monitor_after_reset(
+            port_path,
+            baud=args.baud,
+            timeout=args.timeout,
+            attach=args.attach,
+            no_uac=args.no_uac,
+            uart=args.monitor_uart,
+            settle=monitor.BOOT_WINDOW_S if kind == "ota" else 0.0,
+        )
+
+
+def main() -> None:
+    parser = build_parser()
+    args = parser.parse_args()
+    ui.configure(args)
+    started_at = time.monotonic()
+
+    try:
+        port_path, file = split_paths(args.paths)
+    except ValueError as exc:
+        parser.error(str(exc))
+    path = Path(file)
+    if args.trial and args.no_trial:
+        parser.error("--trial and --no-trial exclude each other")
+    if args.trial and args.no_activate:
+        parser.error("--trial cannot be combined with --no-activate")
+    if not path.is_file():
+        raise ToolError(f"{path} does not exist", "build it with ./scripts/build --baremetal; the files are in output/")
+    suffix = path.suffix.lower()
+    if suffix == ".uf2":
+        if port_path or args.attach or args.monitor or args.monitor_uart:
+            parser.error("a .uf2 goes to the BOOTSEL drive: no serial port, --attach or --monitor (use ./scripts/monitor afterwards)")
+        try:
+            flash_uf2(args, path)
+        except ValueError as exc:  # a drive letter that is not one
+            parser.error(str(exc))
+    elif suffix in (".bin", ".rpimg"):
+        flash_serial(args, port_path, path, started_at)
+    else:
+        parser.error(f"{path.name}: expected a .uf2, .bin or .rpimg file")
+
+
+if __name__ == "__main__":
+    ui.run(main)

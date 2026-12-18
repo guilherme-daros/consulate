@@ -1,0 +1,135 @@
+"""scripts/monitor with a fake tio: which tool it starts and with what, and what it says when it cannot."""
+
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+os.environ.pop("FORCE_COLOR", None)  # the scripts are run in a pipe: plain lines, whatever the machine sets
+os.environ["NO_COLOR"] = "1"
+
+ROOT = Path(__file__).resolve().parents[2]
+MONITOR = ROOT / "scripts" / "monitor"
+sys.path.insert(0, str(ROOT / "scripts" / "internal"))
+import monitor as monitor_module  # noqa: E402
+import ui  # noqa: E402
+import wsl_usb  # noqa: E402
+
+
+class Monitor(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.tools = Path(self.tmp.name) / "bin"
+        self.tools.mkdir()
+        self.port = Path(self.tmp.name) / "ttyFAKE"
+        self.port.write_text("")
+
+    def install(self, name):
+        tool = self.tools / name
+        tool.write_text('#!/bin/sh\necho "started %s $@"\n' % name)
+        tool.chmod(tool.stat().st_mode | stat.S_IXUSR)
+
+    def run_script(self, *args):
+        env = {**os.environ, "PATH": str(self.tools)}
+        return subprocess.run([sys.executable, str(MONITOR), *args], capture_output=True, text=True, env=env, timeout=30)
+
+    def test_it_starts_tio_on_the_port_with_the_baud_rate(self):
+        self.install("tio")
+        result = self.run_script(str(self.port), "--baud", "9600")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"started tio --no-reconnect -b 9600 {self.port}", result.stdout)
+        self.assertIn(f"monitor  {self.port} @ 9600", result.stdout)
+
+    def test_it_falls_back_to_the_next_monitor_that_is_installed(self):
+        self.install("picocom")
+        self.assertIn(f"started picocom -b 115200 {self.port}", self.run_script(str(self.port)).stdout)
+
+    def test_no_monitor_installed_says_how_to_get_one(self):
+        result = self.run_script(str(self.port))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no serial monitor", result.stderr)
+        self.assertIn("sudo apt install tio", result.stderr)
+
+    def test_a_port_that_is_not_there_is_named(self):
+        self.install("tio")
+        result = self.run_script(str(self.port) + "-nope")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("does not exist", result.stderr)
+
+    def test_without_a_port_or_attach_it_is_a_usage_error(self):
+        result = self.run_script()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--attach", result.stderr)
+
+
+class AfterReset(unittest.TestCase):
+    """monitor_after_reset with the usbipd parts replaced by fakes: the retry logic, without a board."""
+
+    def setUp(self):
+        self.launched = []
+        self.attaches = []
+        for target, name, value in (
+            (wsl_usb, "find_usbipd", lambda: "usbipd"),
+            (wsl_usb, "wait_for_device", lambda *args, **kwargs: object()),
+            (monitor_module, "launch_monitor", lambda tty, baud: self.launched.append((tty, baud))),
+        ):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        sleeper = mock.patch.object(monitor_module.time, "sleep", lambda seconds: None)  # no real waiting between retries
+        sleeper.start()
+        self.addCleanup(sleeper.stop)
+        quiet = mock.patch.object(ui.log, "quiet", True)
+        quiet.start()
+        self.addCleanup(quiet.stop)
+
+    def attach_with(self, function):
+        patcher = mock.patch.object(wsl_usb, "attach_device", function)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_device_that_re_enumerates_is_attached_again(self):
+        def attach(usbipd, dev, allow_uac=True):
+            self.attaches.append(dev)
+            if len(self.attaches) < 3:
+                raise ui.ToolError("usbipd could not attach 2-2", "try again")
+            return "/dev/ttyACM0"
+
+        self.attach_with(attach)
+        monitor_module.monitor_after_reset("/nonexistent/ttyACM0", baud=9600, timeout=30, attach=True)
+        self.assertEqual(len(self.attaches), 3)
+        self.assertEqual(self.launched, [("/dev/ttyACM0", 9600)])
+
+    def test_it_gives_up_with_the_attach_error_when_the_time_is_up(self):
+        def attach(usbipd, dev, allow_uac=True):
+            raise ui.ToolError("usbipd could not attach 2-2", "try again")
+
+        self.attach_with(attach)
+        with self.assertRaises(ui.ToolError) as caught:
+            monitor_module.monitor_after_reset("/nonexistent/ttyACM0", baud=9600, timeout=0.0, attach=True)
+        self.assertIn("could not attach", str(caught.exception))
+        self.assertEqual(self.launched, [])
+
+    def test_a_missing_device_on_windows_says_what_to_check(self):
+        patcher = mock.patch.object(wsl_usb, "wait_for_device", lambda *args, **kwargs: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        with self.assertRaises(ui.ToolError) as caught:
+            monitor_module.monitor_after_reset("/nonexistent/ttyACM0", baud=9600, timeout=0.0, attach=True)
+        self.assertIn("USB serial", caught.exception.hint)
+
+    def test_without_attach_it_waits_for_the_port_to_come_back(self):
+        with tempfile.TemporaryDirectory() as directory:
+            port = Path(directory) / "ttyACM0"
+            port.write_text("")
+            monitor_module.monitor_after_reset(str(port), baud=115200, timeout=5, uart=True)
+            self.assertEqual(self.launched, [(str(port), 115200)])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -54,7 +54,7 @@ The next image to run reports it:
 
 - The shell demo prints it when a terminal connects (`*** HardFault; the board was rebooted`, then the registers).
 - The UART bootloader (`UartBootloaderDemoBareMetal`, which opts in too) serves it to the host with the `Fault` command
-  (0x07), and `scripts/flash-uart` prints it on connect, so an app that crashes and reboots into the bootloader shows
+  (0x07), and `scripts/flash` prints it on connect, so an app that crashes and reboots into the bootloader shows
   up at the next flash. Erasing the app slot clears it, since it described the old image. An app that does not read the
   record leaves it for the next image, so a stale report can show again until it is erased or read.
 

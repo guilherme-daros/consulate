@@ -12,7 +12,7 @@
 #include "rp2040/boot/OtaUpdate.hpp"
 
 // A byte-stream front end for OtaUpdater: the host pushes a signed .rpimg as frames, the device answers each with one
-// status byte. It is the transport the OTA demo uses over USB CDC (scripts/ota-push is the other end), and the shape
+// status byte. It is the transport the OTA demo uses over USB CDC (scripts/flash is the other end), and the shape
 // any real transport (a socket, a UART bridge) can copy: it holds no I/O, you feed it bytes and send back its replies.
 //
 //   frame   = tag (1 byte) | payload length (u16, little-endian, at most kMaxPayload) | payload
