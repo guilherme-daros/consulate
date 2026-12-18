@@ -132,17 +132,11 @@ class AfterReset(unittest.TestCase):
             real_wait = wsl_usb.wait_until_gone
 
             def gone(path, timeout_s):
+                threading.Timer(0.05, port.unlink).start()
                 real_wait(path, timeout_s)
                 seen.append(os.path.exists(path))  # it only returns once the node is really gone
+                port.write_text("")  # the app's port comes back, with no timing to starve on a loaded machine
 
-            def bring_back():
-                port.write_text("")
-
-            def take_away():
-                port.unlink()
-                threading.Timer(0.1, bring_back).start()
-
-            threading.Timer(0.05, take_away).start()
             with mock.patch.object(wsl_usb, "wait_until_gone", gone):
                 monitor_module.monitor_after_reset(str(port), baud=115200, timeout=5)
             self.assertEqual(seen, [False])
