@@ -10,3 +10,7 @@
 ## Hardware Safety
 - Never use RP2040 APB atomic aliases (`+0x1000..+0x3000`) on non-APB buses (`SIO` `0xd0000000`, `PPB` `0xe0000000`, `SSI` `0x18000000`, `USB_DEVICE_DPRAM` `0x50100000`); keep those registers on `mmio::access::{Fifo, WO, RO}`.
 - Any code executing while XIP Flash is disabled (erase/program) must live in `.time_critical.*` (SRAM) with interrupts disabled (`ScopedIrqDisable`).
+
+## Host Scripts
+- Scripts print through `scripts/internal/ui.py` (steps with `[ ok ]`/`[fail]` tags, `error:` with a `hint:`, tables), never bare `print` for status. ASCII only, no emoji or box-drawing characters. Colour is for status only and must degrade to plain text; add `ui.add_arguments(parser)` for `-v`, `-q` and `--no-color`.
+- Standard library only. Keep the strings the tests match (`tests/scripts/`) stable, and give every error a hint when there is something to try.
