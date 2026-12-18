@@ -109,7 +109,12 @@ int main() {
     }
 
     if (reboot_at.has_value() && now >= *reboot_at) {
+      // Once: reboot() restarts the countdown every time it is called, so calling it from the loop would keep pushing
+      // the reset 50 ms into the future. Then just keep USB serviced until the watchdog fires.
       rp2040::hal::Watchdog{}.reboot(50u);
+      while (true) {
+        usb.poll();
+      }
     }
 
     // 200 ms steps in a 2.4 s cycle: a flash at step 0, and at step 2 for slot B.
