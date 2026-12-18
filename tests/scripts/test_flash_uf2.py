@@ -8,6 +8,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+os.environ.pop("FORCE_COLOR", None)  # the scripts are run in a pipe: plain lines, whatever the machine sets
+os.environ["NO_COLOR"] = "1"
+
 ROOT = Path(__file__).resolve().parents[2]
 FLASH_UF2 = ROOT / "scripts" / "flash-uf2"
 
@@ -42,7 +45,6 @@ class FlashUf2(unittest.TestCase):
 
     def run_script(self, *args, mode="ok"):
         env = {**os.environ, "PATH": self.tools + os.pathsep + os.environ["PATH"], "FAKE_PICO": mode}
-        env.pop("NO_COLOR", None)
         return subprocess.run([sys.executable, str(FLASH_UF2), *args], capture_output=True, text=True, env=env, timeout=60)
 
     def test_a_flash_is_a_few_steps_and_a_done_line(self):

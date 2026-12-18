@@ -1,5 +1,6 @@
 """Tests for scripts/internal/rpimg.py (the .rpimg format), mkimage's pairing logic and rpimg-inspect."""
 
+import os
 import json
 import struct
 import subprocess
@@ -7,6 +8,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+os.environ.pop("FORCE_COLOR", None)  # the scripts are run in a pipe: plain lines, whatever the machine sets
+os.environ["NO_COLOR"] = "1"
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "internal"))

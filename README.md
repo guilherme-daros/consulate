@@ -151,7 +151,7 @@ A failure goes to stderr and says what to do next; the step that failed is marke
    hint:  the signature does not match the image: build with the private key that matches the key in the app
 ```
 
-- `-v` also shows what the tools underneath say (usbipd, cmake, ninja); `-q` shows only warnings and errors.
+- `-v` also shows what the tools underneath say (usbipd, cmake, ninja); `-q` shows only warnings, errors and the result (a table or a report); `-q` wins over `-v`.
 - `NO_COLOR=1` or `--no-color` turns colour off, `FORCE_COLOR=1` turns it on in a pipe.
 - `./scripts/build` logs cmake, ninja and ctest to `build/<step>.log` and shows the excerpt of a failing step; `--raw`
   streams everything as before, and so does a build with `CI` set (GitHub Actions does), so CI logs keep every line.

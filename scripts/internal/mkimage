@@ -29,7 +29,9 @@ def main() -> None:
     parser.add_argument("--build-id", type=lambda v: int(v, 0), default=None,
                         help="build id (u32, default: image CRC32)")
     parser.add_argument("--key", type=Path, help="sign with this Ed25519 private key file (see mkkey)")
+    ui.add_arguments(parser)
     args = parser.parse_args()
+    ui.configure(args)
 
     a = rpimg.elf_flat_image(Path(args.elf_a).read_bytes())
     b = rpimg.elf_flat_image(Path(args.elf_b).read_bytes())

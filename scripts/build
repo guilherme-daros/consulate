@@ -44,6 +44,10 @@ def failure_excerpt(lines: list[str]) -> list[str]:
     """What to show of a failed step: from the first thing that looks like the cause to the end (at most a screenful),
     without the echoed command lines."""
     start = next((i for i, line in enumerate(lines) if "FAILED:" in line or "error:" in line or "Error " in line), None)
+    # A test failure: GoogleTest's own report (and the [ RUN ] line naming the test) comes before ctest's summary.
+    failure = next((i for i, line in enumerate(lines) if ": Failure" in line or "***Exception" in line), None)
+    if failure is not None and (start is None or failure < start):
+        start = failure - 1 if failure > 0 and "[ RUN" in lines[failure - 1] else failure
     if start is None:
         start = max(0, len(lines) - EXCERPT_LINES)
     return [line for line in lines[start:] if not is_command_line(line)][:EXCERPT_LINES]
@@ -102,6 +106,10 @@ def test_summary(done: int, total: int, warnings: int, lines: list[str]) -> str:
 def clean():
     if RAW:
         print("Deleting build folders")
+        for folder in (BUILD_ROOT, "output", ".bin"):
+            if os.path.exists(folder):
+                shutil.rmtree(folder)
+        return
     with log.phase("Clean", "deleting build folders") as step:
         for folder in (BUILD_ROOT, "output", ".bin"):
             if os.path.exists(folder):
@@ -222,7 +230,7 @@ def main():
 
     args = parser.parse_args()
     ui.configure(args)
-    RAW = args.raw or bool(os.environ.get("CI"))
+    RAW = args.raw or os.environ.get("CI", "").lower() not in ("", "0", "false", "no")
 
     if args.clean:
         clean()

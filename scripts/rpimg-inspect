@@ -116,7 +116,9 @@ def main() -> None:
     )
     parser.add_argument("--pubkey", type=Path, help="also require a valid signature by this public key file")
     parser.add_argument("-o", "--output", type=Path, help="with --rebase: write the rebased image here")
+    ui.add_arguments(parser)
     args = parser.parse_args()
+    ui.configure(args)
     if args.output and args.rebase is None:
         parser.error("-o goes with --rebase")
     if args.rebase is not None and len(args.files) != 1:

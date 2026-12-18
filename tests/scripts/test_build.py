@@ -8,6 +8,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+os.environ.pop("FORCE_COLOR", None)  # the scripts are run in a pipe: plain lines, whatever the machine sets
+os.environ["NO_COLOR"] = "1"
+
 BUILD = Path(__file__).resolve().parents[2] / "scripts" / "build"
 
 FAKE_CMAKE = """#!/usr/bin/env python3
@@ -30,6 +33,10 @@ FAKE_CTEST = """#!/usr/bin/env python3
 import os, sys
 print("Test project /somewhere")
 if os.environ.get("FAKE_FAIL") == "test":
+    print("[ RUN      ] Widget.Breaks")
+    print("widget_test.cpp:42: Failure")
+    print("Expected equality of these values: 3 and 4")
+    print("[  FAILED  ] Widget.Breaks (0 ms)")
     print("The following tests FAILED:")
     print("\\t  3 - Widget.Breaks (Failed)")
     print("0% tests passed, 1 tests failed out of 12")
@@ -55,7 +62,6 @@ class Build(unittest.TestCase):
     def run_build(self, *args, **env):
         environment = {**os.environ, "PATH": self.tools + os.pathsep + os.environ["PATH"], **env}
         environment.pop("CI", None)
-        environment.pop("NO_COLOR", None)
         environment.update({k: v for k, v in env.items()})
         return subprocess.run(
             [sys.executable, str(BUILD), *args], cwd=self.work, capture_output=True, text=True, env=environment, timeout=60
@@ -94,6 +100,8 @@ class Build(unittest.TestCase):
         self.assertEqual(result.returncode, 8)
         self.assertIn("[fail] Test", result.stdout)
         self.assertIn("Widget.Breaks", result.stderr)
+        self.assertIn("widget_test.cpp:42: Failure", result.stderr)
+        self.assertIn("Expected equality of these values", result.stderr)
 
     def test_raw_streams_everything_and_prints_no_steps(self):
         result = self.run_build("--tests", "--raw")
@@ -111,6 +119,16 @@ class Build(unittest.TestCase):
         result = self.run_build("--tests", "-v")
         self.assertIn("Building CXX object a.o", result.stdout)
         self.assertIn("[ ok ] Compile", result.stdout)
+
+    def test_raw_clean_prints_what_it_always_did(self):
+        (self.work / "build").mkdir()
+        result = self.run_build("--clean", CI="true")
+        self.assertEqual(result.stdout, "Deleting build folders\n")
+
+    def test_ci_set_to_false_or_zero_is_not_ci(self):
+        for value in ("false", "0"):
+            result = self.run_build("--tests", CI=value)
+            self.assertIn("[ ok ] Test", result.stdout, value)
 
     def test_clean_deletes_the_folders(self):
         (self.work / "build").mkdir()
