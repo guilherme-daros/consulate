@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Pushes a signed .rpimg to a running OtaApp (demo/ota) over USB serial: an over-the-air style update.
+
+  ota-push /dev/ttyACM0 output/ShellApp.rpimg     # installs into the slot that is not running, as a trial, resets
+  ota-push --attach --wait output/ShellApp.rpimg  # WSL2: attach the Pico with usbipd first
+  ota-push --attach --wait --monitor output/ShellApp.rpimg    # ... and open a serial monitor on the new app
+  ota-push app.rpimg --no-trial                   # confirmed at once instead of a trial
+
+The device (rp2040/boot/OtaReceiver.hpp) checks the signature itself with the key built into the app; this script only
+frames the file: the header prefix, the relocation offsets, the image in 512-byte pieces, then the signature. The image
+must be signed (the build signs every .rpimg with the development key unless CONSULATE_SIGNING_KEY says otherwise).
+Standard library only.
+"""
+
+import argparse
+import importlib.machinery
+import importlib.util
+import struct
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "internal"))
+import rpimg  # noqa: E402
+
+CHUNK = 512  # the device's frame payload limit
+
+STATUS_NAMES = {
+    0x00: "Ok",
+    0x01: "NoTable (this app was not started by the bootloader)",
+    0x02: "NoSlot",
+    0x03: "SlotBusy (the other slot is the only way back from a trial)",
+    0x04: "BadHeader",
+    0x05: "WrongKey (the image is signed by a key this device does not trust)",
+    0x06: "TooLarge (the image does not fit the slot)",
+    0x07: "BadRelocs",
+    0x08: "BadState (out of order, or the slot table changed)",
+    0x09: "TooMuchData",
+    0x0A: "Incomplete",
+    0x0B: "FlashFailed",
+    0x0C: "TableFailed",
+    0x0D: "BadSignature (the signature does not match the image)",
+    0x0E: "BadImage (no sane vector table)",
+    0xF0: "BadFrame",
+    0xF1: "TooManyRelocs (more relocation offsets than the device can hold)",
+    0xF2: "BadOrder",
+}
+
+
+def load_script(name: str):
+    """Imports a sibling script that has no .py extension."""
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), str(HERE / name))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+class DeviceError(Exception):
+    pass
+
+
+def exchange(port, tag: str, payload: bytes = b"", timeout: float = 5.0) -> int:
+    """Sends one frame and returns the device's one-byte reply."""
+    port.write_all(struct.pack("<cH", tag.encode(), len(payload)) + payload)
+    return port.read_exact(1, timeout)[0]
+
+
+def expect_ok(port, what: str, tag: str, payload: bytes = b"", timeout: float = 5.0) -> None:
+    status = exchange(port, tag, payload, timeout)
+    if status != 0:
+        raise DeviceError(f"{what}: {STATUS_NAMES.get(status, f'status 0x{status:02x}')}")
+
+
+def wait_for_app(port, timeout: float) -> None:
+    """Pings (an 'abort' frame, which is harmless) until an OtaApp answers. A terminal that just opened the port may
+    have left a half-sent frame behind; the device drops it after 200 ms, so a failed try is followed by a short wait."""
+    deadline = time.monotonic() + timeout
+    printed = False
+    while True:
+        port.flush_input()
+        try:
+            if exchange(port, "A", timeout=0.5) == 0:
+                return
+        except TimeoutError:
+            pass
+        if time.monotonic() >= deadline:
+            raise DeviceError("no answer: is the board running OtaApp (output/OtaApp.rpimg), and is this its port?")
+        if not printed:
+            print("Waiting for OtaApp...")
+            printed = True
+        time.sleep(0.3)
+
+
+def push(port, parsed, trial: bool, timeout: float) -> None:
+    header, relocs = parsed.header, parsed.relocs
+    wait_for_app(port, timeout)
+
+    expect_ok(port, "header", "P", parsed.raw_header[:64])
+    per_frame = CHUNK // 4
+    for at in range(0, len(relocs), per_frame):
+        piece = relocs[at : at + per_frame]
+        expect_ok(port, "relocation offsets", "R", struct.pack(f"<{len(piece)}I", *piece))
+    print(f"Erasing the other slot for {header.image_size} bytes (this takes a moment)...")
+    started = time.monotonic()
+    expect_ok(port, "start", "S", timeout=30.0)
+    print(f"Erased in {time.monotonic() - started:.2f}s.")
+
+    started = time.monotonic()
+    image = parsed.image
+    for at in range(0, len(image), CHUNK):
+        expect_ok(port, f"write @ 0x{at:06x}", "W", image[at : at + CHUNK])
+        done = min(at + CHUNK, len(image))
+        sys.stdout.write(f"\rSending: {done}/{len(image)} bytes ({done * 100 // len(image)}%)")
+        sys.stdout.flush()
+    elapsed = time.monotonic() - started
+    print(f"\nSent in {elapsed:.2f}s ({len(image) / max(elapsed, 1e-3) / 1024.0:.1f} KB/s).")
+
+    print("Checking the signature on the device...")
+    started = time.monotonic()
+    expect_ok(port, "finish", "F", header.signature + bytes([1 if trial else 0]), timeout=30.0)
+    print(f"Signature OK, installed ({time.monotonic() - started:.2f}s on the device).")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Push a signed .rpimg to a running OtaApp over USB serial.")
+    parser.add_argument("paths", nargs="+", metavar="[port] image.rpimg", help="serial device (not with --attach) and the .rpimg")
+    parser.add_argument("-a", "--attach", action="store_true", help="WSL2: attach the Pico from Windows with usbipd first")
+    parser.add_argument("-m", "--monitor", action="store_true", help="after the reset, open a serial monitor on the new app")
+    parser.add_argument("-w", "--wait", action="store_true", help="with --attach: wait for the device to appear")
+    parser.add_argument("--timeout", type=float, default=30.0, help="seconds to wait for the device (default: 30)")
+    parser.add_argument("--no-trial", action="store_true", help="make the new image confirmed at once instead of a trial")
+    parser.add_argument("--no-uac", action="store_true", help="with --attach: no Windows UAC prompt for `usbipd bind`")
+    parser.add_argument("--baud", type=int, default=115200, help="monitor baud rate (default: 115200)")
+    args = parser.parse_args()
+
+    if len(args.paths) > 2:
+        parser.error("expected [port] image.rpimg")
+    image_path = Path(args.paths[-1])
+    port_path = args.paths[0] if len(args.paths) == 2 else None
+
+    parsed = rpimg.parse_rpimg(image_path.read_bytes())
+    problems = rpimg.check_image(parsed)
+    if parsed.header.sig_id != rpimg.SIG_ED25519:
+        problems.append("the image is not signed (the device only installs signed images)")
+    if problems:
+        raise SystemExit(f"{image_path}: " + "; ".join(problems))
+    print(
+        f"{image_path.name}: {parsed.header.image_size} bytes, {parsed.header.reloc_count} relocations, "
+        f"build id 0x{parsed.header.build_id:08x}, key id 0x{parsed.header.key_id:08x}"
+    )
+
+    flash_uart = load_script("flash-uart")
+    attach, usbipd = None, ""
+    if args.attach:
+        attach = flash_uart.load_attach_serial()
+        usbipd = attach.find_usbipd()
+        dev = attach.wait_for_device(usbipd, None, None, args.timeout if args.wait else 0.0)
+        if dev is None:
+            raise SystemExit("No Raspberry Pi USB serial device found on Windows (is OtaApp running?)")
+        print(f"Found {dev.busid} ({dev.vidpid}) [{dev.state_label}]: {dev.description}")
+        tty = attach.attach_device(usbipd, dev, allow_uac=not args.no_uac)
+        if not tty:
+            raise SystemExit("The Pico attached, but no serial device node appeared")
+        port_path = port_path or tty
+    if not port_path:
+        parser.error("provide a serial port (e.g. /dev/ttyACM0), or pass --attach")
+
+    with flash_uart.PosixSerial(port_path, args.baud) as port:
+        try:
+            push(port, parsed, trial=not args.no_trial, timeout=args.timeout if args.wait else 5.0)
+        except (DeviceError, TimeoutError) as exc:
+            raise SystemExit(f"Error: {exc}")
+
+    print("The board resets into the new image" + (" as a trial (it must confirm itself)." if not args.no_trial else "."))
+    if args.monitor:
+        monitor_args = argparse.Namespace(
+            attach=args.attach, monitor_uart=False, timeout=args.timeout, no_uac=args.no_uac, baud=args.baud
+        )
+        flash_uart.open_monitor(monitor_args, port_path, attach, usbipd)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        sys.exit(130)

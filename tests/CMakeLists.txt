@@ -58,6 +58,7 @@ add_executable(consulate-rp2040-tests
   rp2040/TestUsbDevice.cpp
   rp2040/TestUartBootloader.cpp
   rp2040/TestOtaUpdate.cpp
+  rp2040/TestOtaReceiver.cpp
   rp2040/TestSigning.cpp
   rp2040/TestSlotTable.cpp
   rp2040/TestWatchdogAndRtc.cpp
@@ -137,5 +138,11 @@ if(Python3_FOUND)
     add_test(NAME scripts.flash_uart_e2e COMMAND "${Python3_EXECUTABLE}"
              "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_flash_uart_e2e.py")
     set_tests_properties(scripts.flash_uart_e2e PROPERTIES ENVIRONMENT "BOOTLOADER_SIM=$<TARGET_FILE:bootloader-sim>")
+    add_executable(ota-sim tools/ota_sim.cpp)
+    target_link_libraries(ota-sim PRIVATE consulate::rp2040)
+    target_compile_options(ota-sim PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    add_test(NAME scripts.ota_push_e2e COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_ota_push_e2e.py")
+    set_tests_properties(scripts.ota_push_e2e PROPERTIES ENVIRONMENT "OTA_SIM=$<TARGET_FILE:ota-sim>")
   endif()
 endif()
