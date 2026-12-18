@@ -1,0 +1,306 @@
+"""Terminal output shared by the host scripts (standard library only).
+
+One look for every tool: a heading, then one line per step with a status tag, a short label, its values and how long
+it took, and errors that say what to do next. ASCII only.
+
+    flash-uart  ShellApp.rpimg -> slot B
+
+     [ ok ] Device     Pico on /dev/ttyACM0 (bootloader v2)
+     [ ok ] Erase      8 sectors                                  0.32 s
+     [ .. ] Write      18.4 KB  [###########---------]  59%
+
+Colour means status, never decoration: green is done, yellow a warning or something in progress, red a failure, cyan a
+value (an address, a path), grey detail, bold a heading or the result that matters. Colour and the in-place rewriting of
+a running step happen only on a terminal; a pipe or a log file gets the same lines, one per finished step, without
+escape codes. NO_COLOR turns colour off, FORCE_COLOR turns it on, --no-color does the first.
+
+    log = ui.log                      # the shared instance
+    ui.add_arguments(parser)          # -v / --verbose, -q / --quiet, --no-color
+    ui.configure(args)                # after parse_args()
+
+    log.heading("flash-uart", "app.bin", "slot B")
+    with log.phase("Erase") as step:
+        ...
+        step.ok("8 sectors")          # the time it took is added; leaving the block without it marks the step failed
+    log.error("the signature does not match", hint="build with the key the bootloader trusts")
+"""
+
+import argparse
+import os
+import re
+import sys
+import time
+
+_STYLES = {"bold": "1", "dim": "90", "red": "31", "green": "32", "yellow": "33", "cyan": "36"}
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+LABEL_WIDTH = 10  # the step names ("Signature", "Activate") fit in this
+TIMING_COLUMN = 58  # where a step's time starts, when the line before it is shorter
+
+_TAGS = {
+    "run": ("[ .. ]", "dim"),
+    "ok": ("[ ok ]", "green"),
+    "warn": ("[warn]", "yellow"),
+    "fail": ("[fail]", "red"),
+    "skip": ("[skip]", "dim"),
+}
+
+
+def visible_len(text: str) -> int:
+    """The width of `text` on screen: escape codes take no room."""
+    return len(_ANSI.sub("", text))
+
+
+def wants_color(stream, env=None) -> bool:
+    """Colour on a terminal, unless NO_COLOR (any value) or TERM=dumb; FORCE_COLOR (not 0) turns it on anywhere."""
+    env = os.environ if env is None else env
+    if env.get("NO_COLOR"):
+        return False
+    if env.get("FORCE_COLOR") not in (None, "", "0"):
+        return True
+    return _is_terminal(stream) and env.get("TERM") != "dumb"
+
+
+def _is_terminal(stream) -> bool:
+    try:
+        return bool(stream.isatty())
+    except (AttributeError, ValueError):
+        return False
+
+
+def format_duration(seconds: float) -> str:
+    return f"{seconds:.2f} s" if seconds < 10 else f"{seconds:.1f} s"
+
+
+def format_size(count: int) -> str:
+    """31248 -> '31.2 KB' (1 KB = 1024 B), small sizes in bytes."""
+    return f"{count} B" if count < 1024 else f"{count / 1024.0:.1f} KB"
+
+
+class Phase:
+    """One step of a run. Finish it with ok / warn / fail / skip; as a context manager it is marked failed if the block
+    ends with an exception that nobody finished it for (the exception goes on to whoever reports it)."""
+
+    def __init__(self, log: "Ui", label: str, detail: str) -> None:
+        self._log = log
+        self.label = label
+        self.detail = detail
+        self.started = time.monotonic()
+        self.finished = False
+        self._percent = -1
+
+    def __enter__(self) -> "Phase":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        if not self.finished:
+            self.fail("interrupted" if exc_type is KeyboardInterrupt else "failed")
+        return False
+
+    def update(self, detail: str) -> None:
+        """Changes what a running step says (a live terminal rewrites the line; a pipe says nothing yet)."""
+        self.detail = detail
+        self._log._redraw()
+
+    def progress(self, done: int, total: int, text: str = "") -> None:
+        """A running step with a bar. Redrawn only when the percentage moves."""
+        percent = 100 if total <= 0 else min(100, done * 100 // total)
+        if percent != self._percent:
+            self._percent = percent
+            self.update(f"{text}  {self._log.bar(done, total, 'yellow')} {percent:3d}%".strip())
+
+    def ok(self, detail: str = "", took: bool = True) -> None:
+        self._finish("ok", detail, took)
+
+    def warn(self, detail: str = "", took: bool = True) -> None:
+        self._finish("warn", detail, took)
+
+    def fail(self, detail: str = "", took: bool = False) -> None:
+        self._finish("fail", detail, took)
+
+    def skip(self, detail: str = "") -> None:
+        self._finish("skip", detail, False)
+
+    def _finish(self, kind: str, detail: str, took: bool) -> None:
+        if self.finished:
+            return
+        self.finished = True
+        elapsed = time.monotonic() - self.started if took else None
+        self._log._finish_phase(self, kind, detail or self.detail, elapsed)
+
+
+class Ui:
+    def __init__(self, out=None, err=None, *, color=None, verbose: bool = False, quiet: bool = False, live=None):
+        self.out = sys.stdout if out is None else out
+        self.err = sys.stderr if err is None else err
+        self.color_out = wants_color(self.out) if color is None else color
+        self.color_err = wants_color(self.err) if color is None else color
+        # A running step is rewritten in place only where there is a terminal to rewrite.
+        self.live = (_is_terminal(self.out) and os.environ.get("TERM") != "dumb") if live is None else live
+        self.verbose = verbose
+        self.quiet = quiet
+        self._running = None  # the Phase whose line is on screen without a newline
+
+    # ---- styling -----------------------------------------------------------------------------------------------------
+
+    def paint(self, text, *styles: str, err: bool = False) -> str:
+        text = str(text)
+        enabled = self.color_err if err else self.color_out
+        if not enabled or not styles:
+            return text
+        codes = ";".join(_STYLES[s] for s in styles)
+        return f"\x1b[{codes}m{text}\x1b[0m"
+
+    def value(self, text) -> str:
+        """An address, path, size or other value the eye looks for."""
+        return self.paint(text, "cyan")
+
+    def dim(self, text) -> str:
+        return self.paint(text, "dim")
+
+    def bold(self, text) -> str:
+        return self.paint(text, "bold")
+
+    def bar(self, done: int, total: int, style: str = "green", width: int = 20) -> str:
+        filled = width if total <= 0 else min(width, done * width // total)
+        return self.paint("[" + "#" * filled + "-" * (width - filled) + "]", style)
+
+    # ---- plain lines -------------------------------------------------------------------------------------------------
+
+    def _write(self, text: str, stream) -> None:
+        """A whole line, kept clear of a running step's line."""
+        running = self._running
+        if running is not None and self.live:
+            self.out.write("\r\x1b[K")
+        stream.write(text + "\n")
+        if running is not None and self.live:
+            self.out.write(self._phase_line("run", running.label, running.detail, None))
+        stream.flush()
+        if stream is not self.out:
+            self.out.flush()
+
+    def heading(self, tool: str, subject: str = "", target: str = "") -> None:
+        if self.quiet:
+            return
+        line = self.bold(tool)
+        if subject:
+            line += "  " + self.value(subject)
+        if target:
+            line += " -> " + self.bold(target)
+        self._write(line + "\n", self.out)
+
+    def note(self, text: str = "") -> None:
+        if not self.quiet:
+            self._write(text, self.out)
+
+    def done(self, text: str) -> None:
+        """The closing line of a run: what is now true."""
+        if not self.quiet:
+            self._write("\n" + text, self.out)
+
+    def debug(self, text: str) -> None:
+        """Detail from the tools underneath (usbipd, cmake); only with -v."""
+        if self.verbose:
+            self._write("       " + self.dim(text), self.out)
+
+    def warn(self, text: str, hint: str = "") -> None:
+        self._write(" " + self.paint("[warn]", "yellow", err=True) + " " + text, self.err)
+        if hint:
+            self._write("        " + self.paint("hint:", "yellow", "bold", err=True) + " " + hint, self.err)
+
+    def error(self, message: str, hint: str = "") -> None:
+        """A failure, on stderr: what happened and, if known, what to do about it."""
+        lines = str(message).splitlines() or [""]
+        self._write(
+            "   " + self.paint("error:", "red", "bold", err=True) + " " + lines[0],
+            self.err,
+        )
+        for extra in lines[1:]:
+            self._write("          " + extra, self.err)
+        if hint:
+            first, *rest = hint.splitlines() or [""]
+            self._write("   " + self.paint("hint:", "yellow", "bold", err=True) + "  " + first, self.err)
+            for extra in rest:
+                self._write("          " + extra, self.err)
+
+    # ---- steps -------------------------------------------------------------------------------------------------------
+
+    def phase(self, label: str, detail: str = "") -> Phase:
+        step = Phase(self, label, detail)
+        if not self.quiet and self.live:
+            self._running = step
+            self.out.write(self._phase_line("run", label, detail, None))
+            self.out.flush()
+        return step
+
+    def _phase_line(self, kind: str, label: str, detail: str, elapsed) -> str:
+        """The step's line, without a newline."""
+        tag, style = _TAGS[kind]
+        text = " " + self.paint(tag, style) + " " + f"{label:<{LABEL_WIDTH}} " + detail
+        if elapsed is not None and elapsed >= 0.005:
+            text += " " * max(2, TIMING_COLUMN - visible_len(text)) + self.dim(format_duration(elapsed))
+        return text
+
+    def _redraw(self) -> None:
+        step = self._running
+        if step is not None and self.live and not self.quiet:
+            self.out.write("\r\x1b[K" + self._phase_line("run", step.label, step.detail, None))
+            self.out.flush()
+
+    def _finish_phase(self, step: Phase, kind: str, detail: str, elapsed) -> None:
+        was_running = self._running is step
+        if was_running:
+            self._running = None
+        if self.quiet and kind not in ("warn", "fail"):
+            if was_running and self.live:
+                self.out.write("\r\x1b[K")
+            return
+        clear = "\r\x1b[K" if was_running and self.live else ""
+        self.out.write(clear + self._phase_line(kind, step.label, detail, elapsed) + "\n")
+        self.out.flush()
+
+    # ---- tables ------------------------------------------------------------------------------------------------------
+
+    def table(self, headers, rows, *, marker_width: int = 2) -> None:
+        """Aligned columns under a grey header. Cells may carry colour; `marker_width` leaves room for a '>' column
+        that the caller puts in front of the first cell."""
+        widths = [visible_len(h) for h in headers]
+        for row in rows:
+            for i, cell in enumerate(row):
+                widths[i] = max(widths[i], visible_len(str(cell)))
+
+        def line(cells) -> str:
+            parts = []
+            for i, cell in enumerate(cells):
+                cell = str(cell)
+                parts.append(cell + " " * (widths[i] - visible_len(cell)))
+            return " ".join(parts).rstrip()
+
+        self._write(" " * (1 + marker_width) + self.dim(line(headers)), self.out)
+        for row in rows:
+            self._write(" " * (1 + marker_width) + line(row), self.out)
+
+    def fields(self, pairs, indent: int = 2) -> None:
+        """label / value pairs with the labels aligned."""
+        width = max((len(label) for label, _ in pairs), default=0)
+        for label, value in pairs:
+            self._write(" " * indent + f"{label:<{width}}  {value}", self.out)
+
+
+log = Ui()
+
+
+def add_arguments(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_argument_group("output")
+    group.add_argument("-v", "--verbose", action="store_true", help="also show what the tools underneath say")
+    group.add_argument("-q", "--quiet", action="store_true", help="only warnings and errors")
+    group.add_argument("--no-color", action="store_true", help="no colour (NO_COLOR does the same)")
+
+
+def configure(args: argparse.Namespace) -> Ui:
+    """Applies the options from add_arguments to the shared instance."""
+    log.verbose = bool(getattr(args, "verbose", False))
+    log.quiet = bool(getattr(args, "quiet", False))
+    if getattr(args, "no_color", False):
+        log.color_out = log.color_err = False
+    return log
