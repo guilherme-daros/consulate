@@ -434,6 +434,7 @@ class UsbHostController {
     epx_.remaining_len = 8u;
     epx_.xferred_len = 0u;
     epx_.user_buf = nullptr;
+    epx_error_streak_ = 0u;
     epx_.active = true;
     epx_.sending_setup = true;
     dpram_.epx_buf_ctrl = 0u;
@@ -471,6 +472,9 @@ class UsbHostController {
       epx_.sending_setup = false;
     }
 
+    if (ep == &epx_) {
+      epx_error_streak_ = 0u;
+    }
     ep->remaining_len = total_len;
     ep->xferred_len = 0u;
     ep->active = true;
@@ -612,8 +616,8 @@ class UsbHostController {
         sink.on_xfer_complete(dev_addr, ep_addr, xferred, UsbHostXferResult::Stalled);
       }
       // A STALL on an interrupt endpoint is not reported: EP_STATUS_STALL_NAK exists in device mode only and the host
-      // controller does not say which slot was stalled. Such an endpoint keeps being polled and a stalled device just
-      // never produces data; the stack's own transfer timeout is what ends it.
+      // controller does not say which slot was stalled. Such a transfer stays pending (TinyUSB 0.18 has no timeout for
+      // it either) until the endpoint is aborted, the device is closed, or it is unplugged.
     }
 
     // 3. Buffer completion interrupts (EPX bits 0..1, Interrupt EPs 1..15 bits 2..31).
@@ -636,7 +640,7 @@ class UsbHostController {
     // 5. RX Timeout error (device failed to respond on the bus).
     if ((status & UsbRegs::Ints::ErrorRxTimeout::shifted_mask) != 0u) {
       usb_.sie_status.template clear_flags<typename UsbRegs::SieStatus::RxTimeout>();
-      if (!epx_completed_this_irq && epx_.active && !any_interrupt_slot_armed()) {
+      if (!epx_completed_this_irq && epx_.active && epx_error_is_epxs()) {
         const auto dev_addr = epx_.dev_addr;
         const auto ep_addr = epx_.ep_addr;
         const auto xferred = epx_.xferred_len;
@@ -649,7 +653,7 @@ class UsbHostController {
     // 6. Data sequence PID mismatch error (recover cleanly without panicking).
     if ((status & UsbRegs::Ints::ErrorDataSeq::shifted_mask) != 0u) {
       usb_.sie_status.template clear_flags<typename UsbRegs::SieStatus::DataSeqError>();
-      if (!epx_completed_this_irq && epx_.active && !any_interrupt_slot_armed()) {
+      if (!epx_completed_this_irq && epx_.active && epx_error_is_epxs()) {
         const auto dev_addr = epx_.dev_addr;
         const auto ep_addr = epx_.ep_addr;
         const auto xferred = epx_.xferred_len;
@@ -689,6 +693,7 @@ class UsbHostController {
 
  private:
   static constexpr std::uint32_t kEpxBuffMask = 0x3u;
+  static constexpr std::uint8_t kEpxErrorStreak = 3u;
 
   [[nodiscard]] static constexpr std::uint32_t int_ep_buff_pair_mask(std::size_t slot_idx) noexcept {
     return std::uint32_t{0x3u} << ((slot_idx + 1u) * 2u);
@@ -836,20 +841,27 @@ class UsbHostController {
     *ep.buffer_control = post_abort_buf_ctrl;
   }
 
-  // Whether any interrupt slot has a transfer armed. RX_TIMEOUT and DATA_SEQ_ERROR are SIE-wide flags that do not say
-  // which endpoint they came from: with a slot armed (a keyboard or a hub polling) an error cannot be pinned on EPX.
-  [[nodiscard]] bool any_interrupt_slot_armed() const noexcept {
+  // RX_TIMEOUT and DATA_SEQ_ERROR are SIE-wide flags that do not say which endpoint they came from. With nothing else
+  // armed they are EPX's. With an interrupt slot polling (a keyboard, a hub) one error may be the slot's, so EPX is
+  // only failed after kEpxErrorStreak errors in a row with no progress on EPX in between: a healthy polling slot does
+  // not time out over and over, and TinyUSB has no control-transfer timeout of its own, so without this a device that
+  // never answers a control request would hold EPX (and every later control transfer, a hub's port status included)
+  // until it is unplugged.
+  [[nodiscard]] bool epx_error_is_epxs() noexcept {
+    auto slot_armed = false;
     for (const auto& slot : int_eps_) {
-      if (slot.configured && slot.active) {
-        return true;
-      }
+      slot_armed = slot_armed || (slot.configured && slot.active);
     }
-    return false;
+    if (!slot_armed) {
+      return true;
+    }
+    return ++epx_error_streak_ >= kEpxErrorStreak;
   }
 
   void abort_epx_hardware() noexcept {
     usb_.sie_ctrl.write_raw(sie_ctrl_base_ | UsbRegs::SieCtrl::StopTrans::shifted_mask);
     abort_buffer_hardware(epx_, usb_bits::kBufCtrlSel);
+    epx_error_streak_ = 0u;
     usb_.buff_status.clear_flags_mask(kEpxBuffMask);
     reset_transfer(epx_);
   }
@@ -965,6 +977,7 @@ class UsbHostController {
       const auto epx_bits = remaining & kEpxBuffMask;
       remaining &= ~kEpxBuffMask;
       usb_.buff_status.clear_flags_mask(epx_bits);
+      epx_error_streak_ = 0u;  // EPX moved: whatever timed out before was not it
 
       if (!epx_completed_this_irq && continue_transfer(epx_)) {
         const auto dev_addr = epx_.dev_addr;
@@ -1011,6 +1024,7 @@ class UsbHostController {
   UsbHostEndpointState epx_{};
   std::array<UsbHostEndpointState, kUsbHostInterruptEndpoints> int_eps_{};
   std::uint32_t sie_ctrl_base_ = 0u;
+  std::uint8_t epx_error_streak_ = 0u;  // RX_TIMEOUT / DATA_SEQ errors in a row while an interrupt slot was polling
   std::array<std::uint8_t, 128> ep0_mps_{};  // per device address, 0 = not known yet
 };
 

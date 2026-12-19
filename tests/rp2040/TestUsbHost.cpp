@@ -520,18 +520,43 @@ TEST_F(UsbHostTestFixture, ATimeoutWhileAnInterruptSlotIsPollingIsNotBlamedOnThe
   auto rx = std::array<std::uint8_t, 8>{};
   ASSERT_TRUE(ctrl.start_transfer(1u, 0x80u, rx.data(), static_cast<std::uint16_t>(rx.size())));
 
-  set_sim_reg(usb_regs.ints,
-              HostUsbRegs::Ints::ErrorRxTimeout::shifted_mask | HostUsbRegs::Ints::ErrorDataSeq::shifted_mask);
+  // The SIE flags do not say whose transaction timed out: one or two errors do not fail the control transfer...
+  set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::ErrorRxTimeout::shifted_mask);
   ctrl.handle_irq(sink);
-  EXPECT_TRUE(sink.xfers.empty());  // the SIE flags do not say whose transaction timed out
+  ctrl.handle_irq(sink);
+  EXPECT_TRUE(sink.xfers.empty());
   EXPECT_TRUE(ctrl.epx_state().active);
+
+  // ...but a third in a row, with EPX making no progress, does: a device that never answers must not hold EPX forever.
+  ctrl.handle_irq(sink);
+  ASSERT_EQ(sink.xfers.size(), 1u);
+  EXPECT_EQ(sink.xfers[0].result, rp2040::hal::UsbHostXferResult::Timeout);
+  EXPECT_FALSE(ctrl.epx_state().active);
+  EXPECT_TRUE(ctrl.interrupt_endpoint_state(0u).active);  // the polling slot is left alone
+
+  // Progress on EPX resets the count: two errors, a completed buffer, then two more do not fail the next transfer.
+  ASSERT_TRUE(ctrl.start_transfer(1u, 0x80u, rx.data(), static_cast<std::uint16_t>(rx.size())));
+  ctrl.handle_irq(sink);
+  ctrl.handle_irq(sink);
+  dpram.epx_buf_ctrl = 8u | rp2040::hal::usb_bits::kBufCtrlFull;
+  set_sim_reg(usb_regs.buff_status, HostUsbRegs::BuffStatus::Ep0In::shifted_mask);
+  set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::BuffStatus::shifted_mask);
+  ctrl.handle_irq(sink);
+  ASSERT_EQ(sink.xfers.size(), 2u);
+  EXPECT_EQ(sink.xfers[1].result, rp2040::hal::UsbHostXferResult::Success);
+
+  ASSERT_TRUE(ctrl.start_transfer(1u, 0x80u, rx.data(), static_cast<std::uint16_t>(rx.size())));
+  set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::ErrorRxTimeout::shifted_mask);
+  ctrl.handle_irq(sink);
+  ctrl.handle_irq(sink);
+  EXPECT_EQ(sink.xfers.size(), 2u);
 }
 
 TEST_F(UsbHostTestFixture, EachDeviceKeepsItsOwnControlPacketSizeAndOpeningEp0DoesNotDisturbATransfer) {
   auto ctrl = make_controller();
   ctrl.init();
   ASSERT_TRUE(ctrl.open_endpoint(1u, 0x00u, 64u, rp2040::hal::UsbTransferType::Control));  // a hub
-  ASSERT_TRUE(ctrl.open_endpoint(2u, 0x00u, 8u, rp2040::hal::UsbTransferType::Control));   // a keyboard
+  ASSERT_TRUE(ctrl.open_endpoint(2u, 0x00u, 32u, rp2040::hal::UsbTransferType::Control));  // another device
   constexpr std::uint8_t kSetup[8] = {0x80u, 0x06u, 0x00u, 0x02u, 0x00u, 0x00u, 0x22u, 0x00u};
 
   ASSERT_TRUE(ctrl.send_setup(1u, kSetup));
@@ -540,12 +565,12 @@ TEST_F(UsbHostTestFixture, EachDeviceKeepsItsOwnControlPacketSizeAndOpeningEp0Do
   ctrl.handle_irq(sink);  // SETUP done
 
   ASSERT_TRUE(ctrl.send_setup(2u, kSetup));
-  EXPECT_EQ(ctrl.epx_state().max_packet_size, 8u);  // not the hub's 64
+  EXPECT_EQ(ctrl.epx_state().max_packet_size, 32u);  // not the hub's 64
   EXPECT_EQ(ctrl.epx_state().dev_addr, 2u);
 
   // Opening EP0 of a third device while device 2's SETUP is in flight leaves the transfer alone.
   ASSERT_TRUE(ctrl.epx_state().active);
-  ASSERT_TRUE(ctrl.open_endpoint(3u, 0x00u, 32u, rp2040::hal::UsbTransferType::Control));
+  ASSERT_TRUE(ctrl.open_endpoint(3u, 0x00u, 16u, rp2040::hal::UsbTransferType::Control));
   EXPECT_TRUE(ctrl.epx_state().active);
   EXPECT_EQ(ctrl.epx_state().dev_addr, 2u);
 

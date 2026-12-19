@@ -111,7 +111,7 @@ Our `hal::UsbDeviceController`, `hal::UsbHostController`, and upstream TinyUSB `
   - Idiomatic zero-heap C++23 wrappers (`UsbHid`, `UsbMsc`, `UsbMidi`) alongside `UsbSerial`, backed by host-testable protocol helpers (`HidProtocol.hpp`, `MscRamDisk.hpp`, `MidiProtocol.hpp`), demonstrated in `demo/usb_hid/` and `demo/usb_msc_midi/`.
 
 ### 4.2 RP2040 USB Host Controller Driver (`hal/UsbHost.hpp`, `TinyUsbHcd.cpp`) — implemented, not validated on hardware
-> The driver builds and passes its host tests against simulated registers; it has not been run on a Pico with a real keyboard, mouse or hub. Known limits: a STALL on an interrupt endpoint is not reported (the host controller does not say which slot stalled), and an RX timeout or data-sequence error is only attributed to a control transfer when no interrupt endpoint is polling.
+> The driver builds and passes its host tests against simulated registers; it has not been run on a Pico with a real keyboard, mouse or hub. Known limits: a STALL on an interrupt endpoint is not reported (the host controller does not say which slot stalled), and while an interrupt endpoint is polling, a control transfer is only failed after three RX timeout / data-sequence errors in a row (the error flags do not say which endpoint they belong to).
 - **Covers:** `usb/host` (HID keyboard/mouse + Hub)
 - **Implementation:**
   - Pure C++23 `rp2040::hal::UsbHostController` on `regs::svd::Usb` (`MAIN_CTRL.HOST_NDEVICE = 1`, two-step 12-cycle `SIE_CTRL` `StartTrans`/`SendSetup`/`SendData`/`ReceiveData`, `ADDR_ENDP1..15` interrupt/async polling with Low-Speed `PREAMBLE` support, `SOF_EN`, 4 KB `UsbHostDpram`), modeling root-hub port attach/reset/operational/detach lifecycles with `boost::sml`.
