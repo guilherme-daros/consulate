@@ -69,6 +69,7 @@ endif()
 add_rp2040_demo(AsyncConsole   SOURCES   async_console/Main.cpp       USB_STDIO BAREMETAL_ONLY)
 add_rp2040_demo(AsyncMulticore SOURCES   async_multicore/Main.cpp     USB_STDIO BAREMETAL_ONLY)
 add_rp2040_demo(Shell          SOURCES   shell/Main.cpp               USB_STDIO BAREMETAL_ONLY FAULT_REPORT)
+add_rp2040_demo(Sensors        SOURCES   sensors/Main.cpp             USB_STDIO BAREMETAL_ONLY)
 
 # --- UART-Bootloaded App Slot Binaries (slot A linked at 0x10010000 -> output/*App.bin) ---
 if(DEMO_BACKEND STREQUAL "baremetal")
@@ -86,6 +87,7 @@ if(DEMO_BACKEND STREQUAL "baremetal")
   add_rp2040_bootloaded_app(AsyncConsole SOURCES async_console/Main.cpp     USB_STDIO)
   add_rp2040_bootloaded_app(AsyncMulticore SOURCES async_multicore/Main.cpp USB_STDIO)
   add_rp2040_bootloaded_app(Shell      SOURCES shell/Main.cpp               USB_STDIO FAULT_REPORT)
+  add_rp2040_bootloaded_app(Sensors    SOURCES sensors/Main.cpp             USB_STDIO)
   # Installs signed .rpimg files sent over USB (scripts/flash); needs the key the bootloader trusts.
   if(CONSULATE_BOOT_PUBLIC_KEY)
     consulate_boot_public_key_header("${CONSULATE_BOOT_PUBLIC_KEY}" "${CMAKE_CURRENT_BINARY_DIR}/ota")
