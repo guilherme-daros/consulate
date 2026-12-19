@@ -184,9 +184,13 @@ int main() {
                   }},
       io::Command{"f", "re-format FAT12 RAM disk",
                   [] {
+                    // Not ready while it is rewritten, so the host sees the medium go away and come back (a host that
+                    // still has the old image cached would otherwise write its stale view over the new one).
+                    g_ram_disk.set_ready(false);
                     g_ram_disk.format_fat12();
                     g_ram_disk.set_ready(true);
-                    io::println("RAM Disk formatted (FAT12, 32 KB).");
+                    io::println(
+                        "RAM Disk formatted (FAT12, 32 KB); a host that had it mounted should eject and remount.");
                   }},
       io::Command{"n", "play C-major triad (C4, E4, G4) over USB-MIDI",
                   [&] {
