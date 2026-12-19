@@ -254,6 +254,7 @@ class UsbHostController {
     // 3. Reset software endpoint state, interrupt routing, and port state machine.
     epx_ = {};
     ep0_mps_ = {};
+    epx_error_pending_ = false;
     for (auto i = std::size_t{0u}; i < kUsbHostInterruptEndpoints; ++i) {
       int_eps_[i] = {};
       write_int_ep_addr_ctrl(i, 0u);
@@ -300,6 +301,7 @@ class UsbHostController {
     dpram_.epx_ctrl = 0u;
     dpram_.epx_buf_ctrl = 0u;
     epx_ = {};
+    epx_error_pending_ = false;
     port_sm_.reset();
 
     auto resets_hal = Resets<AtomicOps>{resets_};
@@ -434,7 +436,7 @@ class UsbHostController {
     epx_.remaining_len = 8u;
     epx_.xferred_len = 0u;
     epx_.user_buf = nullptr;
-    epx_error_streak_ = 0u;
+    clear_epx_error();
     epx_.active = true;
     epx_.sending_setup = true;
     dpram_.epx_buf_ctrl = 0u;
@@ -473,7 +475,7 @@ class UsbHostController {
     }
 
     if (ep == &epx_) {
-      epx_error_streak_ = 0u;
+      clear_epx_error();
     }
     ep->remaining_len = total_len;
     ep->xferred_len = 0u;
@@ -637,30 +639,33 @@ class UsbHostController {
       }
     }
 
-    // 5. RX Timeout error (device failed to respond on the bus).
-    if ((status & UsbRegs::Ints::ErrorRxTimeout::shifted_mask) != 0u) {
+    // 5. RX timeout / data-sequence errors (SIE-wide flags: they do not say which endpoint they belong to), then the
+    //    deadline of an error that could not be pinned on EPX yet (see epx_error_is_epxs()).
+    const auto rx_timeout = (status & UsbRegs::Ints::ErrorRxTimeout::shifted_mask) != 0u;
+    const auto data_seq = (status & UsbRegs::Ints::ErrorDataSeq::shifted_mask) != 0u;
+    if (rx_timeout) {
       usb_.sie_status.template clear_flags<typename UsbRegs::SieStatus::RxTimeout>();
-      if (!epx_completed_this_irq && epx_.active && epx_error_is_epxs()) {
-        const auto dev_addr = epx_.dev_addr;
-        const auto ep_addr = epx_.ep_addr;
-        const auto xferred = epx_.xferred_len;
-        abort_epx_hardware();
-        epx_completed_this_irq = true;
-        sink.on_xfer_complete(dev_addr, ep_addr, xferred, UsbHostXferResult::Timeout);
-      }
     }
-
-    // 6. Data sequence PID mismatch error (recover cleanly without panicking).
-    if ((status & UsbRegs::Ints::ErrorDataSeq::shifted_mask) != 0u) {
+    if (data_seq) {
       usb_.sie_status.template clear_flags<typename UsbRegs::SieStatus::DataSeqError>();
-      if (!epx_completed_this_irq && epx_.active && epx_error_is_epxs()) {
-        const auto dev_addr = epx_.dev_addr;
-        const auto ep_addr = epx_.ep_addr;
-        const auto xferred = epx_.xferred_len;
-        abort_epx_hardware();
-        epx_completed_this_irq = true;
-        sink.on_xfer_complete(dev_addr, ep_addr, xferred, UsbHostXferResult::Failed);
-      }
+    }
+    auto epx_failed = false;
+    if ((rx_timeout || data_seq) && !epx_completed_this_irq && epx_.active) {
+      epx_failed = epx_error_is_epxs();
+    }
+    if (epx_error_pending_ && !epx_completed_this_irq && epx_.active) {
+      // Reading SOF_RD also acknowledges the SOF interrupt that drives this check.
+      const auto elapsed = (frame_number() - epx_error_frame_) & kFrameMask;
+      epx_failed = epx_failed || elapsed >= kEpxErrorFrames;
+    }
+    if (epx_failed) {
+      const auto dev_addr = epx_.dev_addr;
+      const auto ep_addr = epx_.ep_addr;
+      const auto xferred = epx_.xferred_len;
+      abort_epx_hardware();
+      epx_completed_this_irq = true;
+      sink.on_xfer_complete(dev_addr, ep_addr, xferred,
+                            (rx_timeout || !data_seq) ? UsbHostXferResult::Timeout : UsbHostXferResult::Failed);
     }
 
     // 7. Remote wakeup resume signaling from attached device.
@@ -693,7 +698,8 @@ class UsbHostController {
 
  private:
   static constexpr std::uint32_t kEpxBuffMask = 0x3u;
-  static constexpr std::uint8_t kEpxErrorStreak = 3u;
+  static constexpr std::uint32_t kEpxErrorFrames = 50u;  // 50 ms: longer than any healthy control stage
+  static constexpr std::uint32_t kFrameMask = 0x7ffu;
 
   [[nodiscard]] static constexpr std::uint32_t int_ep_buff_pair_mask(std::size_t slot_idx) noexcept {
     return std::uint32_t{0x3u} << ((slot_idx + 1u) * 2u);
@@ -842,11 +848,12 @@ class UsbHostController {
   }
 
   // RX_TIMEOUT and DATA_SEQ_ERROR are SIE-wide flags that do not say which endpoint they came from. With nothing else
-  // armed they are EPX's. With an interrupt slot polling (a keyboard, a hub) one error may be the slot's, so EPX is
-  // only failed after kEpxErrorStreak errors in a row with no progress on EPX in between: a healthy polling slot does
-  // not time out over and over, and TinyUSB has no control-transfer timeout of its own, so without this a device that
-  // never answers a control request would hold EPX (and every later control transfer, a hub's port status included)
-  // until it is unplugged.
+  // armed they are EPX's and fail it at once. With an interrupt slot polling (a keyboard, a hub) the error may be the
+  // slot's, and the SIE does not necessarily repeat an EPX error, so counting errors could wait forever: instead the
+  // first error starts a deadline of kEpxErrorFrames frames (ms) and EPX is failed when it passes without EPX making
+  // any progress. TinyUSB has no control-transfer timeout of its own, so without this a device that never answers a
+  // control request would hold EPX (and every later control transfer, a hub's port status included) until unplugged.
+  // The SOF interrupt is on only while such a deadline runs.
   [[nodiscard]] bool epx_error_is_epxs() noexcept {
     auto slot_armed = false;
     for (const auto& slot : int_eps_) {
@@ -855,13 +862,25 @@ class UsbHostController {
     if (!slot_armed) {
       return true;
     }
-    return ++epx_error_streak_ >= kEpxErrorStreak;
+    if (!epx_error_pending_) {
+      epx_error_pending_ = true;
+      epx_error_frame_ = static_cast<std::uint16_t>(frame_number());
+      usb_.inte.template set<typename UsbRegs::Inte::HostSof>();
+    }
+    return false;
+  }
+
+  void clear_epx_error() noexcept {
+    if (epx_error_pending_) {
+      epx_error_pending_ = false;
+      usb_.inte.template clear<typename UsbRegs::Inte::HostSof>();
+    }
   }
 
   void abort_epx_hardware() noexcept {
     usb_.sie_ctrl.write_raw(sie_ctrl_base_ | UsbRegs::SieCtrl::StopTrans::shifted_mask);
     abort_buffer_hardware(epx_, usb_bits::kBufCtrlSel);
-    epx_error_streak_ = 0u;
+    clear_epx_error();
     usb_.buff_status.clear_flags_mask(kEpxBuffMask);
     reset_transfer(epx_);
   }
@@ -977,7 +996,7 @@ class UsbHostController {
       const auto epx_bits = remaining & kEpxBuffMask;
       remaining &= ~kEpxBuffMask;
       usb_.buff_status.clear_flags_mask(epx_bits);
-      epx_error_streak_ = 0u;  // EPX moved: whatever timed out before was not it
+      clear_epx_error();  // EPX moved: whatever timed out before was not it
 
       if (!epx_completed_this_irq && continue_transfer(epx_)) {
         const auto dev_addr = epx_.dev_addr;
@@ -1024,7 +1043,8 @@ class UsbHostController {
   UsbHostEndpointState epx_{};
   std::array<UsbHostEndpointState, kUsbHostInterruptEndpoints> int_eps_{};
   std::uint32_t sie_ctrl_base_ = 0u;
-  std::uint8_t epx_error_streak_ = 0u;  // RX_TIMEOUT / DATA_SEQ errors in a row while an interrupt slot was polling
+  bool epx_error_pending_ = false;  // an EPX-or-slot error is waiting for its deadline
+  std::uint16_t epx_error_frame_ = 0u;
   std::array<std::uint8_t, 128> ep0_mps_{};  // per device address, 0 = not known yet
 };
 
