@@ -653,10 +653,16 @@ class UsbHostController {
     if ((rx_timeout || data_seq) && !epx_completed_this_irq && epx_.active) {
       epx_failed = epx_error_is_epxs();
     }
-    if (epx_error_pending_ && !epx_completed_this_irq && epx_.active) {
-      // Reading SOF_RD also acknowledges the SOF interrupt that drives this check.
+    if (epx_error_pending_ || (status & UsbRegs::Ints::HostSof::shifted_mask) != 0u) {
+      // Reading SOF_RD acknowledges the SOF interrupt, so it is read whenever that interrupt fired: one that nobody
+      // acknowledges would re-enter this handler forever and starve the stack.
       const auto elapsed = (frame_number() - epx_error_frame_) & kFrameMask;
-      epx_failed = epx_failed || elapsed >= kEpxErrorFrames;
+      if (!epx_error_pending_ || !epx_.active) {
+        clear_epx_error();  // nothing is waiting for a deadline any more (or a stray SOF is switched off)
+        usb_.inte.template clear<typename UsbRegs::Inte::HostSof>();
+      } else if (!epx_completed_this_irq && elapsed >= kEpxErrorFrames) {
+        epx_failed = true;
+      }
     }
     if (epx_failed) {
       const auto dev_addr = epx_.dev_addr;
@@ -822,6 +828,9 @@ class UsbHostController {
   }
 
   void reset_transfer(UsbHostEndpointState& ep) noexcept {
+    if (&ep == &epx_) {
+      clear_epx_error();  // however EPX ended (done, stalled, aborted), nothing waits for a deadline any more
+    }
     ep.active = false;
     ep.sending_setup = false;
     ep.remaining_len = 0u;
