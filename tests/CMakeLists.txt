@@ -38,7 +38,10 @@ target_link_libraries(consulate-core-tests PRIVATE consulate::core gtest_main)
 target_compile_options(consulate-core-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-core-tests)
 
-add_executable(consulate-drivers-tests drivers/TestLed.cpp)
+add_executable(consulate-drivers-tests
+  drivers/TestLed.cpp
+  drivers/TestSensorsAndDisplays.cpp
+)
 target_link_libraries(consulate-drivers-tests PRIVATE consulate::drivers gtest_main)
 target_compile_options(consulate-drivers-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-drivers-tests)
