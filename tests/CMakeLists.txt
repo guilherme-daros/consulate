@@ -59,6 +59,7 @@ add_executable(consulate-rp2040-tests
   rp2040/TestClocks.cpp
   rp2040/TestSvdAndPeripherals.cpp
   rp2040/TestUsbDevice.cpp
+  rp2040/TestUsbHost.cpp
   rp2040/TestUsbClasses.cpp
   rp2040/TestUartBootloader.cpp
   rp2040/TestOtaUpdate.cpp

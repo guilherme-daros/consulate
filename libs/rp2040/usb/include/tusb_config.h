@@ -81,6 +81,47 @@ extern "C" {
 #define CFG_TUD_MIDI_EP_BUFSIZE 64
 #endif
 
+// USB Host mode configuration (active when CFG_TUSB_RHPORT0_MODE includes OPT_MODE_HOST).
+#if (CFG_TUSB_RHPORT0_MODE & OPT_MODE_HOST)
+
+#ifndef CFG_TUH_ENUMERATION_BUFSIZE
+#define CFG_TUH_ENUMERATION_BUFSIZE 256
+#endif
+
+#ifndef CFG_TUH_HUB
+#define CFG_TUH_HUB 1
+#endif
+
+#ifndef CFG_TUH_DEVICE_MAX
+#define CFG_TUH_DEVICE_MAX 4
+#endif
+
+#ifndef CFG_TUH_HID
+#define CFG_TUH_HID 4
+#endif
+
+#ifndef CFG_TUH_CDC
+#define CFG_TUH_CDC 0
+#endif
+
+#ifndef CFG_TUH_MSC
+#define CFG_TUH_MSC 0
+#endif
+
+#ifndef CFG_TUH_VENDOR
+#define CFG_TUH_VENDOR 0
+#endif
+
+#ifndef CFG_TUH_HID_EPIN_BUFSIZE
+#define CFG_TUH_HID_EPIN_BUFSIZE 64
+#endif
+
+#ifndef CFG_TUH_HID_EPOUT_BUFSIZE
+#define CFG_TUH_HID_EPOUT_BUFSIZE 64
+#endif
+
+#endif  // (CFG_TUSB_RHPORT0_MODE & OPT_MODE_HOST)
+
 #ifdef __cplusplus
 }
 #endif
