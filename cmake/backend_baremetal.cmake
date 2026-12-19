@@ -119,27 +119,93 @@ target_compile_options(rp2040_fault_handler PRIVATE
   $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
 )
 
-# --- 3. Standalone Upstream TinyUSB + Pure C++23 RP2040 DCD + UsbSerial (CDC-ACM) ---
-add_library(rp2040_usb_cdc STATIC
-  "${TINYUSB_SOURCE_DIR}/src/tusb.c"
-  "${TINYUSB_SOURCE_DIR}/src/common/tusb_fifo.c"
-  "${TINYUSB_SOURCE_DIR}/src/device/usbd.c"
-  "${TINYUSB_SOURCE_DIR}/src/device/usbd_control.c"
-  "${TINYUSB_SOURCE_DIR}/src/class/cdc/cdc_device.c"
-  "${USB_DIR}/TinyUsbDcd.cpp"
-  "${USB_DIR}/AsyncUsbSerial.cpp"
-  "${USB_DIR}/UsbCdcDescriptors.cpp"
+# --- 3. Modular Standalone Upstream TinyUSB + Pure C++23 RP2040 DCD Libraries ---
+# Builds a standalone TinyUSB device static library with selectable USB classes
+# (CDC, HID, MSC, MIDI, VENDOR) and descriptor source(s).
+function(add_rp2040_usb_device_library LIB_NAME)
+  cmake_parse_arguments(USB "CDC;HID;MSC;MIDI;VENDOR" "" "SOURCES" ${ARGN})
+
+  set(USB_SRCS
+    "${TINYUSB_SOURCE_DIR}/src/tusb.c"
+    "${TINYUSB_SOURCE_DIR}/src/common/tusb_fifo.c"
+    "${TINYUSB_SOURCE_DIR}/src/device/usbd.c"
+    "${TINYUSB_SOURCE_DIR}/src/device/usbd_control.c"
+    "${USB_DIR}/TinyUsbDcd.cpp"
+  )
+
+  set(USB_DEFS
+    "CFG_TUD_CDC=$<BOOL:${USB_CDC}>"
+    "CFG_TUD_HID=$<BOOL:${USB_HID}>"
+    "CFG_TUD_MSC=$<BOOL:${USB_MSC}>"
+    "CFG_TUD_MIDI=$<BOOL:${USB_MIDI}>"
+    "CFG_TUD_VENDOR=$<BOOL:${USB_VENDOR}>"
+  )
+
+  if(USB_CDC)
+    list(APPEND USB_SRCS
+      "${TINYUSB_SOURCE_DIR}/src/class/cdc/cdc_device.c"
+      "${USB_DIR}/AsyncUsbSerial.cpp"
+    )
+  endif()
+  if(USB_HID)
+    list(APPEND USB_SRCS
+      "${TINYUSB_SOURCE_DIR}/src/class/hid/hid_device.c"
+      "${USB_DIR}/UsbHid.cpp"
+    )
+  endif()
+  if(USB_MSC)
+    list(APPEND USB_SRCS
+      "${TINYUSB_SOURCE_DIR}/src/class/msc/msc_device.c"
+      "${USB_DIR}/UsbMsc.cpp"
+    )
+  endif()
+  if(USB_MIDI)
+    list(APPEND USB_SRCS
+      "${TINYUSB_SOURCE_DIR}/src/class/midi/midi_device.c"
+    )
+  endif()
+  if(USB_VENDOR)
+    list(APPEND USB_SRCS
+      "${TINYUSB_SOURCE_DIR}/src/class/vendor/vendor_device.c"
+    )
+  endif()
+
+  list(APPEND USB_SRCS ${USB_SOURCES})
+
+  add_library(${LIB_NAME} STATIC ${USB_SRCS})
+  target_include_directories(${LIB_NAME} PUBLIC "${USB_DIR}/include")
+  target_include_directories(${LIB_NAME} SYSTEM PUBLIC "${TINYUSB_SOURCE_DIR}/src")
+  target_link_libraries(${LIB_NAME} PUBLIC consulate::rp2040)
+  target_compile_definitions(${LIB_NAME} PUBLIC ${USB_DEFS})
+  target_compile_options(${LIB_NAME} PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
+  )
+endfunction()
+
+# Legacy single-class CDC-ACM library (used by all USB_STDIO demos & apps).
+add_rp2040_usb_device_library(rp2040_usb_cdc
+  CDC
+  SOURCES "${USB_DIR}/UsbCdcDescriptors.cpp"
 )
-target_include_directories(rp2040_usb_cdc PUBLIC "${USB_DIR}/include")
-target_include_directories(rp2040_usb_cdc SYSTEM PUBLIC "${TINYUSB_SOURCE_DIR}/src")
-target_link_libraries(rp2040_usb_cdc PUBLIC consulate::rp2040)
-target_compile_options(rp2040_usb_cdc PRIVATE
-  $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
+
+# Composite CDC-ACM + HID (Keyboard, Mouse, Consumer Control).
+add_rp2040_usb_device_library(rp2040_usb_cdc_hid
+  CDC HID
+  SOURCES "${USB_DIR}/UsbCdcHidDescriptors.cpp"
+)
+
+# Composite CDC-ACM + Mass Storage (FAT12 RAM disk) + USB-MIDI 1.0.
+add_rp2040_usb_device_library(rp2040_usb_cdc_msc_midi
+  CDC MSC MIDI
+  SOURCES "${USB_DIR}/UsbCdcMscMidiDescriptors.cpp"
 )
 
 # Defines <BaseName>DemoBareMetal -> output/<BaseName>DemoBareMetal.uf2.
 function(add_rp2040_demo BASE_NAME)
-  cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY;FAULT_REPORT" "BAREMETAL;PICOSDK;IMAGE_LIMIT" "SOURCES;PICO_LIBS" ${ARGN})
+  cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY;FAULT_REPORT" "BAREMETAL;PICOSDK;IMAGE_LIMIT;USB_LIB" "SOURCES;PICO_LIBS" ${ARGN})
+  if(DEMO_USB_STDIO AND DEMO_USB_LIB)
+    message(FATAL_ERROR "add_rp2040_demo(${BASE_NAME}): USB_STDIO and USB_LIB are mutually exclusive")
+  endif()
 
   set(TARGET_NAME "${BASE_NAME}DemoBareMetal")
   set(DEMO_SRCS ${DEMO_SOURCES})
@@ -161,6 +227,8 @@ function(add_rp2040_demo BASE_NAME)
   set(EXTRA_LIBS "")
   if(DEMO_USB_STDIO)
     list(APPEND EXTRA_LIBS rp2040_usb_cdc)
+  elseif(DEMO_USB_LIB)
+    list(APPEND EXTRA_LIBS ${DEMO_USB_LIB})
   endif()
 
   target_link_libraries(${TARGET_NAME} PRIVATE consulate::rp2040 consulate::core ${EXTRA_LIBS} gcc)
@@ -203,14 +271,21 @@ endfunction()
 #                               words that differ in slot B's build, so one file installs into either slot.
 # The two .bin files still work on their own; scripts/flash picks the slot from the image's reset vector.
 function(add_rp2040_bootloaded_app BASE_NAME)
-  cmake_parse_arguments(APP "USB_STDIO;FAULT_REPORT" "" "SOURCES" ${ARGN})
+  cmake_parse_arguments(APP "USB_STDIO;FAULT_REPORT" "USB_LIB" "SOURCES" ${ARGN})
+  if(APP_USB_STDIO AND APP_USB_LIB)
+    message(FATAL_ERROR "add_rp2040_bootloaded_app(${BASE_NAME}): USB_STDIO and USB_LIB are mutually exclusive")
+  endif()
+
+  set(EXTRA_LIBS "")
+  if(APP_USB_STDIO)
+    list(APPEND EXTRA_LIBS rp2040_usb_cdc)
+  elseif(APP_USB_LIB)
+    list(APPEND EXTRA_LIBS ${APP_USB_LIB})
+  endif()
 
   set(OBJ_TARGET "${BASE_NAME}AppObjects")
   add_library(${OBJ_TARGET} OBJECT ${APP_SOURCES})
-  target_link_libraries(${OBJ_TARGET} PRIVATE consulate::rp2040 consulate::core)
-  if(APP_USB_STDIO)
-    target_link_libraries(${OBJ_TARGET} PRIVATE rp2040_usb_cdc)
-  endif()
+  target_link_libraries(${OBJ_TARGET} PRIVATE consulate::rp2040 consulate::core ${EXTRA_LIBS})
   target_compile_options(${OBJ_TARGET} PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
   )
@@ -218,11 +293,6 @@ function(add_rp2040_bootloaded_app BASE_NAME)
   set(FAULT_OBJS "")
   if(APP_FAULT_REPORT)
     set(FAULT_OBJS $<TARGET_OBJECTS:rp2040_fault_handler>)
-  endif()
-
-  set(EXTRA_LIBS "")
-  if(APP_USB_STDIO)
-    list(APPEND EXTRA_LIBS rp2040_usb_cdc)
   endif()
 
   foreach(SLOT A B)
