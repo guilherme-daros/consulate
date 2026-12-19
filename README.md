@@ -1,6 +1,6 @@
 # Consulate (`consulate::*`)
 
-A freestanding, zero-overhead C++23 bare-metal embedded framework — typed MMIO registers, SVD-generated peripheral maps, C++23 HAL drivers, zero-heap coroutines, standalone USB CDC, and a USB/UART bootloader for RP2040.
+A freestanding, zero-overhead C++23 bare-metal embedded framework — typed MMIO registers, SVD-generated peripheral maps, C++23 HAL drivers, portable sensor/display drivers, zero-heap coroutines, standalone USB Device (CDC/HID/MSC/MIDI) & USB Host (HID/Hub), and a signed A/B USB/UART bootloader for RP2040.
 
 **Requirements**: C++23 compiler (**GCC >= 14** or **Clang >= 19**), CMake >= 3.28, Ninja.
 
@@ -10,7 +10,7 @@ A freestanding, zero-overhead C++23 bare-metal embedded framework — typed MMIO
 | --- | --- | --- |
 | `mmio` | `consulate::mmio` | Access policies & concepts (`RO`, `WO`, `RW`, `Fifo`, `W1C`, `RW1C`), RP2040 atomic alias backends, `Field` / `EnumField` / `FlagField`, CRTP `Register` |
 | `core` | `consulate::core` | Freestanding `consulate::io` (`consteval` `print`/`println`/`Format`), `consulate::sync` (lock-free SPSC `RingBuffer`), and `consulate::async` (zero-heap C++23 coroutines) |
-| `drivers` | `consulate::drivers` | Chip-agnostic HAL concepts (`OutputPin`, `InputPin`, `DelayTimer`, `PwmChannel`, `SpiBus`, `I2cBus`) and device drivers (`Led`) |
+| `drivers` | `consulate::drivers` | Chip-agnostic HAL concepts (`OutputPin`, `InputPin`, `DelayTimer`, `PwmChannel`, `SpiBus`, `I2cBus`) and portable device drivers (`Led`, `Bme280`, `Ina219`, `Mpu6050`, `Ssd1306`, `Max7219`, `Lcd1602`) |
 | `rp2040` | `consulate::rp2040` | RP2040 `AddressMap`, `PinMap`, hand-written + SVD silicon register maps (`regs/`), peripheral HAL (`hal/`), standalone boot/USB runtime, and Pico board bindings (`board/Pico.hpp`) |
 | Everything | `consulate::all` | Umbrella interface target linking all libraries |
 
@@ -33,7 +33,8 @@ consulate/
 ├── demo/                      # Unified RP2040 demos (both baremetal & pico-sdk backends)
 │   ├── CMakeLists.txt
 │   ├── {blink,pwm,async_blink}/Main.cpp
-│   ├── {usb_serial,uart,irq,adc,watchdog,rtc,multicore}/{BareMetalMain.cpp,PicoSdkMain.cpp}
+│   ├── {usb_serial,uart,irq,adc,watchdog,rtc,multicore,i2c_bus_scan}/{BareMetalMain.cpp,PicoSdkMain.cpp}
+│   ├── {async_console,async_multicore,sensors,usb_hid,usb_msc_midi,usb_host_hid}/Main.cpp
 │   ├── shell/Main.cpp         # U-Boot-style serial shell over USB CDC (see docs/shell.md)
 │   └── uart_bootloader/Main.cpp  # Standalone RP2040 USB+UART Bootloader (0x10000000..0x1000BFFF)
 ├── scripts/
@@ -47,16 +48,17 @@ consulate/
 ├── libs/
 │   ├── mmio/include/mmio/     # Access.hpp, AtomicOps.hpp, Field.hpp, Register.hpp
 │   ├── core/include/consulate/ # io/{Format,Commands}.hpp, shell/*.hpp, sync/RingBuffer.hpp, async/Async.hpp
-│   ├── drivers/include/drivers/ # Concepts.hpp, Led.hpp
+│   ├── drivers/include/drivers/ # Concepts, Led, Bme280, Ina219, Mpu6050, Ssd1306, Max7219, Lcd1602
 │   └── rp2040/
 │       ├── include/rp2040/
 │       │   ├── AddressMap.hpp, PinMap.hpp
 │       │   ├── regs/          # Hand-written + 31 SVD-generated peripheral maps
-│       │   ├── hal/           # Adc, Bootrom, Clocks, Dma, Flash, Gpio, I2c, Multicore, Nvic, Pio, Pwm, Resets, Rtc, Spi, SpinLock, Timer, Uart, UsbDevice, Watchdog
-│       │   ├── boot/          # UartBootProtocol.hpp
+│       │   ├── hal/           # Adc, Bootrom, Clocks, Dma, Flash, Gpio, I2c, I2cSlave, Multicore, Nvic, Pio, Pwm, Resets, Rtc, Spi, SpinLock, Timer, Uart, UsbDevice, UsbHost, Watchdog
+│       │   ├── usb/           # Host-testable HidProtocol, MscRamDisk, MidiProtocol
+│       │   ├── boot/          # UartBootProtocol, SlotTable, OtaUpdate, Ed25519, Signing
 │       │   └── board/         # Pico.hpp
 │       ├── boot/, runtime/    # boot2_w25q080.S, rp2040.ld, rp2040_app.ld, Startup.cpp, Freestanding.cpp
-│       └── usb/               # Upstream TinyUSB C++23 DCD, CDC descriptors, UsbSerial
+│       └── usb/               # Upstream TinyUSB C++23 DCD & HCD, CDC/HID/MSC/MIDI/Host wrappers & descriptors
 └── tests/                     # GoogleTest unit suites + CTest compile-fail checks
 ```
 

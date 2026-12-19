@@ -83,34 +83,38 @@ Finish the remaining hardware capabilities on peripherals whose base HALs alread
 
 ---
 
-## Phase 3 — Bus Slave Modes & Portable External Device Drivers (`libs/drivers/`)
+## Phase 3 — Bus Slave Modes & Portable External Device Drivers (`libs/drivers/`) — ✅ implemented
+
+> **Status:** `Spi::init_slave()`, `I2c::init_slave()`, `hal::I2cSlaveMemEngine` (`boost::sml` addressable EEPROM slave), `demo/i2c_bus_scan/`, `demo/sensors/`, and portable chip-agnostic drivers (`Bme280`, `Ina219`, `Mpu6050`, `Ssd1306`, `Max7219`, `Lcd1602`) with mock-bus unit tests (`tests/drivers/TestSensorsAndDisplays.cpp`, `tests/rp2040/TestBusSlave.cpp`) are in. Optional future additions: `Lis3dh`, `Dht`, `St7789`, and `Ws2812` (paired with Phase 2.3 PIO).
 
 All external chip drivers live in `consulate::drivers`, constrained strictly by `drivers::SpiBus`, `drivers::I2cBus`, `drivers::OutputPin`, and `drivers::DelayTimer` so they are 100% chip-agnostic and host-testable with mock buses.
 
 - **SPI & I2C Slave Modes:**
-  - Add `Spi::init_slave(...)` + IRQ/DMA helpers (`spi/spi_master_slave`, `spi/spi_dma`).
-  - Add `I2c::init_slave(addr, ...)` + `boost::sml` slave transaction state machine (`Idle` → `AddressedWrite` / `AddressedRead` → `Data` → `Stop`/`Restart`) in IRQ handlers (`i2c/slave_mem_i2c`), plus an `i2c/bus_scan` demo.
+  - `Spi::init_slave(...)` + slave TX/RX helpers (`spi/spi_master_slave`).
+  - `I2c::init_slave(addr, ...)` + `hal::I2cSlaveMemEngine` (`boost::sml` state machine in `hal/I2cSlave.hpp` modeling `Idle` / `Writing` / `Reading` for `i2c/slave_mem_i2c`), plus `demo/i2c_bus_scan/`.
 - **Portable Device Drivers (`libs/drivers/include/drivers/`):**
-  - Environmental & motion sensors: `Bme280` / `Bmp280` (I2C/SPI), `Mpu6050`, `Lis3dh`, `Ina219`, `Dht` (GPIO timing).
-  - Displays & indicators: `Ssd1306` / `Ssd1309` OLED, `St7789` TFT LCD, `Lcd1602` (I2C), `Max7219` LED matrix/7-segment, `Ws2812` RGB LED strip.
+  - Environmental, power & motion sensors: `Bme280` (I2C/SPI, covers `bme280`/`bmp280`), `Ina219`, `Mpu6050` (with `demo/sensors/`).
+  - Displays & indicators: `Ssd1306` OLED, `Max7219` LED matrix/7-segment, `Lcd1602` (I2C).
 
 ---
 
-## Phase 4 — Full USB Stack (Extra Device Classes + USB Host)
+## Phase 4 — Full USB Stack (Extra Device Classes + USB Host) — ✅ implemented
 
-Our `hal::UsbDeviceController` + upstream TinyUSB `0.18.0` foundation already handles USB enumeration and CDC-ACM.
+> **Status:** Modular TinyUSB `0.18.0` device libraries (`add_rp2040_usb_device_library`), `HidProtocol` (with `ascii_to_hid` / `hid_keycode_to_ascii`), `MscRamDisk` (FAT12 RAM disk), `MidiProtocol`, `UsbHid`, `UsbMsc`, `UsbMidi`, composite demos (`demo/usb_hid/`, `demo/usb_msc_midi/`), pure C++23 `hal::UsbHostController` (with `boost::sml` root-hub port lifecycle state machine & 15 hardware interrupt/async endpoint slots), `TinyUsbHcd.cpp`, `usb::UsbHost`, `tests/rp2040/TestUsbClasses.cpp`, `tests/rp2040/TestUsbHost.cpp`, and `demo/usb_host_hid/` are in. Optional future additions: CDC/MSC Host class wrappers and dual PIO-USB (`usb/dual`).
 
-### 4.1 Modular USB Device Classes (`libs/rp2040/usb/`)
-- **Covers:** `usb/device` (HID, MSC, MIDI, Vendor, Composite)
+Our `hal::UsbDeviceController`, `hal::UsbHostController`, and upstream TinyUSB `0.18.0` foundation cover both Full-Speed USB Device classes and Full/Low-Speed USB Host.
+
+### 4.1 Modular USB Device Classes (`libs/rp2040/usb/`) — ✅ implemented
+- **Covers:** `usb/device` (CDC, HID, MSC, MIDI, Composite)
 - **Implementation:**
-  - Allow demos to select USB classes (`CFG_TUD_CDC`, `CFG_TUD_HID`, `CFG_TUD_MSC`, `CFG_TUD_MIDI`) cleanly via CMake target options.
-  - Add idiomatic C++23 wrappers (`UsbHid`, `UsbMsc`, `UsbMidi`) alongside `UsbSerial`.
+  - `add_rp2040_usb_device_library` in `cmake/backend_baremetal.cmake` selects USB classes (`CDC`, `HID`, `MSC`, `MIDI`, `VENDOR`) cleanly per target (`rp2040_usb_cdc`, `rp2040_usb_cdc_hid`, `rp2040_usb_cdc_msc_midi`).
+  - Idiomatic zero-heap C++23 wrappers (`UsbHid`, `UsbMsc`, `UsbMidi`) alongside `UsbSerial`, backed by host-testable protocol helpers (`HidProtocol.hpp`, `MscRamDisk.hpp`, `MidiProtocol.hpp`), demonstrated in `demo/usb_hid/` and `demo/usb_msc_midi/`.
 
-### 4.2 RP2040 USB Host Controller Driver (`hal/UsbHost.hpp`, `TinyUsbHcd.cpp`)
-- **Covers:** `usb/host` (HID keyboard/mouse, CDC host, MSC host), `usb/dual`
+### 4.2 RP2040 USB Host Controller Driver (`hal/UsbHost.hpp`, `TinyUsbHcd.cpp`) — ✅ implemented
+- **Covers:** `usb/host` (HID keyboard/mouse + Hub)
 - **Implementation:**
-  - Implement pure C++23 `rp2040::hal::UsbHostController` on `regs::svd::Usb` (`MAIN_CTRL.HOST_NDEVICE = 1`, `SIE_CTRL` `StartTrans`/`SendSetup`/`SendData`/`ReceiveData`, `ADDR_ENDP1..15` interrupt polling, `SOF_EN`, DPRAM host layout), modeling port attach/reset/enumeration/transfer lifecycles with `boost::sml`.
-  - Bridge TinyUSB's `device/hcd.h` C ABI in `libs/rp2040/usb/TinyUsbHcd.cpp` — zero `pico-sdk`.
+  - Pure C++23 `rp2040::hal::UsbHostController` on `regs::svd::Usb` (`MAIN_CTRL.HOST_NDEVICE = 1`, two-step 12-cycle `SIE_CTRL` `StartTrans`/`SendSetup`/`SendData`/`ReceiveData`, `ADDR_ENDP1..15` interrupt/async polling with Low-Speed `PREAMBLE` support, `SOF_EN`, 4 KB `UsbHostDpram`), modeling root-hub port attach/reset/operational/detach lifecycles with `boost::sml`.
+  - Bridges TinyUSB's `host/hcd.h` C ABI in `libs/rp2040/usb/TinyUsbHcd.cpp` with `usb::UsbHost` (`libs/rp2040/usb/include/rp2040/usb/UsbHost.hpp`) and `demo/usb_host_hid/` (UART0 console) — zero `pico-sdk`.
 
 ---
 
