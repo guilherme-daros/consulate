@@ -372,7 +372,6 @@ TEST_F(UsbHostTestFixture, InterruptEndpointSlotsPreambleIntervalDataAndCloseDev
   // Next transfer on slot 0 uses DATA1.
   ASSERT_TRUE(ctrl.start_transfer(2u, 0x81u, report.data(), static_cast<std::uint16_t>(report.size())));
   EXPECT_NE(dpram.int_ep_buffer_ctrl[0].ctrl & rp2040::hal::usb_bits::kBufCtrlData1Pid, 0u);
-  set_sim_reg(usb_regs.ep_abort_done, HostUsbRegs::EpAbort::Ep1In::shifted_mask);
   ASSERT_TRUE(ctrl.abort_transfer(2u, 0x81u));
 
   // Fill remaining 12 slots (total 15) and confirm 16th fails cleanly.
@@ -422,7 +421,6 @@ TEST_F(UsbHostTestFixture, StallPriorityErrorHandlingAbortAndClearStall) {
   // 2. ErrorRxTimeout aborts active EPX transfer and reports Timeout.
   auto rx = std::array<std::uint8_t, 8>{};
   ASSERT_TRUE(ctrl.start_transfer(1u, 0x80u, rx.data(), static_cast<std::uint16_t>(rx.size())));
-  set_sim_reg(usb_regs.ep_abort_done, 0x3u);
   set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::ErrorRxTimeout::shifted_mask);
   ctrl.handle_irq(sink);
 
@@ -432,7 +430,6 @@ TEST_F(UsbHostTestFixture, StallPriorityErrorHandlingAbortAndClearStall) {
 
   // 3. ErrorDataSeq recovers cleanly without panicking and reports Failed.
   ASSERT_TRUE(ctrl.start_transfer(1u, 0x80u, rx.data(), static_cast<std::uint16_t>(rx.size())));
-  set_sim_reg(usb_regs.ep_abort_done, 0x3u);
   set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::ErrorDataSeq::shifted_mask);
   ctrl.handle_irq(sink);
 
@@ -445,21 +442,19 @@ TEST_F(UsbHostTestFixture, StallPriorityErrorHandlingAbortAndClearStall) {
   ctrl.handle_irq(sink);
   EXPECT_EQ(sink.resumes, 1);
 
-  // 5. Abort EPX transfer explicitly sets StopTrans and runs B2 EP_ABORT handshake.
+  // 5. Abort EPX transfer explicitly sets StopTrans (EP_ABORT_DONE is never set in host mode: this must not wait).
   ASSERT_TRUE(ctrl.start_transfer(1u, 0x80u, rx.data(), static_cast<std::uint16_t>(rx.size())));
-  set_sim_reg(usb_regs.ep_abort_done, 0x3u);
   ASSERT_TRUE(ctrl.abort_transfer(1u, 0x80u));
   EXPECT_TRUE(usb_regs.sie_ctrl.read<HostUsbRegs::SieCtrl::StopTrans>());
-  EXPECT_EQ(usb_regs.ep_abort.read() & 0x3u, 0u);
+  EXPECT_EQ(usb_regs.ep_abort.read(), 0u);  // EP_ABORT is device-mode only: never touched in host mode
   EXPECT_FALSE(ctrl.epx_state().active);
   EXPECT_FALSE(ctrl.abort_transfer(1u, 0x80u));
 
-  // 6. Abort armed B2 interrupt slot + clear_stall resets next_pid to DATA0 and clears STALL bit.
+  // 6. Abort armed interrupt slot + clear_stall resets next_pid to DATA0 and clears STALL bit.
   ASSERT_TRUE(ctrl.start_transfer(1u, 0x81u, rx.data(), static_cast<std::uint16_t>(rx.size())));
   EXPECT_EQ(ctrl.interrupt_endpoint_state(0u).next_pid, 1u);
-  set_sim_reg(usb_regs.ep_abort_done, HostUsbRegs::EpAbort::Ep1In::shifted_mask);
   ASSERT_TRUE(ctrl.abort_transfer(1u, 0x81u));
-  EXPECT_EQ(usb_regs.ep_abort.read() & HostUsbRegs::EpAbort::Ep1In::shifted_mask, 0u);
+  EXPECT_EQ(usb_regs.ep_abort.read(), 0u);
   EXPECT_NE(usb_regs.int_ep_ctrl.read() & (std::uint32_t{1u} << 1u), 0u);
 
   dpram.int_ep_buffer_ctrl[0].ctrl = rp2040::hal::usb_bits::kBufCtrlStall | rp2040::hal::usb_bits::kBufCtrlData1Pid;
@@ -469,17 +464,96 @@ TEST_F(UsbHostTestFixture, StallPriorityErrorHandlingAbortAndClearStall) {
   EXPECT_EQ(dpram.int_ep_buffer_ctrl[0].ctrl & rp2040::hal::usb_bits::kBufCtrlData1Pid, 0u);
   EXPECT_NE(dpram.int_ep_buffer_ctrl[0].ctrl & rp2040::hal::usb_bits::kBufCtrlSel, 0u);
 
-  // 7. Interrupt endpoint stall via EP_STATUS_STALL_NAK.
+  // 7. A STALL with only an interrupt slot armed is not attributed to any endpoint (EP_STATUS_STALL_NAK is
+  // device-only):
+  //    nothing is reported, nothing hangs, and the flag is acknowledged.
   ASSERT_TRUE(ctrl.start_transfer(1u, 0x81u, rx.data(), static_cast<std::uint16_t>(rx.size())));
   set_sim_reg(usb_regs.ep_status_stall_nak, HostUsbRegs::EpStatusStallNak::Ep1In::shifted_mask);
   set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::Stall::shifted_mask);
   ctrl.handle_irq(sink);
+  EXPECT_EQ(sink.xfers.size(), 3u);
+  EXPECT_TRUE(ctrl.interrupt_endpoint_state(0u).active);
+}
 
-  ASSERT_EQ(sink.xfers.size(), 4u);
-  EXPECT_EQ(sink.xfers[3].dev_addr, 1u);
-  EXPECT_EQ(sink.xfers[3].ep_addr, 0x81u);
-  EXPECT_EQ(sink.xfers[3].result, rp2040::hal::UsbHostXferResult::Stalled);
-  EXPECT_FALSE(ctrl.interrupt_endpoint_state(0u).active);
+TEST_F(UsbHostTestFixture, UnplugWithAnArmedBufferNeverWaitsForAHardwareHandshake) {
+  auto ctrl = make_controller();
+  ctrl.init();
+  ASSERT_TRUE(ctrl.open_endpoint(1u, 0x00u, 64u, rp2040::hal::UsbTransferType::Control));
+  ASSERT_TRUE(ctrl.open_endpoint(1u, 0x81u, 8u, rp2040::hal::UsbTransferType::Interrupt, 10u));
+  auto report = std::array<std::uint8_t, 8>{};
+  ASSERT_TRUE(ctrl.start_transfer(1u, 0x81u, report.data(), static_cast<std::uint16_t>(report.size())));
+  ASSERT_NE(dpram.int_ep_buffer_ctrl[0].ctrl & rp2040::hal::usb_bits::kBufCtrlAvail, 0u);
+
+  // EP_ABORT_DONE stays 0 for the whole test (hardware never sets it in host mode): the old code spun here forever.
+  ctrl.close_device(1u);
+  EXPECT_FALSE(ctrl.interrupt_endpoint_state(0u).configured);
+  EXPECT_EQ(dpram.int_ep_buffer_ctrl[0].ctrl, 0u);
+  EXPECT_EQ(usb_regs.ep_abort.read(), 0u);
+
+  // The same for a device unplugged while a DATA stage is armed on EPX.
+  ASSERT_TRUE(ctrl.open_endpoint(2u, 0x00u, 64u, rp2040::hal::UsbTransferType::Control));
+  constexpr std::uint8_t kSetup[8] = {0x80u, 0x06u, 0x00u, 0x01u, 0x00u, 0x00u, 0x12u, 0x00u};
+  ASSERT_TRUE(ctrl.send_setup(2u, kSetup));
+  set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::TransComplete::shifted_mask);
+  ctrl.handle_irq(sink);  // the SETUP packet is done
+  set_sim_reg(usb_regs.sie_status, std::uint32_t{2u} << HostUsbRegs::SieStatus::Speed::offset);
+  set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::HostConnDis::shifted_mask);
+  ctrl.handle_irq(sink);  // attach
+  auto data = std::array<std::uint8_t, 18>{};
+  ASSERT_TRUE(ctrl.start_transfer(2u, 0x80u, data.data(), static_cast<std::uint16_t>(data.size())));
+  ASSERT_NE(dpram.epx_buf_ctrl & rp2040::hal::usb_bits::kBufCtrlAvail, 0u);
+  set_sim_reg(usb_regs.sie_status, 0u);  // SPEED = 0: disconnected
+  set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::HostConnDis::shifted_mask);
+  ctrl.handle_irq(sink);
+  EXPECT_EQ(sink.removes, 1);
+  EXPECT_FALSE(ctrl.epx_state().active);
+  EXPECT_EQ(dpram.epx_buf_ctrl & rp2040::hal::usb_bits::kBufCtrlAvail, 0u);
+}
+
+TEST_F(UsbHostTestFixture, ATimeoutWhileAnInterruptSlotIsPollingIsNotBlamedOnTheControlTransfer) {
+  auto ctrl = make_controller();
+  ctrl.init();
+  ASSERT_TRUE(ctrl.open_endpoint(1u, 0x00u, 64u, rp2040::hal::UsbTransferType::Control));
+  ASSERT_TRUE(ctrl.open_endpoint(1u, 0x81u, 8u, rp2040::hal::UsbTransferType::Interrupt, 10u));
+  auto report = std::array<std::uint8_t, 8>{};
+  ASSERT_TRUE(ctrl.start_transfer(1u, 0x81u, report.data(), static_cast<std::uint16_t>(report.size())));
+  auto rx = std::array<std::uint8_t, 8>{};
+  ASSERT_TRUE(ctrl.start_transfer(1u, 0x80u, rx.data(), static_cast<std::uint16_t>(rx.size())));
+
+  set_sim_reg(usb_regs.ints,
+              HostUsbRegs::Ints::ErrorRxTimeout::shifted_mask | HostUsbRegs::Ints::ErrorDataSeq::shifted_mask);
+  ctrl.handle_irq(sink);
+  EXPECT_TRUE(sink.xfers.empty());  // the SIE flags do not say whose transaction timed out
+  EXPECT_TRUE(ctrl.epx_state().active);
+}
+
+TEST_F(UsbHostTestFixture, EachDeviceKeepsItsOwnControlPacketSizeAndOpeningEp0DoesNotDisturbATransfer) {
+  auto ctrl = make_controller();
+  ctrl.init();
+  ASSERT_TRUE(ctrl.open_endpoint(1u, 0x00u, 64u, rp2040::hal::UsbTransferType::Control));  // a hub
+  ASSERT_TRUE(ctrl.open_endpoint(2u, 0x00u, 8u, rp2040::hal::UsbTransferType::Control));   // a keyboard
+  constexpr std::uint8_t kSetup[8] = {0x80u, 0x06u, 0x00u, 0x02u, 0x00u, 0x00u, 0x22u, 0x00u};
+
+  ASSERT_TRUE(ctrl.send_setup(1u, kSetup));
+  EXPECT_EQ(ctrl.epx_state().max_packet_size, 64u);
+  set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::TransComplete::shifted_mask);
+  ctrl.handle_irq(sink);  // SETUP done
+
+  ASSERT_TRUE(ctrl.send_setup(2u, kSetup));
+  EXPECT_EQ(ctrl.epx_state().max_packet_size, 8u);  // not the hub's 64
+  EXPECT_EQ(ctrl.epx_state().dev_addr, 2u);
+
+  // Opening EP0 of a third device while device 2's SETUP is in flight leaves the transfer alone.
+  ASSERT_TRUE(ctrl.epx_state().active);
+  ASSERT_TRUE(ctrl.open_endpoint(3u, 0x00u, 32u, rp2040::hal::UsbTransferType::Control));
+  EXPECT_TRUE(ctrl.epx_state().active);
+  EXPECT_EQ(ctrl.epx_state().dev_addr, 2u);
+
+  ctrl.close_device(2u);  // its address may go to another device: the size is forgotten
+  set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::TransComplete::shifted_mask);
+  ctrl.handle_irq(sink);
+  ASSERT_TRUE(ctrl.send_setup(2u, kSetup));
+  EXPECT_EQ(ctrl.epx_state().max_packet_size, 8u);  // default until its descriptor is read
 }
 
 TEST(HidProtocolHostDecodeTest, KeycodeToAsciiRoundTripsAllPrintableAsciiAndSpecials) {

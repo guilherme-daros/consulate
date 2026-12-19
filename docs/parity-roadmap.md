@@ -98,7 +98,7 @@ All external chip drivers live in `consulate::drivers`, constrained strictly by 
 
 ---
 
-## Phase 4 — Full USB Stack (Extra Device Classes + USB Host) — ✅ implemented
+## Phase 4 — Full USB Stack (Extra Device Classes + USB Host) — ✅ implemented (USB Host: not validated on hardware yet)
 
 > **Status:** Modular TinyUSB `0.18.0` device libraries (`add_rp2040_usb_device_library`), `HidProtocol` (with `ascii_to_hid` / `hid_keycode_to_ascii`), `MscRamDisk` (FAT12 RAM disk), `MidiProtocol`, `UsbHid`, `UsbMsc`, `UsbMidi`, composite demos (`demo/usb_hid/`, `demo/usb_msc_midi/`), pure C++23 `hal::UsbHostController` (with `boost::sml` root-hub port lifecycle state machine & 15 hardware interrupt/async endpoint slots), `TinyUsbHcd.cpp`, `usb::UsbHost`, `tests/rp2040/TestUsbClasses.cpp`, `tests/rp2040/TestUsbHost.cpp`, and `demo/usb_host_hid/` are in. Optional future additions: CDC/MSC Host class wrappers and dual PIO-USB (`usb/dual`).
 
@@ -110,7 +110,8 @@ Our `hal::UsbDeviceController`, `hal::UsbHostController`, and upstream TinyUSB `
   - `add_rp2040_usb_device_library` in `cmake/backend_baremetal.cmake` selects USB classes (`CDC`, `HID`, `MSC`, `MIDI`, `VENDOR`) cleanly per target (`rp2040_usb_cdc`, `rp2040_usb_cdc_hid`, `rp2040_usb_cdc_msc_midi`).
   - Idiomatic zero-heap C++23 wrappers (`UsbHid`, `UsbMsc`, `UsbMidi`) alongside `UsbSerial`, backed by host-testable protocol helpers (`HidProtocol.hpp`, `MscRamDisk.hpp`, `MidiProtocol.hpp`), demonstrated in `demo/usb_hid/` and `demo/usb_msc_midi/`.
 
-### 4.2 RP2040 USB Host Controller Driver (`hal/UsbHost.hpp`, `TinyUsbHcd.cpp`) — ✅ implemented
+### 4.2 RP2040 USB Host Controller Driver (`hal/UsbHost.hpp`, `TinyUsbHcd.cpp`) — implemented, not validated on hardware
+> The driver builds and passes its host tests against simulated registers; it has not been run on a Pico with a real keyboard, mouse or hub. Known limits: a STALL on an interrupt endpoint is not reported (the host controller does not say which slot stalled), and an RX timeout or data-sequence error is only attributed to a control transfer when no interrupt endpoint is polling.
 - **Covers:** `usb/host` (HID keyboard/mouse + Hub)
 - **Implementation:**
   - Pure C++23 `rp2040::hal::UsbHostController` on `regs::svd::Usb` (`MAIN_CTRL.HOST_NDEVICE = 1`, two-step 12-cycle `SIE_CTRL` `StartTrans`/`SendSetup`/`SendData`/`ReceiveData`, `ADDR_ENDP1..15` interrupt/async polling with Low-Speed `PREAMBLE` support, `SOF_EN`, 4 KB `UsbHostDpram`), modeling root-hub port attach/reset/operational/detach lifecycles with `boost::sml`.
