@@ -53,6 +53,7 @@ add_rp2040_demo(Adc            BAREMETAL adc/BareMetalMain.cpp        PICOSDK ad
 add_rp2040_demo(Watchdog       BAREMETAL watchdog/BareMetalMain.cpp   PICOSDK watchdog/PicoSdkMain.cpp   USB_STDIO)
 add_rp2040_demo(Rtc            BAREMETAL rtc/BareMetalMain.cpp        PICOSDK rtc/PicoSdkMain.cpp        USB_STDIO)
 add_rp2040_demo(Multicore      BAREMETAL multicore/BareMetalMain.cpp  PICOSDK multicore/PicoSdkMain.cpp  USB_STDIO PICO_LIBS pico_multicore)
+add_rp2040_demo(I2cBusScan     BAREMETAL i2c_bus_scan/BareMetalMain.cpp PICOSDK i2c_bus_scan/PicoSdkMain.cpp USB_STDIO)
 
 # The bootloader owns the first 48 KB (0xC000); the slot table starts right after it.
 add_rp2040_demo(UartBootloader SOURCES   uart_bootloader/Main.cpp     USB_STDIO BAREMETAL_ONLY FAULT_REPORT IMAGE_LIMIT 0xC000)
@@ -81,6 +82,7 @@ if(DEMO_BACKEND STREQUAL "baremetal")
   add_rp2040_bootloaded_app(Watchdog   SOURCES watchdog/BareMetalMain.cpp   USB_STDIO)
   add_rp2040_bootloaded_app(Rtc        SOURCES rtc/BareMetalMain.cpp        USB_STDIO)
   add_rp2040_bootloaded_app(Multicore  SOURCES multicore/BareMetalMain.cpp  USB_STDIO)
+  add_rp2040_bootloaded_app(I2cBusScan SOURCES i2c_bus_scan/BareMetalMain.cpp USB_STDIO)
   add_rp2040_bootloaded_app(AsyncConsole SOURCES async_console/Main.cpp     USB_STDIO)
   add_rp2040_bootloaded_app(AsyncMulticore SOURCES async_multicore/Main.cpp USB_STDIO)
   add_rp2040_bootloaded_app(Shell      SOURCES shell/Main.cpp               USB_STDIO FAULT_REPORT)
