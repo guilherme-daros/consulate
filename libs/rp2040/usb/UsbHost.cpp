@@ -40,7 +40,9 @@ struct HostEventQueue {
 };
 
 auto g_event_queue = HostEventQueue{};
-auto g_led_report_buf = std::uint8_t{0u};
+// One byte per (device, instance): TinyUSB reads the report while the transfer runs, so a second keyboard must not
+// share the first one's buffer.
+auto g_led_report_buf = std::array<std::uint8_t, 16>{};
 
 [[nodiscard]] rp2040::usb::HidHostProtocol to_hid_protocol(std::uint8_t itf_protocol) noexcept {
   switch (itf_protocol) {
@@ -62,8 +64,9 @@ std::optional<HidHostEvent> pop_hid_host_event() noexcept { return g_event_queue
 std::uint32_t hid_host_dropped_events() noexcept { return g_event_queue.dropped; }
 
 bool send_hid_keyboard_leds(std::uint8_t dev_addr, std::uint8_t instance, std::uint8_t led_flags) noexcept {
-  g_led_report_buf = led_flags;
-  return tuh_hid_set_report(dev_addr, instance, 0u, HID_REPORT_TYPE_OUTPUT, &g_led_report_buf, 1u);
+  auto& buf = g_led_report_buf[(static_cast<std::size_t>(dev_addr) * 2u + (instance & 1u)) % g_led_report_buf.size()];
+  buf = led_flags;
+  return tuh_hid_set_report(dev_addr, instance, 0u, HID_REPORT_TYPE_OUTPUT, &buf, 1u);
 }
 
 }  // namespace rp2040::usb::detail

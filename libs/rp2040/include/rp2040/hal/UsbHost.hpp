@@ -253,6 +253,7 @@ class UsbHostController {
 
     // 3. Reset software endpoint state, interrupt routing, and port state machine.
     epx_ = {};
+    ep0_mps_ = {};
     for (auto i = std::size_t{0u}; i < kUsbHostInterruptEndpoints; ++i) {
       int_eps_[i] = {};
       write_int_ep_addr_ctrl(i, 0u);
@@ -351,7 +352,10 @@ class UsbHostController {
       if (type != UsbTransferType::Control) {
         return false;
       }
-      configure_epx(dev_addr, ep_addr, max_packet_size);
+      ep0_mps_[dev_addr & 0x7fu] = static_cast<std::uint8_t>(max_packet_size);
+      if (!epx_.active) {  // opening EP0 of another device must not disturb a control transfer that is in flight
+        configure_epx(dev_addr, ep_addr, max_packet_size);
+      }
       return true;
     }
 
@@ -426,8 +430,7 @@ class UsbHostController {
       dpram_.setup_packet[i] = setup_packet[i];
     }
 
-    const auto mps = (epx_.max_packet_size != 0u) ? epx_.max_packet_size : std::uint16_t{8u};
-    configure_epx(dev_addr, 0x00u, mps);
+    configure_epx(dev_addr, 0x00u, ep0_max_packet_size(dev_addr));
     epx_.remaining_len = 8u;
     epx_.xferred_len = 0u;
     epx_.user_buf = nullptr;
@@ -463,7 +466,7 @@ class UsbHostController {
       // Control endpoint EP0 flips direction between SETUP (0x00), DATA (0x00/0x80), and STATUS (0x80/0x00).
       // Per USB 2.0 §8.5.3, each direction flip resets the expected data toggle to DATA1.
       if (ep_addr != epx_.ep_addr || dev_addr != epx_.dev_addr) {
-        configure_epx(dev_addr, ep_addr, epx_.max_packet_size);
+        configure_epx(dev_addr, ep_addr, ep0_max_packet_size(dev_addr));
       }
       epx_.sending_setup = false;
     }
@@ -505,11 +508,10 @@ class UsbHostController {
 
     const auto slot_idx = static_cast<std::size_t>(ep->interrupt_num);
     const auto int_ep_bit = std::uint32_t{1u} << (slot_idx + 1u);
-    const auto slot_buf_bit = int_ep_buff_bit(slot_idx, ep->rx);
     const auto slot_buf_pair = int_ep_buff_pair_mask(slot_idx);
 
     usb_.int_ep_ctrl.clear_mask(int_ep_bit);
-    abort_buffer_hardware(*ep, slot_buf_bit, usb_bits::kBufCtrlSel);
+    abort_buffer_hardware(*ep, usb_bits::kBufCtrlSel);
     usb_.buff_status.clear_flags_mask(slot_buf_pair);
     reset_transfer(*ep);
     usb_.int_ep_ctrl.set_mask(int_ep_bit);
@@ -543,6 +545,7 @@ class UsbHostController {
     if (epx_.active && epx_.dev_addr == dev_addr) {
       abort_epx_hardware();
     }
+    ep0_mps_[dev_addr & 0x7fu] = 0u;  // the address may be given to another device
     if (dev_addr == 0u) {
       return;
     }
@@ -554,12 +557,11 @@ class UsbHostController {
       }
 
       const auto int_ep_bit = std::uint32_t{1u} << (slot_idx + 1u);
-      const auto slot_buf_bit = int_ep_buff_bit(slot_idx, slot.rx);
       const auto slot_buf_pair = int_ep_buff_pair_mask(slot_idx);
 
       usb_.int_ep_ctrl.clear_mask(int_ep_bit);
       if (is_buffer_armed(slot)) {
-        abort_buffer_hardware(slot, slot_buf_bit, 0u);
+        abort_buffer_hardware(slot, 0u);
       }
       write_int_ep_addr_ctrl(slot_idx, 0u);
       dpram_.int_ep_ctrl[slot_idx].ctrl = 0u;
@@ -609,24 +611,9 @@ class UsbHostController {
         epx_completed_this_irq = true;
         sink.on_xfer_complete(dev_addr, ep_addr, xferred, UsbHostXferResult::Stalled);
       }
-
-      const auto stall_nak = usb_.ep_status_stall_nak.read();
-      for (auto slot_idx = std::size_t{0u}; slot_idx < kUsbHostInterruptEndpoints; ++slot_idx) {
-        const auto slot_pair = int_ep_buff_pair_mask(slot_idx);
-        if ((stall_nak & slot_pair) != 0u) {
-          usb_.ep_status_stall_nak.clear_flags_mask(stall_nak & slot_pair);
-          auto& slot = int_eps_[slot_idx];
-          if (slot.configured && slot.active) {
-            const auto dev_addr = slot.dev_addr;
-            const auto ep_addr = slot.ep_addr;
-            const auto xferred = slot.xferred_len;
-            usb_.buff_status.clear_flags_mask(slot_pair);
-            *slot.buffer_control = 0u;
-            reset_transfer(slot);
-            sink.on_xfer_complete(dev_addr, ep_addr, xferred, UsbHostXferResult::Stalled);
-          }
-        }
-      }
+      // A STALL on an interrupt endpoint is not reported: EP_STATUS_STALL_NAK exists in device mode only and the host
+      // controller does not say which slot was stalled. Such an endpoint keeps being polled and a stalled device just
+      // never produces data; the stack's own transfer timeout is what ends it.
     }
 
     // 3. Buffer completion interrupts (EPX bits 0..1, Interrupt EPs 1..15 bits 2..31).
@@ -649,7 +636,7 @@ class UsbHostController {
     // 5. RX Timeout error (device failed to respond on the bus).
     if ((status & UsbRegs::Ints::ErrorRxTimeout::shifted_mask) != 0u) {
       usb_.sie_status.template clear_flags<typename UsbRegs::SieStatus::RxTimeout>();
-      if (!epx_completed_this_irq && epx_.active) {
+      if (!epx_completed_this_irq && epx_.active && !any_interrupt_slot_armed()) {
         const auto dev_addr = epx_.dev_addr;
         const auto ep_addr = epx_.ep_addr;
         const auto xferred = epx_.xferred_len;
@@ -662,7 +649,7 @@ class UsbHostController {
     // 6. Data sequence PID mismatch error (recover cleanly without panicking).
     if ((status & UsbRegs::Ints::ErrorDataSeq::shifted_mask) != 0u) {
       usb_.sie_status.template clear_flags<typename UsbRegs::SieStatus::DataSeqError>();
-      if (!epx_completed_this_irq && epx_.active) {
+      if (!epx_completed_this_irq && epx_.active && !any_interrupt_slot_armed()) {
         const auto dev_addr = epx_.dev_addr;
         const auto ep_addr = epx_.ep_addr;
         const auto xferred = epx_.xferred_len;
@@ -703,12 +690,15 @@ class UsbHostController {
  private:
   static constexpr std::uint32_t kEpxBuffMask = 0x3u;
 
-  [[nodiscard]] static constexpr std::uint32_t int_ep_buff_bit(std::size_t slot_idx, bool rx) noexcept {
-    return std::uint32_t{1u} << (((slot_idx + 1u) * 2u) + (rx ? 0u : 1u));
-  }
-
   [[nodiscard]] static constexpr std::uint32_t int_ep_buff_pair_mask(std::size_t slot_idx) noexcept {
     return std::uint32_t{0x3u} << ((slot_idx + 1u) * 2u);
+  }
+
+  // EP0's max packet size is the device's own (8 until its descriptor says otherwise): a hub and a keyboard on the
+  // same host need different values for the same EPX.
+  [[nodiscard]] std::uint16_t ep0_max_packet_size(std::uint8_t dev_addr) const noexcept {
+    const auto mps = ep0_mps_[dev_addr & 0x7fu];
+    return mps != 0u ? std::uint16_t{mps} : std::uint16_t{8u};
   }
 
   [[nodiscard]] UsbHostSpeed decode_live_speed() const noexcept {
@@ -835,27 +825,31 @@ class UsbHostController {
     return (*ep.buffer_control & (usb_bits::kBufCtrlAvail | (usb_bits::kBufCtrlAvail << 16u))) != 0u;
   }
 
-  void abort_buffer_hardware(UsbHostEndpointState& ep, std::uint32_t abort_mask,
-                             std::uint32_t post_abort_buf_ctrl) noexcept {
+  // Takes a buffer away from the hardware. EP_ABORT / EP_ABORT_DONE are device-mode only (the SVD says so), so in host
+  // mode there is nothing to wait for and nothing that could spin forever: EPX is stopped with SIE_CTRL.STOP_TRANS
+  // first, an interrupt slot is disabled in INT_EP_CTRL first (both done by the callers), and then the buffer control
+  // word is rewritten without AVAILABLE.
+  void abort_buffer_hardware(UsbHostEndpointState& ep, std::uint32_t post_abort_buf_ctrl) noexcept {
     if (ep.buffer_control == nullptr) {
       return;
     }
-    const auto armed = is_buffer_armed(ep);
-    if (armed && (chip_revision() >= 2u)) {
-      usb_.ep_abort.write_raw(usb_.ep_abort.read() | abort_mask);
-      while ((usb_.ep_abort_done.read() & abort_mask) != abort_mask) {
+    *ep.buffer_control = post_abort_buf_ctrl;
+  }
+
+  // Whether any interrupt slot has a transfer armed. RX_TIMEOUT and DATA_SEQ_ERROR are SIE-wide flags that do not say
+  // which endpoint they came from: with a slot armed (a keyboard or a hub polling) an error cannot be pinned on EPX.
+  [[nodiscard]] bool any_interrupt_slot_armed() const noexcept {
+    for (const auto& slot : int_eps_) {
+      if (slot.configured && slot.active) {
+        return true;
       }
-      *ep.buffer_control = post_abort_buf_ctrl;
-      usb_.ep_abort_done.clear_flags_mask(abort_mask);
-      usb_.ep_abort.write_raw(usb_.ep_abort.read() & ~abort_mask);
-    } else {
-      *ep.buffer_control = post_abort_buf_ctrl;
     }
+    return false;
   }
 
   void abort_epx_hardware() noexcept {
     usb_.sie_ctrl.write_raw(sie_ctrl_base_ | UsbRegs::SieCtrl::StopTrans::shifted_mask);
-    abort_buffer_hardware(epx_, kEpxBuffMask, usb_bits::kBufCtrlSel);
+    abort_buffer_hardware(epx_, usb_bits::kBufCtrlSel);
     usb_.buff_status.clear_flags_mask(kEpxBuffMask);
     reset_transfer(epx_);
   }
@@ -1017,6 +1011,7 @@ class UsbHostController {
   UsbHostEndpointState epx_{};
   std::array<UsbHostEndpointState, kUsbHostInterruptEndpoints> int_eps_{};
   std::uint32_t sie_ctrl_base_ = 0u;
+  std::array<std::uint8_t, 128> ep0_mps_{};  // per device address, 0 = not known yet
 };
 
 }  // namespace rp2040::hal

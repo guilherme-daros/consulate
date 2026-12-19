@@ -1,6 +1,6 @@
 # Consulate (`consulate::*`)
 
-A freestanding, zero-overhead C++23 bare-metal embedded framework — typed MMIO registers, SVD-generated peripheral maps, C++23 HAL drivers, portable sensor/display drivers, zero-heap coroutines, standalone USB Device (CDC/HID/MSC/MIDI) & USB Host (HID/Hub), and a signed A/B USB/UART bootloader for RP2040.
+A freestanding, zero-overhead C++23 bare-metal embedded framework — typed MMIO registers, SVD-generated peripheral maps, C++23 HAL drivers, portable sensor/display drivers, zero-heap coroutines, standalone USB Device (CDC/HID/MSC/MIDI) & USB Host (HID/Hub, host-tested, not yet validated on hardware), and a signed A/B USB/UART bootloader for RP2040.
 
 **Requirements**: C++23 compiler (**GCC >= 14** or **Clang >= 19**), CMake >= 3.28, Ninja.
 
