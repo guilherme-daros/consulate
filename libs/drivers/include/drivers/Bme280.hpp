@@ -37,7 +37,7 @@ enum class Bme280Standby : std::uint8_t {
   Ms250 = 3u,
   Ms500 = 4u,
   Ms1000 = 5u,
-  Ms10 = 6u,
+  Ms10 = 6u,  // BME280 only: on a BMP280 these two codes mean 2000 ms and 4000 ms, so init() refuses them there
   Ms20 = 7u,
 };
 
@@ -118,6 +118,9 @@ class Bme280 {
       return std::unexpected(SensorError::DeviceIdMismatch);
     }
     chip_id_ = id;
+    if (!has_humidity_ && (cfg.standby == Bme280Standby::Ms10 || cfg.standby == Bme280Standby::Ms20)) {
+      return std::unexpected(SensorError::InvalidArg);  // the BMP280's t_sb codes 6 and 7 are 2 s and 4 s
+    }
 
     // Wait for NVM-to-image-register copy (status bit 0: im_update) to finish.
     auto ready = false;
@@ -217,6 +220,8 @@ class Bme280 {
     return (*status & kStatusMeasuringMask) != 0u;
   }
 
+  // Starts one measurement in forced mode. read() right afterwards returns the chip's reset value (0x80000, a plausible
+  // reading with typical calibration): wait until is_measuring() is false first.
   [[nodiscard]] std::expected<void, SensorError> trigger_forced() noexcept {
     if (!initialized_) {
       return std::unexpected(SensorError::NotEnabled);
@@ -294,7 +299,10 @@ class Bme280 {
 
   static constexpr auto kStatusImUpdateMask = std::uint8_t{0x01u};
   static constexpr auto kStatusMeasuringMask = std::uint8_t{0x08u};
-  static constexpr auto kMaxStatusPolls = std::uint8_t{16u};
+  // The chip needs up to 2 ms after power-on to copy its calibration (im_update). The poll has no timer, so the count
+  // is what bounds the wait: 200 status reads are over 5 ms even at 1 MHz (about 30 us each) and about 60 ms at 100
+  // kHz.
+  static constexpr auto kMaxStatusPolls = std::uint8_t{200u};
 
   [[nodiscard]] static constexpr std::uint8_t make_ctrl_meas(Bme280Oversampling temp_os, Bme280Oversampling press_os,
                                                              Bme280Mode mode) noexcept {

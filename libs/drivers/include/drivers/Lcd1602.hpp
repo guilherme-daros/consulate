@@ -141,11 +141,21 @@ class Lcd1602 {
     return {};
   }
 
+  // The address the HD44780 moves to after a data write: the 40 characters of a line end at 0x27 (0x67), then it jumps
+  // to the other line's start (0x40, or back to 0x00), whatever the visible number of columns.
+  [[nodiscard]] static constexpr std::uint8_t next_ddram_addr(std::uint8_t addr) noexcept {
+    const auto next = static_cast<std::uint8_t>((addr + 1u) & 0x7fu);
+    if (next == 0x28u) {
+      return 0x40u;
+    }
+    return next == 0x68u ? std::uint8_t{0x00u} : next;
+  }
+
   [[nodiscard]] std::expected<void, BusError> write_char(char c) noexcept {
     if (const auto res = write_byte(static_cast<std::uint8_t>(c), true); !res.has_value()) {
       return res;
     }
-    ddram_addr_ = static_cast<std::uint8_t>((ddram_addr_ + 1u) & 0x7fu);
+    ddram_addr_ = next_ddram_addr(ddram_addr_);
     return {};
   }
 

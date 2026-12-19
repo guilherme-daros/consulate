@@ -121,6 +121,15 @@ class Ina219 {
     if (const auto res = detail::i2c_write_reg_be16(bus_, addr_, kRegCalibration, *cal); !res.has_value()) {
       return std::unexpected(to_sensor_error(res.error()));
     }
+    // Anything can answer at 0x40 (an Si7021, an HTU21D...): only an INA219 holds the words that were just written.
+    const auto config_back = detail::i2c_read_reg_be16(bus_, addr_, kRegConfig);
+    const auto cal_back = detail::i2c_read_reg_be16(bus_, addr_, kRegCalibration);
+    if (!config_back.has_value() || !cal_back.has_value()) {
+      return std::unexpected(to_sensor_error(config_back.has_value() ? cal_back.error() : config_back.error()));
+    }
+    if (*config_back != config_word || *cal_back != *cal) {
+      return std::unexpected(SensorError::DeviceIdMismatch);
+    }
 
     config_reg_ = config_word;
     calibration_reg_ = *cal;
