@@ -22,8 +22,8 @@ class UsbSerial {
  public:
   static constexpr std::string_view kLineEnding = "\r\n";
 
-  // Initializes the TinyUSB device stack on root hub port 0.
-  UsbSerial() noexcept : active_(tusb_rhport_init(0u, nullptr)) {}
+  // Initializes the TinyUSB device stack on root hub port 0 if not already active.
+  UsbSerial() noexcept : active_(!tusb_inited() && tusb_rhport_init(0u, nullptr)) {}
 
   ~UsbSerial() noexcept {
     if (active_) {
@@ -50,7 +50,7 @@ class UsbSerial {
   // Must be called regularly from the main loop (or a coroutine) to service USB events.
   static void poll() noexcept { tud_task(); }
 
-  [[nodiscard]] bool ok() const noexcept { return active_; }
+  [[nodiscard]] bool ok() const noexcept { return active_ || tusb_inited(); }
 
   // True once the USB host has enumerated the device (SET_CONFIGURATION received).
   [[nodiscard]] static bool mounted() noexcept { return tud_mounted(); }

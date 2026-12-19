@@ -7,7 +7,7 @@ set(UF2_OUTPUT_DIR "${CONSULATE_ROOT}/output")
 
 # Defines <BaseName>DemoPicoSdk -> output/<BaseName>DemoPicoSdk.uf2.
 function(add_rp2040_demo BASE_NAME)
-  cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY" "BAREMETAL;PICOSDK" "SOURCES;PICO_LIBS" ${ARGN})
+  cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY;FAULT_REPORT" "BAREMETAL;PICOSDK;IMAGE_LIMIT;USB_LIB" "SOURCES;PICO_LIBS" ${ARGN})
   if(DEMO_BAREMETAL_ONLY)
     return()
   endif()

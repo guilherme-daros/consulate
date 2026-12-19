@@ -244,12 +244,107 @@ TEST_F(UsbTestFixture, StallAndClearStallBehavior) {
   EXPECT_TRUE(usb_regs.ep_stall_arm.read<HostUsbRegs::EpStallArm::Ep0In>());
   EXPECT_NE(dpram.ep_buf_ctrl[0].in & rp2040::hal::usb_bits::kBufCtrlStall, 0u);
 
-  // Stalling and clearing stall on EP2 IN sets/clears STALL bit and resets toggle to DATA0.
+  // Stalling and clearing stall on EP2 IN sets/clears STALL bit, preserves BUF_CTRL_SEL, and resets toggle to DATA0.
   ctrl.stall_endpoint(0x82u);
   EXPECT_NE(dpram.ep_buf_ctrl[2].in & rp2040::hal::usb_bits::kBufCtrlStall, 0u);
+  EXPECT_NE(dpram.ep_buf_ctrl[2].in & rp2040::hal::usb_bits::kBufCtrlSel, 0u);
+  EXPECT_FALSE(ctrl.endpoint_state(0x82u).active);
   ctrl.clear_stall(0x82u);
   EXPECT_EQ(dpram.ep_buf_ctrl[2].in & rp2040::hal::usb_bits::kBufCtrlStall, 0u);
+  EXPECT_NE(dpram.ep_buf_ctrl[2].in & rp2040::hal::usb_bits::kBufCtrlSel, 0u);
   EXPECT_EQ(ctrl.endpoint_state(0x82u).next_pid, 0u);
+}
+
+TEST_F(UsbTestFixture, StallArmedBulkEndpointAbortsHardwareAndClearsBuffStatus) {
+  auto ctrl = make_controller();
+  ctrl.init();
+  ASSERT_TRUE(ctrl.open_endpoint(0x83u, 64u, rp2040::hal::UsbTransferType::Bulk));
+
+  // Arm a Bulk IN transfer on EP3 IN (sets AVAIL in DPRAM and active = true).
+  auto payload = std::array<std::uint8_t, 64>{};
+  ASSERT_TRUE(ctrl.start_transfer(0x83u, payload.data(), static_cast<std::uint16_t>(payload.size())));
+  ASSERT_TRUE(ctrl.endpoint_state(0x83u).active);
+  ASSERT_NE(dpram.ep_buf_ctrl[3].in & rp2040::hal::usb_bits::kBufCtrlAvail, 0u);
+
+  // Pre-seed EP_ABORT_DONE and a stale BUFF_STATUS bit for EP3 IN (bit 6) on B2 silicon.
+  constexpr auto kEp3InMask = HostUsbRegs::EpAbort::Ep3In::shifted_mask;
+  set_sim_reg(usb_regs.ep_abort_done, kEp3InMask);
+  set_sim_reg(usb_regs.buff_status, kEp3InMask);
+
+  ctrl.stall_endpoint(0x83u);
+
+  // EP_ABORT handshake completed and was cleared; BUFF_STATUS clear was written (RW1C).
+  EXPECT_EQ(usb_regs.ep_abort.read() & kEp3InMask, 0u);
+  EXPECT_EQ(usb_regs.ep_abort_done.read() & kEp3InMask, kEp3InMask);
+  EXPECT_EQ(usb_regs.buff_status.read() & kEp3InMask, kEp3InMask);
+  EXPECT_FALSE(ctrl.endpoint_state(0x83u).active);
+  EXPECT_EQ(dpram.ep_buf_ctrl[3].in, rp2040::hal::usb_bits::kBufCtrlStall | rp2040::hal::usb_bits::kBufCtrlSel);
+  EXPECT_EQ(dpram.ep_buf_ctrl[3].in & rp2040::hal::usb_bits::kBufCtrlAvail, 0u);
+
+  // Also test clear_stall on B1 silicon (revision == 1) with a stale DATA1 bit.
+  set_sim_reg(sysinfo_regs.chip_id, std::uint32_t{1u} << 28u);
+  dpram.ep_buf_ctrl[3].in = rp2040::hal::usb_bits::kBufCtrlStall | rp2040::hal::usb_bits::kBufCtrlData1Pid;
+  ctrl.clear_stall(0x83u);
+  EXPECT_EQ(dpram.ep_buf_ctrl[3].in & rp2040::hal::usb_bits::kBufCtrlStall, 0u);
+  EXPECT_EQ(dpram.ep_buf_ctrl[3].in & rp2040::hal::usb_bits::kBufCtrlData1Pid, 0u);
+  EXPECT_NE(dpram.ep_buf_ctrl[3].in & rp2040::hal::usb_bits::kBufCtrlSel, 0u);
+  EXPECT_EQ(ctrl.endpoint_state(0x83u).next_pid, 0u);
+}
+
+TEST_F(UsbTestFixture, MultiRound512ByteMscBulkInAndBulkOutTransfers) {
+  auto ctrl = make_controller();
+  ctrl.init();
+  ASSERT_TRUE(ctrl.open_endpoint(0x83u, 64u, rp2040::hal::UsbTransferType::Bulk));
+  ASSERT_TRUE(ctrl.open_endpoint(0x03u, 64u, rp2040::hal::UsbTransferType::Bulk));
+
+  // 1. 512-byte Bulk IN (MSC sector read): 4 double-buffered rounds of 2 x 64B = 128B each.
+  auto tx = std::array<std::uint8_t, 512>{};
+  for (auto i = std::size_t{0u}; i < tx.size(); ++i) {
+    tx[i] = static_cast<std::uint8_t>(i ^ 0x5au);
+  }
+  ASSERT_TRUE(ctrl.start_transfer(0x83u, tx.data(), static_cast<std::uint16_t>(tx.size())));
+
+  auto captured_in = std::array<std::uint8_t, 512>{};
+  const auto* hw_in = ctrl.endpoint_state(0x83u).hw_data_buf;
+  for (auto round = std::size_t{0u}; round < 4u; ++round) {
+    ASSERT_NE(dpram.ep_ctrl[2].in & rp2040::hal::usb_bits::kEpCtrlDoubleBuffered, 0u);
+    std::memcpy(captured_in.data() + round * 128u, hw_in, 128u);
+
+    set_sim_reg(usb_regs.buff_status, HostUsbRegs::BuffStatus::Ep3In::shifted_mask);
+    set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::BuffStatus::shifted_mask);
+    ctrl.handle_irq(sink);
+    if (round < 3u) {
+      EXPECT_TRUE(sink.xfers.empty());
+    }
+  }
+
+  ASSERT_EQ(sink.xfers.size(), 1u);
+  EXPECT_EQ(sink.xfers[0].first, 0x83u);
+  EXPECT_EQ(sink.xfers[0].second, 512u);
+  EXPECT_EQ(captured_in, tx);
+
+  // 2. 512-byte Bulk OUT (MSC sector write): 8 single-buffered 64B packets.
+  auto rx = std::array<std::uint8_t, 512>{};
+  ASSERT_TRUE(ctrl.start_transfer(0x03u, rx.data(), static_cast<std::uint16_t>(rx.size())));
+  auto* hw_out = ctrl.endpoint_state(0x03u).hw_data_buf;
+
+  for (auto pkt = std::size_t{0u}; pkt < 8u; ++pkt) {
+    ASSERT_EQ(dpram.ep_ctrl[2].out & rp2040::hal::usb_bits::kEpCtrlDoubleBuffered, 0u);
+    std::memcpy(hw_out, tx.data() + pkt * 64u, 64u);
+    dpram.ep_buf_ctrl[3].out = 64u | rp2040::hal::usb_bits::kBufCtrlFull;
+
+    set_sim_reg(usb_regs.buff_status, HostUsbRegs::BuffStatus::Ep3Out::shifted_mask);
+    set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::BuffStatus::shifted_mask);
+    ctrl.handle_irq(sink);
+    if (pkt < 7u) {
+      EXPECT_EQ(sink.xfers.size(), 1u);
+    }
+  }
+
+  ASSERT_EQ(sink.xfers.size(), 2u);
+  EXPECT_EQ(sink.xfers[1].first, 0x03u);
+  EXPECT_EQ(sink.xfers[1].second, 512u);
+  EXPECT_EQ(rx, tx);
 }
 
 }  // namespace
