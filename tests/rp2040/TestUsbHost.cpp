@@ -510,46 +510,61 @@ TEST_F(UsbHostTestFixture, UnplugWithAnArmedBufferNeverWaitsForAHardwareHandshak
   EXPECT_EQ(dpram.epx_buf_ctrl & rp2040::hal::usb_bits::kBufCtrlAvail, 0u);
 }
 
-TEST_F(UsbHostTestFixture, ATimeoutWhileAnInterruptSlotIsPollingIsNotBlamedOnTheControlTransfer) {
+TEST_F(UsbHostTestFixture, ATimeoutWhileAnInterruptSlotIsPollingStartsADeadlineInsteadOfFailingTheControlTransfer) {
   auto ctrl = make_controller();
   ctrl.init();
-  ASSERT_TRUE(ctrl.open_endpoint(1u, 0x00u, 64u, rp2040::hal::UsbTransferType::Control));
+  ASSERT_TRUE(ctrl.open_endpoint(1u, 0x00u, 8u, rp2040::hal::UsbTransferType::Control));
   ASSERT_TRUE(ctrl.open_endpoint(1u, 0x81u, 8u, rp2040::hal::UsbTransferType::Interrupt, 10u));
   auto report = std::array<std::uint8_t, 8>{};
   ASSERT_TRUE(ctrl.start_transfer(1u, 0x81u, report.data(), static_cast<std::uint16_t>(report.size())));
   auto rx = std::array<std::uint8_t, 8>{};
   ASSERT_TRUE(ctrl.start_transfer(1u, 0x80u, rx.data(), static_cast<std::uint16_t>(rx.size())));
 
-  // The SIE flags do not say whose transaction timed out: one or two errors do not fail the control transfer...
+  // The SIE flags do not say whose transaction timed out, and an EPX error may never repeat: the first error starts a
+  // deadline of 50 frames instead of failing the control transfer at once or waiting for more errors.
+  set_sim_reg(usb_regs.sof_rd, 100u);
   set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::ErrorRxTimeout::shifted_mask);
-  ctrl.handle_irq(sink);
   ctrl.handle_irq(sink);
   EXPECT_TRUE(sink.xfers.empty());
   EXPECT_TRUE(ctrl.epx_state().active);
+  EXPECT_TRUE(usb_regs.inte.read<HostUsbRegs::Inte::HostSof>());  // the SOF interrupt drives the deadline
 
-  // ...but a third in a row, with EPX making no progress, does: a device that never answers must not hold EPX forever.
+  set_sim_reg(usb_regs.sof_rd, 149u);  // 49 frames later
+  set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::HostSof::shifted_mask);
+  ctrl.handle_irq(sink);
+  EXPECT_TRUE(sink.xfers.empty());
+
+  set_sim_reg(usb_regs.sof_rd, 150u);  // 50 frames: EPX never got an answer
   ctrl.handle_irq(sink);
   ASSERT_EQ(sink.xfers.size(), 1u);
   EXPECT_EQ(sink.xfers[0].result, rp2040::hal::UsbHostXferResult::Timeout);
   EXPECT_FALSE(ctrl.epx_state().active);
   EXPECT_TRUE(ctrl.interrupt_endpoint_state(0u).active);  // the polling slot is left alone
+  EXPECT_FALSE(usb_regs.inte.read<HostUsbRegs::Inte::HostSof>());
 
-  // Progress on EPX resets the count: two errors, a completed buffer, then two more do not fail the next transfer.
-  ASSERT_TRUE(ctrl.start_transfer(1u, 0x80u, rx.data(), static_cast<std::uint16_t>(rx.size())));
+  // The frame counter wraps at 2048.
+  auto big = std::array<std::uint8_t, 16>{};
+  ASSERT_TRUE(ctrl.start_transfer(1u, 0x80u, big.data(), static_cast<std::uint16_t>(big.size())));
+  set_sim_reg(usb_regs.sof_rd, 2040u);
+  set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::ErrorRxTimeout::shifted_mask);
   ctrl.handle_irq(sink);
+  set_sim_reg(usb_regs.sof_rd, 41u);  // 49 frames later across the wrap
+  set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::HostSof::shifted_mask);
   ctrl.handle_irq(sink);
+  EXPECT_EQ(sink.xfers.size(), 1u);
+
+  // Progress on EPX cancels the deadline: a first 8-byte buffer of a 16-byte read completes, the transfer goes on.
   dpram.epx_buf_ctrl = 8u | rp2040::hal::usb_bits::kBufCtrlFull;
   set_sim_reg(usb_regs.buff_status, HostUsbRegs::BuffStatus::Ep0In::shifted_mask);
   set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::BuffStatus::shifted_mask);
   ctrl.handle_irq(sink);
-  ASSERT_EQ(sink.xfers.size(), 2u);
-  EXPECT_EQ(sink.xfers[1].result, rp2040::hal::UsbHostXferResult::Success);
-
-  ASSERT_TRUE(ctrl.start_transfer(1u, 0x80u, rx.data(), static_cast<std::uint16_t>(rx.size())));
-  set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::ErrorRxTimeout::shifted_mask);
+  EXPECT_TRUE(ctrl.epx_state().active);
+  EXPECT_FALSE(usb_regs.inte.read<HostUsbRegs::Inte::HostSof>());
+  set_sim_reg(usb_regs.sof_rd, 500u);  // long after the old deadline
+  set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::HostSof::shifted_mask);
   ctrl.handle_irq(sink);
-  ctrl.handle_irq(sink);
-  EXPECT_EQ(sink.xfers.size(), 2u);
+  EXPECT_EQ(sink.xfers.size(), 1u);
+  EXPECT_TRUE(ctrl.epx_state().active);
 }
 
 TEST_F(UsbHostTestFixture, EachDeviceKeepsItsOwnControlPacketSizeAndOpeningEp0DoesNotDisturbATransfer) {
