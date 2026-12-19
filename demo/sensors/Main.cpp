@@ -48,9 +48,29 @@ namespace {
 constexpr auto kI2cBaudHz = std::uint32_t{100'000u};
 constexpr auto kTransferTimeoutUs = std::uint64_t{20'000u};
 
+// A slave that was cut off mid-byte can keep SDA low until it sees enough clocks to finish that byte. Nine SCL pulses
+// (the I2C bus-clear procedure) let it go; SCL is driven open-drain style (low, or released to the pull-up).
+void clear_stuck_bus() noexcept {
+  auto sda = rp2040::hal::GpioPin<4>{};
+  auto scl = rp2040::hal::GpioPin<5>{};
+  const auto timer = rp2040::hal::Timer<mmio::Rp2040AtomicOps>{};
+  sda.init_input(rp2040::hal::Pull::Up);
+  scl.init_input(rp2040::hal::Pull::Up);
+  timer.busy_wait_us(10u);
+  for (auto pulse = 0u; pulse < 9u && !sda.read_in(); ++pulse) {
+    scl.init_output(false);
+    timer.busy_wait_us(5u);
+    scl.init_input(rp2040::hal::Pull::Up);
+    timer.busy_wait_us(5u);
+  }
+  sda.set_pulls(rp2040::hal::Pull::Up).set_function(rp2040::hal::GpioFunction::I2c);
+  scl.set_pulls(rp2040::hal::Pull::Up).set_function(rp2040::hal::GpioFunction::I2c);
+}
+
 void reset_i2c0(rp2040::hal::I2c<0>& i2c0) noexcept {
   const auto resets = rp2040::hal::Resets{};
   resets.reset_unreset_block_blocking<rp2040::hal::ResetBlock::I2c0>();
+  clear_stuck_bus();
   (void)i2c0.init({.baudrate_hz = kI2cBaudHz});
 }
 

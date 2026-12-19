@@ -187,6 +187,7 @@ struct MockWordRegI2c {
   std::vector<std::pair<std::uint8_t, std::uint16_t>> writes{};
   std::optional<drivers::BusError> forced_error{};
   std::uint8_t expected_addr = 0x40u;
+  bool ignore_writes = false;  // a device that ACKs but has no such registers (not an INA219)
 
   [[nodiscard]] std::expected<std::size_t, drivers::BusError> write(std::uint8_t addr,
                                                                     std::span<const std::byte> tx) noexcept {
@@ -196,7 +197,7 @@ struct MockWordRegI2c {
     if (addr != expected_addr) {
       return std::unexpected(drivers::BusError::NackAddress);
     }
-    if (tx.size() == 3u) {
+    if (tx.size() == 3u && !ignore_writes) {
       const auto reg = std::to_integer<std::uint8_t>(tx[0]);
       const auto hi = static_cast<std::uint16_t>(std::to_integer<std::uint8_t>(tx[1]));
       const auto lo = static_cast<std::uint16_t>(std::to_integer<std::uint8_t>(tx[2]));
@@ -533,6 +534,21 @@ TEST(DriversBme280Test, NegativeSigned12BitHumidityTrimUnpacking) {
   EXPECT_EQ(sensor.calibration().dig_h6, -15);
 }
 
+TEST(DriversBme280Test, Bmp280RefusesTheStandbyCodesThatMeanSecondsThere) {
+  auto bus = MockRegisterI2c{};
+  populate_bosch_reference_bme280(bus);
+  bus.regs[0xd0u] = 0x58u;  // BMP280: t_sb 6 and 7 are 2 s and 4 s, not 10 ms and 20 ms
+  for (const auto standby : {drivers::Bme280Standby::Ms10, drivers::Bme280Standby::Ms20}) {
+    auto sensor = drivers::Bme280{bus};
+    const auto res = sensor.init({.standby = standby});
+    ASSERT_FALSE(res.has_value());
+    EXPECT_EQ(res.error(), drivers::SensorError::InvalidArg);
+  }
+  bus.regs[0xd0u] = 0x60u;  // on a BME280 they are 10 ms and 20 ms
+  auto bme = drivers::Bme280{bus};
+  EXPECT_TRUE(bme.init({.standby = drivers::Bme280Standby::Ms10}).has_value());
+}
+
 TEST(DriversBme280Test, Bmp280SkipsHumidityAndReadsSixBytes) {
   auto bus = MockRegisterI2c{};
   populate_bosch_reference_bme280(bus);
@@ -714,7 +730,8 @@ TEST(DriversIna219Test, CalibrationAndPositiveNegativeReadings) {
   ASSERT_TRUE(ina.init().has_value());
   EXPECT_EQ(ina.calibration_reg(), 4096u);
   EXPECT_EQ(bus.regs[0x05u], 4096u);
-  EXPECT_EQ(bus.regs[0x00u], drivers::Ina219<MockWordRegI2c>::encode_config(drivers::Ina219Config{}));
+  EXPECT_EQ(bus.regs[0x00u], 0x399fu);  // the datasheet's power-on value, not whatever encode_config() says
+  EXPECT_EQ(drivers::Ina219<MockWordRegI2c>::encode_config(drivers::Ina219Config{}), 0x399fu);
 
   // Verify odd raw calibration clears bit 0 (FS0 void bit): 40960000 / (100 * 133) = 3079 -> 3078
   const auto odd_cal = drivers::Ina219<MockWordRegI2c>::compute_calibration(100u, 133u);
@@ -785,6 +802,16 @@ TEST(DriversIna219Test, RejectsInvalidConfigAndPropagatesNack) {
   const auto nack = ina.init();
   ASSERT_FALSE(nack.has_value());
   EXPECT_EQ(nack.error(), drivers::SensorError::NackAddress);
+}
+
+TEST(DriversIna219Test, InitRefusesADeviceThatDoesNotHoldTheWordsItWasGiven) {
+  auto bus = MockWordRegI2c{};
+  bus.ignore_writes = true;  // something else answers at 0x40
+  auto ina = drivers::Ina219{bus};
+  const auto res = ina.init();
+  ASSERT_FALSE(res.has_value());
+  EXPECT_EQ(res.error(), drivers::SensorError::DeviceIdMismatch);
+  EXPECT_EQ(ina.read().error(), drivers::SensorError::NotEnabled);  // and it stays uninitialised
 }
 
 TEST(DriversIna219Test, UninitializedPorRecoveryBrngMaskAnd64BitDynamicRange) {
@@ -1193,6 +1220,12 @@ TEST(DriversLcd1602Test, InitSequenceDelaysPrintCursorBacklightAndCgram) {
   EXPECT_EQ(decode_byte(init_nibbles[8], init_nibbles[9]), 0x01u);    // Clear
   EXPECT_EQ(decode_byte(init_nibbles[10], init_nibbles[11]), 0x06u);  // Entry mode
   EXPECT_EQ(decode_byte(init_nibbles[12], init_nibbles[13]), 0x0cu);  // Display on
+
+  // After a line's 40 characters the HD44780 jumps to the other line (0x27 -> 0x40, 0x67 -> 0x00).
+  using Lcd = std::remove_cvref_t<decltype(lcd)>;
+  EXPECT_EQ(Lcd::next_ddram_addr(0x00u), 0x01u);
+  EXPECT_EQ(Lcd::next_ddram_addr(0x27u), 0x40u);
+  EXPECT_EQ(Lcd::next_ddram_addr(0x67u), 0x00u);
 
   // Cursor positioning + bounds check
   bus.write_log.clear();
