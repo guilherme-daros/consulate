@@ -567,6 +567,42 @@ TEST_F(UsbHostTestFixture, ATimeoutWhileAnInterruptSlotIsPollingStartsADeadlineI
   EXPECT_TRUE(ctrl.epx_state().active);
 }
 
+TEST_F(UsbHostTestFixture, TheDeadlineAndItsSofInterruptEndWhenTheControlTransferEndsAnyOtherWay) {
+  auto ctrl = make_controller();
+  ctrl.init();
+  ASSERT_TRUE(ctrl.open_endpoint(1u, 0x00u, 8u, rp2040::hal::UsbTransferType::Control));
+  ASSERT_TRUE(ctrl.open_endpoint(1u, 0x81u, 8u, rp2040::hal::UsbTransferType::Interrupt, 10u));
+  auto report = std::array<std::uint8_t, 8>{};
+  ASSERT_TRUE(ctrl.start_transfer(1u, 0x81u, report.data(), static_cast<std::uint16_t>(report.size())));
+  constexpr std::uint8_t kSetup[8] = {0x80u, 0x06u, 0x00u, 0x01u, 0x00u, 0x00u, 0x12u, 0x00u};
+
+  // An error during a SETUP stage starts the deadline; the SETUP then completes.
+  ASSERT_TRUE(ctrl.send_setup(1u, kSetup));
+  set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::ErrorRxTimeout::shifted_mask);
+  ctrl.handle_irq(sink);
+  ASSERT_TRUE(usb_regs.inte.read<HostUsbRegs::Inte::HostSof>());
+  set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::TransComplete::shifted_mask);
+  ctrl.handle_irq(sink);
+  EXPECT_FALSE(ctrl.epx_state().active);
+  EXPECT_FALSE(usb_regs.inte.read<HostUsbRegs::Inte::HostSof>());  // nothing is left to acknowledge SOF
+
+  // The same when a STALL ends the transfer.
+  ASSERT_TRUE(ctrl.send_setup(1u, kSetup));
+  set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::ErrorRxTimeout::shifted_mask);
+  ctrl.handle_irq(sink);
+  ASSERT_TRUE(usb_regs.inte.read<HostUsbRegs::Inte::HostSof>());
+  set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::Stall::shifted_mask);
+  ctrl.handle_irq(sink);
+  EXPECT_FALSE(usb_regs.inte.read<HostUsbRegs::Inte::HostSof>());
+
+  // A SOF interrupt that fires with no deadline pending (a stale one) is acknowledged and switched off, not left to
+  // re-enter the handler.
+  usb_regs.inte.set<HostUsbRegs::Inte::HostSof>();
+  set_sim_reg(usb_regs.ints, HostUsbRegs::Ints::HostSof::shifted_mask);
+  ctrl.handle_irq(sink);
+  EXPECT_FALSE(usb_regs.inte.read<HostUsbRegs::Inte::HostSof>());
+}
+
 TEST_F(UsbHostTestFixture, EachDeviceKeepsItsOwnControlPacketSizeAndOpeningEp0DoesNotDisturbATransfer) {
   auto ctrl = make_controller();
   ctrl.init();
