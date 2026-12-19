@@ -368,6 +368,8 @@ TEST(Rp2040I2cMasterTest, PrepareTargetPollsEnableStatusAndWaitsForMstActivity) 
   auto mst_polls = 0u;
   EXPECT_EQ(i2c.write(0x42u, tx, [&] { return ++mst_polls < 2u; }).error(), drivers::BusError::Timeout);
   EXPECT_EQ(mst_polls, 2u);
+  // Giving up asks the controller to abort, so a half-sent transfer does not leave SCL held.
+  EXPECT_NE(regs.ic_enable.read() & rp2040::regs::svd::I2c<SimOps>::IcEnable::Abort::shifted_mask, 0u);
 
   mst_polls = 0u;
   EXPECT_EQ(i2c.read(0x42u, rx, [&] { return ++mst_polls < 2u; }).error(), drivers::BusError::Timeout);
@@ -516,7 +518,7 @@ TEST(Rp2040I2cSlaveTest, ServiceIrqDrivesSimulatedI2cSlaveRegisters) {
   mmio::simulate_hw_state(regs.ic_status, Status::Rfne::shifted_mask);
   mmio::simulate_hw_state(regs.ic_intr_stat, Intr::RRxFull::shifted_mask | Intr::RRestartDet::shifted_mask);
   engine.service_irq(slave);
-  EXPECT_TRUE(engine.is_reading());
+  EXPECT_TRUE(engine.is_reading());  // a repeated START after a write: a read is expected (the pointer is unaffected)
   EXPECT_EQ(engine.reg_addr(), 0x30u);
 
   regs.ic_data_cmd.write(Cmd::Dat::value(0x7eu), Cmd::FirstDataByte::value(false));

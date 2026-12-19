@@ -142,6 +142,7 @@ class I2c {
                        Con::StopDetIfaddressed::value(true), Con::RxFifoFullHldCtrl::value(true));
 
     regs_.ic_ack_general_call.write(Regs::IcAckGeneralCall::AckGenCall::value(false));
+    regs_.ic_dma_cr.write_raw(0u);  // a block switched over from master mode must not keep its DMA requests
     regs_.ic_rx_tl.write_raw(0u);
     regs_.ic_tx_tl.write_raw(0u);
     regs_.ic_intr_mask.write(Mask::MRxFull::value(true), Mask::MRdReq::value(true), Mask::MTxAbrt::value(true),
@@ -239,7 +240,7 @@ class I2c {
     }
 
     if (!prepare_target(addr7, on_wait)) {
-      return std::unexpected(drivers::BusError::Timeout);
+      return std::unexpected(abort_on_timeout());
     }
 
     using Cmd = typename Regs::IcDataCmd;
@@ -252,7 +253,7 @@ class I2c {
           return std::unexpected(*err);
         }
         if (!wait_step(on_wait)) {
-          return std::unexpected(drivers::BusError::Timeout);
+          return std::unexpected(abort_on_timeout());
         }
       }
       if (const auto err = check_abort()) {
@@ -269,7 +270,7 @@ class I2c {
         return std::unexpected(*err);
       }
       if (!wait_step(on_wait)) {
-        return std::unexpected(drivers::BusError::Timeout);
+        return std::unexpected(abort_on_timeout());
       }
     }
     while (regs_.ic_status.template read<typename Status::MstActivity>()) {
@@ -277,7 +278,7 @@ class I2c {
         return std::unexpected(*err);
       }
       if (!wait_step(on_wait)) {
-        return std::unexpected(drivers::BusError::Timeout);
+        return std::unexpected(abort_on_timeout());
       }
     }
     if (const auto err = check_abort()) {
@@ -302,7 +303,7 @@ class I2c {
     }
 
     if (!prepare_target(addr7, on_wait)) {
-      return std::unexpected(drivers::BusError::Timeout);
+      return std::unexpected(abort_on_timeout());
     }
 
     using Cmd = typename Regs::IcDataCmd;
@@ -314,7 +315,7 @@ class I2c {
           return std::unexpected(*err);
         }
         if (!wait_step(on_wait)) {
-          return std::unexpected(drivers::BusError::Timeout);
+          return std::unexpected(abort_on_timeout());
         }
       }
       if (const auto err = check_abort()) {
@@ -328,7 +329,7 @@ class I2c {
           return std::unexpected(*err);
         }
         if (!wait_step(on_wait)) {
-          return std::unexpected(drivers::BusError::Timeout);
+          return std::unexpected(abort_on_timeout());
         }
       }
       if (const auto err = check_abort()) {
@@ -341,7 +342,7 @@ class I2c {
         return std::unexpected(*err);
       }
       if (!wait_step(on_wait)) {
-        return std::unexpected(drivers::BusError::Timeout);
+        return std::unexpected(abort_on_timeout());
       }
     }
     if (const auto err = check_abort()) {
@@ -368,7 +369,7 @@ class I2c {
     }
 
     if (!prepare_target(addr7, on_wait)) {
-      return std::unexpected(drivers::BusError::Timeout);
+      return std::unexpected(abort_on_timeout());
     }
 
     using Cmd = typename Regs::IcDataCmd;
@@ -380,7 +381,7 @@ class I2c {
           return std::unexpected(*err);
         }
         if (!wait_step(on_wait)) {
-          return std::unexpected(drivers::BusError::Timeout);
+          return std::unexpected(abort_on_timeout());
         }
       }
       if (const auto err = check_abort()) {
@@ -396,7 +397,7 @@ class I2c {
           return std::unexpected(*err);
         }
         if (!wait_step(on_wait)) {
-          return std::unexpected(drivers::BusError::Timeout);
+          return std::unexpected(abort_on_timeout());
         }
       }
       if (const auto err = check_abort()) {
@@ -411,7 +412,7 @@ class I2c {
           return std::unexpected(*err);
         }
         if (!wait_step(on_wait)) {
-          return std::unexpected(drivers::BusError::Timeout);
+          return std::unexpected(abort_on_timeout());
         }
       }
       if (const auto err = check_abort()) {
@@ -424,7 +425,7 @@ class I2c {
         return std::unexpected(*err);
       }
       if (!wait_step(on_wait)) {
-        return std::unexpected(drivers::BusError::Timeout);
+        return std::unexpected(abort_on_timeout());
       }
     }
     if (const auto err = check_abort()) {
@@ -497,6 +498,17 @@ class I2c {
   [[nodiscard]] const Regs& regs() const noexcept { return regs_; }
 
  private:
+  // The caller gave up: ask the controller to abort the transfer (it finishes the byte on the wire, then releases the
+  // bus with a STOP) so SCL is not left held. The abort bit clears itself in hardware; the wait is bounded anyway.
+  [[nodiscard]] drivers::BusError abort_on_timeout() noexcept {
+    using En = typename Regs::IcEnable;
+    regs_.ic_enable.template set<typename En::Abort>();
+    for (auto spin = 0u; spin < 1000u && regs_.ic_enable.template read<typename En::Abort>(); ++spin) {
+    }
+    clear_tx_abrt();
+    return drivers::BusError::Timeout;
+  }
+
   template <typename WaitFn>
   [[nodiscard]] static bool wait_step(WaitFn& on_wait) noexcept {
     if constexpr (std::is_convertible_v<std::invoke_result_t<WaitFn&>, bool>) {

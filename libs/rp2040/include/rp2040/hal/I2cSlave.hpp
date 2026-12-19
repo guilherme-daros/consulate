@@ -26,7 +26,8 @@ class I2cSlaveMemEngine {
 
   struct Idle {};
   struct Writing {};
-  struct Reading {};
+  struct Reading {
+  };  // a read was requested, or a repeated START followed a write (a read is expected; the pointer is untouched)
 
   struct RxData {
     std::uint8_t byte = 0u;
@@ -79,8 +80,10 @@ class I2cSlaveMemEngine {
     }
 
     if ((intr & Intr::RRdReq::shifted_mask) != 0u) {
-      slave.clear_rd_req();
+      // The byte goes into the TX FIFO before the request is cleared: the controller holds SCL until the interrupt is
+      // serviced, so clearing first could release the clock with nothing queued (pico-sdk's i2c_slave does the same).
       slave.slave_write_byte(on_tx_req());
+      slave.clear_rd_req();
     }
 
     if ((intr & Intr::RStopDet::shifted_mask) != 0u) {
