@@ -151,7 +151,8 @@ struct HidKeystroke {
   constexpr bool operator==(const HidKeystroke&) const noexcept = default;
 };
 
-// Standard 8-byte boot/report keyboard IN report (6-key rollover).
+// Keyboard IN report: 8 bytes (6-key rollover), sent behind a report ID, so 9 on the wire. The report descriptor is not
+// the boot-protocol one: the interface does not offer the boot protocol.
 struct HidKeyboardReport {
   std::uint8_t modifier = HidModifier::None;
   std::uint8_t reserved = 0u;

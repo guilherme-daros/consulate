@@ -268,15 +268,18 @@ TEST_F(UsbTestFixture, StallArmedBulkEndpointAbortsHardwareAndClearsBuffStatus) 
 
   // Pre-seed EP_ABORT_DONE and a stale BUFF_STATUS bit for EP3 IN (bit 6) on B2 silicon.
   constexpr auto kEp3InMask = HostUsbRegs::EpAbort::Ep3In::shifted_mask;
-  set_sim_reg(usb_regs.ep_abort_done, kEp3InMask);
-  set_sim_reg(usb_regs.buff_status, kEp3InMask);
+  // A different bit is set as well: a write-one-to-clear access shows up in the simulation as the register becoming
+  // exactly the written mask, which pre-seeded values alone could never produce.
+  constexpr auto kOtherBit = std::uint32_t{1u};
+  set_sim_reg(usb_regs.ep_abort_done, kEp3InMask | kOtherBit);
+  set_sim_reg(usb_regs.buff_status, kEp3InMask | kOtherBit);
 
   ctrl.stall_endpoint(0x83u);
 
   // EP_ABORT handshake completed and was cleared; BUFF_STATUS clear was written (RW1C).
   EXPECT_EQ(usb_regs.ep_abort.read() & kEp3InMask, 0u);
-  EXPECT_EQ(usb_regs.ep_abort_done.read() & kEp3InMask, kEp3InMask);
-  EXPECT_EQ(usb_regs.buff_status.read() & kEp3InMask, kEp3InMask);
+  EXPECT_EQ(usb_regs.ep_abort_done.read(), kEp3InMask);  // acknowledged with a write of exactly this bit
+  EXPECT_EQ(usb_regs.buff_status.read(), kEp3InMask);    // stale status cleared the same way
   EXPECT_FALSE(ctrl.endpoint_state(0x83u).active);
   EXPECT_EQ(dpram.ep_buf_ctrl[3].in, rp2040::hal::usb_bits::kBufCtrlStall | rp2040::hal::usb_bits::kBufCtrlSel);
   EXPECT_EQ(dpram.ep_buf_ctrl[3].in & rp2040::hal::usb_bits::kBufCtrlAvail, 0u);

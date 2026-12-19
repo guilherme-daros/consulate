@@ -36,8 +36,9 @@ inline constexpr std::uint8_t kEpMscIn = 0x83u;
 inline constexpr std::uint8_t kEpMidiOut = 0x04u;
 inline constexpr std::uint8_t kEpMidiIn = 0x84u;
 
+inline constexpr std::uint16_t kAssociationLen = 8u;  // one interface association descriptor
 inline constexpr std::uint16_t kConfigTotalLen =
-    TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN + TUD_MSC_DESC_LEN + TUD_MIDI_DESC_LEN;
+    TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN + TUD_MSC_DESC_LEN + kAssociationLen + TUD_MIDI_DESC_LEN;
 
 const tusb_desc_device_t kDeviceDescriptor = {
     .bLength = sizeof(tusb_desc_device_t),
@@ -65,6 +66,17 @@ const std::uint8_t kConfigDescriptor[] = {
 
     // Mass Storage Class Bulk-Only Transport interface.
     TUD_MSC_DESCRIPTOR(kItfMsc, 5, kEpMscOut, kEpMscIn, 64),
+
+    // The two MIDI interfaces (Audio Control + MIDI Streaming) form one function: associate them explicitly so a host
+    // does not have to guess (TUD_MIDI_DESCRIPTOR does not emit the association itself).
+    8,
+    TUSB_DESC_INTERFACE_ASSOCIATION,
+    kItfMidi,
+    2,
+    TUSB_CLASS_AUDIO,
+    0x00,
+    0x00,
+    0,
 
     // USB-MIDI 1.0 Audio Control + MIDI Streaming interfaces.
     TUD_MIDI_DESCRIPTOR(kItfMidi, 6, kEpMidiOut, kEpMidiIn, 64),

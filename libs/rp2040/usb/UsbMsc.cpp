@@ -92,13 +92,13 @@ int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset, void* buff
 }
 
 int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset, uint8_t* buffer, uint32_t bufsize) {
+  (void)lun;
   if (g_msc_ops.ctx == nullptr || g_msc_ops.write10 == nullptr || buffer == nullptr) {
     return -1;
   }
-  if (g_msc_ops.is_writable != nullptr && !g_msc_ops.is_writable(g_msc_ops.ctx)) {
-    tud_msc_set_sense(lun, SCSI_SENSE_DATA_PROTECT, 0x27u, 0x00u);
-    return -1;
-  }
+  // Write protection is not checked here: TinyUSB asks tud_msc_is_writable_cb() before the data stage and answers
+  // DATA PROTECT itself. A negative return from read10/write10 always becomes "medium not present" in TinyUSB 0.18
+  // (even for a block past the end of the disk), whatever sense is set here.
   return g_msc_ops.write10(g_msc_ops.ctx, lba, offset, buffer, bufsize);
 }
 
