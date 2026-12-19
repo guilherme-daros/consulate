@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <type_traits>
 
@@ -24,6 +25,25 @@ enum class SpiMode : std::uint8_t {
   Mode3 = 3,  // CPOL=1, CPHA=1
 };
 
+enum class SpiIrq : std::uint32_t {
+  RxOverrun = 1u << 0u,
+  RxTimeout = 1u << 1u,
+  RxHalfFull = 1u << 2u,
+  TxHalfEmpty = 1u << 3u,
+};
+
+[[nodiscard]] constexpr std::uint32_t operator|(SpiIrq a, SpiIrq b) noexcept {
+  return static_cast<std::uint32_t>(a) | static_cast<std::uint32_t>(b);
+}
+
+[[nodiscard]] constexpr std::uint32_t operator|(std::uint32_t a, SpiIrq b) noexcept {
+  return a | static_cast<std::uint32_t>(b);
+}
+
+[[nodiscard]] constexpr std::uint32_t operator|(SpiIrq a, std::uint32_t b) noexcept {
+  return static_cast<std::uint32_t>(a) | b;
+}
+
 struct SpiConfig {
   std::uint32_t baudrate_hz = 1'000'000u;
   std::uint32_t peri_clock_hz = 125'000'000u;
@@ -34,7 +54,7 @@ struct SpiConfig {
 
 struct SpiDividers {
   std::uint8_t prescale = 2u;  // SSPCPSR even 2..254
-  std::uint8_t postdiv = 1u;   // SCR + 1 (1..256)
+  std::uint16_t postdiv = 1u;  // SCR + 1 (1..256)
   std::uint32_t actual_hz = 0u;
 };
 
@@ -44,9 +64,9 @@ struct SpiDividers {
     return {};
   }
   // Find smallest even prescale (2..254) such that peri_clock / (prescale * 256) <= target_baud.
-  std::uint32_t prescale = 2u;
+  auto prescale = std::uint32_t{2u};
   for (; prescale <= 254u; prescale += 2u) {
-    if (peri_clock_hz < static_cast<std::uint64_t>(prescale + 2u) * 256u * target_baud_hz) {
+    if (peri_clock_hz <= static_cast<std::uint64_t>(prescale) * 256u * target_baud_hz) {
       break;
     }
   }
@@ -54,16 +74,16 @@ struct SpiDividers {
     prescale = 254u;
   }
 
-  std::uint32_t postdiv = 256u;
+  auto postdiv = std::uint32_t{256u};
   for (; postdiv > 1u; --postdiv) {
     if (peri_clock_hz / (prescale * (postdiv - 1u)) > target_baud_hz) {
       break;
     }
   }
-  const std::uint32_t actual = peri_clock_hz / (prescale * postdiv);
+  const auto actual = peri_clock_hz / (prescale * postdiv);
   return SpiDividers{
       .prescale = static_cast<std::uint8_t>(prescale),
-      .postdiv = static_cast<std::uint8_t>(postdiv),
+      .postdiv = static_cast<std::uint16_t>(postdiv),
       .actual_hz = actual,
   };
 }
@@ -88,7 +108,17 @@ class Spi {
   Spi& operator=(Spi&&) noexcept = default;
 
   [[nodiscard]] std::expected<std::uint32_t, drivers::BusError> init(const SpiConfig& cfg = {}) noexcept {
-    if (cfg.baudrate_hz == 0u || cfg.peri_clock_hz == 0u || cfg.data_bits < 4u || cfg.data_bits > 16u) {
+    if (cfg.baudrate_hz == 0u || cfg.peri_clock_hz == 0u || cfg.baudrate_hz > cfg.peri_clock_hz || cfg.data_bits < 4u ||
+        cfg.data_bits > 16u) {
+      return std::unexpected(drivers::BusError::InvalidArg);
+    }
+    if (cfg.slave &&
+        static_cast<std::uint64_t>(cfg.peri_clock_hz) < 12u * static_cast<std::uint64_t>(cfg.baudrate_hz)) {
+      return std::unexpected(drivers::BusError::InvalidArg);
+    }
+
+    const auto divs = compute_spi_dividers(cfg.peri_clock_hz, cfg.baudrate_hz);
+    if (divs.actual_hz == 0u) {
       return std::unexpected(drivers::BusError::InvalidArg);
     }
 
@@ -99,20 +129,26 @@ class Spi {
 
     regs_.sspcr1.template clear<typename Cr1::Sse>();
 
-    const SpiDividers divs = compute_spi_dividers(cfg.peri_clock_hz, cfg.baudrate_hz);
     regs_.sspcpsr.write(Cpsr::Cpsdvsr::value(divs.prescale));
 
-    const bool cpol = (static_cast<std::uint8_t>(cfg.mode) & 0x2u) != 0u;
-    const bool cpha = (static_cast<std::uint8_t>(cfg.mode) & 0x1u) != 0u;
+    const auto cpol = (static_cast<std::uint8_t>(cfg.mode) & 0x2u) != 0u;
+    const auto cpha = (static_cast<std::uint8_t>(cfg.mode) & 0x1u) != 0u;
     regs_.sspcr0.write(Cr0::Dss::value(static_cast<std::uint32_t>(cfg.data_bits - 1u)), Cr0::Frf::value(0u),
                        Cr0::Spo::value(cpol), Cr0::Sph::value(cpha),
                        Cr0::Scr::value(static_cast<std::uint32_t>(divs.postdiv - 1u)));
 
-    regs_.sspcr1.modify(Cr1::Ms::value(cfg.slave));
+    regs_.sspcr1.modify(Cr1::Ms::value(cfg.slave), Cr1::Sod::value(false));
     regs_.sspdmacr.template set<typename Dmacr::Txdmae, typename Dmacr::Rxdmae>();
     regs_.sspcr1.template set<typename Cr1::Sse>();
 
     return divs.actual_hz;
+  }
+
+  // PL022 slave clocking constraint: peripheral clock must be >= 12x external SCK rate.
+  [[nodiscard]] std::expected<std::uint32_t, drivers::BusError> init_slave(const SpiConfig& cfg = {}) noexcept {
+    auto slave_cfg = cfg;
+    slave_cfg.slave = true;
+    return init(slave_cfg);
   }
 
   void deinit() noexcept { regs_.sspcr1.template clear<typename Regs::Sspcr1::Sse>(); }
@@ -123,6 +159,60 @@ class Spi {
   [[nodiscard]] bool is_busy() const noexcept { return regs_.sspsr.template read<typename Regs::Sspsr::Bsy>(); }
   [[nodiscard]] bool is_writable() const noexcept { return regs_.sspsr.template read<typename Regs::Sspsr::Tnf>(); }
   [[nodiscard]] bool is_readable() const noexcept { return regs_.sspsr.template read<typename Regs::Sspsr::Rne>(); }
+
+  [[nodiscard]] bool try_write_byte(std::uint8_t byte) noexcept {
+    if (!is_writable()) {
+      return false;
+    }
+    regs_.sspdr.write_raw(byte);
+    return true;
+  }
+
+  [[nodiscard]] std::optional<std::uint8_t> try_read_byte() noexcept {
+    if (!is_readable()) {
+      return std::nullopt;
+    }
+    const auto byte = static_cast<std::uint8_t>(regs_.sspdr.read() & 0xffu);
+    if constexpr (std::is_same_v<AtomicOps, mmio::SimulatedRp2040AtomicOps>) {
+      using Sr = typename Regs::Sspsr;
+      mmio::simulate_hw_state(regs_.sspsr, regs_.sspsr.read() & ~Sr::Rne::shifted_mask);
+    }
+    return byte;
+  }
+
+  std::size_t drain_rx() noexcept {
+    auto drained = std::size_t{0u};
+    while (try_read_byte().has_value()) {
+      ++drained;
+    }
+    return drained;
+  }
+
+  void set_irq_enabled(std::uint32_t mask, bool enabled) noexcept {
+    constexpr auto kValidMask = std::uint32_t{0x0fu};
+    const auto bits = mask & kValidMask;
+    if (enabled) {
+      regs_.sspimsc.set_mask(bits);
+    } else {
+      regs_.sspimsc.clear_mask(bits);
+    }
+  }
+
+  void set_irq_enabled(SpiIrq irq, bool enabled) noexcept { set_irq_enabled(static_cast<std::uint32_t>(irq), enabled); }
+
+  [[nodiscard]] std::uint32_t masked_irq_status() const noexcept { return regs_.sspmis.read(); }
+
+  void clear_irqs(std::uint32_t mask) noexcept {
+    constexpr auto kClearableMask = std::uint32_t{0x03u};
+    const auto bits = mask & kClearableMask;
+    regs_.sspicr.clear_flags_mask(bits);
+    if constexpr (std::is_same_v<AtomicOps, mmio::SimulatedRp2040AtomicOps>) {
+      mmio::simulate_hw_state(regs_.sspmis, regs_.sspmis.read() & ~bits);
+      mmio::simulate_hw_state(regs_.sspris, regs_.sspris.read() & ~bits);
+    }
+  }
+
+  void clear_irqs(SpiIrq irq) noexcept { clear_irqs(static_cast<std::uint32_t>(irq)); }
 
   // Full-duplex transfer: clocks out tx bytes while capturing rx bytes simultaneously.
   // If tx and rx differ in length, both must match or one may be empty (tx-only / rx-only).
