@@ -18,13 +18,14 @@ This document tracks how `consulate`'s standalone bare-metal C++23 RP2040 librar
 | `adc` | `hello_adc`, `onboard_temperature`, `adc_console`, `read_vsys` | 12-bit SAR `hal::Adc` + temp sensor + `constexpr` mV/°C conversions, `demo/adc` |
 | `watchdog` | `hello_watchdog` | `hal::Watchdog` (RP2040-E1 2× scaling, `PSM.WDSEL`, `std::chrono` timeouts, `SCRATCH0..7`, `reboot`/`reboot_to`), `demo/watchdog` |
 | `rtc` | `hello_rtc`, `rtc_alarm`, `rtc_alarm_repeat` | `hal::Rtc` (`DateTime`, `std::optional` repeating/one-shot `RtcAlarm`, tear-free `RTC_0`-first reads, `RTC_IRQ`), `demo/rtc` |
-| `hello_world/usb`, `usb/device` (CDC) | USB CDC-ACM serial | Upstream TinyUSB `0.18.0` + pure C++23 `hal::UsbDeviceController` + `usb::UsbSerial`, `demo/usb_serial` |
+| `hello_world/usb`, `usb/device` | USB CDC-ACM, HID (Keyboard/Mouse/Consumer), MSC (FAT12 RAM disk), MIDI, Composite | Upstream TinyUSB `0.18.0` + pure C++23 `hal::UsbDeviceController`, modular `add_rp2040_usb_device_library`, `usb::{UsbSerial,UsbHid,UsbMsc,UsbMidi}`, `demo/usb_serial`, `demo/usb_hid`, `demo/usb_msc_midi` |
+| `usb/host` | USB Host HID (Keyboard/Mouse + Hub) | Pure C++23 `hal::UsbHostController` (`boost::sml` root-hub port SM, EPX + 15 interrupt/async slots, Low-Speed preamble) + `TinyUsbHcd.cpp` + `usb::UsbHost`, `demo/usb_host_hid` |
 | `multicore` (core launch + FIFO) | `hello_multicore`, `multicore_fifo_irqs` | `hal::Multicore` (`reset_core1`, `launch_core1` handshake, `Core1Stack`) + `hal::SioFifo` (blocking/non-blocking mailbox, status flags, core-local `SIO_IRQ_PROC0/1`), plus `hal::SpinLock`, `demo/multicore` |
 | `clocks` | `hello_48MHz`, `detached_clk_peri` | `hal::Clocks` (`XOSC`, `PLL_SYS`/`PLL_USB`, glitchless muxes, `rtc_clock_hz()`, `FC0` frequency counter) |
 | `reset` | `hello_reset` | `hal::Resets` (compile-time multi-block reset/unreset, `wdsel`) |
 | `flash` (core erase/program) | `program`, `nuke` | `hal::bootrom` ROM table lookups + SRAM-resident `.time_critical.flash` `hal::Flash` (plus `SimulatedFlash`), exercised on silicon by `demo/uart_bootloader` |
-| `spi` | `bme280`, `max7219`, `mpu9250`, `ssd1309`, `spi_flash` | PL022 Master `hal::Spi<0..1>` (`drivers::SpiBus`, `std::expected` + `std::span`); external chip drivers not yet written |
-| `i2c` | `bus_scan`, `bmp280`, `lcd_1602`, `lis3dh`, `ina2xx`, etc. | DW_apb_i2c Master `hal::I2c<0..1>` (`drivers::I2cBus`, abort decoding); external chip drivers not yet written |
+| `spi` | `spi_master_slave`, `bme280`, `max7219`, `mpu9250`, `ssd1309` | PL022 Master & Slave `hal::Spi<0..1>` (`drivers::SpiBus`, `init_slave`, `std::expected` + `std::span`) + portable `drivers::{Bme280,Max7219}`, `demo/sensors` |
+| `i2c` | `bus_scan`, `slave_mem_i2c`, `bmp280`/`bme280`, `ina219`, `mpu6050`, `ssd1306`, `lcd_1602` | DW_apb_i2c Master & Slave `hal::I2c<0..1>` (`drivers::I2cBus`, `init_slave`, abort decoding) + `boost::sml` `hal::I2cSlaveMemEngine` + portable `drivers::{Bme280,Ina219,Mpu6050,Ssd1306,Lcd1602}`, `demo/i2c_bus_scan`, `demo/sensors` |
 | `async_context` | `simple_at_time_worker` | Zero-heap C++23 coroutine `consulate::async::Executor` (waker-driven) + awaitable `Signal` + `WFI`, `demo/async_blink`, `demo/async_console`, `demo/async_multicore` (awaitable USB CDC + GPIO edges) |
 | Custom RP2040 Serial Bootloader | Software counterpart to RP2350 `bootloaders/uart` | Dual USB CDC + `UART0` CRC32 bootloader (`0x10000000..0x1000BFFF`) + A/B slot table + `rp2040_app.ld` (`0x10010000`) + `scripts/flash`, `demo/uart_bootloader` |
 
@@ -40,9 +41,9 @@ This document tracks how `consulate`'s standalone bare-metal C++23 RP2040 librar
 | `pwm` | Output PWM slices, wrap/level/clkdiv, `PwmOutput<Pin>` | Input capture / `CSR.DIVMODE` edge-gated counting (`measure_duty_cycle`) |
 | `clocks` | Full 125 MHz bring-up, `PLL_SYS`/`PLL_USB`, `CLK_PERI`/`USB`/`ADC`/`RTC`, `FC0` | `CLK_GPOUT0..3` output helpers (`hello_gpout`) and `CLK_SYS_RESUS` handler (`hello_resus`) |
 | `flash` | Bootrom `erase`/`program` + `boot2` Quad XIP re-entry | XIP cache perf counters (`cache_perfctr`), `xip_stream`, `ssi_dma`, QSPI Flash RUID (`unique_board_id`) |
-| `usb` | Full-Speed USB Device DCD + CDC-ACM | Additional USB device classes (HID, MSC, MIDI — descriptor/config only), USB Host HCD (`usb/host`), Dual (`usb/dual`) |
+| `usb` | Full-Speed USB Device (CDC, HID, MSC, MIDI, Composite) + Full/Low-Speed USB Host (HID + Hub) | Optional CDC/MSC Host class wrappers, Dual PIO-USB (`usb/dual`) |
 | `multicore` | Core launch, FIFO mailbox, IRQs, spinlocks | `multicore_lockout` (pause Core 1 for flash writes) and the function-pointer runner queue (`multicore_runner`, `multicore_runner_queue`) |
-| `spi` / `i2c` | Master mode | Slave mode (`spi_master_slave`, `i2c/slave_mem_i2c`) |
+| `spi` / `i2c` | Master + Slave modes, `I2cSlaveMemEngine`, `Bme280`, `Ina219`, `Mpu6050`, `Ssd1306`, `Max7219`, `Lcd1602` | `spi/spi_dma` (waiting on Phase 2.1 DMA IRQs) and optional extra sensor/display drivers (`lis3dh`, `st7789`) |
 
 ---
 

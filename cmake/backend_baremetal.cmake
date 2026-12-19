@@ -200,6 +200,27 @@ add_rp2040_usb_device_library(rp2040_usb_cdc_msc_midi
   SOURCES "${USB_DIR}/UsbCdcMscMidiDescriptors.cpp"
 )
 
+# Standalone USB Host + Hub + HID Host library backed by our pure C++23 RP2040 HCD.
+add_library(rp2040_usb_host_hid STATIC
+  "${TINYUSB_SOURCE_DIR}/src/tusb.c"
+  "${TINYUSB_SOURCE_DIR}/src/common/tusb_fifo.c"
+  "${TINYUSB_SOURCE_DIR}/src/host/usbh.c"
+  "${TINYUSB_SOURCE_DIR}/src/host/hub.c"
+  "${TINYUSB_SOURCE_DIR}/src/class/hid/hid_host.c"
+  "${USB_DIR}/TinyUsbHcd.cpp"
+  "${USB_DIR}/UsbHost.cpp"
+)
+target_include_directories(rp2040_usb_host_hid PUBLIC "${USB_DIR}/include")
+target_include_directories(rp2040_usb_host_hid SYSTEM PUBLIC "${TINYUSB_SOURCE_DIR}/src")
+target_link_libraries(rp2040_usb_host_hid PUBLIC consulate::rp2040)
+target_compile_definitions(rp2040_usb_host_hid PUBLIC
+  "CFG_TUSB_RHPORT0_MODE=(OPT_MODE_HOST|OPT_MODE_FULL_SPEED)"
+  "CFG_TUD_CDC=0"
+)
+target_compile_options(rp2040_usb_host_hid PRIVATE
+  $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
+)
+
 # Defines <BaseName>DemoBareMetal -> output/<BaseName>DemoBareMetal.uf2.
 function(add_rp2040_demo BASE_NAME)
   cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY;FAULT_REPORT" "BAREMETAL;PICOSDK;IMAGE_LIMIT;USB_LIB" "SOURCES;PICO_LIBS" ${ARGN})
