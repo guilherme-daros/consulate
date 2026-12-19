@@ -280,8 +280,8 @@ class UsbDeviceController {
 
   bool start_transfer(std::uint8_t ep_addr, std::uint8_t* buffer, std::uint16_t total_len) noexcept {
     auto& ep = endpoint(ep_addr);
-    if (ep.active) {
-      reset_transfer(ep);
+    if (ep.active || is_buffer_armed(ep)) {
+      abort_endpoint_hardware(ep);
     }
 
     ep.remaining_len = total_len;
@@ -303,8 +303,10 @@ class UsbDeviceController {
   }
 
   void stall_endpoint(std::uint8_t ep_addr) noexcept {
-    const std::uint8_t num = detail::usb_ep_num(ep_addr);
-    const UsbDirection dir = detail::usb_ep_dir(ep_addr);
+    auto& ep = endpoint(ep_addr);
+    abort_endpoint_hardware(ep);
+    const auto num = detail::usb_ep_num(ep_addr);
+    const auto dir = detail::usb_ep_dir(ep_addr);
     if (num == 0u) {
       // EP0 STALL must be armed in EP_STALL_ARM so hardware auto-clears it on the next SETUP.
       if (dir == UsbDirection::In) {
@@ -313,19 +315,26 @@ class UsbDeviceController {
         usb_.ep_stall_arm.template set<typename UsbRegs::EpStallArm::Ep0Out>();
       }
     }
-    auto& ep = endpoint(ep_addr);
-    write_buf_ctrl(ep, usb_bits::kBufCtrlStall);
+    if (ep.buffer_control != nullptr) {
+      *ep.buffer_control = usb_bits::kBufCtrlStall | usb_bits::kBufCtrlSel;
+    }
   }
 
   void clear_stall(std::uint8_t ep_addr) noexcept {
-    const std::uint8_t num = detail::usb_ep_num(ep_addr);
+    const auto num = detail::usb_ep_num(ep_addr);
     if (num == 0u) {
       return;
     }
     auto& ep = endpoint(ep_addr);
     ep.next_pid = 0u;  // USB 2.0: clearing halt resets toggle to DATA0.
-    const std::uint32_t current = *ep.buffer_control;
-    write_buf_ctrl(ep, current & ~usb_bits::kBufCtrlStall);
+    if (ep.active || is_buffer_armed(ep)) {
+      abort_endpoint_hardware(ep);
+    } else if (ep.buffer_control != nullptr) {
+      const auto current = *ep.buffer_control;
+      constexpr auto kClearMask =
+          usb_bits::kBufCtrlStall | usb_bits::kBufCtrlData1Pid | (usb_bits::kBufCtrlData1Pid << 16u);
+      *ep.buffer_control = (current & ~kClearMask) | usb_bits::kBufCtrlSel;
+    }
   }
 
   // Services all active USBCTRL interrupts and delivers normalized events to `sink`.
@@ -494,28 +503,46 @@ class UsbDeviceController {
     next_buffer_offset_ = 0u;
   }
 
+  [[nodiscard]] static bool is_buffer_armed(const UsbEndpointState& ep) noexcept {
+    if (ep.buffer_control == nullptr) {
+      return false;
+    }
+    return (*ep.buffer_control & (usb_bits::kBufCtrlAvail | (usb_bits::kBufCtrlAvail << 16u))) != 0u;
+  }
+
+  // Cleanly aborts any armed hardware buffer on `ep` (using EP_ABORT on RP2040 B2+ silicon),
+  // clears stale BUFF_STATUS completion flags, and resets software transfer state.
+  void abort_endpoint_hardware(UsbEndpointState& ep,
+                               std::uint32_t post_abort_buf_ctrl = usb_bits::kBufCtrlSel) noexcept {
+    if (ep.buffer_control == nullptr) {
+      reset_transfer(ep);
+      return;
+    }
+    const auto ep_bit = std::uint32_t{1} << ((detail::usb_ep_num(ep.ep_addr) * 2u) + (ep.rx ? 1u : 0u));
+    const auto armed = is_buffer_armed(ep);
+    if (armed && (chip_revision() >= 2u)) {
+      // RP2040-E2: EP_ABORT is valid on silicon revision B2 (>= 2) and later.
+      usb_.ep_abort.write_raw(usb_.ep_abort.read() | ep_bit);
+      while ((usb_.ep_abort_done.read() & ep_bit) != ep_bit) {
+      }
+      *ep.buffer_control = post_abort_buf_ctrl;
+      usb_.ep_abort_done.clear_flags_mask(ep_bit);
+      usb_.ep_abort.write_raw(usb_.ep_abort.read() & ~ep_bit);
+    } else if (armed) {
+      *ep.buffer_control = post_abort_buf_ctrl;
+    }
+    usb_.buff_status.clear_flags_mask(ep_bit);
+    reset_transfer(ep);
+  }
+
   void reset_ep0() noexcept {
     // Next packet after SETUP (DATA stage or Status stage) always starts with DATA1 PID.
-    for (std::size_t dir_idx = 0u; dir_idx < 2u; ++dir_idx) {
+    for (auto dir_idx = std::size_t{0u}; dir_idx < 2u; ++dir_idx) {
       auto& ep = endpoints_[0][dir_idx];
-      if (ep.active) {
-        // RP2040-E2: EP_ABORT is valid on silicon revision B2 (>= 2) and later.
-        const std::uint32_t abort_mask = (dir_idx == static_cast<std::size_t>(UsbDirection::In))
-                                             ? UsbRegs::EpAbort::Ep0In::shifted_mask
-                                             : UsbRegs::EpAbort::Ep0Out::shifted_mask;
-        const bool use_abort = (chip_revision() >= 2u);
-        if (use_abort) {
-          usb_.ep_abort.write_raw(usb_.ep_abort.read() | abort_mask);
-          while ((usb_.ep_abort_done.read() & abort_mask) != abort_mask) {
-          }
-        }
-
-        write_buf_ctrl(ep, usb_bits::kBufCtrlData1Pid | usb_bits::kBufCtrlSel);
-        reset_transfer(ep);
-
-        if (use_abort) {
-          usb_.ep_abort_done.clear_flags_mask(abort_mask);
-          usb_.ep_abort.write_raw(usb_.ep_abort.read() & ~abort_mask);
+      if (ep.active || is_buffer_armed(ep)) {
+        abort_endpoint_hardware(ep, usb_bits::kBufCtrlData1Pid | usb_bits::kBufCtrlSel);
+        if (ep.buffer_control != nullptr) {
+          *ep.buffer_control = usb_bits::kBufCtrlData1Pid | usb_bits::kBufCtrlSel;
         }
       }
       ep.next_pid = 1u;
