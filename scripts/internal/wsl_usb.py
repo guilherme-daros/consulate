@@ -65,8 +65,9 @@ class UsbDevice:
 
     @property
     def is_serial_candidate(self) -> bool:
-        """A Consulate or Raspberry Pi device that is not the BOOTSEL drive: the one to attach as a serial port."""
-        return self.vid in (CONSULATE_VID, RPI_VID) and not self.is_bootsel
+        """A Consulate product or a Raspberry Pi device that is not the BOOTSEL drive: the one to attach as a serial
+        port. Other 0xCAFE devices (TinyUSB's examples and many hobby boards share it) do not count."""
+        return self.consulate_product is not None or (self.vid == RPI_VID and not self.is_bootsel)
 
     @property
     def consulate_product(self) -> str | None:
@@ -198,17 +199,14 @@ def select_device(
                 return d
         return None
 
-    # Default: a Consulate (cafe) or Raspberry Pi (2e8a) device that is NOT in BOOTSEL mass-storage mode, Consulate
-    # firmware first.
-    candidates = sorted((d for d in devices if d.is_serial_candidate), key=lambda d: d.vid != CONSULATE_VID)
-    if candidates:
-        # Prefer devices whose description mentions Serial / COM / Pico.
-        for d in candidates:
-            desc = d.description.lower()
-            if "serial" in desc or "com" in desc or "pico" in desc:
-                return d
-        return candidates[0]
-    return None
+    # Default: a Consulate product (cafe) or a Raspberry Pi (2e8a) device that is NOT in BOOTSEL mass-storage mode.
+    # Consulate firmware first, then devices whose description mentions Serial / COM / Pico.
+    def rank(d: UsbDevice) -> tuple[bool, bool]:
+        desc = d.description.lower()
+        return (d.vid != CONSULATE_VID, not ("serial" in desc or "com" in desc or "pico" in desc))
+
+    candidates = sorted((d for d in devices if d.is_serial_candidate), key=rank)
+    return candidates[0] if candidates else None
 
 
 def bind_device(usbipd: str, busid: str, allow_uac: bool, step=None) -> None:

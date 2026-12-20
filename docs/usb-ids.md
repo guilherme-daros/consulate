@@ -2,7 +2,7 @@
 
 Every Consulate demo that enumerates over USB uses vendor ID `0xCAFE` and a product ID that says what the device is.
 
-**These are development placeholders.** `0xCAFE` is not allocated to anyone (TinyUSB's examples use it too). The IDs
+**These are development placeholders.** `0xCAFE` is not an ID we own; it is widely used as a placeholder (TinyUSB's examples use it too). The IDs
 exist so a developer can tell the demos apart on one desk; they are not an identity for a product. If you build a
 product on this framework, replace the vendor and product IDs with your own: Raspberry Pi hands out product IDs under its
 vendor ID `0x2E8A` through its usb-pid registry, and pid.codes allocates IDs for open-source hardware. Until then, expect
@@ -17,7 +17,7 @@ the same ID.
 | `cafe:100b` | serial + RAM disk (MSC) + MIDI               | `rp2040_usb_cdc_msc_midi`                    |
 
 The product ID is a class bitmask under `0x1000`: CDC `0x01`, MSC `0x02`, HID `0x04`, MIDI `0x08`, and `0x10` for the
-bootloader role. A new combination gets its ID by adding the bits (CDC + HID + MIDI would be `0x100D`). TinyUSB's examples
+bootloader role (TinyUSB uses `0x10` for its vendor class; a vendor-class product here would take `0x20`). A new combination gets its ID by adding the bits (CDC + HID + MIDI would be `0x100D`). TinyUSB's examples
 use the same idea under `0x4000`; `0x1000` keeps the two apart.
 
 Where the numbers live:
@@ -28,11 +28,12 @@ Where the numbers live:
 
 What the scripts do with them:
 
-- `scripts/attach-serial` (and `--attach` in `flash`, `monitor` and `slot`) picks a `cafe` or `2e8a` device that is not the
-  BOOTSEL drive, `cafe` first. `2e8a` stays recognised because the pico-sdk builds of the demos (`2e8a:000a`) and the ROM
+- `scripts/attach-serial` (and `--attach` in `flash`, `monitor` and `slot`) picks a Consulate product (`cafe` with a PID from the table) or a `2e8a` device that is not the
+  BOOTSEL drive, Consulate first. Other `cafe` devices are ignored. `2e8a` stays recognised because the pico-sdk builds of the demos (`2e8a:000a`) and the ROM
   bootloader (`2e8a:0003`) use it.
 - `attach-serial --list` names the Consulate products, for example `[Consulate bootloader]`, and `--vidpid cafe:1011`
   selects one.
 
-After flashing firmware with the new IDs, Windows sees a new device. The first `attach-serial` may need `usbipd bind`
-once more (the script offers the UAC prompt for it).
+After flashing firmware with the new IDs, Windows sees a new device, and every product ID is a separate device to
+Windows and usbipd. Expect one `usbipd bind` per ID you use (at least `1011` for the bootloader and `1001` for an
+application in the usual flash-then-monitor flow); the script offers the UAC prompt for each.
