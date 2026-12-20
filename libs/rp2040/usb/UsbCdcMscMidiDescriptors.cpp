@@ -1,12 +1,14 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "rp2040/usb/UsbIds.hpp"
+
 extern "C" {
 #include "tusb.h"
 }
 
 // Composite USB 2.0 Full-Speed CDC-ACM + Mass Storage (MSC BOT) + USB-MIDI 1.0 descriptors
-// for bare-metal RP2040 TinyUSB (VID 0x2E8A / PID 0x000C).
+// for bare-metal RP2040 TinyUSB (VID/PID from rp2040/usb/UsbIds.hpp: development placeholders).
 //
 // RP2040 Endpoint & DPRAM budget:
 //   CDC  : EP1 IN (Int 8B -> 64B), EP2 OUT (Bulk 64B -> 128B), EP2 IN (Bulk 64B -> 128B) = 320 B
@@ -16,8 +18,8 @@ extern "C" {
 
 namespace {
 
-inline constexpr std::uint16_t kUsbVid = 0x2e8au;
-inline constexpr std::uint16_t kUsbPid = 0x000cu;
+inline constexpr std::uint16_t kUsbVid = rp2040::usb::ids::kVendorId;
+inline constexpr std::uint16_t kUsbPid = rp2040::usb::ids::kMscMidiProductId;
 
 enum ItfNum : std::uint8_t {
   kItfCdc = 0u,

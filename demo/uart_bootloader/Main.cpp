@@ -34,7 +34,7 @@
 // copied, so the rollback is instant. A blank table is formatted on first boot.
 //
 // Accepts the framed CRC32 protocol over EITHER:
-//   - Built-in USB CDC-ACM (2e8a:000a -> /dev/ttyACM0 via regular USB cable)
+//   - Built-in USB CDC-ACM (cafe:1011 -> /dev/ttyACM0 via regular USB cable)
 //   - Hardware UART0 (GP0 TX / GP1 RX @ 115200 8N1)
 //
 // Controls & LED:
@@ -261,7 +261,7 @@ int main() {
   rp2040::hal::Timer{}.busy_wait_us(1'000u);  // let the pull-up settle before reading
   const auto boot_other_slot = !select_pin.read_in();
 
-  // Bring up USB CDC-ACM (enumerates as 2e8a:000a -> /dev/ttyACM0 over normal USB cable).
+  // Bring up USB CDC-ACM (enumerates as cafe:1011 -> /dev/ttyACM0 over normal USB cable).
   auto usb = rp2040::usb::UsbSerial{};
 
   // Also configure hardware UART0 on GP0 (TX) / GP1 (RX) at 115200 8N1.

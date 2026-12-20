@@ -14,9 +14,20 @@ from ui import ToolError, log
 USBIPD_FALLBACK = "/mnt/c/Program Files/usbipd-win/usbipd.exe"
 POWERSHELL_FALLBACK = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 
-# Raspberry Pi USB Vendor ID and known BOOTSEL (mass storage) Product IDs to skip for serial.
+# Consulate firmware enumerates as VID cafe (a development placeholder, see docs/usb-ids.md). The PID is a class
+# bitmask under 0x1000: CDC 0x01, MSC 0x02, HID 0x04, MIDI 0x08, plus 0x10 for the UART bootloader. Keep in step with
+# libs/rp2040/usb/include/rp2040/usb/UsbIds.hpp.
+CONSULATE_VID = "cafe"
+CONSULATE_PRODUCTS = {
+    "1001": "Consulate serial",
+    "1011": "Consulate bootloader",
+    "1005": "Consulate serial + HID",
+    "100b": "Consulate serial + MSC + MIDI",
+}
+
+# Raspberry Pi USB Vendor ID: the pico-sdk builds of the demos use it (2e8a:000a), and so does the BOOTSEL ROM.
 RPI_VID = "2e8a"
-BOOTSEL_PIDS = {"0003", "000f"}  # RP2040 / RP2350 BOOTSEL
+BOOTSEL_PIDS = {"0003", "000f"}  # RP2040 / RP2350 BOOTSEL (mass storage: never a serial port)
 
 
 def run_usbipd(command: list[str]) -> subprocess.CompletedProcess:
@@ -47,6 +58,19 @@ class UsbDevice:
     @property
     def vidpid(self) -> str:
         return f"{self.vid}:{self.pid}"
+
+    @property
+    def is_bootsel(self) -> bool:
+        return self.vid == RPI_VID and self.pid in BOOTSEL_PIDS
+
+    @property
+    def is_serial_candidate(self) -> bool:
+        """A Consulate or Raspberry Pi device that is not the BOOTSEL drive: the one to attach as a serial port."""
+        return self.vid in (CONSULATE_VID, RPI_VID) and not self.is_bootsel
+
+    @property
+    def consulate_product(self) -> str | None:
+        return CONSULATE_PRODUCTS.get(self.pid) if self.vid == CONSULATE_VID else None
 
     @property
     def state_label(self) -> str:
@@ -174,8 +198,9 @@ def select_device(
                 return d
         return None
 
-    # Default: Raspberry Pi USB device that is NOT in BOOTSEL mass-storage mode.
-    candidates = [d for d in devices if d.vid == RPI_VID and d.pid not in BOOTSEL_PIDS]
+    # Default: a Consulate (cafe) or Raspberry Pi (2e8a) device that is NOT in BOOTSEL mass-storage mode, Consulate
+    # firmware first.
+    candidates = sorted((d for d in devices if d.is_serial_candidate), key=lambda d: d.vid != CONSULATE_VID)
     if candidates:
         # Prefer devices whose description mentions Serial / COM / Pico.
         for d in candidates:
@@ -317,7 +342,7 @@ def attach_pico(args, missing_hint: str) -> tuple[str, str]:
     usbipd = find_usbipd()
     dev = wait_for_device(usbipd, None, None, args.timeout if args.wait else 0.0)
     if dev is None:
-        raise ToolError("no Raspberry Pi USB serial device found on Windows", missing_hint)
+        raise ToolError("no Consulate or Raspberry Pi USB serial device found on Windows", missing_hint)
     log.debug(f"found {dev.busid} ({dev.vidpid}) [{dev.state_label}]: {dev.description}")
     tty = attach_device(usbipd, dev, allow_uac=not args.no_uac)
     if not tty:

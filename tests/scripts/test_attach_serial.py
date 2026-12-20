@@ -1,6 +1,8 @@
 """scripts/attach-serial against a fake usbipd.exe: the list table, the chatter kept out of the way, failures with hints."""
 
+import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -16,11 +18,13 @@ ATTACH = ROOT / "scripts" / "attach-serial"
 USBIPD_FALLBACK = "/mnt/c/Program Files/usbipd-win/usbipd.exe"
 
 FAKE_USBIPD = """#!/usr/bin/env python3
-import json, sys
+import json, os, sys
 if sys.argv[1] == "state":
+    devices = json.loads(os.environ["FAKE_DEVICES"]) if "FAKE_DEVICES" in os.environ else [
+        ["2-2", "2E8A", "000A", "Dispositivo Serial USB (COM5)"]]
     print(json.dumps({"Devices": [{
-        "BusId": "2-2", "InstanceId": "USB\\\\VID_2E8A&PID_000A\\\\E6614103E7", "Description": "Dispositivo Serial USB (COM5)",
-        "PersistedGuid": "guid"}]}))
+        "BusId": busid, "InstanceId": "USB\\\\VID_%s&PID_%s\\\\E6614103E7" % (vid, pid), "Description": description,
+        "PersistedGuid": "guid"} for busid, vid, pid, description in devices]}))
 elif sys.argv[1] == "attach":
     print("usbipd: info: Using WSL distribution 'Ubuntu' to attach; the device will be available in all WSL 2 distributions.")
     print("usbipd: info: Detected networking mode 'mirrored'.")
@@ -37,8 +41,10 @@ class AttachSerial(unittest.TestCase):
         fake.write_text(FAKE_USBIPD)
         fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
 
-    def run_script(self, *args, path=True):
+    def run_script(self, *args, path=True, devices=None):
         env = {**os.environ, "PATH": self.tmp.name + os.pathsep + os.environ["PATH"] if path else "/usr/bin:/bin"}
+        if devices is not None:
+            env["FAKE_DEVICES"] = json.dumps(devices)
         return subprocess.run(
             [sys.executable, str(ATTACH), *args], capture_output=True, text=True, env=env, timeout=60
         )
@@ -52,6 +58,51 @@ class AttachSerial(unittest.TestCase):
         self.assertEqual(header.index("VID:PID"), row.index("2e8a:000a"))
         self.assertIn("Shared", row)
         self.assertTrue(row.rstrip().endswith("*"), row)
+
+    def test_list_names_consulate_products_and_marks_only_serial_candidates(self):
+        result = self.run_script(
+            "--list",
+            devices=[
+                ["1-1", "CAFE", "1011", "USB Serial Device (COM6)"],
+                ["1-2", "CAFE", "100B", "USB Composite Device"],
+                ["1-3", "2E8A", "0003", "RP2 Boot"],
+                ["1-4", "10C4", "EA60", "CP210x"],
+            ],
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = {line.split()[0]: line for line in result.stdout.splitlines() if line.strip().startswith("1-")}
+        self.assertIn("cafe:1011", rows["1-1"])
+        self.assertIn("[Consulate bootloader]", rows["1-1"])
+        self.assertTrue(rows["1-1"].rstrip().endswith("*"), rows["1-1"])
+        self.assertIn("[Consulate serial + MSC + MIDI]", rows["1-2"])
+        self.assertTrue(rows["1-2"].rstrip().endswith("*"), rows["1-2"])
+        for busid in ("1-3", "1-4"):
+            self.assertFalse(rows[busid].rstrip().endswith("*"), rows[busid])
+            self.assertNotIn("[Consulate", rows[busid])
+
+    def test_a_consulate_device_is_chosen_before_a_raspberry_pi_one(self):
+        result = self.run_script(
+            "--no-uac",
+            devices=[
+                ["1-1", "2E8A", "000A", "Pico SDK Serial (COM5)"],
+                ["1-2", "CAFE", "1001", "Consulate Serial (COM6)"],
+            ],
+        )
+        self.assertIn("usbipd could not attach 1-2", result.stderr)
+
+    def test_the_product_table_matches_the_firmware_header(self):
+        header = (ROOT / "libs/rp2040/usb/include/rp2040/usb/UsbIds.hpp").read_text()
+        bits = {name: int(value, 16) for name, value in re.findall(r"(k(?:Class|Role)\w+) = (0x[0-9A-Fa-f]+)u", header)}
+        base = int(re.search(r"kProductBase = (0x[0-9A-Fa-f]+)u", header).group(1), 16)
+        vendor = re.search(r"kVendorId = 0x([0-9A-Fa-f]+)u", header).group(1).lower()
+        firmware = {}
+        for name, expr in re.findall(r"(k\w+ProductId) = product_id\(([^;]+)\);", header):
+            firmware[name] = f"{base | sum(bits[b.strip()] for b in expr.split('|')):04x}"
+        sys.path.insert(0, str(ROOT / "scripts" / "internal"))
+        import wsl_usb
+
+        self.assertEqual(vendor, wsl_usb.CONSULATE_VID)
+        self.assertEqual(sorted(firmware.values()), sorted(wsl_usb.CONSULATE_PRODUCTS), firmware)
 
     def test_a_failed_attach_names_the_cause_and_hides_the_chatter(self):
         result = self.run_script("--no-uac")

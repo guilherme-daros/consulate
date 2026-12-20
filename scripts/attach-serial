@@ -12,8 +12,6 @@ import ui  # noqa: E402
 import wsl_usb  # noqa: E402
 from ui import ToolError, log  # noqa: E402
 from wsl_usb import (  # noqa: E402
-    BOOTSEL_PIDS,
-    RPI_VID,
     attach_device,
     bind_device,
     find_usbipd,
@@ -32,11 +30,13 @@ def print_devices(devices: list[wsl_usb.UsbDevice]) -> None:
         return
     rows = []
     for d in devices:
-        candidate = d.vid == RPI_VID and d.pid not in BOOTSEL_PIDS
+        candidate = d.is_serial_candidate
+        product = d.consulate_product
         state = log.paint(d.state_label, {"Attached": "green", "Shared": "yellow"}.get(d.state_label, "dim"))
-        rows.append([log.value(d.busid), d.vidpid, state, d.description + (log.bold("  *") if candidate else "")])
+        device = d.description + (f"  [{product}]" if product else "") + (log.bold("  *") if candidate else "")
+        rows.append([log.value(d.busid), d.vidpid, state, device])
     log.table(["BUSID", "VID:PID", "STATE", "DEVICE"], rows, marker_width=0)
-    log.note(log.dim("\n* = the Raspberry Pi serial device that would be attached"))
+    log.note(log.dim("\n* = the serial device (Consulate or Raspberry Pi) that would be attached"))
 
 
 def main() -> None:
@@ -45,7 +45,7 @@ def main() -> None:
     )
     parser.add_argument("-b", "--busid", type=str, default=None, help="Specific usbipd BUSID (e.g. 1-4).")
     parser.add_argument(
-        "--vidpid", type=str, default=None, help="Match a specific VID:PID (e.g. 2e8a:000a or 10c4:ea60)."
+        "--vidpid", type=str, default=None, help="Match a specific VID:PID (e.g. cafe:1011 or 10c4:ea60)."
     )
     parser.add_argument("-l", "--list", action="store_true", help="List Windows USB devices and exit.")
     parser.add_argument("-d", "--detach", action="store_true", help="Detach the device back to Windows.")
@@ -77,7 +77,7 @@ def main() -> None:
 
     dev = wait_for_device(usbipd, args.busid, args.vidpid, args.timeout if args.wait else 0.0)
     if dev is None:
-        bootsel = [d for d in list_devices(usbipd) if d.vid == RPI_VID and d.pid in BOOTSEL_PIDS]
+        bootsel = [d for d in list_devices(usbipd) if d.is_bootsel]
         if bootsel:
             hint = (
                 f"a Pico in BOOTSEL mode is there ({bootsel[0].busid} {bootsel[0].vidpid}): "

@@ -56,7 +56,7 @@ add_rp2040_demo(Multicore      BAREMETAL multicore/BareMetalMain.cpp  PICOSDK mu
 add_rp2040_demo(I2cBusScan     BAREMETAL i2c_bus_scan/BareMetalMain.cpp PICOSDK i2c_bus_scan/PicoSdkMain.cpp USB_STDIO)
 
 # The bootloader owns the first 48 KB (0xC000); the slot table starts right after it.
-add_rp2040_demo(UartBootloader SOURCES   uart_bootloader/Main.cpp     USB_STDIO BAREMETAL_ONLY FAULT_REPORT IMAGE_LIMIT 0xC000)
+add_rp2040_demo(UartBootloader SOURCES   uart_bootloader/Main.cpp     USB_LIB rp2040_usb_cdc_bootloader BAREMETAL_ONLY FAULT_REPORT IMAGE_LIMIT 0xC000)
 if(TARGET UartBootloaderDemoBareMetal AND CONSULATE_BOOT_REQUIRE_SIGNED AND NOT CONSULATE_BOOT_PUBLIC_KEY)
   message(FATAL_ERROR "CONSULATE_BOOT_REQUIRE_SIGNED needs CONSULATE_BOOT_PUBLIC_KEY: with no key it would check nothing")
 endif()

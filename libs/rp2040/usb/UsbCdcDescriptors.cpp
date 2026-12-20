@@ -1,18 +1,29 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "rp2040/usb/UsbIds.hpp"
+
 extern "C" {
 #include "tusb.h"
 }
 
 // Standard USB 2.0 Full-Speed CDC-ACM descriptors for bare-metal RP2040 TinyUSB.
-// Uses Raspberry Pi VID 0x2E8A / PID 0x000A so host OS drivers (Linux cdc_acm,
-// Windows usbser.sys via IAD) and scripts/attach-serial recognize the device.
+// Host OS drivers (Linux cdc_acm, Windows usbser.sys via IAD) bind by class, and scripts/attach-serial recognizes the
+// device by its Consulate VID/PID (rp2040/usb/UsbIds.hpp: placeholders, replace them in a product).
+//
+// Built twice from this one file: rp2040_usb_cdc (cafe:1001) and rp2040_usb_cdc_bootloader (cafe:1011, compiled with
+// CONSULATE_USB_BOOTLOADER) so a host can tell the bootloader from an application by its USB ID alone.
 
 namespace {
 
-inline constexpr std::uint16_t kUsbVid = 0x2E8Au;
-inline constexpr std::uint16_t kUsbPid = 0x000Au;
+inline constexpr std::uint16_t kUsbVid = rp2040::usb::ids::kVendorId;
+#ifdef CONSULATE_USB_BOOTLOADER
+inline constexpr std::uint16_t kUsbPid = rp2040::usb::ids::kBootloaderProductId;
+inline constexpr const char* kProductName = "Consulate RP2040 Bootloader";
+#else
+inline constexpr std::uint16_t kUsbPid = rp2040::usb::ids::kSerialProductId;
+inline constexpr const char* kProductName = "Consulate RP2040 Serial";
+#endif
 
 enum ItfNum : std::uint8_t {
   kItfCdc = 0u,
@@ -52,11 +63,11 @@ const std::uint8_t kConfigDescriptor[] = {
 };
 
 const char* const kStringDescriptors[] = {
-    nullptr,                    // 0: supported language (0x0409 English US)
-    "Consulate",                // 1: Manufacturer
-    "Consulate RP2040 Serial",  // 2: Product
-    "CONSULATE-RP2040-0001",    // 3: Serial number
-    "Consulate CDC-ACM",        // 4: CDC Interface
+    nullptr,                  // 0: supported language (0x0409 English US)
+    "Consulate",              // 1: Manufacturer
+    kProductName,             // 2: Product
+    "CONSULATE-RP2040-0001",  // 3: Serial number
+    "Consulate CDC-ACM",      // 4: CDC Interface
 };
 
 inline constexpr std::size_t kStringDescCount = sizeof(kStringDescriptors) / sizeof(kStringDescriptors[0]);
