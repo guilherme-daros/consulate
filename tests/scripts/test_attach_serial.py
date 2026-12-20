@@ -135,6 +135,20 @@ class AttachSerial(unittest.TestCase):
         listing = self.run_script("--list", devices=[["1-2", "CAFE", "4004", "TinyUSB HID"]])
         self.assertFalse(listing.stdout.split("1-2")[1].splitlines()[0].rstrip().endswith("*"), listing.stdout)
 
+    def test_skip_bootloader_leaves_the_app_and_only_the_default_choice_is_affected(self):
+        sys.path.insert(0, str(ROOT / "scripts" / "internal"))
+        try:
+            import wsl_usb
+        finally:
+            sys.path.pop(0)
+        boot = wsl_usb.UsbDevice("1-1", "cafe", "1011", "Consulate RP2040 Bootloader", True, False)
+        app = wsl_usb.UsbDevice("1-2", "cafe", "1001", "Gadget", True, False)
+        self.assertIs(wsl_usb.select_device([boot, app], None, None), boot)
+        self.assertIs(wsl_usb.select_device([boot, app], None, None, skip_bootloader=True), app)
+        self.assertIsNone(wsl_usb.select_device([boot], None, None, skip_bootloader=True))
+        self.assertIs(wsl_usb.select_device([boot, app], "1-1", None, skip_bootloader=True), boot)
+        self.assertIs(wsl_usb.select_device([boot, app], None, "cafe:1011", skip_bootloader=True), boot)
+
     def test_a_failed_attach_names_the_cause_and_hides_the_chatter(self):
         result = self.run_script("--no-uac")
         self.assertEqual(result.returncode, 1)

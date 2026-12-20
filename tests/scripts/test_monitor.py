@@ -116,13 +116,41 @@ class AfterReset(unittest.TestCase):
         self.assertIn("could not attach", str(caught.exception))
         self.assertEqual(self.launched, [])
 
+    def missing_device(self, on_windows):
+        for name, value in (
+            ("wait_for_device", lambda *args, **kwargs: None),
+            ("list_devices", lambda usbipd: on_windows),
+        ):
+            patcher = mock.patch.object(wsl_usb, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
     def test_a_missing_device_on_windows_says_what_to_check(self):
-        patcher = mock.patch.object(wsl_usb, "wait_for_device", lambda *args, **kwargs: None)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.missing_device([])
         with self.assertRaises(ui.ToolError) as caught:
             monitor_module.monitor_after_reset("/nonexistent/ttyACM0", baud=9600, timeout=0.0, attach=True)
         self.assertIn("USB serial", caught.exception.hint)
+
+    def test_a_bootloader_that_is_still_running_is_named(self):
+        self.missing_device([wsl_usb.UsbDevice("2-2", "cafe", "1011", "USB Serial Device", True, False)])
+        with self.assertRaises(ui.ToolError) as caught:
+            monitor_module.monitor_after_reset("/nonexistent/ttyACM0", baud=9600, timeout=0.0, attach=True)
+        self.assertIn("bootloader (cafe:1011) is still running", str(caught.exception))
+        self.assertIn("slot status", caught.exception.hint)
+
+    def test_the_bootloader_is_not_a_candidate_for_the_app_port(self):
+        calls = []
+
+        def wait(*args, **kwargs):
+            calls.append(kwargs)
+            return object()
+
+        patcher = mock.patch.object(wsl_usb, "wait_for_device", wait)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.attach_with(lambda usbipd, dev, allow_uac=True: "/dev/ttyACM0")
+        monitor_module.monitor_after_reset("/nonexistent/ttyACM0", baud=9600, timeout=30, attach=True)
+        self.assertTrue(calls and calls[0].get("skip_bootloader"), calls)
 
     def test_without_uart_it_waits_for_the_port_to_go_and_come_back(self):
         with tempfile.TemporaryDirectory() as directory:

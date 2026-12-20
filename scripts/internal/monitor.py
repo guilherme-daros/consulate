@@ -61,8 +61,18 @@ def monitor_after_reset(
         if attach and not uart:
             usbipd = wsl_usb.find_usbipd()
             while True:
-                dev = wsl_usb.wait_for_device(usbipd, None, None, max(deadline - time.monotonic(), 0.0), quiet=True)
+                # The bootloader is still on the bus for a moment after the reset (its boot window): skip it, the app is
+                # what we are waiting for.
+                dev = wsl_usb.wait_for_device(
+                    usbipd, None, None, max(deadline - time.monotonic(), 0.0), quiet=True, skip_bootloader=True
+                )
                 if dev is None:
+                    if any(d.is_consulate_bootloader for d in wsl_usb.list_devices(usbipd)):
+                        raise ToolError(
+                            "the app's USB serial port did not show up on Windows: the bootloader (cafe:1011) is still "
+                            "running",
+                            "the new image may not have been accepted or has nothing to boot; check `scripts/slot status`",
+                        )
                     raise ToolError(
                         "the app's USB serial port did not show up on Windows", "does the new app have USB serial?"
                     )
