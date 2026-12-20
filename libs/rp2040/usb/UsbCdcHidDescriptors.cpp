@@ -2,18 +2,19 @@
 #include <cstdint>
 
 #include "rp2040/usb/HidProtocol.hpp"
+#include "rp2040/usb/UsbIds.hpp"
 
 extern "C" {
 #include "tusb.h"
 }
 
 // Composite USB 2.0 Full-Speed CDC-ACM + HID (Keyboard + Mouse + Consumer Control) descriptors
-// for bare-metal RP2040 TinyUSB (VID 0x2E8A / PID 0x000B).
+// for bare-metal RP2040 TinyUSB (VID/PID from rp2040/usb/UsbIds.hpp: development placeholders).
 
 namespace {
 
-inline constexpr std::uint16_t kUsbVid = 0x2e8au;
-inline constexpr std::uint16_t kUsbPid = 0x000bu;
+inline constexpr std::uint16_t kUsbVid = rp2040::usb::ids::kVendorId;
+inline constexpr std::uint16_t kUsbPid = rp2040::usb::ids::kHidProductId;
 
 enum ItfNum : std::uint8_t {
   kItfCdc = 0u,

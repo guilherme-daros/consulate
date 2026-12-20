@@ -109,7 +109,7 @@ void print_banner() {
   io::println();
   io::println("=======================================================");
   io::println(" Consulate — RP2040 Bare-Metal USB CDC + MSC + MIDI");
-  io::println(" 32 KB FAT12 RAM Disk + USB-MIDI 1.0 (PID 0x000C)");
+  io::println(" 32 KB FAT12 RAM Disk + USB-MIDI 1.0 (cafe:100b)");
   io::println(" Zero pico-sdk | Zero malloc | Zero printf");
   io::println("=======================================================");
 }

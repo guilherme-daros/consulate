@@ -180,7 +180,7 @@ void print_banner() {
   io::println();
   io::println("==============================================");
   io::println(" Consulate — RP2040 Bare-Metal USB CDC + HID");
-  io::println(" Keyboard + Mouse + Consumer Control (PID 0x000B)");
+  io::println(" Keyboard + Mouse + Consumer Control (cafe:1005)");
   io::println(" Zero pico-sdk | Zero malloc | Zero printf");
   io::println("==============================================");
 }

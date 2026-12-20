@@ -161,4 +161,6 @@ A failure goes to stderr and says what to do next; the step that failed is marke
 - `./scripts/build` logs cmake, ninja and ctest to `build/<step>.log` and shows the excerpt of a failing step; `--raw`
   streams everything as before, and so does a build with `CI` set (GitHub Actions does), so CI logs keep every line.
 
+USB vendor/product IDs of the demos (development placeholders, `cafe:xxxx`): [docs/usb-ids.md](docs/usb-ids.md).
+
 See [docs/architecture.md](docs/architecture.md) for design details on the hybrid `requires` + `static_assert` safety model and hardware/host backend separation, [docs/pico-examples-comparison.md](docs/pico-examples-comparison.md) for current `pico-examples` coverage, and [docs/parity-roadmap.md](docs/parity-roadmap.md) for the phased plan to reach full RP2040 & Pico W parity.

@@ -123,7 +123,7 @@ target_compile_options(rp2040_fault_handler PRIVATE
 # Builds a standalone TinyUSB device static library with selectable USB classes
 # (CDC, HID, MSC, MIDI, VENDOR) and descriptor source(s).
 function(add_rp2040_usb_device_library LIB_NAME)
-  cmake_parse_arguments(USB "CDC;HID;MSC;MIDI;VENDOR" "" "SOURCES" ${ARGN})
+  cmake_parse_arguments(USB "CDC;HID;MSC;MIDI;VENDOR" "" "SOURCES;DEFINITIONS" ${ARGN})
 
   set(USB_SRCS
     "${TINYUSB_SOURCE_DIR}/src/tusb.c"
@@ -177,6 +177,9 @@ function(add_rp2040_usb_device_library LIB_NAME)
   target_include_directories(${LIB_NAME} SYSTEM PUBLIC "${TINYUSB_SOURCE_DIR}/src")
   target_link_libraries(${LIB_NAME} PUBLIC consulate::rp2040)
   target_compile_definitions(${LIB_NAME} PUBLIC ${USB_DEFS})
+  if(USB_DEFINITIONS)
+    target_compile_definitions(${LIB_NAME} PRIVATE ${USB_DEFINITIONS})
+  endif()
   target_compile_options(${LIB_NAME} PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
   )
@@ -186,6 +189,14 @@ endfunction()
 add_rp2040_usb_device_library(rp2040_usb_cdc
   CDC
   SOURCES "${USB_DIR}/UsbCdcDescriptors.cpp"
+)
+
+# The same CDC-ACM descriptors with the bootloader's own USB product ID and name (cafe:1011), so a host can tell the
+# UART bootloader from an application. Only UartBootloader links it.
+add_rp2040_usb_device_library(rp2040_usb_cdc_bootloader
+  CDC
+  SOURCES "${USB_DIR}/UsbCdcDescriptors.cpp"
+  DEFINITIONS CONSULATE_USB_BOOTLOADER=1
 )
 
 # Composite CDC-ACM + HID (Keyboard, Mouse, Consumer Control).
