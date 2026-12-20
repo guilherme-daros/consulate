@@ -185,7 +185,7 @@ function(add_rp2040_usb_device_library LIB_NAME)
   )
 endfunction()
 
-# Legacy single-class CDC-ACM library (used by all USB_STDIO demos & apps).
+# Legacy single-class CDC-ACM library (used by all USB_STDIO demos & apps, except the bootloader's own variant below).
 add_rp2040_usb_device_library(rp2040_usb_cdc
   CDC
   SOURCES "${USB_DIR}/UsbCdcDescriptors.cpp"

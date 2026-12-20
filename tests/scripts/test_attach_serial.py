@@ -96,13 +96,44 @@ class AttachSerial(unittest.TestCase):
         base = int(re.search(r"kProductBase = (0x[0-9A-Fa-f]+)u", header).group(1), 16)
         vendor = re.search(r"kVendorId = 0x([0-9A-Fa-f]+)u", header).group(1).lower()
         firmware = {}
-        for name, expr in re.findall(r"(k\w+ProductId) = product_id\(([^;]+)\);", header):
-            firmware[name] = f"{base | sum(bits[b.strip()] for b in expr.split('|')):04x}"
+        for name, expr in re.findall(r"(k\w+ProductId) = product_id\(([^;]+)\);", header, re.S):
+            value = base
+            for bit in expr.replace("(", " ").replace(")", " ").split("|"):
+                value |= bits[bit.strip()]
+            firmware[name] = f"{value:04x}"
+        self.assertEqual(len(firmware), 4, f"could not read the product IDs from UsbIds.hpp: {firmware}")
         sys.path.insert(0, str(ROOT / "scripts" / "internal"))
-        import wsl_usb
+        try:
+            import wsl_usb
+        finally:
+            sys.path.pop(0)
 
         self.assertEqual(vendor, wsl_usb.CONSULATE_VID)
-        self.assertEqual(sorted(firmware.values()), sorted(wsl_usb.CONSULATE_PRODUCTS), firmware)
+        products = wsl_usb.CONSULATE_PRODUCTS
+        self.assertEqual(sorted(firmware.values()), sorted(products), firmware)
+        for name, word in [
+            ("kSerialProductId", "serial"),
+            ("kBootloaderProductId", "bootloader"),
+            ("kHidProductId", "hid"),
+            ("kMscMidiProductId", "msc"),
+        ]:
+            self.assertIn(word, products[firmware[name]].lower(), f"{name} is labelled {products[firmware[name]]!r}")
+        docs = (ROOT / "docs" / "usb-ids.md").read_text()
+        for pid in firmware.values():
+            self.assertIn(f"`{vendor}:{pid}`", docs, f"docs/usb-ids.md does not list {vendor}:{pid}")
+
+    def test_a_consulate_product_wins_even_when_its_description_is_plain_and_other_cafe_devices_are_ignored(self):
+        result = self.run_script(
+            "--no-uac",
+            devices=[
+                ["1-1", "2E8A", "000A", "USB Serial Device (COM5)"],
+                ["1-2", "CAFE", "4004", "TinyUSB HID"],
+                ["1-3", "CAFE", "1011", "Gadget"],
+            ],
+        )
+        self.assertIn("usbipd could not attach 1-3", result.stderr)
+        listing = self.run_script("--list", devices=[["1-2", "CAFE", "4004", "TinyUSB HID"]])
+        self.assertFalse(listing.stdout.split("1-2")[1].splitlines()[0].rstrip().endswith("*"), listing.stdout)
 
     def test_a_failed_attach_names_the_cause_and_hides_the_chatter(self):
         result = self.run_script("--no-uac")

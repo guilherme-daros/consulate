@@ -5,12 +5,13 @@
 
 // USB identity of the Consulate demo firmware.
 //
-// DEVELOPMENT PLACEHOLDERS. 0xCAFE is not allocated to anyone (TinyUSB's examples use it too), so these IDs identify
-// the demos on a developer's desk and nothing more. A product built on this framework must use its own vendor and
-// product IDs: replace kVendorId and the product IDs below (see docs/usb-ids.md).
+// DEVELOPMENT PLACEHOLDERS. 0xCAFE is not an ID we own; it is widely used as a placeholder (TinyUSB's examples use it
+// too), so these IDs identify the demos on a developer's desk and nothing more. A product built on this framework must
+// use its own vendor and product IDs: replace kVendorId and the product IDs below (see docs/usb-ids.md).
 //
 // The product ID is a class bitmask under kProductBase, so the number says what the device is:
-//   CDC 0x01, MSC 0x02, HID 0x04, MIDI 0x08, and 0x10 for the UART bootloader.
+//   CDC 0x01, MSC 0x02, HID 0x04, MIDI 0x08, and 0x10 for the UART bootloader (TinyUSB uses 0x10 for its vendor class;
+//   a vendor-class product here would take 0x20).
 // scripts/internal/wsl_usb.py keeps the same table (tests/scripts/test_attach_serial.py checks they agree).
 
 namespace rp2040::usb::ids {
