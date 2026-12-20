@@ -25,6 +25,8 @@ CONSULATE_PRODUCTS = {
     "100b": "Consulate serial + MSC + MIDI",
 }
 
+CONSULATE_BOOTLOADER_PID = "1011"
+
 # Raspberry Pi USB Vendor ID: the pico-sdk builds of the demos use it (2e8a:000a), and so does the BOOTSEL ROM.
 RPI_VID = "2e8a"
 BOOTSEL_PIDS = {"0003", "000f"}  # RP2040 / RP2350 BOOTSEL (mass storage: never a serial port)
@@ -68,6 +70,10 @@ class UsbDevice:
         """A Consulate product or a Raspberry Pi device that is not the BOOTSEL drive: the one to attach as a serial
         port. Other 0xCAFE devices (TinyUSB's examples and many hobby boards share it) do not count."""
         return self.consulate_product is not None or (self.vid == RPI_VID and not self.is_bootsel)
+
+    @property
+    def is_consulate_bootloader(self) -> bool:
+        return self.vid == CONSULATE_VID and self.pid == CONSULATE_BOOTLOADER_PID
 
     @property
     def consulate_product(self) -> str | None:
@@ -185,7 +191,10 @@ def select_device(
     devices: list[UsbDevice],
     busid: str | None,
     vidpid: str | None,
+    skip_bootloader: bool = False,
 ) -> UsbDevice | None:
+    """Picks the device to attach: `busid` or `vidpid` when given, else the best serial candidate. With
+    `skip_bootloader` the Consulate bootloader is not a candidate: used after a flash, when the app is wanted."""
     if busid:
         for d in devices:
             if d.busid == busid:
@@ -205,7 +214,9 @@ def select_device(
         desc = d.description.lower()
         return (d.vid != CONSULATE_VID, not ("serial" in desc or "com" in desc or "pico" in desc))
 
-    candidates = sorted((d for d in devices if d.is_serial_candidate), key=rank)
+    candidates = sorted(
+        (d for d in devices if d.is_serial_candidate and not (skip_bootloader and d.is_consulate_bootloader)), key=rank
+    )
     return candidates[0] if candidates else None
 
 
@@ -259,13 +270,18 @@ def wait_for_tty(before: set[str], timeout_s: float) -> str | None:
 
 
 def wait_for_device(
-    usbipd: str, busid: str | None, vidpid: str | None, timeout_s: float, quiet: bool = False
+    usbipd: str,
+    busid: str | None,
+    vidpid: str | None,
+    timeout_s: float,
+    quiet: bool = False,
+    skip_bootloader: bool = False,
 ) -> UsbDevice | None:
     """Polls usbipd until a matching device is listed (or `timeout_s` runs out; 0 means check once)."""
     deadline = time.monotonic() + timeout_s
     printed_wait = False
     while True:
-        dev = select_device(list_devices(usbipd), busid, vidpid)
+        dev = select_device(list_devices(usbipd), busid, vidpid, skip_bootloader)
         if dev is not None or time.monotonic() >= deadline:
             return dev
         if not printed_wait and not quiet:
