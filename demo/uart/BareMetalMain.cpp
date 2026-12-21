@@ -3,12 +3,10 @@
 #include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
 #include "consulate/time/Periodic.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "rp2040/board/Pico.hpp"
-#include "rp2040/hal/Clocks.hpp"
-#include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Uart.hpp"
+#include "rp2040/hal/UartPlatform.hpp"
 #include "rp2040/usb/UsbSerial.hpp"
 
 using namespace consulate;
@@ -23,17 +21,7 @@ struct consulate::io::DefaultSink {
 
 namespace {
 
-struct NativeUart0Platform {
-  static constexpr unsigned kInstance = 0u;  // PL011 UART0: lets Uart::init(tx, rx) check the pins
-  std::uint32_t clock_hz() const noexcept { return rp2040::hal::Clocks{}.peri_clock_hz(); }
-  void reset() const noexcept { rp2040::hal::Resets{}.reset_block<rp2040::hal::ResetBlock::Uart0>(); }
-  void unreset() const noexcept { rp2040::hal::Resets{}.unreset_block_blocking<rp2040::hal::ResetBlock::Uart0>(); }
-  void busy_wait_us(std::uint32_t us) const noexcept { rp2040::hal::Timer{}.busy_wait_us(us); }
-  void tight_loop() const noexcept { asm volatile("" ::: "memory"); }
-};
-
-void print_banner(std::uint32_t actual_baud,
-                  const rp2040::hal::Uart<mmio::Rp2040AtomicOps, NativeUart0Platform>& uart) {
+void print_banner(std::uint32_t actual_baud, const rp2040::hal::NativeUart<0>& uart) {
   io::println();
   io::println("=== Consulate Bare-Metal C++23 Demo (USB CDC + PL011 UART0 Loopback + SIO LED) ===");
   io::println("UART0 baud={} Hz | IBRD={} FBRD={} LCR_H={:#04x} CR={:#06x}", actual_baud, uart.regs().ibrd.read(),
@@ -44,7 +32,7 @@ void print_banner(std::uint32_t actual_baud,
 }  // namespace
 
 int main() {
-  using Uart = rp2040::hal::Uart<mmio::Rp2040AtomicOps, NativeUart0Platform>;
+  using Uart = rp2040::hal::NativeUart<0>;
 
   rp2040::usb::UsbSerial usb;
 
@@ -55,7 +43,7 @@ int main() {
   rp2040::board::pico::Uart0RxPin uart0_rx;
 
   // Initialize real PL011 UART0 silicon and enable internal hardware loopback.
-  NativeUart0Platform platform{};
+  rp2040::hal::Uart0Platform platform{};
   Uart uart(rp2040::regs::uart<0>(), platform);
   const std::uint32_t actual_baud = uart.init(uart0_tx, uart0_rx, {.baudrate = 115200});
   uart.set_loopback(true);
