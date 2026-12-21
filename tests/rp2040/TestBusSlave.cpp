@@ -12,6 +12,7 @@
 #include "rp2040/hal/I2cSlaveMemEngine.hpp"
 #include "rp2040/hal/Spi.hpp"
 #include "support/PinBoard.hpp"
+#include "support/SimulatedBoard.hpp"
 
 namespace {
 
@@ -844,4 +845,60 @@ TEST(SpiPins, AnInvalidConfigLeavesThePinsAlone) {
   EXPECT_EQ(sck.function(), before);
   EXPECT_EQ(tx.function(), before);
   EXPECT_EQ(csn.function(), before);
+}
+
+// --- Native types: the pins are in the type, the simulated board builds the same ones as the Pico board ---
+
+TEST(NativeI2c, InitMuxesTheBoardsDefaultPinsWithPullUps) {
+  auto board = test_support::SimulatedBoard{};
+  auto i2c = board.i2c0();
+  using namespace rp2040::hal;
+
+  ASSERT_TRUE(i2c.init({.baudrate_hz = 100'000u}).has_value());
+
+  EXPECT_EQ(i2c.sda().function(), GpioFunction::I2c);
+  EXPECT_EQ(i2c.scl().function(), GpioFunction::I2c);
+  EXPECT_EQ(i2c.sda().pull(), Pull::Up);
+  EXPECT_TRUE(i2c.is_enabled());
+}
+
+TEST(NativeI2c, ItIsAnI2cSoFunctionsTakingTheBlockStillAcceptIt) {
+  auto board = test_support::SimulatedBoard{};
+  auto i2c = board.i2c0();
+  auto& as_block = static_cast<rp2040::hal::I2c<0, SimOps>&>(i2c);
+  ASSERT_TRUE(as_block.init({.baudrate_hz = 100'000u}).has_value());  // the pin-less form, as timeout recovery uses
+  static_assert(std::is_default_constructible_v<rp2040::board::pico::I2c0>);
+}
+
+TEST(NativeSpi, MasterInitMuxesTheBoardsDefaultPins) {
+  auto board = test_support::SimulatedBoard{};
+  auto spi = board.spi0();
+  using namespace rp2040::hal;
+
+  ASSERT_TRUE(spi.init({.baudrate_hz = 1'000'000u}).has_value());
+
+  EXPECT_EQ(board.pins.pin<rp2040::board::pico::kDefaultSpi0SckPin>().function(), GpioFunction::Spi);
+  EXPECT_EQ(board.pins.pin<rp2040::board::pico::kDefaultSpi0TxPin>().function(), GpioFunction::Spi);
+  EXPECT_EQ(board.pins.pin<rp2040::board::pico::kDefaultSpi0RxPin>().function(), GpioFunction::Spi);
+  EXPECT_NE(board.pins.pin<rp2040::board::pico::kDefaultSpi0CsnPin>().function(), GpioFunction::Spi);
+}
+
+TEST(NativeSpiSlave, InitMuxesChipSelectToo) {
+  auto board = test_support::SimulatedBoard{};
+  auto spi = board.spi0_slave();
+
+  ASSERT_TRUE(spi.init_slave({.baudrate_hz = 1'000'000u}).has_value());
+
+  EXPECT_EQ(board.pins.pin<rp2040::board::pico::kDefaultSpi0CsnPin>().function(), rp2040::hal::GpioFunction::Spi);
+}
+
+TEST(NativeI2c, ASlaveBlockOwnsItsPinsToo) {
+  auto board = test_support::SimulatedBoard{};
+  auto regs = rp2040::regs::svd::I2c<SimOps>{};
+  auto slave = rp2040::hal::NativeI2c<1, 6, 7, SimOps>{regs, board.pins.pin<6>(), board.pins.pin<7>()};
+
+  ASSERT_TRUE(slave.init_slave(0x42u, {.baudrate_hz = 100'000u}).has_value());
+
+  EXPECT_EQ(slave.sda().function(), rp2040::hal::GpioFunction::I2c);
+  EXPECT_EQ(slave.scl().function(), rp2040::hal::GpioFunction::I2c);
 }

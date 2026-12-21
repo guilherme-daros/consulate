@@ -32,6 +32,7 @@ struct UartConfig {
   Parity parity = Parity::None;
   bool fifo_enabled = true;
   bool enable_dma_requests = true;
+  bool rx_pull_up = false;  // only used by init(tx, rx): an idle RX line then reads high instead of floating
 };
 
 // Decoded single RX frame from a single atomic read of UARTDR (avoids popping
@@ -105,6 +106,9 @@ class Uart {
       return 0u;
     }
     const auto actual_baud = init(cfg);
+    if (cfg.rx_pull_up) {
+      rx.set_pulls(Pull::Up);
+    }
     tx.set_function(GpioFunction::Uart);
     rx.set_function(GpioFunction::Uart);
     return actual_baud;

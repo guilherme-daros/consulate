@@ -5,9 +5,10 @@
 
 #include "mmio/AtomicOps.hpp"
 #include "mmio/Register.hpp"
+#include "rp2040/hal/NativeUart.hpp"
 #include "rp2040/hal/Uart.hpp"
-#include "rp2040/hal/UartPlatform.hpp"
 #include "support/PinBoard.hpp"
+#include "support/SimulatedBoard.hpp"
 #include "support/SimulatedPlatform.hpp"
 
 namespace {
@@ -176,13 +177,50 @@ TEST(Rp2040UartPins, AStoppedClockOrZeroBaudLeavesThePinsAlone) {
   EXPECT_EQ(platform.resets, 0u);
 }
 
-TEST(Rp2040UartPlatform, TheHardwarePlatformNamesItsInstanceAndFitsTheUartDriver) {
+TEST(Rp2040NativeUart, TheHardwarePlatformNamesItsInstance) {
   // Compile-time only: the hardware platform touches real registers, which the host cannot.
   static_assert(rp2040::hal::Uart0Platform::kInstance == 0u && rp2040::hal::Uart1Platform::kInstance == 1u);
   static_assert(rp2040::hal::UartPlatformWithInstance<rp2040::hal::Uart0Platform>);
   static_assert(rp2040::hal::UartPlatformWithInstance<rp2040::hal::Uart1Platform>);
   static_assert(CanInitOn<rp2040::hal::Uart1Platform, 4, 5> && !CanInitOn<rp2040::hal::Uart1Platform, 0, 1>);
-  static_assert(std::is_same_v<rp2040::hal::NativeUart<1>,
-                               rp2040::hal::Uart<mmio::Rp2040AtomicOps, rp2040::hal::UartPlatform<1>>>);
+  // The board's UART is the hardware type, built from nothing.
+  static_assert(std::is_default_constructible_v<rp2040::board::pico::Uart0>);
+  static_assert(!std::is_default_constructible_v<test_support::SimulatedBoard::Uart0>,
+                "simulated: needs its registers");
+  SUCCEED();
+}
+
+TEST(Rp2040NativeUart, TheSimulatedBoardBuildsTheSameTypeAsTheBoardWithSimulatedRegisters) {
+  auto board = test_support::SimulatedBoard{};
+  auto uart = board.uart0();
+  using namespace rp2040::hal;
+
+  const auto baud = uart.init({.baudrate = 115200, .rx_pull_up = true});
+
+  EXPECT_EQ(baud, 115207u);
+  EXPECT_TRUE(uart.is_enabled());
+  EXPECT_EQ(uart.tx().function(), GpioFunction::Uart);
+  EXPECT_EQ(uart.rx().function(), GpioFunction::Uart);
+  EXPECT_EQ(uart.rx().pull(), Pull::Up);
+  EXPECT_EQ(board.pins.pin<rp2040::board::pico::kDefaultUart0TxPin>().function(), GpioFunction::Uart);
+}
+
+TEST(Rp2040NativeUart, ARejectedConfigLeavesThePinsAlone) {
+  auto board = test_support::SimulatedBoard{};
+  auto uart = board.uart0();
+  const auto before = uart.tx().function();
+
+  EXPECT_EQ(uart.init({.baudrate = 0}), 0u);
+
+  EXPECT_EQ(uart.tx().function(), before);
+  EXPECT_EQ(uart.rx().function(), before);
+}
+
+TEST(Rp2040NativeUart, WrongPinsDoNotCompile) {
+  // The static_asserts in NativeUart fire for these, so they are checked through the pin map the class uses.
+  using namespace rp2040;
+  static_assert(pinmap::is_uart_tx(board::pico::kDefaultUart0TxPin, 0) &&
+                pinmap::is_uart_rx(board::pico::kDefaultUart0RxPin, 0));
+  static_assert(!pinmap::is_uart_tx(board::pico::kDefaultUart0TxPin, 1));
   SUCCEED();
 }

@@ -10,7 +10,6 @@
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Uart.hpp"
-#include "rp2040/hal/UartPlatform.hpp"
 #include "rp2040/hal/UsbHost.hpp"
 #include "rp2040/usb/HidProtocol.hpp"
 #include "rp2040/usb/UsbHost.hpp"
@@ -25,17 +24,13 @@ using namespace std::chrono_literals;
 
 namespace {
 
-using Uart0 = rp2040::hal::NativeUart<0>;
+using Uart0 = rp2040::board::pico::Uart0;
 
 class Uart0Console {
  public:
   static constexpr std::string_view kLineEnding = "\r\n";
 
-  static std::uint32_t init() noexcept {
-    auto tx_pin = rp2040::board::pico::Uart0TxPin{};
-    auto rx_pin = rp2040::board::pico::Uart0RxPin{};
-    return uart().init(tx_pin, rx_pin, {.baudrate = 115200u});
-  }
+  static std::uint32_t init() noexcept { return uart().init({.baudrate = 115200u}); }
 
   static void write(std::string_view sv) noexcept { uart().puts(sv); }
 
@@ -52,8 +47,7 @@ class Uart0Console {
 
  private:
   static Uart0& uart() noexcept {
-    static auto platform = rp2040::hal::Uart0Platform{};
-    static auto instance = Uart0{rp2040::regs::uart<0>(), platform};
+    static auto instance = Uart0{};
     return instance;
   }
 };
