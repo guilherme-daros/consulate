@@ -29,7 +29,7 @@ consulate/
 │   ├── architecture.md
 │   ├── shell.md
 │   ├── parity-roadmap.md
-│   ├── planned-work/          # README.md (index), register-unification.md, usb-descriptor-cleanup.md
+│   ├── planned-work/          # README.md (index), register-unification.md, usb-descriptor-cleanup.md, pin-ownership.md
 │   ├── usb-ids.md
 │   └── pico-examples-comparison.md
 ├── demo/                      # Unified RP2040 demos (both baremetal & pico-sdk backends)

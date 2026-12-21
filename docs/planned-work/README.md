@@ -10,6 +10,7 @@ document where the work is described. For what is already built see
 |------|---------|--------|
 | One register set: make `regs/svd/` the only register definition and move the typed enums out of the hand-written headers | [register-unification.md](register-unification.md) | planned |
 | Share the repeated USB descriptor boilerplate (CDC constants, shared strings, string-descriptor conversion) between the three descriptor files | [usb-descriptor-cleanup.md](usb-descriptor-cleanup.md) | planned |
+| Make a pin conflict between two ports a compile error: a `PinPlan` that checks the ports listed, or Embassy-style pin ownership that makes a second claim impossible | [pin-ownership.md](pin-ownership.md) | planned (options outlined, nothing chosen) |
 
 ## Described in other documents
 
