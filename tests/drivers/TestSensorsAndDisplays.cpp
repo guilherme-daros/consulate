@@ -6,7 +6,9 @@
 #include <expected>
 #include <limits>
 #include <optional>
+#include <set>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -1282,4 +1284,45 @@ TEST(DriversLcd1602Test, InitSequenceDelaysPrintCursorBacklightAndCgram) {
   const auto short_wr = lcd.clear();
   ASSERT_FALSE(short_wr.has_value());
   EXPECT_EQ(short_wr.error(), drivers::BusError::NackData);
+}
+
+// --- Error names (drivers::name) ---
+
+TEST(ErrorNames, EveryBusAndSensorErrorHasItsOwnName) {
+  // A new enumerator is a -Wswitch error in name(); these static_asserts make adding one fail here too, so the list
+  // below (and the test) get extended with it.
+  static_assert(static_cast<int>(drivers::BusError::Busy) == 7, "a BusError was added: extend this test");
+  static_assert(static_cast<int>(drivers::SensorError::InvalidData) == 10, "a SensorError was added: extend this test");
+
+  constexpr auto kBus =
+      std::array{drivers::BusError::InvalidArg,  drivers::BusError::NotEnabled, drivers::BusError::Timeout,
+                 drivers::BusError::NackAddress, drivers::BusError::NackData,   drivers::BusError::ArbitrationLost,
+                 drivers::BusError::Overrun,     drivers::BusError::Busy};
+  constexpr auto kSensor = std::array{
+      drivers::SensorError::InvalidArg,  drivers::SensorError::NotEnabled, drivers::SensorError::Timeout,
+      drivers::SensorError::NackAddress, drivers::SensorError::NackData,   drivers::SensorError::ArbitrationLost,
+      drivers::SensorError::Overrun,     drivers::SensorError::Busy,       drivers::SensorError::DeviceIdMismatch,
+      drivers::SensorError::NotReady,    drivers::SensorError::InvalidData};
+
+  auto bus_names = std::set<std::string_view>{};
+  for (const auto err : kBus) {
+    const auto text = std::string_view{drivers::name(err)};
+    EXPECT_FALSE(text.empty());
+    EXPECT_NE(text, "Unknown");
+    EXPECT_TRUE(bus_names.insert(text).second) << "duplicate BusError name " << text;
+    // A bus error keeps its name when a sensor driver reports it.
+    EXPECT_EQ(text, std::string_view{drivers::name(drivers::to_sensor_error(err))});
+  }
+
+  auto sensor_names = std::set<std::string_view>{};
+  for (const auto err : kSensor) {
+    const auto text = std::string_view{drivers::name(err)};
+    EXPECT_FALSE(text.empty());
+    EXPECT_NE(text, "Unknown");
+    EXPECT_TRUE(sensor_names.insert(text).second) << "duplicate SensorError name " << text;
+  }
+
+  EXPECT_EQ(std::string_view{drivers::name(drivers::BusError::NackAddress)}, "NackAddress");
+  EXPECT_EQ(std::string_view{drivers::name(drivers::SensorError::DeviceIdMismatch)}, "DeviceIdMismatch");
+  EXPECT_EQ(std::string_view{drivers::name(static_cast<drivers::BusError>(200))}, "Unknown");
 }
