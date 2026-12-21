@@ -8,7 +8,7 @@
 #include "mmio/AtomicOps.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/hal/I2c.hpp"
-#include "rp2040/hal/I2cSlave.hpp"
+#include "rp2040/hal/I2cSlaveMemEngine.hpp"
 #include "rp2040/hal/Spi.hpp"
 
 namespace {

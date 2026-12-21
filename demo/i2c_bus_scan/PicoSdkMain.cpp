@@ -8,7 +8,7 @@
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/I2c.hpp"
-#include "rp2040/hal/I2cSlave.hpp"
+#include "rp2040/hal/I2cSlaveMemEngine.hpp"
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
@@ -35,28 +35,6 @@ void init_i2c0_master(rp2040::hal::I2c<0>& i2c0) noexcept {
   const auto resets = rp2040::hal::Resets{};
   resets.reset_unreset_block_blocking<rp2040::hal::ResetBlock::I2c0>();
   (void)i2c0.init({.baudrate_hz = kI2cBaudHz});
-}
-
-[[nodiscard]] const char* bus_error_name(drivers::BusError err) noexcept {
-  switch (err) {
-    case drivers::BusError::InvalidArg:
-      return "InvalidArg";
-    case drivers::BusError::NotEnabled:
-      return "NotEnabled";
-    case drivers::BusError::Timeout:
-      return "Timeout";
-    case drivers::BusError::NackAddress:
-      return "NackAddress";
-    case drivers::BusError::NackData:
-      return "NackData";
-    case drivers::BusError::ArbitrationLost:
-      return "ArbitrationLost";
-    case drivers::BusError::Overrun:
-      return "Overrun";
-    case drivers::BusError::Busy:
-      return "Busy";
-  }
-  return "Unknown";
 }
 
 void print_banner() {
@@ -86,7 +64,7 @@ void scan_i2c_bus(rp2040::hal::I2c<0>& i2c0, const auto& timer) {
       const auto res = i2c0.probe(addr, [&] { return timer.now_us() < deadline; });
       if (!res.has_value()) {
         std::printf("!\r\nScan aborted at 0x%02x: %s (resetting I2C0)\r\n", static_cast<unsigned>(addr),
-                    bus_error_name(res.error()));
+                    drivers::name(res.error()));
         init_i2c0_master(i2c0);
         return;
       }
@@ -151,7 +129,7 @@ void test_loopback_write_read(rp2040::hal::I2c<0>& i2c0, const auto& timer, std:
   const auto wr = i2c0.write(kSlaveAddr, tx_frame, [&] { return timer.now_us() < wr_deadline; });
   if (!wr.has_value()) {
     std::printf("Write to 0x%02x failed: %s (jumper GP4<->GP6 and GP5<->GP7)\r\n", static_cast<unsigned>(kSlaveAddr),
-                bus_error_name(wr.error()));
+                drivers::name(wr.error()));
     if (wr.error() == drivers::BusError::Timeout) {
       init_i2c0_master(i2c0);
     }
@@ -165,7 +143,7 @@ void test_loopback_write_read(rp2040::hal::I2c<0>& i2c0, const auto& timer, std:
   const auto rd_deadline = timer.now_us() + kTransferTimeoutUs;
   const auto rd = i2c0.write_read(kSlaveAddr, reg_ptr, rx, [&] { return timer.now_us() < rd_deadline; });
   if (!rd.has_value()) {
-    std::printf("write_read from 0x%02x failed: %s\r\n", static_cast<unsigned>(kSlaveAddr), bus_error_name(rd.error()));
+    std::printf("write_read from 0x%02x failed: %s\r\n", static_cast<unsigned>(kSlaveAddr), drivers::name(rd.error()));
     if (rd.error() == drivers::BusError::Timeout) {
       init_i2c0_master(i2c0);
     }

@@ -130,56 +130,6 @@ class BoundedI2c0Bus {
 
 static_assert(drivers::I2cBus<BoundedI2c0Bus>);
 
-[[nodiscard]] const char* bus_error_name(drivers::BusError err) noexcept {
-  switch (err) {
-    case drivers::BusError::InvalidArg:
-      return "InvalidArg";
-    case drivers::BusError::NotEnabled:
-      return "NotEnabled";
-    case drivers::BusError::Timeout:
-      return "Timeout";
-    case drivers::BusError::NackAddress:
-      return "NackAddress";
-    case drivers::BusError::NackData:
-      return "NackData";
-    case drivers::BusError::ArbitrationLost:
-      return "ArbitrationLost";
-    case drivers::BusError::Overrun:
-      return "Overrun";
-    case drivers::BusError::Busy:
-      return "Busy";
-  }
-  return "Unknown";
-}
-
-[[nodiscard]] const char* sensor_error_name(drivers::SensorError err) noexcept {
-  switch (err) {
-    case drivers::SensorError::InvalidArg:
-      return "InvalidArg";
-    case drivers::SensorError::NotEnabled:
-      return "NotEnabled";
-    case drivers::SensorError::Timeout:
-      return "Timeout";
-    case drivers::SensorError::NackAddress:
-      return "NackAddress";
-    case drivers::SensorError::NackData:
-      return "NackData";
-    case drivers::SensorError::ArbitrationLost:
-      return "ArbitrationLost";
-    case drivers::SensorError::Overrun:
-      return "Overrun";
-    case drivers::SensorError::Busy:
-      return "Busy";
-    case drivers::SensorError::DeviceIdMismatch:
-      return "DeviceIdMismatch";
-    case drivers::SensorError::NotReady:
-      return "NotReady";
-    case drivers::SensorError::InvalidData:
-      return "InvalidData";
-  }
-  return "Unknown";
-}
-
 struct SensorRig {
   std::optional<drivers::Bme280<BoundedI2c0Bus>> bme{};
   std::optional<drivers::Ina219<BoundedI2c0Bus>> ina{};
@@ -226,7 +176,7 @@ void probe_all(BoundedI2c0Bus& bus, SensorRig& rig) {
     if (const auto res = candidate.init(); res.has_value()) {
       io::println("  [ ok ] INA219 @ {:#04x} (cal={})", candidate.address(), candidate.calibration_reg());
     } else {
-      io::println("  [ -- ] INA219 @ 0x40: {}", sensor_error_name(res.error()));
+      io::println("  [ -- ] INA219 @ 0x40: {}", drivers::name(res.error()));
       rig.ina.reset();
     }
   }
@@ -237,7 +187,7 @@ void probe_all(BoundedI2c0Bus& bus, SensorRig& rig) {
     if (const auto res = candidate.init(); res.has_value()) {
       io::println("  [ ok ] MPU6050 @ {:#04x}", candidate.address());
     } else {
-      io::println("  [ -- ] MPU6050 @ 0x68: {}", sensor_error_name(res.error()));
+      io::println("  [ -- ] MPU6050 @ 0x68: {}", drivers::name(res.error()));
       rig.imu.reset();
     }
   }
@@ -253,11 +203,11 @@ void probe_all(BoundedI2c0Bus& bus, SensorRig& rig) {
       if (const auto fl = candidate.flush(); fl.has_value()) {
         io::println("  [ ok ] SSD1306 128x64 @ {:#04x}", candidate.address());
       } else {
-        io::println("  [ -- ] SSD1306 @ 0x3c flush failed: {}", bus_error_name(fl.error()));
+        io::println("  [ -- ] SSD1306 @ 0x3c flush failed: {}", drivers::name(fl.error()));
         rig.oled.reset();
       }
     } else {
-      io::println("  [ -- ] SSD1306 @ 0x3c: {}", bus_error_name(res.error()));
+      io::println("  [ -- ] SSD1306 @ 0x3c: {}", drivers::name(res.error()));
       rig.oled.reset();
     }
   }
@@ -293,7 +243,7 @@ void read_and_display(SensorRig& rig) {
         oled_row += 12;
       }
     } else {
-      io::println("BME280 read error: {}", sensor_error_name(r.error()));
+      io::println("BME280 read error: {}", drivers::name(r.error()));
     }
   }
 
@@ -310,7 +260,7 @@ void read_and_display(SensorRig& rig) {
         oled_row += 12;
       }
     } else {
-      io::println("INA219 read error: {}", sensor_error_name(r.error()));
+      io::println("INA219 read error: {}", drivers::name(r.error()));
     }
   }
 
@@ -333,7 +283,7 @@ void read_and_display(SensorRig& rig) {
         oled_row += 12;
       }
     } else {
-      io::println("MPU6050 read error: {}", sensor_error_name(s.error()));
+      io::println("MPU6050 read error: {}", drivers::name(s.error()));
     }
   }
 
@@ -346,7 +296,7 @@ void read_and_display(SensorRig& rig) {
 
   if (rig.oled.has_value()) {
     if (const auto fl = rig.oled->flush(); !fl.has_value()) {
-      io::println("SSD1306 flush error: {}", bus_error_name(fl.error()));
+      io::println("SSD1306 flush error: {}", drivers::name(fl.error()));
     }
   }
 }

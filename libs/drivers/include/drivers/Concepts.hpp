@@ -61,6 +61,60 @@ enum class SensorError : std::uint8_t {
   return SensorError::InvalidArg;
 }
 
+// The enumerator's own name, for logs and demos. Allocation-free and constexpr; a new enumerator without a case here
+// is a -Wswitch error, and the test in tests/drivers checks every name is distinct.
+[[nodiscard]] constexpr const char* name(BusError err) noexcept {
+  switch (err) {
+    case BusError::InvalidArg:
+      return "InvalidArg";
+    case BusError::NotEnabled:
+      return "NotEnabled";
+    case BusError::Timeout:
+      return "Timeout";
+    case BusError::NackAddress:
+      return "NackAddress";
+    case BusError::NackData:
+      return "NackData";
+    case BusError::ArbitrationLost:
+      return "ArbitrationLost";
+    case BusError::Overrun:
+      return "Overrun";
+    case BusError::Busy:
+      return "Busy";
+  }
+  return "Unknown";
+}
+
+// The enumerator's own name, for logs and demos. Allocation-free and constexpr; a new enumerator without a case here
+// is a -Wswitch error, and the test in tests/drivers checks every name is distinct.
+[[nodiscard]] constexpr const char* name(SensorError err) noexcept {
+  switch (err) {
+    case SensorError::InvalidArg:
+      return "InvalidArg";
+    case SensorError::NotEnabled:
+      return "NotEnabled";
+    case SensorError::Timeout:
+      return "Timeout";
+    case SensorError::NackAddress:
+      return "NackAddress";
+    case SensorError::NackData:
+      return "NackData";
+    case SensorError::ArbitrationLost:
+      return "ArbitrationLost";
+    case SensorError::Overrun:
+      return "Overrun";
+    case SensorError::Busy:
+      return "Busy";
+    case SensorError::DeviceIdMismatch:
+      return "DeviceIdMismatch";
+    case SensorError::NotReady:
+      return "NotReady";
+    case SensorError::InvalidData:
+      return "InvalidData";
+  }
+  return "Unknown";
+}
+
 template <typename PinT>
 concept OutputPin = requires(PinT& pin, const PinT& cpin, bool level) {
   { pin.init_output(level) } noexcept;

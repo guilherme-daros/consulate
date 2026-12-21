@@ -91,7 +91,7 @@ All external chip drivers live in `consulate::drivers`, constrained strictly by 
 
 - **SPI & I2C Slave Modes:**
   - `Spi::init_slave(...)` + slave TX/RX helpers (`spi/spi_master_slave`).
-  - `I2c::init_slave(addr, ...)` + `hal::I2cSlaveMemEngine` (`boost::sml` state machine in `hal/I2cSlave.hpp` modeling `Idle` / `Writing` / `Reading` for `i2c/slave_mem_i2c`), plus `demo/i2c_bus_scan/`.
+  - `I2c::init_slave(addr, ...)` + `hal::I2cSlaveMemEngine` (`boost::sml` state machine in `hal/I2cSlaveMemEngine.hpp` modeling `Idle` / `Writing` / `Reading` for `i2c/slave_mem_i2c`), plus `demo/i2c_bus_scan/`.
 - **Portable Device Drivers (`libs/drivers/include/drivers/`):**
   - Environmental, power & motion sensors: `Bme280` (I2C/SPI, covers `bme280`/`bmp280`), `Ina219`, `Mpu6050` (with `demo/sensors/`).
   - Displays & indicators: `Ssd1306` OLED, `Max7219` LED matrix/7-segment, `Lcd1602` (I2C).
