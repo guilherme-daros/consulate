@@ -1,5 +1,6 @@
 #include <cstdint>
 
+#include "consulate/io/Commands.hpp"
 #include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
 #include "consulate/sync/RingBuffer.hpp"
@@ -46,7 +47,7 @@ void on_io_bank0_irq() {
 void print_banner() {
   io::println();
   io::println("=== Consulate Bare-Metal GPIO IRQ Demo ===");
-  io::println("Watching GP{} falling edge (short to GND), or press 'f' to force IRQ.", kButtonPin);
+  io::println("Watching GP{} falling edge (short to GND), or force one from the console.", kButtonPin);
   io::println("Also auto-forcing a test IRQ every 2s via IO_BANK0.INTF.");
 }
 
@@ -72,19 +73,22 @@ int main() {
   auto self_test = time::Periodic{2s, timer.now_us()};
   auto link = io::EdgeDetector{};
 
+  auto commands = io::CommandTable{
+      io::Command{"f", "force a falling-edge IRQ on the button pin",
+                  [&] { button.force_irq(rp2040::hal::IrqEvent::EdgeFall, true); }},
+      io::HelpCommand{"h"},
+  };
+
   while (true) {
     serial.poll();
 
     const bool connected = serial.connected();
     if (link.update(connected) == io::Edge::Rising) {
       print_banner();
+      commands.print_help();
     }
 
-    while (const auto ch = serial.read_byte()) {
-      if (*ch == 'f' || *ch == 'F') {
-        button.force_irq(rp2040::hal::IrqEvent::EdgeFall, true);
-      }
-    }
+    commands.poll(serial);
 
     if (self_test.due(timer.now_us())) {
       button.force_irq(rp2040::hal::IrqEvent::EdgeFall, true);
