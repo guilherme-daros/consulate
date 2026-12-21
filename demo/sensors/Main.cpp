@@ -50,9 +50,7 @@ constexpr auto kTransferTimeoutUs = std::uint64_t{20'000u};
 
 // A slave that was cut off mid-byte can keep SDA low until it sees enough clocks to finish that byte. Nine SCL pulses
 // (the I2C bus-clear procedure) let it go; SCL is driven open-drain style (low, or released to the pull-up).
-void clear_stuck_bus() noexcept {
-  auto sda = rp2040::hal::GpioPin<4>{};
-  auto scl = rp2040::hal::GpioPin<5>{};
+void clear_stuck_bus(rp2040::hal::GpioPin<4>& sda, rp2040::hal::GpioPin<5>& scl) noexcept {
   const auto timer = rp2040::hal::Timer<mmio::Rp2040AtomicOps>{};
   sda.init_input(rp2040::hal::Pull::Up);
   scl.init_input(rp2040::hal::Pull::Up);
@@ -63,15 +61,16 @@ void clear_stuck_bus() noexcept {
     scl.init_input(rp2040::hal::Pull::Up);
     timer.busy_wait_us(5u);
   }
-  sda.set_pulls(rp2040::hal::Pull::Up).set_function(rp2040::hal::GpioFunction::I2c);
-  scl.set_pulls(rp2040::hal::Pull::Up).set_function(rp2040::hal::GpioFunction::I2c);
 }
 
 void reset_i2c0(rp2040::hal::I2c<0>& i2c0) noexcept {
   const auto resets = rp2040::hal::Resets{};
   resets.reset_unreset_block_blocking<rp2040::hal::ResetBlock::I2c0>();
-  clear_stuck_bus();
-  (void)i2c0.init({.baudrate_hz = kI2cBaudHz});
+  // GP4 (SDA) / GP5 (SCL) are I2C0's pins; init() muxes them back to I2C (internal pull-ups on) after the bus clear.
+  auto sda = rp2040::hal::GpioPin<4>{};
+  auto scl = rp2040::hal::GpioPin<5>{};
+  clear_stuck_bus(sda, scl);
+  (void)i2c0.init(sda, scl, {.baudrate_hz = kI2cBaudHz});
 }
 
 // Bounded-timeout I2C0 adapter satisfying drivers::I2cBus + write_read().
@@ -308,12 +307,6 @@ int main() {
   led.init(/*initial_on=*/false);
   const auto timer = rp2040::hal::Timer{};
   auto usb = rp2040::usb::UsbSerial{};
-
-  // Mux GP4 (SDA) / GP5 (SCL) to I2C0 with internal pull-ups enabled.
-  auto gp4 = rp2040::hal::GpioPin<4>{};
-  auto gp5 = rp2040::hal::GpioPin<5>{};
-  gp4.set_pulls(rp2040::hal::Pull::Up).set_function(rp2040::hal::GpioFunction::I2c);
-  gp5.set_pulls(rp2040::hal::Pull::Up).set_function(rp2040::hal::GpioFunction::I2c);
 
   auto i2c0 = rp2040::hal::I2c<0>{};
   reset_i2c0(i2c0);

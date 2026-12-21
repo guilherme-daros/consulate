@@ -11,6 +11,8 @@
 
 #include "drivers/Concepts.hpp"
 #include "mmio/AtomicOps.hpp"
+#include "rp2040/PinMap.hpp"
+#include "rp2040/hal/Gpio.hpp"
 #include "rp2040/regs/svd/I2c.hpp"
 
 // RP2040 Synopsys DW_apb_i2c (I2C0 / I2C1) HAL driver built on regs::svd::I2c.
@@ -21,6 +23,9 @@ namespace rp2040::hal {
 struct I2cConfig {
   std::uint32_t baudrate_hz = 100'000u;
   std::uint32_t sys_clock_hz = 125'000'000u;
+  // Only used by the init()/init_slave() overloads that take the pins: enable the pads' internal pull-ups on SDA/SCL
+  // (about 50-80 kOhm, fine for short buses; turn off when the board has its own pull-ups).
+  bool internal_pull_ups = true;
 };
 
 struct I2cTiming {
@@ -151,6 +156,37 @@ class I2c {
     clear_all_intr();
     regs_.ic_enable.template set<typename En::Enable>();
     return {};
+  }
+
+  // Pin-aware setup: muxes SDA and SCL to the I2C function (with the internal pull-ups of `cfg.internal_pull_ups`) and
+  // then does what init() / init_slave() do. The pins are typed, so a pair that cannot be this I2C block (SDA and SCL
+  // on the wrong parity, or on the other block) does not compile: I2c<0> takes GP0/1, 4/5, 8/9, ... and I2c<1> takes
+  // GP2/3, 6/7, 10/11, ... (RP2040 datasheet, GPIO function table). The block itself still has to be out of reset.
+  // Nothing is touched when `cfg` is invalid.
+  template <unsigned SdaPin, unsigned SclPin>
+    requires(pinmap::is_i2c_sda(SdaPin, Index) && pinmap::is_i2c_scl(SclPin, Index))
+  [[nodiscard]] std::expected<std::uint32_t, drivers::BusError> init(GpioPin<SdaPin, AtomicOps>& sda,
+                                                                     GpioPin<SclPin, AtomicOps>& scl,
+                                                                     const I2cConfig& cfg = {}) noexcept {
+    if (compute_i2c_timing(cfg.sys_clock_hz, cfg.baudrate_hz).actual_hz == 0u) {
+      return std::unexpected(drivers::BusError::InvalidArg);
+    }
+    mux_pins(sda, scl, cfg);
+    return init(cfg);
+  }
+
+  template <unsigned SdaPin, unsigned SclPin>
+    requires(pinmap::is_i2c_sda(SdaPin, Index) && pinmap::is_i2c_scl(SclPin, Index))
+  [[nodiscard]] std::expected<void, drivers::BusError> init_slave(std::uint8_t own_addr7,
+                                                                  GpioPin<SdaPin, AtomicOps>& sda,
+                                                                  GpioPin<SclPin, AtomicOps>& scl,
+                                                                  const I2cConfig& cfg = {}) noexcept {
+    if (own_addr7 >= 0x80u || is_reserved_addr(own_addr7) ||
+        compute_i2c_timing(cfg.sys_clock_hz, cfg.baudrate_hz).actual_hz == 0u) {
+      return std::unexpected(drivers::BusError::InvalidArg);
+    }
+    mux_pins(sda, scl, cfg);
+    return init_slave(own_addr7, cfg);
   }
 
   void deinit() noexcept { regs_.ic_enable.template clear<typename Regs::IcEnable::Enable>(); }
@@ -500,6 +536,14 @@ class I2c {
  private:
   // The caller gave up: ask the controller to abort the transfer (it finishes the byte on the wire, then releases the
   // bus with a STOP) so SCL is not left held. The abort bit clears itself in hardware; the wait is bounded anyway.
+  template <unsigned SdaPin, unsigned SclPin>
+  static void mux_pins(GpioPin<SdaPin, AtomicOps>& sda, GpioPin<SclPin, AtomicOps>& scl,
+                       const I2cConfig& cfg) noexcept {
+    const auto pull = cfg.internal_pull_ups ? Pull::Up : Pull::None;
+    sda.set_pulls(pull).set_function(GpioFunction::I2c);
+    scl.set_pulls(pull).set_function(GpioFunction::I2c);
+  }
+
   [[nodiscard]] drivers::BusError abort_on_timeout() noexcept {
     using En = typename Regs::IcEnable;
     regs_.ic_enable.template set<typename En::Abort>();
