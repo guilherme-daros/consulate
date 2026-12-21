@@ -45,9 +45,6 @@ constexpr auto kSlaveMemBytes = std::size_t{64u};
 constexpr auto kProbeTimeoutUs = std::uint64_t{5'000u};
 constexpr auto kTransferTimeoutUs = std::uint64_t{20'000u};
 
-// The loopback wiring is this demo's: I2C0 is the board's default pair (GP4/GP5), I2C1 the slave on GP6/GP7.
-using SlaveI2c = rp2040::hal::NativeI2c<1, 6, 7>;
-
 rp2040::hal::I2cSlaveMemEngine<kSlaveMemBytes> g_slave_mem;
 
 void on_i2c1_irq() {
@@ -216,7 +213,7 @@ int main() {
   // The pins are part of the types (a pair that is not the block's does not compile); init() muxes them with pull-ups
   // on.
   auto i2c0 = rp2040::board::pico::I2c0{};
-  auto i2c1 = SlaveI2c{};
+  auto i2c1 = rp2040::board::pico::I2c1{};
   (void)i2c0.init({.baudrate_hz = kI2cBaudHz});
   (void)i2c1.init_slave(kSlaveAddr, {.baudrate_hz = kI2cBaudHz});
 

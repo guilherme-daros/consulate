@@ -2,6 +2,7 @@
 #define CONSULATE_RP2040_BOARD_PICO_HPP
 
 #include <cstdint>
+#include <initializer_list>
 
 #include "drivers/Led.hpp"
 #include "mmio/AtomicOps.hpp"
@@ -30,6 +31,16 @@ inline constexpr unsigned kDefaultSpi0CsnPin = 17u;
 inline constexpr unsigned kDefaultSpi0SckPin = 18u;
 inline constexpr unsigned kDefaultSpi0TxPin = 19u;
 
+// The second block of each kind, on pins that none of the first blocks use, so all six can run at once.
+inline constexpr unsigned kDefaultUart1TxPin = 8u;
+inline constexpr unsigned kDefaultUart1RxPin = 9u;
+inline constexpr unsigned kDefaultI2c1SdaPin = 6u;
+inline constexpr unsigned kDefaultI2c1SclPin = 7u;
+inline constexpr unsigned kDefaultSpi1SckPin = 10u;
+inline constexpr unsigned kDefaultSpi1TxPin = 11u;
+inline constexpr unsigned kDefaultSpi1RxPin = 12u;
+inline constexpr unsigned kDefaultSpi1CsnPin = 13u;
+
 template <typename AtomicOps = mmio::Rp2040AtomicOps>
 using OnboardLed = drivers::Led<hal::GpioPin<kLedPin, AtomicOps>, drivers::LedPolarity::ActiveHigh>;
 
@@ -37,6 +48,32 @@ using Uart0 = hal::NativeUart<0, kDefaultUart0TxPin, kDefaultUart0RxPin>;
 using I2c0 = hal::NativeI2c<0, kDefaultI2c0SdaPin, kDefaultI2c0SclPin>;
 using Spi0 = hal::NativeSpi<0, kDefaultSpi0SckPin, kDefaultSpi0TxPin, kDefaultSpi0RxPin>;
 using Spi0Slave = hal::NativeSpiSlave<0, kDefaultSpi0SckPin, kDefaultSpi0TxPin, kDefaultSpi0RxPin, kDefaultSpi0CsnPin>;
+
+using Uart1 = hal::NativeUart<1, kDefaultUart1TxPin, kDefaultUart1RxPin>;
+using I2c1 = hal::NativeI2c<1, kDefaultI2c1SdaPin, kDefaultI2c1SclPin>;
+using Spi1 = hal::NativeSpi<1, kDefaultSpi1SckPin, kDefaultSpi1TxPin, kDefaultSpi1RxPin>;
+using Spi1Slave = hal::NativeSpiSlave<1, kDefaultSpi1SckPin, kDefaultSpi1TxPin, kDefaultSpi1RxPin, kDefaultSpi1CsnPin>;
+
+namespace detail {
+constexpr bool all_distinct(std::initializer_list<unsigned> pins) {
+  for (auto a = pins.begin(); a != pins.end(); ++a) {
+    for (auto b = a + 1; b != pins.end(); ++b) {
+      if (*a == *b) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+}  // namespace detail
+
+// The defaults above are a board plan, so the board checks it: no pin may serve two ports (the LED included).
+static_assert(detail::all_distinct({kLedPin, kDefaultUart0TxPin, kDefaultUart0RxPin, kDefaultUart1TxPin,
+                                    kDefaultUart1RxPin, kDefaultI2c0SdaPin, kDefaultI2c0SclPin, kDefaultI2c1SdaPin,
+                                    kDefaultI2c1SclPin, kDefaultSpi0RxPin, kDefaultSpi0CsnPin, kDefaultSpi0SckPin,
+                                    kDefaultSpi0TxPin, kDefaultSpi1SckPin, kDefaultSpi1TxPin, kDefaultSpi1RxPin,
+                                    kDefaultSpi1CsnPin}),
+              "two default ports of the Pico board share a pin");
 
 }  // namespace rp2040::board::pico
 
