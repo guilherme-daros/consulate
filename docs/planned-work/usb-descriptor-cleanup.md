@@ -1,6 +1,6 @@
 # Plan: share the USB descriptor boilerplate
 
-Status: **planned, not started.** Indexed in [planned-work.md](planned-work.md).
+Status: **planned, not started.** Indexed in [README.md](README.md).
 
 ## Why
 

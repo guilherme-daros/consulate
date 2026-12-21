@@ -29,9 +29,7 @@ consulate/
 │   ├── architecture.md
 │   ├── shell.md
 │   ├── parity-roadmap.md
-│   ├── planned-work.md
-│   ├── register-unification.md
-│   ├── usb-descriptor-cleanup.md
+│   ├── planned-work/          # README.md (index), register-unification.md, usb-descriptor-cleanup.md
 │   ├── usb-ids.md
 │   └── pico-examples-comparison.md
 ├── demo/                      # Unified RP2040 demos (both baremetal & pico-sdk backends)
@@ -169,4 +167,4 @@ A failure goes to stderr and says what to do next; the step that failed is marke
 
 USB vendor/product IDs of the demos (development placeholders, `cafe:xxxx`): [docs/usb-ids.md](docs/usb-ids.md).
 
-See [docs/architecture.md](docs/architecture.md) for design details on the hybrid `requires` + `static_assert` safety model and hardware/host backend separation, [docs/pico-examples-comparison.md](docs/pico-examples-comparison.md) for current `pico-examples` coverage, and [docs/parity-roadmap.md](docs/parity-roadmap.md) for the phased plan to reach full RP2040 & Pico W parity. Larger agreed-but-unstarted work is listed in [docs/planned-work.md](docs/planned-work.md).
+See [docs/architecture.md](docs/architecture.md) for design details on the hybrid `requires` + `static_assert` safety model and hardware/host backend separation, [docs/pico-examples-comparison.md](docs/pico-examples-comparison.md) for current `pico-examples` coverage, and [docs/parity-roadmap.md](docs/parity-roadmap.md) for the phased plan to reach full RP2040 & Pico W parity. Larger agreed-but-unstarted work is listed in [docs/planned-work/](docs/planned-work/README.md).
