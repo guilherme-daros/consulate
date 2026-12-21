@@ -1,6 +1,6 @@
 # Plan: one register set (`regs/svd/` only)
 
-Status: **planned, not started.** Indexed in [planned-work.md](planned-work.md).
+Status: **planned, not started.** Indexed in [README.md](README.md).
 
 ## Why
 
