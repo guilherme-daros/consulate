@@ -1,10 +1,12 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <type_traits>
 
 #include "mmio/AtomicOps.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/hal/Uart.hpp"
+#include "rp2040/hal/UartPlatform.hpp"
 #include "support/PinBoard.hpp"
 #include "support/SimulatedPlatform.hpp"
 
@@ -172,4 +174,15 @@ TEST(Rp2040UartPins, AStoppedClockOrZeroBaudLeavesThePinsAlone) {
   EXPECT_EQ(tx.function(), before);
   EXPECT_EQ(rx.function(), before);
   EXPECT_EQ(platform.resets, 0u);
+}
+
+TEST(Rp2040UartPlatform, TheHardwarePlatformNamesItsInstanceAndFitsTheUartDriver) {
+  // Compile-time only: the hardware platform touches real registers, which the host cannot.
+  static_assert(rp2040::hal::Uart0Platform::kInstance == 0u && rp2040::hal::Uart1Platform::kInstance == 1u);
+  static_assert(rp2040::hal::UartPlatformWithInstance<rp2040::hal::Uart0Platform>);
+  static_assert(rp2040::hal::UartPlatformWithInstance<rp2040::hal::Uart1Platform>);
+  static_assert(CanInitOn<rp2040::hal::Uart1Platform, 4, 5> && !CanInitOn<rp2040::hal::Uart1Platform, 0, 1>);
+  static_assert(std::is_same_v<rp2040::hal::NativeUart<1>,
+                               rp2040::hal::Uart<mmio::Rp2040AtomicOps, rp2040::hal::UartPlatform<1>>>);
+  SUCCEED();
 }

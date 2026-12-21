@@ -7,12 +7,10 @@
 #include "consulate/io/Commands.hpp"
 #include "consulate/io/Format.hpp"
 #include "consulate/time/Periodic.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "rp2040/board/Pico.hpp"
-#include "rp2040/hal/Clocks.hpp"
-#include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Uart.hpp"
+#include "rp2040/hal/UartPlatform.hpp"
 #include "rp2040/hal/UsbHost.hpp"
 #include "rp2040/usb/HidProtocol.hpp"
 #include "rp2040/usb/UsbHost.hpp"
@@ -27,16 +25,7 @@ using namespace std::chrono_literals;
 
 namespace {
 
-struct NativeUart0Platform {
-  static constexpr unsigned kInstance = 0u;  // PL011 UART0: lets Uart::init(tx, rx) check the pins
-  std::uint32_t clock_hz() const noexcept { return rp2040::hal::Clocks{}.peri_clock_hz(); }
-  void reset() const noexcept { rp2040::hal::Resets{}.reset_block<rp2040::hal::ResetBlock::Uart0>(); }
-  void unreset() const noexcept { rp2040::hal::Resets{}.unreset_block_blocking<rp2040::hal::ResetBlock::Uart0>(); }
-  void busy_wait_us(std::uint32_t us) const noexcept { rp2040::hal::Timer{}.busy_wait_us(us); }
-  void tight_loop() const noexcept { asm volatile("" ::: "memory"); }
-};
-
-using Uart0 = rp2040::hal::Uart<mmio::Rp2040AtomicOps, NativeUart0Platform>;
+using Uart0 = rp2040::hal::NativeUart<0>;
 
 class Uart0Console {
  public:
@@ -63,7 +52,7 @@ class Uart0Console {
 
  private:
   static Uart0& uart() noexcept {
-    static auto platform = NativeUart0Platform{};
+    static auto platform = rp2040::hal::Uart0Platform{};
     static auto instance = Uart0{rp2040::regs::uart<0>(), platform};
     return instance;
   }

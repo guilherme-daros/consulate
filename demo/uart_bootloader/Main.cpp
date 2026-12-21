@@ -4,16 +4,15 @@
 #include <optional>
 #include <span>
 
-#include "mmio/AtomicOps.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/boot/UartBootProtocol.hpp"
-#include "rp2040/hal/Clocks.hpp"
 #include "rp2040/hal/Flash.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Uart.hpp"
+#include "rp2040/hal/UartPlatform.hpp"
 #include "rp2040/usb/UsbSerial.hpp"
 
 #if defined(CONSULATE_BOOT_SIGNING)
@@ -55,16 +54,7 @@ inline constexpr std::uint64_t kAutoBootWindowUs = 3'000'000u;  // 3 seconds
 inline constexpr unsigned kForceBootPin = 14u;
 inline constexpr unsigned kSlotSelectPin = 15u;
 
-struct BootUartPlatform {
-  static constexpr unsigned kInstance = 0u;  // PL011 UART0: lets Uart::init(tx, rx) check the pins
-  std::uint32_t clock_hz() const noexcept { return rp2040::hal::Clocks{}.peri_clock_hz(); }
-  void reset() const noexcept { rp2040::hal::Resets{}.reset_block<rp2040::hal::ResetBlock::Uart0>(); }
-  void unreset() const noexcept { rp2040::hal::Resets{}.unreset_block_blocking<rp2040::hal::ResetBlock::Uart0>(); }
-  void busy_wait_us(std::uint32_t us) const noexcept { rp2040::hal::Timer{}.busy_wait_us(us); }
-  void tight_loop() const noexcept { asm volatile("" ::: "memory"); }
-};
-
-using BootUart = rp2040::hal::Uart<mmio::Rp2040AtomicOps, BootUartPlatform>;
+using BootUart = rp2040::hal::NativeUart<0>;
 
 enum class ActiveChannel : std::uint8_t {
   Usb,
@@ -272,7 +262,7 @@ int main() {
   auto uart0_rx = rp2040::board::pico::Uart0RxPin{};
   uart0_rx.set_pulls(rp2040::hal::Pull::Up);
 
-  auto platform = BootUartPlatform{};
+  auto platform = rp2040::hal::Uart0Platform{};
   auto uart = BootUart{rp2040::regs::uart<0>(), platform};
   (void)uart.init(uart0_tx, uart0_rx, {.baudrate = kBaudRate});
 
