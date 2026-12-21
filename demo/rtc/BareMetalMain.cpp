@@ -1,5 +1,6 @@
 #include <cstdint>
 
+#include "consulate/io/Commands.hpp"
 #include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
 #include "consulate/sync/RingBuffer.hpp"
@@ -78,6 +79,18 @@ int main() {
   std::uint32_t alarm_count = 0u;
   auto status = time::Periodic{1s, timer.now_us()};
 
+  auto commands = io::CommandTable{
+      io::Command{"a", "arm a repeating alarm 5 s from now",
+                  [&] {
+                    if (const auto cur = rtc.get_datetime()) {
+                      const std::uint8_t target_sec = static_cast<std::uint8_t>((cur->sec + 5u) % 60u);
+                      (void)rtc.set_alarm(rp2040::hal::RtcAlarm{.sec = target_sec});
+                      io::println("Armed repeating alarm at sec=:{:02}", target_sec);
+                    }
+                  }},
+      io::HelpCommand{"h"},
+  };
+
   while (true) {
     usb.poll();
 
@@ -86,18 +99,11 @@ int main() {
     if (link.update(connected) == io::Edge::Rising) {
       io::println();
       io::println("=== Consulate Bare-Metal RP2040 RTC + Alarm IRQ Demo ===");
-      io::println("Repeating alarm armed at :00 every minute. Press [a] to set an alarm +5s from now.");
+      io::println("Repeating alarm armed at :00 every minute.");
+      commands.print_help();
     }
 
-    while (const auto ch = usb.read_byte()) {
-      if (*ch == 'a' || *ch == 'A') {
-        if (const auto cur = rtc.get_datetime()) {
-          const std::uint8_t target_sec = static_cast<std::uint8_t>((cur->sec + 5u) % 60u);
-          (void)rtc.set_alarm(rp2040::hal::RtcAlarm{.sec = target_sec});
-          io::println("Armed repeating alarm at sec=:{:02}", target_sec);
-        }
-      }
-    }
+    commands.poll(usb);
 
     while (const auto ev = g_alarm_events.try_pop()) {
       ++alarm_count;
