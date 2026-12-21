@@ -209,20 +209,17 @@ int main() {
   const auto resets = rp2040::hal::Resets{};
   resets.reset_unreset_block_blocking<rp2040::hal::ResetBlock::I2c0, rp2040::hal::ResetBlock::I2c1>();
 
-  // Mux GP4/GP5 -> I2C0 and GP6/GP7 -> I2C1 with internal pull-ups enabled.
+  // GP4/GP5 are I2C0's SDA/SCL and GP6/GP7 are I2C1's; init() muxes them (internal pull-ups on) and rejects at compile
+  // time a pair that is not that block's.
   auto gp4 = rp2040::hal::GpioPin<4>{};
   auto gp5 = rp2040::hal::GpioPin<5>{};
   auto gp6 = rp2040::hal::GpioPin<6>{};
   auto gp7 = rp2040::hal::GpioPin<7>{};
-  gp4.set_pulls(rp2040::hal::Pull::Up).set_function(rp2040::hal::GpioFunction::I2c);
-  gp5.set_pulls(rp2040::hal::Pull::Up).set_function(rp2040::hal::GpioFunction::I2c);
-  gp6.set_pulls(rp2040::hal::Pull::Up).set_function(rp2040::hal::GpioFunction::I2c);
-  gp7.set_pulls(rp2040::hal::Pull::Up).set_function(rp2040::hal::GpioFunction::I2c);
 
   auto i2c0 = rp2040::hal::I2c<0>{};
   auto i2c1 = rp2040::hal::I2c<1>{};
-  (void)i2c0.init({.baudrate_hz = kI2cBaudHz});
-  (void)i2c1.init_slave(kSlaveAddr, {.baudrate_hz = kI2cBaudHz});
+  (void)i2c0.init(gp4, gp5, {.baudrate_hz = kI2cBaudHz});
+  (void)i2c1.init_slave(kSlaveAddr, gp6, gp7, {.baudrate_hz = kI2cBaudHz});
 
   const auto nvic = rp2040::hal::Nvic{};
   nvic.attach<rp2040::hal::Irq::I2c1>(on_i2c1_irq);

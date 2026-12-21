@@ -7,6 +7,7 @@
 
 #include "mmio/AtomicOps.hpp"
 #include "mmio/Register.hpp"
+#include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/I2c.hpp"
 #include "rp2040/hal/I2cSlaveMemEngine.hpp"
 #include "rp2040/hal/Spi.hpp"
@@ -644,4 +645,109 @@ TEST(Rp2040SpiSlaveTest, InitSlaveClockRuleFifoAndIrqHelpers) {
   spi.clear_irqs(SpiIrq::RxOverrun | SpiIrq::RxTimeout);
   EXPECT_EQ(regs.sspicr.read(), 0x03u);
   EXPECT_EQ(spi.masked_irq_status(), static_cast<std::uint32_t>(SpiIrq::RxHalfFull));
+}
+
+// --- Pin-aware I2c init: the pins are muxed by the driver, and only a pair that is this block's compiles ---
+
+namespace {
+
+struct PinBoard {
+  rp2040::regs::IoBank0<SimOps> io{};
+  rp2040::regs::PadsBank0<SimOps> pads{};
+  rp2040::regs::Sio<SimOps> sio{};
+
+  template <unsigned N>
+  auto pin() noexcept {
+    return rp2040::hal::GpioPin<N, SimOps>(io, pads, sio);
+  }
+};
+
+template <unsigned Index, unsigned Sda, unsigned Scl>
+concept CanInitMasterOn = requires(rp2040::hal::I2c<Index, SimOps>& i2c, rp2040::hal::GpioPin<Sda, SimOps>& sda,
+                                   rp2040::hal::GpioPin<Scl, SimOps>& scl) { i2c.init(sda, scl); };
+
+template <unsigned Index, unsigned Sda, unsigned Scl>
+concept CanInitSlaveOn = requires(rp2040::hal::I2c<Index, SimOps>& i2c, rp2040::hal::GpioPin<Sda, SimOps>& sda,
+                                  rp2040::hal::GpioPin<Scl, SimOps>& scl) { i2c.init_slave(0x42u, sda, scl); };
+
+}  // namespace
+
+TEST(I2cPins, OnlyAPairThatIsThisBlocksSdaAndSclIsAccepted) {
+  // I2C0: even pairs GP0/1, 4/5, 8/9, ..., 28/29. I2C1: GP2/3, 6/7, ..., 26/27. SDA is the even pin, SCL the odd one.
+  static_assert(CanInitMasterOn<0, 0, 1> && CanInitMasterOn<0, 4, 5> && CanInitMasterOn<0, 28, 29>);
+  static_assert(CanInitMasterOn<1, 2, 3> && CanInitMasterOn<1, 6, 7> && CanInitMasterOn<1, 26, 27>);
+  static_assert(CanInitSlaveOn<0, 8, 9> && CanInitSlaveOn<1, 10, 11>);
+
+  static_assert(!CanInitMasterOn<0, 6, 7>, "GP6/GP7 are I2C1's");
+  static_assert(!CanInitMasterOn<1, 4, 5>, "GP4/GP5 are I2C0's");
+  static_assert(!CanInitMasterOn<0, 5, 4>, "SDA and SCL swapped");
+  static_assert(!CanInitMasterOn<0, 4, 7>, "SDA of one block with SCL of the other");
+  static_assert(!CanInitMasterOn<0, 5, 5>, "an SCL pin as SDA");
+  static_assert(!CanInitSlaveOn<0, 6, 7> && !CanInitSlaveOn<1, 4, 5> && !CanInitSlaveOn<0, 9, 8>);
+  SUCCEED();
+}
+
+TEST(I2cPins, InitMuxesBothPinsWithPullUpsThenEnablesTheBlock) {
+  auto board = PinBoard{};
+  auto sda = board.pin<4>();
+  auto scl = board.pin<5>();
+  auto regs = rp2040::regs::svd::I2c<SimOps>{};
+  auto i2c = rp2040::hal::I2c<0, SimOps>{regs};
+
+  const auto hz = i2c.init(sda, scl, {.baudrate_hz = 400'000u});
+  ASSERT_TRUE(hz.has_value());
+  EXPECT_GT(*hz, 300'000u);
+  EXPECT_TRUE(i2c.is_enabled());
+  EXPECT_EQ(sda.function(), rp2040::hal::GpioFunction::I2c);
+  EXPECT_EQ(scl.function(), rp2040::hal::GpioFunction::I2c);
+  EXPECT_EQ(sda.pull(), rp2040::hal::Pull::Up);
+  EXPECT_EQ(scl.pull(), rp2040::hal::Pull::Up);
+}
+
+TEST(I2cPins, InternalPullUpsCanBeLeftOffForBoardsWithTheirOwn) {
+  auto board = PinBoard{};
+  auto sda = board.pin<2>();
+  auto scl = board.pin<3>();
+  auto regs = rp2040::regs::svd::I2c<SimOps>{};
+  auto i2c = rp2040::hal::I2c<1, SimOps>{regs};
+
+  ASSERT_TRUE(i2c.init(sda, scl, {.internal_pull_ups = false}).has_value());
+  EXPECT_EQ(sda.function(), rp2040::hal::GpioFunction::I2c);
+  EXPECT_EQ(sda.pull(), rp2040::hal::Pull::None);
+  EXPECT_EQ(scl.pull(), rp2040::hal::Pull::None);
+}
+
+TEST(I2cPins, SlaveInitMuxesThePinsToo) {
+  auto board = PinBoard{};
+  auto sda = board.pin<6>();
+  auto scl = board.pin<7>();
+  auto regs = rp2040::regs::svd::I2c<SimOps>{};
+  auto i2c = rp2040::hal::I2c<1, SimOps>{regs};
+
+  ASSERT_TRUE(i2c.init_slave(0x42u, sda, scl).has_value());
+  EXPECT_TRUE(i2c.is_enabled());
+  EXPECT_EQ(sda.function(), rp2040::hal::GpioFunction::I2c);
+  EXPECT_EQ(scl.function(), rp2040::hal::GpioFunction::I2c);
+  EXPECT_EQ(sda.pull(), rp2040::hal::Pull::Up);
+}
+
+TEST(I2cPins, AnInvalidConfigLeavesThePinsAndTheBlockAlone) {
+  auto board = PinBoard{};
+  auto sda = board.pin<4>();
+  auto scl = board.pin<5>();
+  auto regs = rp2040::regs::svd::I2c<SimOps>{};
+  auto i2c = rp2040::hal::I2c<0, SimOps>{regs};
+  const auto before = sda.function();
+
+  const auto bad_rate = i2c.init(sda, scl, {.baudrate_hz = 0u});
+  ASSERT_FALSE(bad_rate.has_value());
+  EXPECT_EQ(bad_rate.error(), drivers::BusError::InvalidArg);
+  const auto reserved = i2c.init_slave(0x00u, sda, scl);
+  ASSERT_FALSE(reserved.has_value());
+  EXPECT_EQ(reserved.error(), drivers::BusError::InvalidArg);
+
+  EXPECT_EQ(sda.function(), before);
+  EXPECT_EQ(scl.function(), before);
+  EXPECT_NE(sda.function(), rp2040::hal::GpioFunction::I2c);
+  EXPECT_FALSE(i2c.is_enabled());
 }
