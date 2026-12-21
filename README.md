@@ -31,6 +31,7 @@ consulate/
 │   ├── parity-roadmap.md
 │   ├── planned-work.md
 │   ├── register-unification.md
+│   ├── usb-descriptor-cleanup.md
 │   ├── usb-ids.md
 │   └── pico-examples-comparison.md
 ├── demo/                      # Unified RP2040 demos (both baremetal & pico-sdk backends)
