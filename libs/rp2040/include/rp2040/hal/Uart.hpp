@@ -1,10 +1,13 @@
 #ifndef CONSULATE_RP2040_HAL_UART_HPP
 #define CONSULATE_RP2040_HAL_UART_HPP
 
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
 
+#include "rp2040/PinMap.hpp"
+#include "rp2040/hal/Gpio.hpp"
 #include "rp2040/regs/Uart.hpp"
 
 // Higher-level RP2040 PL011 UART driver modeled after pico-sdk's
@@ -43,6 +46,13 @@ struct RxFrame {
   constexpr bool has_error() const noexcept { return framing_error || parity_error || break_error || overrun_error; }
 };
 
+// A UART platform that says which PL011 it drives (`static constexpr unsigned kInstance = 0u;` or 1) can check the pins
+// handed to Uart::init(tx, rx) at compile time.
+template <typename Platform>
+concept UartPlatformWithInstance = requires {
+  { Platform::kInstance } -> std::convertible_to<unsigned>;
+};
+
 template <typename AtomicOps, typename Platform>
 class Uart {
  public:
@@ -78,6 +88,25 @@ class Uart {
       regs_.dmacr.write(Regs::Dmacr::TxDmaE::enable(), Regs::Dmacr::RxDmaE::enable());
     }
 
+    return actual_baud;
+  }
+
+  // Pin-aware setup: init(cfg), then TX and RX are muxed to the UART function. Needs `Platform::kInstance`, and the
+  // pins must be that UART's: UART0 takes TX on GP0, 12, 16, 28 and RX on GP1, 13, 17, 29; UART1 takes TX on GP4, 8,
+  // 20, 24 and RX on GP5, 9, 21, 25 (RP2040 datasheet, GPIO function table). Any other pin does not compile. Returns
+  // what init(cfg) returns (the actual baud rate, 0 when the clock is stopped or `cfg.baudrate` is 0, in which case the
+  // pins are left alone).
+  template <unsigned TxPin, unsigned RxPin>
+    requires(UartPlatformWithInstance<Platform> && pinmap::is_uart_tx(TxPin, Platform::kInstance) &&
+             pinmap::is_uart_rx(RxPin, Platform::kInstance))
+  std::uint32_t init(GpioPin<TxPin, AtomicOps>& tx, GpioPin<RxPin, AtomicOps>& rx,
+                     const UartConfig& cfg = {}) noexcept {
+    if (platform_.clock_hz() == 0u || cfg.baudrate == 0u) {
+      return 0u;
+    }
+    const auto actual_baud = init(cfg);
+    tx.set_function(GpioFunction::Uart);
+    rx.set_function(GpioFunction::Uart);
     return actual_baud;
   }
 

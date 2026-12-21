@@ -40,7 +40,8 @@
 // Controls & LED:
 //   GP14 (Pin 19) -> Optional: pull LOW to force bootloader mode indefinitely
 //   GP15 (Pin 20) -> Pull LOW at any point of the 3s window to boot the slot that is NOT active, once, without
-//                    changing the table (the LED goes dark to confirm it); if that slot is empty, stay in the bootloader
+//                    changing the table (the LED goes dark to confirm it); if that slot is empty, stay in the
+//                    bootloader
 //   GP25 (LED)    -> Solid ON during 3s auto-boot window; fast 5 Hz blink in flash mode
 //
 // Host flasher:
@@ -55,6 +56,7 @@ inline constexpr unsigned kForceBootPin = 14u;
 inline constexpr unsigned kSlotSelectPin = 15u;
 
 struct BootUartPlatform {
+  static constexpr unsigned kInstance = 0u;  // PL011 UART0: lets Uart::init(tx, rx) check the pins
   std::uint32_t clock_hz() const noexcept { return rp2040::hal::Clocks{}.peri_clock_hz(); }
   void reset() const noexcept { rp2040::hal::Resets{}.reset_block<rp2040::hal::ResetBlock::Uart0>(); }
   void unreset() const noexcept { rp2040::hal::Resets{}.unreset_block_blocking<rp2040::hal::ResetBlock::Uart0>(); }
@@ -189,7 +191,8 @@ struct BootloaderStateMachine {
     constexpr auto enter_flash_requested = [](const Context& ctx) noexcept {
       return ctx.usb.connected() || !ctx.force_pin.read_in() || ctx.engine.host_synced();
     };
-    // GP15 low at any point of the window selects the other slot, like GP14 holding the bootloader: the engine latches it.
+    // GP15 low at any point of the window selects the other slot, like GP14 holding the bootloader: the engine latches
+    // it.
     constexpr auto other_slot_requested = [](const Context& ctx) noexcept {
       return !ctx.select_pin.read_in() && !ctx.engine.other_slot_selected();
     };
@@ -267,13 +270,11 @@ int main() {
   // Also configure hardware UART0 on GP0 (TX) / GP1 (RX) at 115200 8N1.
   auto uart0_tx = rp2040::board::pico::Uart0TxPin{};
   auto uart0_rx = rp2040::board::pico::Uart0RxPin{};
-  uart0_tx.set_function(rp2040::hal::GpioFunction::Uart);
-  uart0_rx.set_function(rp2040::hal::GpioFunction::Uart);
   uart0_rx.set_pulls(rp2040::hal::Pull::Up);
 
   auto platform = BootUartPlatform{};
   auto uart = BootUart{rp2040::regs::uart<0>(), platform};
-  (void)uart.init({.baudrate = kBaudRate});
+  (void)uart.init(uart0_tx, uart0_rx, {.baudrate = kBaudRate});
 
   auto timer = rp2040::hal::Timer{};
   auto transport = DualSerialTransport{usb, uart, timer};

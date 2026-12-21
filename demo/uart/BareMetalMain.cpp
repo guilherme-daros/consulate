@@ -24,6 +24,7 @@ struct consulate::io::DefaultSink {
 namespace {
 
 struct NativeUart0Platform {
+  static constexpr unsigned kInstance = 0u;  // PL011 UART0: lets Uart::init(tx, rx) check the pins
   std::uint32_t clock_hz() const noexcept { return rp2040::hal::Clocks{}.peri_clock_hz(); }
   void reset() const noexcept { rp2040::hal::Resets{}.reset_block<rp2040::hal::ResetBlock::Uart0>(); }
   void unreset() const noexcept { rp2040::hal::Resets{}.unreset_block_blocking<rp2040::hal::ResetBlock::Uart0>(); }
@@ -52,13 +53,11 @@ int main() {
 
   rp2040::board::pico::Uart0TxPin uart0_tx;
   rp2040::board::pico::Uart0RxPin uart0_rx;
-  uart0_tx.set_function(rp2040::hal::GpioFunction::Uart);
-  uart0_rx.set_function(rp2040::hal::GpioFunction::Uart);
 
   // Initialize real PL011 UART0 silicon and enable internal hardware loopback.
   NativeUart0Platform platform{};
   Uart uart(rp2040::regs::uart<0>(), platform);
-  const std::uint32_t actual_baud = uart.init({.baudrate = 115200});
+  const std::uint32_t actual_baud = uart.init(uart0_tx, uart0_rx, {.baudrate = 115200});
   uart.set_loopback(true);
 
   rp2040::hal::Timer timer;

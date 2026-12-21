@@ -5,6 +5,7 @@
 #include "mmio/AtomicOps.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/hal/Uart.hpp"
+#include "support/PinBoard.hpp"
 #include "support/SimulatedPlatform.hpp"
 
 namespace {
@@ -100,4 +101,75 @@ TEST(Rp2040UartDriverTest, BlockingTxAndRxFrameErrorDecoding) {
   EXPECT_FALSE(frame.framing_error);
   EXPECT_FALSE(frame.break_error);
   EXPECT_FALSE(frame.overrun_error);
+}
+
+// --- Pin-aware init ---
+
+namespace {
+
+using SimOps = mmio::SimulatedRp2040AtomicOps;
+
+struct Uart1Platform : test_support::SimulatedPlatform {
+  static constexpr unsigned kInstance = 1u;
+};
+
+struct PlatformWithoutInstance {
+  std::uint32_t clock_hz() const noexcept { return 125'000'000u; }
+  void reset() noexcept {}
+  void unreset() noexcept {}
+};
+
+template <typename Platform, unsigned Tx, unsigned Rx>
+concept CanInitOn = requires(rp2040::hal::Uart<SimOps, Platform>& uart, rp2040::hal::GpioPin<Tx, SimOps>& tx,
+                             rp2040::hal::GpioPin<Rx, SimOps>& rx) { uart.init(tx, rx); };
+
+}  // namespace
+
+TEST(Rp2040UartPins, OnlyThePinsOfThisUartAreAccepted) {
+  // UART0: TX on GP0, 12, 16, 28 and RX on GP1, 13, 17, 29. UART1: TX on GP4, 8, 20, 24 and RX on GP5, 9, 21, 25.
+  using Uart0Platform = test_support::SimulatedPlatform;
+  static_assert(CanInitOn<Uart0Platform, 0, 1> && CanInitOn<Uart0Platform, 12, 13> && CanInitOn<Uart0Platform, 28, 29>);
+  static_assert(CanInitOn<Uart1Platform, 4, 5> && CanInitOn<Uart1Platform, 8, 9> && CanInitOn<Uart1Platform, 24, 25>);
+
+  static_assert(!CanInitOn<Uart0Platform, 4, 5>, "GP4/GP5 are UART1's");
+  static_assert(!CanInitOn<Uart1Platform, 0, 1>, "GP0/GP1 are UART0's");
+  static_assert(!CanInitOn<Uart0Platform, 1, 0>, "TX and RX swapped");
+  static_assert(!CanInitOn<Uart0Platform, 0, 5>, "TX of one UART with RX of the other");
+  static_assert(!CanInitOn<Uart0Platform, 2, 3>, "CTS/RTS pads are not TX/RX");
+  static_assert(!CanInitOn<PlatformWithoutInstance, 0, 1>, "a platform that does not say which UART it is");
+  SUCCEED();
+}
+
+TEST(Rp2040UartPins, InitMuxesTxAndRxAfterTheUartIsUp) {
+  UartRegs regs{};
+  test_support::SimulatedPlatform platform{regs};
+  Uart uart(regs, platform);
+  auto board = test_support::PinBoard{};
+  auto tx = board.pin<0>();
+  auto rx = board.pin<1>();
+
+  const auto actual_baud = uart.init(tx, rx, {.baudrate = 115200});
+
+  EXPECT_EQ(actual_baud, 115207u);
+  EXPECT_TRUE(uart.is_enabled());
+  EXPECT_EQ(tx.function(), rp2040::hal::GpioFunction::Uart);
+  EXPECT_EQ(rx.function(), rp2040::hal::GpioFunction::Uart);
+}
+
+TEST(Rp2040UartPins, AStoppedClockOrZeroBaudLeavesThePinsAlone) {
+  UartRegs regs{};
+  test_support::SimulatedPlatform platform{regs};
+  Uart uart(regs, platform);
+  auto board = test_support::PinBoard{};
+  auto tx = board.pin<0>();
+  auto rx = board.pin<1>();
+  const auto before = tx.function();
+
+  EXPECT_EQ(uart.init(tx, rx, {.baudrate = 0}), 0u);
+  platform.peri_clock_hz = 0;
+  EXPECT_EQ(uart.init(tx, rx), 0u);
+
+  EXPECT_EQ(tx.function(), before);
+  EXPECT_EQ(rx.function(), before);
+  EXPECT_EQ(platform.resets, 0u);
 }
