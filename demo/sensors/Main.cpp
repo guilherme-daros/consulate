@@ -50,7 +50,7 @@ constexpr auto kTransferTimeoutUs = std::uint64_t{20'000u};
 
 // A slave that was cut off mid-byte can keep SDA low until it sees enough clocks to finish that byte. Nine SCL pulses
 // (the I2C bus-clear procedure) let it go; SCL is driven open-drain style (low, or released to the pull-up).
-void clear_stuck_bus(rp2040::hal::GpioPin<4>& sda, rp2040::hal::GpioPin<5>& scl) noexcept {
+void clear_stuck_bus(auto& sda, auto& scl) noexcept {
   const auto timer = rp2040::hal::Timer<mmio::Rp2040AtomicOps>{};
   sda.init_input(rp2040::hal::Pull::Up);
   scl.init_input(rp2040::hal::Pull::Up);
@@ -63,21 +63,20 @@ void clear_stuck_bus(rp2040::hal::GpioPin<4>& sda, rp2040::hal::GpioPin<5>& scl)
   }
 }
 
-void reset_i2c0(rp2040::hal::I2c<0>& i2c0) noexcept {
+void reset_i2c0(rp2040::board::pico::I2c0& i2c0) noexcept {
   const auto resets = rp2040::hal::Resets{};
   resets.reset_unreset_block_blocking<rp2040::hal::ResetBlock::I2c0>();
-  // GP4 (SDA) / GP5 (SCL) are I2C0's pins; init() muxes them back to I2C (internal pull-ups on) after the bus clear.
-  auto sda = rp2040::hal::GpioPin<4>{};
-  auto scl = rp2040::hal::GpioPin<5>{};
-  clear_stuck_bus(sda, scl);
-  (void)i2c0.init(sda, scl, {.baudrate_hz = kI2cBaudHz});
+  // The block owns its pins (GP4 SDA / GP5 SCL on this board); init() muxes them back to I2C (pull-ups on) after the
+  // bus clear.
+  clear_stuck_bus(i2c0.sda(), i2c0.scl());
+  (void)i2c0.init({.baudrate_hz = kI2cBaudHz});
 }
 
 // Bounded-timeout I2C0 adapter satisfying drivers::I2cBus + write_read().
 // Keeps USB CDC polling alive during transfers and recovers I2C0 on Timeout.
 class BoundedI2c0Bus {
  public:
-  BoundedI2c0Bus(rp2040::hal::I2c<0>& i2c0, const rp2040::hal::Timer<mmio::Rp2040AtomicOps>& timer,
+  BoundedI2c0Bus(rp2040::board::pico::I2c0& i2c0, const rp2040::hal::Timer<mmio::Rp2040AtomicOps>& timer,
                  rp2040::usb::UsbSerial& usb) noexcept
       : i2c0_(i2c0), timer_(timer), usb_(usb) {}
 
@@ -122,7 +121,7 @@ class BoundedI2c0Bus {
   }
 
  private:
-  rp2040::hal::I2c<0>& i2c0_;
+  rp2040::board::pico::I2c0& i2c0_;
   const rp2040::hal::Timer<mmio::Rp2040AtomicOps>& timer_;
   rp2040::usb::UsbSerial& usb_;
 };
@@ -308,7 +307,7 @@ int main() {
   const auto timer = rp2040::hal::Timer{};
   auto usb = rp2040::usb::UsbSerial{};
 
-  auto i2c0 = rp2040::hal::I2c<0>{};
+  auto i2c0 = rp2040::board::pico::I2c0{};
   reset_i2c0(i2c0);
 
   auto bus = BoundedI2c0Bus{i2c0, timer, usb};

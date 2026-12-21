@@ -12,7 +12,6 @@
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Uart.hpp"
-#include "rp2040/hal/UartPlatform.hpp"
 #include "rp2040/usb/UsbSerial.hpp"
 
 #if defined(CONSULATE_BOOT_SIGNING)
@@ -54,7 +53,7 @@ inline constexpr std::uint64_t kAutoBootWindowUs = 3'000'000u;  // 3 seconds
 inline constexpr unsigned kForceBootPin = 14u;
 inline constexpr unsigned kSlotSelectPin = 15u;
 
-using BootUart = rp2040::hal::NativeUart<0>;
+using BootUart = rp2040::board::pico::Uart0;
 
 enum class ActiveChannel : std::uint8_t {
   Usb,
@@ -258,13 +257,8 @@ int main() {
   auto usb = rp2040::usb::UsbSerial{};
 
   // Also configure hardware UART0 on GP0 (TX) / GP1 (RX) at 115200 8N1.
-  auto uart0_tx = rp2040::board::pico::Uart0TxPin{};
-  auto uart0_rx = rp2040::board::pico::Uart0RxPin{};
-  uart0_rx.set_pulls(rp2040::hal::Pull::Up);
-
-  auto platform = rp2040::hal::Uart0Platform{};
-  auto uart = BootUart{rp2040::regs::uart<0>(), platform};
-  (void)uart.init(uart0_tx, uart0_rx, {.baudrate = kBaudRate});
+  auto uart = BootUart{};
+  (void)uart.init({.baudrate = kBaudRate, .rx_pull_up = true});
 
   auto timer = rp2040::hal::Timer{};
   auto transport = DualSerialTransport{usb, uart, timer};

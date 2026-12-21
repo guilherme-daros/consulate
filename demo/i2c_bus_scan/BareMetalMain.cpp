@@ -11,6 +11,7 @@
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/I2c.hpp"
 #include "rp2040/hal/I2cSlaveMemEngine.hpp"
+#include "rp2040/hal/NativeI2c.hpp"
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
@@ -43,6 +44,9 @@ constexpr auto kI2cBaudHz = std::uint32_t{100'000u};
 constexpr auto kSlaveMemBytes = std::size_t{64u};
 constexpr auto kProbeTimeoutUs = std::uint64_t{5'000u};
 constexpr auto kTransferTimeoutUs = std::uint64_t{20'000u};
+
+// The loopback wiring is this demo's: I2C0 is the board's default pair (GP4/GP5), I2C1 the slave on GP6/GP7.
+using SlaveI2c = rp2040::hal::NativeI2c<1, 6, 7>;
 
 rp2040::hal::I2cSlaveMemEngine<kSlaveMemBytes> g_slave_mem;
 
@@ -209,17 +213,12 @@ int main() {
   const auto resets = rp2040::hal::Resets{};
   resets.reset_unreset_block_blocking<rp2040::hal::ResetBlock::I2c0, rp2040::hal::ResetBlock::I2c1>();
 
-  // GP4/GP5 are I2C0's SDA/SCL and GP6/GP7 are I2C1's; init() muxes them (internal pull-ups on) and rejects at compile
-  // time a pair that is not that block's.
-  auto gp4 = rp2040::hal::GpioPin<4>{};
-  auto gp5 = rp2040::hal::GpioPin<5>{};
-  auto gp6 = rp2040::hal::GpioPin<6>{};
-  auto gp7 = rp2040::hal::GpioPin<7>{};
-
-  auto i2c0 = rp2040::hal::I2c<0>{};
-  auto i2c1 = rp2040::hal::I2c<1>{};
-  (void)i2c0.init(gp4, gp5, {.baudrate_hz = kI2cBaudHz});
-  (void)i2c1.init_slave(kSlaveAddr, gp6, gp7, {.baudrate_hz = kI2cBaudHz});
+  // The pins are part of the types (a pair that is not the block's does not compile); init() muxes them with pull-ups
+  // on.
+  auto i2c0 = rp2040::board::pico::I2c0{};
+  auto i2c1 = SlaveI2c{};
+  (void)i2c0.init({.baudrate_hz = kI2cBaudHz});
+  (void)i2c1.init_slave(kSlaveAddr, {.baudrate_hz = kI2cBaudHz});
 
   const auto nvic = rp2040::hal::Nvic{};
   nvic.attach<rp2040::hal::Irq::I2c1>(on_i2c1_irq);

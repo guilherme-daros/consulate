@@ -6,7 +6,6 @@
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Uart.hpp"
-#include "rp2040/hal/UartPlatform.hpp"
 #include "rp2040/usb/UsbSerial.hpp"
 
 using namespace consulate;
@@ -21,7 +20,7 @@ struct consulate::io::DefaultSink {
 
 namespace {
 
-void print_banner(std::uint32_t actual_baud, const rp2040::hal::NativeUart<0>& uart) {
+void print_banner(std::uint32_t actual_baud, const rp2040::board::pico::Uart0& uart) {
   io::println();
   io::println("=== Consulate Bare-Metal C++23 Demo (USB CDC + PL011 UART0 Loopback + SIO LED) ===");
   io::println("UART0 baud={} Hz | IBRD={} FBRD={} LCR_H={:#04x} CR={:#06x}", actual_baud, uart.regs().ibrd.read(),
@@ -32,20 +31,14 @@ void print_banner(std::uint32_t actual_baud, const rp2040::hal::NativeUart<0>& u
 }  // namespace
 
 int main() {
-  using Uart = rp2040::hal::NativeUart<0>;
-
   rp2040::usb::UsbSerial usb;
 
   rp2040::board::pico::OnboardLed led;
   led.init(/*initial_on=*/false);
 
-  rp2040::board::pico::Uart0TxPin uart0_tx;
-  rp2040::board::pico::Uart0RxPin uart0_rx;
-
-  // Initialize real PL011 UART0 silicon and enable internal hardware loopback.
-  rp2040::hal::Uart0Platform platform{};
-  Uart uart(rp2040::regs::uart<0>(), platform);
-  const std::uint32_t actual_baud = uart.init(uart0_tx, uart0_rx, {.baudrate = 115200});
+  // Initialize real PL011 UART0 silicon (GP0/GP1) and enable internal hardware loopback.
+  auto uart = rp2040::board::pico::Uart0{};
+  const std::uint32_t actual_baud = uart.init({.baudrate = 115200});
   uart.set_loopback(true);
 
   rp2040::hal::Timer timer;

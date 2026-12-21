@@ -97,6 +97,7 @@ class GpioPin {
   GpioPin(IoRegs& io, PadsRegs& pads, SioRegs& sio_regs) noexcept : io_(io), pads_(pads), sio_(sio_regs) {}
 
   GpioPin(const GpioPin&) = delete;
+  GpioPin(GpioPin&&) noexcept = default;  // lets a driver own its pins
   GpioPin& operator=(const GpioPin&) = delete;
 
   // --- Function muxing & lifecycle ---
