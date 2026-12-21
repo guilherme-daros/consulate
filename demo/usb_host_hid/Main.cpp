@@ -28,6 +28,7 @@ using namespace std::chrono_literals;
 namespace {
 
 struct NativeUart0Platform {
+  static constexpr unsigned kInstance = 0u;  // PL011 UART0: lets Uart::init(tx, rx) check the pins
   std::uint32_t clock_hz() const noexcept { return rp2040::hal::Clocks{}.peri_clock_hz(); }
   void reset() const noexcept { rp2040::hal::Resets{}.reset_block<rp2040::hal::ResetBlock::Uart0>(); }
   void unreset() const noexcept { rp2040::hal::Resets{}.unreset_block_blocking<rp2040::hal::ResetBlock::Uart0>(); }
@@ -44,9 +45,7 @@ class Uart0Console {
   static std::uint32_t init() noexcept {
     auto tx_pin = rp2040::board::pico::Uart0TxPin{};
     auto rx_pin = rp2040::board::pico::Uart0RxPin{};
-    tx_pin.set_function(rp2040::hal::GpioFunction::Uart);
-    rx_pin.set_function(rp2040::hal::GpioFunction::Uart);
-    return uart().init({.baudrate = 115200u});
+    return uart().init(tx_pin, rx_pin, {.baudrate = 115200u});
   }
 
   static void write(std::string_view sv) noexcept { uart().puts(sv); }

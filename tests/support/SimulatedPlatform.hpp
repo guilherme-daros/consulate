@@ -12,6 +12,7 @@ namespace test_support {
 // Host-side mock of RP2040 clocks, resets, and busy-wait timer for unit tests.
 struct SimulatedPlatform {
   using Regs = rp2040::regs::Uart<mmio::SimulatedRp2040AtomicOps>;
+  static constexpr unsigned kInstance = 0u;
 
   Regs& regs;
   std::uint32_t peri_clock_hz = 125'000'000u;

@@ -11,6 +11,8 @@
 
 #include "drivers/Concepts.hpp"
 #include "mmio/AtomicOps.hpp"
+#include "rp2040/PinMap.hpp"
+#include "rp2040/hal/Gpio.hpp"
 #include "rp2040/regs/svd/Spi.hpp"
 
 // RP2040 ARM PL022 SPI0 / SPI1 HAL driver built on SVD-generated regs::svd::Spi.
@@ -151,6 +153,44 @@ class Spi {
     return init(slave_cfg);
   }
 
+  // Pin-aware setup. The pins are typed, so only this block's pads compile. The pad is picked by pin % 4 (0 RX, 1 CSn,
+  // 2 SCK, 3 TX); SPI0 is on GP0-7 and GP16-23, SPI1 on GP8-15 and GP24-29 (RP2040 datasheet, GPIO function table).
+  // "TX" and "RX" are the block's own pads: TX is MOSI and RX is MISO as a master, the other way round as a slave.
+  // init(sck, tx, rx) is a master: it sets `cfg.slave` to false and leaves chip select to you (a plain GPIO).
+  // The pins are muxed to the SPI function (no pulls) after the block is configured, so nothing is touched when `cfg`
+  // is invalid.
+  template <unsigned SckPin, unsigned TxPin, unsigned RxPin>
+    requires(pinmap::is_spi_sck(SckPin, Index) && pinmap::is_spi_tx(TxPin, Index) && pinmap::is_spi_rx(RxPin, Index))
+  [[nodiscard]] std::expected<std::uint32_t, drivers::BusError> init(GpioPin<SckPin, AtomicOps>& sck,
+                                                                     GpioPin<TxPin, AtomicOps>& tx,
+                                                                     GpioPin<RxPin, AtomicOps>& rx,
+                                                                     const SpiConfig& cfg = {}) noexcept {
+    auto master_cfg = cfg;
+    master_cfg.slave = false;
+    const auto result = init(master_cfg);
+    if (result.has_value()) {
+      mux_pins(sck, tx, rx);
+    }
+    return result;
+  }
+
+  // As a slave the hardware chip-select pad (CSn) is used too.
+  template <unsigned SckPin, unsigned TxPin, unsigned RxPin, unsigned CsnPin>
+    requires(pinmap::is_spi_sck(SckPin, Index) && pinmap::is_spi_tx(TxPin, Index) && pinmap::is_spi_rx(RxPin, Index) &&
+             pinmap::is_spi_csn(CsnPin, Index))
+  [[nodiscard]] std::expected<std::uint32_t, drivers::BusError> init_slave(GpioPin<SckPin, AtomicOps>& sck,
+                                                                           GpioPin<TxPin, AtomicOps>& tx,
+                                                                           GpioPin<RxPin, AtomicOps>& rx,
+                                                                           GpioPin<CsnPin, AtomicOps>& csn,
+                                                                           const SpiConfig& cfg = {}) noexcept {
+    const auto result = init_slave(cfg);
+    if (result.has_value()) {
+      mux_pins(sck, tx, rx);
+      csn.set_function(GpioFunction::Spi);
+    }
+    return result;
+  }
+
   void deinit() noexcept { regs_.sspcr1.template clear<typename Regs::Sspcr1::Sse>(); }
 
   void set_loopback(bool enable) noexcept { regs_.sspcr1.modify(Regs::Sspcr1::Lbm::value(enable)); }
@@ -274,6 +314,14 @@ class Spi {
   [[nodiscard]] const Regs& regs() const noexcept { return regs_; }
 
  private:
+  template <unsigned SckPin, unsigned TxPin, unsigned RxPin>
+  static void mux_pins(GpioPin<SckPin, AtomicOps>& sck, GpioPin<TxPin, AtomicOps>& tx,
+                       GpioPin<RxPin, AtomicOps>& rx) noexcept {
+    sck.set_function(GpioFunction::Spi);
+    tx.set_function(GpioFunction::Spi);
+    rx.set_function(GpioFunction::Spi);
+  }
+
   Regs& regs_;
 };
 

@@ -11,6 +11,7 @@
 #include "rp2040/hal/I2c.hpp"
 #include "rp2040/hal/I2cSlaveMemEngine.hpp"
 #include "rp2040/hal/Spi.hpp"
+#include "support/PinBoard.hpp"
 
 namespace {
 
@@ -651,16 +652,7 @@ TEST(Rp2040SpiSlaveTest, InitSlaveClockRuleFifoAndIrqHelpers) {
 
 namespace {
 
-struct PinBoard {
-  rp2040::regs::IoBank0<SimOps> io{};
-  rp2040::regs::PadsBank0<SimOps> pads{};
-  rp2040::regs::Sio<SimOps> sio{};
-
-  template <unsigned N>
-  auto pin() noexcept {
-    return rp2040::hal::GpioPin<N, SimOps>(io, pads, sio);
-  }
-};
+using test_support::PinBoard;
 
 template <unsigned Index, unsigned Sda, unsigned Scl>
 concept CanInitMasterOn = requires(rp2040::hal::I2c<Index, SimOps>& i2c, rp2040::hal::GpioPin<Sda, SimOps>& sda,
@@ -750,4 +742,106 @@ TEST(I2cPins, AnInvalidConfigLeavesThePinsAndTheBlockAlone) {
   EXPECT_EQ(scl.function(), before);
   EXPECT_NE(sda.function(), rp2040::hal::GpioFunction::I2c);
   EXPECT_FALSE(i2c.is_enabled());
+}
+
+// --- Pin-aware Spi init ---
+
+namespace {
+
+template <unsigned Index, unsigned Sck, unsigned Tx, unsigned Rx>
+concept CanInitSpiMasterOn =
+    requires(rp2040::hal::Spi<Index, SimOps>& spi, rp2040::hal::GpioPin<Sck, SimOps>& sck,
+             rp2040::hal::GpioPin<Tx, SimOps>& tx, rp2040::hal::GpioPin<Rx, SimOps>& rx) { spi.init(sck, tx, rx); };
+
+template <unsigned Index, unsigned Sck, unsigned Tx, unsigned Rx, unsigned Csn>
+concept CanInitSpiSlaveOn = requires(rp2040::hal::Spi<Index, SimOps>& spi, rp2040::hal::GpioPin<Sck, SimOps>& sck,
+                                     rp2040::hal::GpioPin<Tx, SimOps>& tx, rp2040::hal::GpioPin<Rx, SimOps>& rx,
+                                     rp2040::hal::GpioPin<Csn, SimOps>& csn) { spi.init_slave(sck, tx, rx, csn); };
+
+}  // namespace
+
+TEST(SpiPins, OnlyThePadsOfThisBlockAreAccepted) {
+  // RX = pin % 4 == 0, CSn 1, SCK 2, TX 3; SPI0 on GP0-7 and GP16-23, SPI1 on GP8-15 and GP24-29.
+  static_assert(CanInitSpiMasterOn<0, 2, 3, 0> && CanInitSpiMasterOn<0, 18, 19, 16> && CanInitSpiMasterOn<0, 6, 7, 4>);
+  static_assert(CanInitSpiMasterOn<1, 10, 11, 8> && CanInitSpiMasterOn<1, 26, 27, 24>);
+  static_assert(CanInitSpiSlaveOn<0, 2, 3, 0, 1> && CanInitSpiSlaveOn<1, 10, 11, 8, 9>);
+  // Each pad is muxed on its own, so pads from different groups of the same block are fine.
+  static_assert(CanInitSpiMasterOn<0, 2, 3, 4> && CanInitSpiSlaveOn<0, 2, 3, 4, 5>);
+
+  static_assert(!CanInitSpiMasterOn<1, 2, 3, 0>, "GP0-GP3 are SPI0's");
+  static_assert(!CanInitSpiMasterOn<0, 10, 11, 8>, "GP8-GP11 are SPI1's");
+  static_assert(!CanInitSpiMasterOn<0, 3, 2, 0>, "SCK and TX swapped");
+  static_assert(!CanInitSpiMasterOn<0, 2, 3, 8>, "RX from the other block");
+  static_assert(!CanInitSpiSlaveOn<0, 2, 3, 0, 6>, "GP6 is an SCK pad, not a CSn pad");
+  static_assert(!CanInitSpiSlaveOn<0, 2, 3, 0, 9>, "CSn from the other block");
+  SUCCEED();
+}
+
+TEST(SpiPins, MasterInitMuxesSckTxAndRxAndLeavesChipSelectAlone) {
+  auto board = PinBoard{};
+  auto sck = board.pin<18>();
+  auto tx = board.pin<19>();
+  auto rx = board.pin<16>();
+  auto csn = board.pin<17>();
+  auto regs = rp2040::regs::svd::Spi<SimOps>{};
+  auto spi = rp2040::hal::Spi<0, SimOps>{regs};
+  const auto csn_before = csn.function();
+
+  const auto hz = spi.init(sck, tx, rx, {.baudrate_hz = 1'000'000u});
+  ASSERT_TRUE(hz.has_value());
+  EXPECT_EQ(sck.function(), rp2040::hal::GpioFunction::Spi);
+  EXPECT_EQ(tx.function(), rp2040::hal::GpioFunction::Spi);
+  EXPECT_EQ(rx.function(), rp2040::hal::GpioFunction::Spi);
+  EXPECT_EQ(csn.function(), csn_before);
+  EXPECT_FALSE(regs.sspcr1.read<rp2040::regs::svd::Spi<SimOps>::Sspcr1::Ms>());  // master
+}
+
+TEST(SpiPins, TheMasterOverloadIsAlwaysAMasterEvenIfTheConfigSaysSlave) {
+  auto board = PinBoard{};
+  auto sck = board.pin<2>();
+  auto tx = board.pin<3>();
+  auto rx = board.pin<0>();
+  auto regs = rp2040::regs::svd::Spi<SimOps>{};
+  auto spi = rp2040::hal::Spi<0, SimOps>{regs};
+
+  ASSERT_TRUE(spi.init(sck, tx, rx, {.baudrate_hz = 1'000'000u, .slave = true}).has_value());
+  EXPECT_FALSE(regs.sspcr1.read<rp2040::regs::svd::Spi<SimOps>::Sspcr1::Ms>());
+}
+
+TEST(SpiPins, SlaveInitMuxesChipSelectToo) {
+  auto board = PinBoard{};
+  auto sck = board.pin<10>();
+  auto tx = board.pin<11>();
+  auto rx = board.pin<8>();
+  auto csn = board.pin<9>();
+  auto regs = rp2040::regs::svd::Spi<SimOps>{};
+  auto spi = rp2040::hal::Spi<1, SimOps>{regs};
+
+  ASSERT_TRUE(spi.init_slave(sck, tx, rx, csn, {.baudrate_hz = 1'000'000u}).has_value());
+  EXPECT_EQ(csn.function(), rp2040::hal::GpioFunction::Spi);
+  EXPECT_EQ(sck.function(), rp2040::hal::GpioFunction::Spi);
+  EXPECT_TRUE(regs.sspcr1.read<rp2040::regs::svd::Spi<SimOps>::Sspcr1::Ms>());  // slave
+}
+
+TEST(SpiPins, AnInvalidConfigLeavesThePinsAlone) {
+  auto board = PinBoard{};
+  auto sck = board.pin<2>();
+  auto tx = board.pin<3>();
+  auto rx = board.pin<0>();
+  auto csn = board.pin<1>();
+  auto regs = rp2040::regs::svd::Spi<SimOps>{};
+  auto spi = rp2040::hal::Spi<0, SimOps>{regs};
+  const auto before = sck.function();
+
+  const auto bad = spi.init(sck, tx, rx, {.baudrate_hz = 0u});
+  ASSERT_FALSE(bad.has_value());
+  EXPECT_EQ(bad.error(), drivers::BusError::InvalidArg);
+  // PL022 slave clocking rule: the peripheral clock must be at least 12x the baud rate.
+  const auto too_fast = spi.init_slave(sck, tx, rx, csn, {.baudrate_hz = 20'000'000u});
+  ASSERT_FALSE(too_fast.has_value());
+  EXPECT_EQ(too_fast.error(), drivers::BusError::InvalidArg);
+
+  EXPECT_EQ(sck.function(), before);
+  EXPECT_EQ(tx.function(), before);
+  EXPECT_EQ(csn.function(), before);
 }
