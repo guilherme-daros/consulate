@@ -22,7 +22,8 @@
 //
 // Both are meant to be used after run_from_xosc(), which moves everything onto the 12 MHz crystal and holds the PLLs in
 // reset; restore_clocks() brings the 125 MHz tree back. UART/SPI/I2C dividers computed for 125 MHz are wrong in
-// between.
+// between. The ring oscillator (ROSC) is left running in both modes, so the current is above the chip's minimum.
+// restore_clocks() needs ROSC: if you stop it yourself, start it again first.
 //
 //   auto power = rp2040::hal::LowPower{};
 //   power.run_from_xosc();
@@ -43,8 +44,8 @@ struct SleepClocks {
 };
 
 namespace low_power_detail {
-using SleepEn0 = regs::svd::Clocks<>::SleepEn0;
-using SleepEn1 = regs::svd::Clocks<>::SleepEn1;
+using SleepEn0 = regs::svd::Clocks<mmio::Rp2040AtomicOps>::SleepEn0;
+using SleepEn1 = regs::svd::Clocks<mmio::Rp2040AtomicOps>::SleepEn1;
 }  // namespace low_power_detail
 
 // RTC alarm interrupt. The RTC needs only its own clock to raise it.
@@ -71,16 +72,19 @@ struct WaitForInterrupt {
 };
 
 // PRIMASK: wfi still wakes on a pending interrupt while it is set, and the handler runs once it is cleared, so a wake
-// that arrives between "is it done yet?" and wfi is not lost.
-inline void mask_interrupts() noexcept {
+// that arrives between "is it done yet?" and wfi is not lost. The caller's PRIMASK is put back, not forced on.
+[[nodiscard]] inline std::uint32_t mask_interrupts() noexcept {
+  std::uint32_t primask = 0u;
 #if defined(__arm__) || defined(__thumb__)
+  asm volatile("mrs %0, primask" : "=r"(primask));
   asm volatile("cpsid i" ::: "memory");
 #endif
+  return primask;
 }
 
-inline void unmask_interrupts() noexcept {
+inline void restore_interrupts([[maybe_unused]] std::uint32_t primask) noexcept {
 #if defined(__arm__) || defined(__thumb__)
-  asm volatile("cpsie i" ::: "memory");
+  asm volatile("msr primask, %0" ::"r"(primask) : "memory");
   asm volatile("isb" ::: "memory");
 #endif
 }
@@ -132,10 +136,11 @@ class LowPower {
 
   // Sleeps with only `keep` clocked until done() is true. done() is typically a flag an interrupt handler sets; other
   // interrupts wake the core too, run their handlers, and it goes back to sleep. The wake interrupt must already be
-  // enabled (in the peripheral and the NVIC). SLEEP_EN0/1 and SLEEPDEEP are put back on return.
+  // enabled (in the peripheral and the NVIC), and interrupts must not be masked by the caller, or its handler never
+  // runs and done() may never turn true. SLEEP_EN0/1 and SLEEPDEEP are put back on return.
   template <typename DoneFn, typename WfiFn = low_power_detail::WaitForInterrupt>
   void sleep_until(SleepClocks keep, DoneFn&& done, WfiFn&& wfi = {}) noexcept {
-    constexpr auto kSleepDeep = regs::svd::Ppb<>::Scr::Sleepdeep::shifted_mask;
+    constexpr auto kSleepDeep = regs::svd::Ppb<AtomicOps>::Scr::Sleepdeep::shifted_mask;
     const auto saved_en0 = clock_regs_.sleep_en[0].read();
     const auto saved_en1 = clock_regs_.sleep_en[1].read();
     const auto saved_scr = scb_.scr.read();
@@ -143,12 +148,12 @@ class LowPower {
     clock_regs_.sleep_en[1].write_raw(keep.en1);
     scb_.scr.write_raw(saved_scr | kSleepDeep);
     for (;;) {
-      low_power_detail::mask_interrupts();
+      const auto primask = low_power_detail::mask_interrupts();
       const bool finished = done();
       if (!finished) {
         wfi();
       }
-      low_power_detail::unmask_interrupts();
+      low_power_detail::restore_interrupts(primask);
       if (finished) {
         break;
       }

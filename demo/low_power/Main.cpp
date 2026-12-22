@@ -46,13 +46,13 @@ constexpr auto kSettleUs = std::uint64_t{500'000u};
 volatile bool g_woke = false;
 
 void on_rtc_irq() {
-  rp2040::hal::Rtc rtc;
+  auto rtc = rp2040::hal::Rtc{};
   rtc.disable_alarm();  // the alarm interrupt is level-triggered
   g_woke = true;
 }
 
 void on_pin_irq() {
-  rp2040::hal::GpioPort port;
+  auto port = rp2040::hal::GpioPort{};
   port.dispatch_irqs([](rp2040::hal::GpioIrqEvent) { g_woke = true; });
 }
 
@@ -64,7 +64,7 @@ volatile std::uint32_t g_core1_ticks = 0u;
 rp2040::hal::Core1Stack<512> g_core1_stack;
 
 void core1_main() {
-  auto park = rp2040::hal::CorePark<>{};
+  auto park = rp2040::hal::CorePark{};
   for (;;) {
     g_core1_ticks = g_core1_ticks + 1u;
     park.poll();
@@ -116,7 +116,7 @@ int main() {
   nvic.set_handler<rp2040::hal::Irq::IoBank0>(on_pin_irq);
 
   const auto multicore = rp2040::hal::Multicore{};
-  auto park = rp2040::hal::CorePark<>{};
+  auto park = rp2040::hal::CorePark{};
   const char* core1_report = nullptr;
 
   auto last = Mode::None;
@@ -158,6 +158,7 @@ int main() {
     core1_report = nullptr;
     if (!multicore.launch_core1(core1_main, g_core1_stack.span()).has_value() || !core1_is_running()) {
       core1_report = "core 1 did not start";
+      multicore.reset_core1();
       return;
     }
     if (mode == Mode::Core1Park) {

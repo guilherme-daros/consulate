@@ -526,7 +526,18 @@ class Clocks {
       }
     } else if (!detail::has_glitchless_mux(id)) {
       // Stop non-glitchless clock cleanly before changing aux mux.
+      const bool was_running = slice.ctrl.template read<typename Ctrl::Enable>();
       slice.ctrl.template clear<typename Ctrl::Enable>();
+      if (was_running) {
+        // The stop takes effect in the generated clock's domain: wait at least 3 of its cycles (pico-sdk does the
+        // same). clk_rtc is the slow one: 3 cycles at 46875 Hz are 8000 cycles at 125 MHz.
+        const auto spins = (id == ClockId::Rtc) ? 8192u : 64u;
+        for (auto spin = 0u; spin < spins; ++spin) {
+#if defined(__arm__) || defined(__thumb__)
+          asm volatile("nop");  // keeps the loop from being optimised away
+#endif
+        }
+      }
     }
 
     slice.ctrl.modify(Ctrl::AuxSrc::value(auxsrc));

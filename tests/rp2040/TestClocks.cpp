@@ -194,8 +194,17 @@ TEST(Rp2040LowPowerTest, RunFromXoscPutsEverythingOnTheCrystalAndHoldsThePllsInR
   auto clocks = bench.hw.hal();
   clocks.init_default_125mhz(bench.step());
   auto power = bench.power();
+  const auto plls = rp2040::regs::reset_bit(rp2040::hal::ResetBlock::PllSys) |
+                    rp2040::regs::reset_bit(rp2040::hal::ResetBlock::PllUsb);
 
-  power.run_from_xosc(bench.step());
+  // A PLL may only be held in reset once clk_sys no longer runs from it.
+  power.run_from_xosc([&] {
+    if ((bench.hw.resets.reset.read() & plls) != 0u) {
+      EXPECT_EQ(bench.hw.clocks.slice(rp2040::regs::ClockId::Sys).selected.read(), 1u);
+    }
+    bench.hw.step_hardware();
+  });
+  EXPECT_EQ(bench.hw.clocks.slice(rp2040::regs::ClockId::Sys).selected.read(), 1u);
 
   EXPECT_EQ(clocks.sys_clock_hz(), 12'000'000u);
   EXPECT_EQ(clocks.peri_clock_hz(), 12'000'000u);
