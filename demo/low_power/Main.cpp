@@ -29,6 +29,9 @@ struct consulate::io::DefaultSink {
 namespace {
 
 constexpr unsigned kWakePin = 14u;
+// A host tty can echo what we print back to us until the terminal program has put it in raw mode, and our own text
+// contains command letters ("Demo" would start dormant). So say nothing, and ignore input, until the port has settled.
+constexpr auto kSettleUs = std::uint64_t{500'000u};
 
 volatile bool g_woke = false;
 
@@ -84,6 +87,12 @@ int main() {
   auto link = io::EdgeDetector{};
   auto heartbeat = time::Periodic{250ms, timer.now_us()};
 
+  const auto discard_input = [&] {
+    while (usb.read_byte()) {
+    }
+  };
+  auto greet_at = std::uint64_t{0u};  // 0 = nothing pending
+
   const auto run = [&](Mode mode) {
     io::println("Entering {}. USB unplugs now; reopen the terminal after waking.", name(mode));
     usb.flush();
@@ -130,6 +139,7 @@ int main() {
                               (after->min * 60 + after->sec + 3600 - (before->min * 60 + before->sec)) % 3600)
                         : 0u;
     last = mode;
+    discard_input();  // whatever was queued before the nap must not start another one
     usb.reconnect();
   };
 
@@ -143,7 +153,19 @@ int main() {
   while (true) {
     usb.poll();
 
-    if (link.update(usb.connected()) == io::Edge::Rising) {
+    const auto connected = usb.connected();
+    if (link.update(connected) == io::Edge::Rising) {
+      greet_at = timer.now_us() + kSettleUs;
+    }
+
+    if (!connected || greet_at != 0u) {
+      discard_input();
+    } else {
+      commands.poll(usb);
+    }
+
+    if (connected && greet_at != 0u && timer.now_us() >= greet_at) {
+      greet_at = 0u;
       io::println();
       io::println("=== Consulate Low Power Demo ===");
       if (last == Mode::Dormant) {
@@ -153,8 +175,6 @@ int main() {
       }
       commands.print_help();
     }
-
-    commands.poll(usb);
 
     if (heartbeat.due(timer.now_us())) {
       led.toggle();
