@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <functional>
 #include <type_traits>
 
 #include "mmio/AtomicOps.hpp"
@@ -157,6 +158,39 @@ TEST(Rp2040UartPins, InitMuxesTxAndRxAndBringsTheUartUp) {
   EXPECT_TRUE(uart.is_enabled());
   EXPECT_EQ(tx.function(), rp2040::hal::GpioFunction::Uart);
   EXPECT_EQ(rx.function(), rp2040::hal::GpioFunction::Uart);
+}
+
+TEST(Rp2040UartPins, ThePinsAreReadyBeforeTheUartIsTouched) {
+  // A receiver enabled on an unconnected input can take the low line for a start bit, so the mux (and pull-up) must be
+  // in place before the block is reset and enabled. reset() is the first thing init() does to the block.
+  struct RecordingPlatform : test_support::SimulatedPlatform {
+    std::function<void()> on_reset;
+    void reset() noexcept {
+      on_reset();
+      SimulatedPlatform::reset();
+    }
+  };
+  using namespace rp2040::hal;
+  UartRegs regs{};
+  RecordingPlatform platform{{regs}, {}};
+  rp2040::hal::Uart<SimOps, RecordingPlatform> uart(regs, platform);
+  auto board = test_support::PinBoard{};
+  auto tx = board.pin<0>();
+  auto rx = board.pin<1>();
+  auto tx_at_reset = GpioFunction::Null;
+  auto rx_at_reset = GpioFunction::Null;
+  auto rx_pull_at_reset = Pull::None;
+  platform.on_reset = [&] {
+    tx_at_reset = tx.function();
+    rx_at_reset = rx.function();
+    rx_pull_at_reset = rx.pull();
+  };
+
+  ASSERT_NE(uart.init(tx, rx, {.baudrate = 115200, .rx_pull_up = true}), 0u);
+
+  EXPECT_EQ(tx_at_reset, GpioFunction::Uart);
+  EXPECT_EQ(rx_at_reset, GpioFunction::Uart);
+  EXPECT_EQ(rx_pull_at_reset, Pull::Up);
 }
 
 TEST(Rp2040UartPins, AStoppedClockOrZeroBaudLeavesThePinsAlone) {
