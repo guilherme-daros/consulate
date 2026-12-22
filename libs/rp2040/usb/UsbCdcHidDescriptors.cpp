@@ -1,31 +1,24 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "UsbDescriptorCommon.hpp"
 #include "rp2040/usb/HidProtocol.hpp"
-#include "rp2040/usb/UsbIds.hpp"
-
-extern "C" {
-#include "tusb.h"
-}
 
 // Composite USB 2.0 Full-Speed CDC-ACM + HID (Keyboard + Mouse + Consumer Control) descriptors
 // for bare-metal RP2040 TinyUSB (VID/PID from rp2040/usb/UsbIds.hpp: development placeholders).
 
 namespace {
 
-inline constexpr std::uint16_t kUsbVid = rp2040::usb::ids::kVendorId;
-inline constexpr std::uint16_t kUsbPid = rp2040::usb::ids::kHidProductId;
+namespace ids = rp2040::usb::ids;
+namespace common = rp2040::usb::descriptors;
+
+inline constexpr std::uint16_t kUsbPid = ids::kHidProductId;
 
 enum ItfNum : std::uint8_t {
-  kItfCdc = 0u,
-  kItfCdcData = 1u,
-  kItfHid = 2u,
+  kItfHid = common::kItfAfterCdc,
   kItfTotal = 3u,
 };
 
-inline constexpr std::uint8_t kEpCdcNotif = 0x81u;
-inline constexpr std::uint8_t kEpCdcOut = 0x02u;
-inline constexpr std::uint8_t kEpCdcIn = 0x82u;
 inline constexpr std::uint8_t kEpHidIn = 0x83u;
 
 const std::uint8_t kHidReportDescriptor[] = {
@@ -36,29 +29,13 @@ const std::uint8_t kHidReportDescriptor[] = {
 
 inline constexpr std::uint16_t kConfigTotalLen = TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN + TUD_HID_DESC_LEN;
 
-const tusb_desc_device_t kDeviceDescriptor = {
-    .bLength = sizeof(tusb_desc_device_t),
-    .bDescriptorType = TUSB_DESC_DEVICE,
-    .bcdUSB = 0x0200u,
-    .bDeviceClass = TUSB_CLASS_MISC,
-    .bDeviceSubClass = MISC_SUBCLASS_COMMON,
-    .bDeviceProtocol = MISC_PROTOCOL_IAD,
-    .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
-    .idVendor = kUsbVid,
-    .idProduct = kUsbPid,
-    .bcdDevice = 0x0100u,
-    .iManufacturer = 0x01u,
-    .iProduct = 0x02u,
-    .iSerialNumber = 0x03u,
-    .bNumConfigurations = 0x01u,
-};
+const tusb_desc_device_t kDeviceDescriptor = common::device_descriptor(kUsbPid);
 
 const std::uint8_t kConfigDescriptor[] = {
-    // Config number, interface count, string index, total length, attribute, power in mA.
-    TUD_CONFIG_DESCRIPTOR(1, kItfTotal, 0, kConfigTotalLen, 0x00, 100),
+    CONSULATE_USB_CONFIG_DESCRIPTOR(kItfTotal, kConfigTotalLen),
 
     // CDC-ACM console interface.
-    TUD_CDC_DESCRIPTOR(kItfCdc, 4, kEpCdcNotif, 8, kEpCdcOut, kEpCdcIn, 64),
+    CONSULATE_USB_CDC_DESCRIPTOR,
 
     // HID Keyboard + Mouse + Consumer Control interface (5 ms polling interval).
     TUD_HID_DESCRIPTOR(kItfHid, 5, HID_ITF_PROTOCOL_NONE, sizeof(kHidReportDescriptor), kEpHidIn,
@@ -66,15 +43,13 @@ const std::uint8_t kConfigDescriptor[] = {
 };
 
 const char* const kStringDescriptors[] = {
-    nullptr,                   // 0: supported language (0x0409 English US)
-    "Consulate",               // 1: Manufacturer
-    "Consulate RP2040 HID",    // 2: Product
-    "CONSULATE-RP2040-HID1",   // 3: Serial number
-    "Consulate CDC-ACM",       // 4: CDC Interface
-    "Consulate HID Keyboard",  // 5: HID Interface
+    nullptr,                    // 0: supported language (0x0409 English US)
+    common::kManufacturerName,  // 1: Manufacturer
+    "Consulate RP2040 HID",     // 2: Product
+    "CONSULATE-RP2040-HID1",    // 3: Serial number
+    common::kCdcInterfaceName,  // 4: CDC Interface
+    "Consulate HID Keyboard",   // 5: HID Interface
 };
-
-inline constexpr std::size_t kStringDescCount = sizeof(kStringDescriptors) / sizeof(kStringDescriptors[0]);
 
 std::uint16_t g_desc_str[32]{};
 
@@ -96,29 +71,7 @@ uint8_t const* tud_hid_descriptor_report_cb(uint8_t instance) {
 
 uint16_t const* tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
   (void)langid;
-
-  auto chr_count = std::size_t{0u};
-  if (index == 0u) {
-    g_desc_str[1] = 0x0409u;  // English (US)
-    chr_count = 1u;
-  } else {
-    if (index >= kStringDescCount) {
-      return nullptr;
-    }
-    const auto* str = kStringDescriptors[index];
-    if (str == nullptr) {
-      return nullptr;
-    }
-    constexpr auto kMaxChars = (sizeof(g_desc_str) / sizeof(g_desc_str[0])) - 1u;
-    while (chr_count < kMaxChars && str[chr_count] != '\0') {
-      g_desc_str[1u + chr_count] = static_cast<std::uint16_t>(static_cast<std::uint8_t>(str[chr_count]));
-      ++chr_count;
-    }
-  }
-
-  g_desc_str[0] = static_cast<std::uint16_t>((static_cast<std::uint16_t>(TUSB_DESC_STRING) << 8u) |
-                                             static_cast<std::uint16_t>(2u * chr_count + 2u));
-  return g_desc_str;
+  return common::string_descriptor(kStringDescriptors, index, g_desc_str);
 }
 
 }  // extern "C"
