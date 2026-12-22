@@ -1,6 +1,8 @@
 # Plan: share the USB descriptor boilerplate
 
-Status: **planned, not started.** Indexed in [README.md](README.md).
+Status: **implemented** in `libs/rp2040/usb/UsbDescriptorCommon.hpp`; every composition's descriptor bytes were compared
+before and after and are identical. Still open: enumerating each composition on a board. The rest of this page is the
+plan as written. Indexed in [README.md](README.md).
 
 ## Why
 
