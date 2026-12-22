@@ -1,7 +1,6 @@
 #ifndef CONSULATE_RP2040_HAL_NATIVEI2C_HPP
 #define CONSULATE_RP2040_HAL_NATIVEI2C_HPP
 
-#include <concepts>
 #include <cstdint>
 #include <expected>
 #include <type_traits>
@@ -14,6 +13,7 @@
 
 // An I2C block with its SDA/SCL pins fixed in the type:
 //
+//   rp2040::hal::Resets{}.reset_unreset_block_blocking<rp2040::hal::ResetBlock::I2c0>();  // the caller's job
 //   auto i2c = rp2040::board::pico::I2c0{};   // = NativeI2c<0, 4, 5>: I2C0 on GP4 (SDA) / GP5 (SCL)
 //   i2c.init({.baudrate_hz = 100'000});       // muxes both pins (pull-ups on), then enables the block
 //

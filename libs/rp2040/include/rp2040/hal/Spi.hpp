@@ -157,8 +157,8 @@ class Spi {
   // 2 SCK, 3 TX); SPI0 is on GP0-7 and GP16-23, SPI1 on GP8-15 and GP24-29 (RP2040 datasheet, GPIO function table).
   // "TX" and "RX" are the block's own pads: TX is MOSI and RX is MISO as a master, the other way round as a slave.
   // init(sck, tx, rx) is a master: it sets `cfg.slave` to false and leaves chip select to you (a plain GPIO).
-  // The pins are muxed to the SPI function (no pulls) after the block is configured, so nothing is touched when `cfg`
-  // is invalid.
+  // The pins are muxed to the SPI function (pull settings are left as they are) after the block is configured, so
+  // nothing is touched when `cfg` is invalid.
   template <unsigned SckPin, unsigned TxPin, unsigned RxPin>
     requires(pinmap::is_spi_sck(SckPin, Index) && pinmap::is_spi_tx(TxPin, Index) && pinmap::is_spi_rx(RxPin, Index))
   [[nodiscard]] std::expected<std::uint32_t, drivers::BusError> init(GpioPin<SckPin, AtomicOps>& sck,

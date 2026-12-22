@@ -902,3 +902,13 @@ TEST(NativeI2c, ASlaveBlockOwnsItsPinsToo) {
   EXPECT_EQ(slave.sda().function(), rp2040::hal::GpioFunction::I2c);
   EXPECT_EQ(slave.scl().function(), rp2040::hal::GpioFunction::I2c);
 }
+
+TEST(BoardPico, EveryDefaultPortAliasNamesPinsItsBlockCanUse) {
+  // An alias alone does not instantiate the class, so its static_asserts only run when the type is completed.
+  namespace pico = rp2040::board::pico;
+  static_assert(sizeof(pico::Uart0) > 0u && sizeof(pico::Uart1) > 0u);
+  static_assert(sizeof(pico::I2c0) > 0u && sizeof(pico::I2c1) > 0u);
+  static_assert(sizeof(pico::Spi0) > 0u && sizeof(pico::Spi1) > 0u);
+  static_assert(sizeof(pico::Spi0Slave) > 0u && sizeof(pico::Spi1Slave) > 0u);
+  SUCCEED();
+}

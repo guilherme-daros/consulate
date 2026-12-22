@@ -534,8 +534,6 @@ class I2c {
   [[nodiscard]] const Regs& regs() const noexcept { return regs_; }
 
  private:
-  // The caller gave up: ask the controller to abort the transfer (it finishes the byte on the wire, then releases the
-  // bus with a STOP) so SCL is not left held. The abort bit clears itself in hardware; the wait is bounded anyway.
   template <unsigned SdaPin, unsigned SclPin>
   static void mux_pins(GpioPin<SdaPin, AtomicOps>& sda, GpioPin<SclPin, AtomicOps>& scl,
                        const I2cConfig& cfg) noexcept {
@@ -544,6 +542,8 @@ class I2c {
     scl.set_pulls(pull).set_function(GpioFunction::I2c);
   }
 
+  // The caller gave up: ask the controller to abort the transfer (it finishes the byte on the wire, then releases the
+  // bus with a STOP) so SCL is not left held. The abort bit clears itself in hardware; the wait is bounded anyway.
   [[nodiscard]] drivers::BusError abort_on_timeout() noexcept {
     using En = typename Regs::IcEnable;
     regs_.ic_enable.template set<typename En::Abort>();

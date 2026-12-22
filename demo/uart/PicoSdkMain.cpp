@@ -32,8 +32,8 @@ int main() {
   rp2040::board::pico::OnboardLed led;
   led.init(/*initial_on=*/false);
 
-  rp2040::board::pico::Uart0TxPin uart0_tx;
-  rp2040::board::pico::Uart0RxPin uart0_rx;
+  rp2040::hal::GpioPin<rp2040::board::pico::kDefaultUart0TxPin> uart0_tx;
+  rp2040::hal::GpioPin<rp2040::board::pico::kDefaultUart0RxPin> uart0_rx;
   uart0_tx.set_function(rp2040::hal::GpioFunction::Uart);
   uart0_rx.set_function(rp2040::hal::GpioFunction::Uart);
 

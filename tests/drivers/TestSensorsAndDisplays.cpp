@@ -1289,8 +1289,8 @@ TEST(DriversLcd1602Test, InitSequenceDelaysPrintCursorBacklightAndCgram) {
 // --- Error names (drivers::name) ---
 
 TEST(ErrorNames, EveryBusAndSensorErrorHasItsOwnName) {
-  // A new enumerator is a -Wswitch error in name(); these static_asserts make adding one fail here too, so the list
-  // below (and the test) get extended with it.
+  // A new enumerator is a -Wswitch error in name(), which is what catches an appended one. These static_asserts catch
+  // one inserted before the current last; extend the list below with any new value.
   static_assert(static_cast<int>(drivers::BusError::Busy) == 7, "a BusError was added: extend this test");
   static_assert(static_cast<int>(drivers::SensorError::InvalidData) == 10, "a SensorError was added: extend this test");
 

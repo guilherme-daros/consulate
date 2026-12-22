@@ -13,8 +13,9 @@
 
 // An SPI block with its pins fixed in the type, as a master or as a slave:
 //
+//   rp2040::hal::Resets{}.reset_unreset_block_blocking<rp2040::hal::ResetBlock::Spi0>();  // the caller's job
 //   auto spi = rp2040::board::pico::Spi0{};   // = NativeSpi<0, 18, 19, 16>: SCK GP18, TX GP19, RX GP16
-//   spi.init({.baudrate_hz = 1'000'000});     // muxes the pins, then enables the block as a master
+//   spi.init({.baudrate_hz = 1'000'000});     // enables the block as a master, then muxes the pins
 //
 // NativeSpi leaves chip select to you (a plain GPIO). NativeSpiSlave also takes the CSn pad and muxes it. "TX" and "RX"
 // are the block's own pads: MOSI and MISO as a master, the other way round as a slave. The chip decides which pads a
