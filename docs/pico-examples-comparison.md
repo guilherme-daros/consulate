@@ -47,6 +47,8 @@ This document tracks how `consulate`'s standalone bare-metal C++23 RP2040 librar
 
 ---
 
+`low_power` (sleep and pin-woken dormant) is covered by `hal/LowPower.hpp` and `demo/low_power/`, not yet run on a board.
+
 ## 3. Not Yet Supported on RP2040 (Future Roadmap Candidates)
 
 All underlying register maps already exist in `libs/rp2040/include/rp2040/regs/` or `regs/svd/`:
@@ -55,7 +57,6 @@ All underlying register maps already exist in `libs/rp2040/include/rp2040/regs/`
 | --- | --- | --- |
 | `divider` | `hello_divider` | `SIO` hardware 32-bit signed/unsigned divider wrapper (`DIV_UDIVIDEND`, `DIV_QUOTIENT`, etc.) |
 | `interp` | `hello_interp` | `SIO` hardware interpolators (`INTERP0` / `INTERP1` lane config & pop/peek) |
-| `low_power` | Dormant / sleep wake | `XOSC`/`ROSC` dormant helpers + `CLOCKS.SLEEP_EN*` (pin `DORMANT_WAKE_*` is already in `hal::Gpio`) |
 | `system` | `unique_board_id`, `rand`, `hello_double_tap`, `boot_info` | QSPI RUID command, `ROSC.RANDOMBIT` TRNG helper, `VREG_AND_CHIP_RESET.CHIP_RESET` decode |
 | `binary_info` | `blink_any`, `hello_anything` | Optional `picotool`-readable Flash metadata section |
 | `freertos` | `hello_freertos` | Third-party RTOS port (Consulate uses zero-heap C++23 coroutines instead) |

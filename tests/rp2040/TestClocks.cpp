@@ -5,6 +5,8 @@
 #include "mmio/AtomicOps.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/hal/Clocks.hpp"
+#include "rp2040/hal/LowPower.hpp"
+#include "support/PinBoard.hpp"
 
 namespace {
 
@@ -165,4 +167,116 @@ TEST(Rp2040ClocksTest, FrequencyCounterMeasurement) {
   EXPECT_EQ(khz, 125'000u);
   EXPECT_EQ(hw.clocks.fc0.ref_khz.read(), 12'000u);
   EXPECT_EQ(hw.clocks.fc0.src.read<SimClocksRegs::FreqCounter::Src::Value>(), rp2040::hal::Fc0Src::ClkSys);
+}
+
+// --- Low power ---
+
+namespace {
+
+struct LowPowerBench {
+  MockClockTree hw;
+  rp2040::regs::Scb<SimOps> scb{};
+
+  rp2040::hal::LowPower<SimOps> power() noexcept {
+    return rp2040::hal::LowPower<SimOps>(hw.clocks, hw.xosc, hw.pll_sys, hw.pll_usb, hw.watchdog, hw.resets, scb);
+  }
+  auto step() noexcept {
+    return [this] { hw.step_hardware(); };
+  }
+};
+
+constexpr std::uint32_t kSleepDeepBit = 1u << 2;
+
+}  // namespace
+
+TEST(Rp2040LowPowerTest, RunFromXoscPutsEverythingOnTheCrystalAndHoldsThePllsInReset) {
+  LowPowerBench bench;
+  auto clocks = bench.hw.hal();
+  clocks.init_default_125mhz(bench.step());
+  auto power = bench.power();
+
+  power.run_from_xosc(bench.step());
+
+  EXPECT_EQ(clocks.sys_clock_hz(), 12'000'000u);
+  EXPECT_EQ(clocks.peri_clock_hz(), 12'000'000u);
+  EXPECT_EQ(clocks.rtc_clock_hz(), 46'875u);
+  EXPECT_EQ(clocks.usb_clock_hz(), 0u);
+  EXPECT_EQ(clocks.adc_clock_hz(), 0u);
+  const auto held = bench.hw.resets.reset.read();
+  EXPECT_NE(held & rp2040::regs::reset_bit(rp2040::hal::ResetBlock::PllSys), 0u);
+  EXPECT_NE(held & rp2040::regs::reset_bit(rp2040::hal::ResetBlock::PllUsb), 0u);
+}
+
+TEST(Rp2040LowPowerTest, RestoreClocksBringsBack125MHz) {
+  LowPowerBench bench;
+  auto power = bench.power();
+  power.run_from_xosc(bench.step());
+
+  power.restore_clocks(bench.step());
+
+  auto clocks = bench.hw.hal();
+  EXPECT_EQ(clocks.sys_clock_hz(), 125'000'000u);
+  EXPECT_EQ(clocks.usb_clock_hz(), 48'000'000u);
+}
+
+TEST(Rp2040LowPowerTest, SleepGatesClocksAndSetsSleepDeepOnlyWhileAsleep) {
+  LowPowerBench bench;
+  bench.hw.clocks.sleep_en[0].write_raw(0xffffffffu);
+  bench.hw.clocks.sleep_en[1].write_raw(0x7fffu);
+  auto power = bench.power();
+  unsigned wakes = 0u;
+
+  power.sleep_until(
+      rp2040::hal::kWakeOnRtc | rp2040::hal::kWakeOnGpio, [&] { return wakes == 3u; },
+      [&] {
+        const auto keep = rp2040::hal::kWakeOnRtc | rp2040::hal::kWakeOnGpio;
+        EXPECT_EQ(bench.hw.clocks.sleep_en[0].read(), keep.en0);
+        EXPECT_EQ(bench.hw.clocks.sleep_en[1].read(), keep.en1);
+        EXPECT_NE(bench.scb.scr.read() & kSleepDeepBit, 0u);
+        ++wakes;
+      });
+
+  EXPECT_EQ(wakes, 3u);  // other interrupts put it back to sleep until done() is true
+  EXPECT_EQ(bench.hw.clocks.sleep_en[0].read(), 0xffffffffu);
+  EXPECT_EQ(bench.hw.clocks.sleep_en[1].read(), 0x7fffu);
+  EXPECT_EQ(bench.scb.scr.read() & kSleepDeepBit, 0u);
+}
+
+TEST(Rp2040LowPowerTest, AWakeThatAlreadyHappenedDoesNotSleep) {
+  LowPowerBench bench;
+  auto power = bench.power();
+  unsigned sleeps = 0u;
+
+  power.sleep_until(rp2040::hal::kWakeOnTimer, [] { return true; }, [&] { ++sleeps; });
+
+  EXPECT_EQ(sleeps, 0u);
+}
+
+TEST(Rp2040LowPowerTest, WakePresetsNameTheRightClockBits) {
+  // Datasheet SLEEP_EN0 bit 21 = clk_rtc_rtc, 8 = clk_sys_io, 11 = clk_sys_pads; SLEEP_EN1 bit 5 = clk_sys_timer.
+  static_assert(rp2040::hal::kWakeOnRtc == rp2040::hal::SleepClocks{1u << 21, 0u});
+  static_assert(rp2040::hal::kWakeOnGpio == rp2040::hal::SleepClocks{(1u << 8) | (1u << 11), 0u});
+  static_assert(rp2040::hal::kWakeOnTimer == rp2040::hal::SleepClocks{0u, 1u << 5});
+  SUCCEED();
+}
+
+TEST(Rp2040LowPowerTest, DormantStopsTheCrystalWithThePinArmedAndDisarmsItOnWake) {
+  LowPowerBench bench;
+  auto board = test_support::PinBoard{};
+  auto pin = board.pin<14>();
+  auto power = bench.power();
+  bench.hw.hal().init_default_125mhz(bench.step());  // starts the crystal, as boot does
+  power.run_from_xosc(bench.step());
+  bench.hw.xosc.status.clear<SimXoscRegs::Status::Stable>();
+  const auto wake_bits = [&] { return board.io.dormant_wake_irq_ctrl.inte[14 / 8].read(); };
+  auto armed_while_dormant = std::uint32_t{0u};
+
+  power.dormant_until(pin, rp2040::hal::IrqEvent::EdgeFall, [&] {
+    armed_while_dormant = wake_bits();
+    bench.hw.step_hardware();
+  });
+
+  EXPECT_NE(armed_while_dormant, 0u);
+  EXPECT_EQ(wake_bits(), 0u);
+  EXPECT_EQ(bench.hw.xosc.dormant.read(), static_cast<std::uint32_t>(rp2040::regs::XoscDormantMode::Dormant));
 }

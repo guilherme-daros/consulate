@@ -36,7 +36,7 @@ consulate/
 │   ├── CMakeLists.txt
 │   ├── {blink,pwm,async_blink}/Main.cpp
 │   ├── {usb_serial,uart,irq,adc,watchdog,rtc,multicore,i2c_bus_scan}/{BareMetalMain.cpp,PicoSdkMain.cpp}
-│   ├── {async_console,async_multicore,sensors,usb_hid,usb_msc_midi,usb_host_hid}/Main.cpp
+│   ├── {async_console,async_multicore,sensors,low_power,usb_hid,usb_msc_midi,usb_host_hid}/Main.cpp
 │   ├── shell/Main.cpp         # U-Boot-style serial shell over USB CDC (see docs/shell.md)
 │   └── uart_bootloader/Main.cpp  # Standalone RP2040 USB+UART Bootloader (0x10000000..0x1000BFFF)
 ├── scripts/
@@ -55,7 +55,7 @@ consulate/
 │       ├── include/rp2040/
 │       │   ├── AddressMap.hpp, PinMap.hpp
 │       │   ├── regs/          # Hand-written + 31 SVD-generated peripheral maps
-│       │   ├── hal/           # Adc, Bootrom, Clocks, Dma, Flash, Gpio, I2c, I2cSlaveMemEngine, Multicore, NativeI2c, NativeSpi, NativeUart, Nvic, Pio, Pwm, Resets, Rtc, Spi, SpinLock, Timer, Uart, UsbDevice, UsbHost, Watchdog
+│       │   ├── hal/           # Adc, Bootrom, Clocks, Dma, Flash, Gpio, I2c, I2cSlaveMemEngine, LowPower, Multicore, NativeI2c, NativeSpi, NativeUart, Nvic, Pio, Pwm, Resets, Rtc, Spi, SpinLock, Timer, Uart, UsbDevice, UsbHost, Watchdog
 │       │   ├── usb/           # Host-testable HidProtocol, MscRamDisk, MidiProtocol
 │       │   ├── boot/          # UartBootProtocol, SlotTable, OtaUpdate, Ed25519, Signing
 │       │   └── board/         # Pico.hpp

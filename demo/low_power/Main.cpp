@@ -1,0 +1,163 @@
+#include <cstdint>
+
+#include "consulate/io/Commands.hpp"
+#include "consulate/io/EdgeDetector.hpp"
+#include "consulate/io/Format.hpp"
+#include "consulate/time/Periodic.hpp"
+#include "rp2040/board/Pico.hpp"
+#include "rp2040/hal/Gpio.hpp"
+#include "rp2040/hal/LowPower.hpp"
+#include "rp2040/hal/Nvic.hpp"
+#include "rp2040/hal/Rtc.hpp"
+#include "rp2040/hal/Timer.hpp"
+#include "rp2040/usb/UsbSerial.hpp"
+
+using namespace consulate;
+using namespace std::chrono_literals;
+
+struct consulate::io::DefaultSink {
+  using type = rp2040::usb::UsbSerial;
+};
+
+// Low power demo. USB serial commands:
+//   [s] sleep 5 s, woken by an RTC alarm
+//   [g] sleep until GP14 is pulled low (button to GND), woken by the pin interrupt
+//   [d] dormant (crystal stopped) until GP14 is pulled low
+// Every mode unplugs USB, drops to the 12 MHz crystal with both PLLs off, and replugs after waking: reopen the serial
+// terminal to read what happened. The LED blinks while awake and is off while asleep.
+
+namespace {
+
+constexpr unsigned kWakePin = 14u;
+
+volatile bool g_woke = false;
+
+void on_rtc_irq() {
+  rp2040::hal::Rtc rtc;
+  rtc.disable_alarm();  // the alarm interrupt is level-triggered
+  g_woke = true;
+}
+
+void on_pin_irq() {
+  rp2040::hal::GpioPort port;
+  port.dispatch_irqs([](rp2040::hal::GpioIrqEvent) { g_woke = true; });
+}
+
+enum class Mode : std::uint8_t { None, SleepRtc, SleepPin, Dormant };
+
+const char* name(Mode mode) {
+  switch (mode) {
+    case Mode::SleepRtc:
+      return "sleep (RTC alarm)";
+    case Mode::SleepPin:
+      return "sleep (GP14)";
+    case Mode::Dormant:
+      return "dormant (GP14)";
+    case Mode::None:
+      break;
+  }
+  return "nothing yet";
+}
+
+}  // namespace
+
+int main() {
+  auto led = rp2040::board::pico::OnboardLed{};
+  led.init(/*initial_on=*/false);
+  auto timer = rp2040::hal::Timer{};
+  auto usb = rp2040::usb::UsbSerial{};
+  auto power = rp2040::hal::LowPower{};
+
+  auto button = rp2040::hal::GpioPin<kWakePin>{};
+  button.init_input(rp2040::hal::Pull::Up).set_hysteresis(true);
+
+  auto rtc = rp2040::hal::Rtc{};
+  (void)rtc.init();
+  (void)rtc.set_datetime({.year = 2026u, .month = 1u, .day = 1u, .dotw = 4u, .hour = 0u, .min = 0u, .sec = 0u});
+
+  const auto nvic = rp2040::hal::Nvic{};
+  nvic.set_handler<rp2040::hal::Irq::Rtc>(on_rtc_irq);
+  nvic.set_handler<rp2040::hal::Irq::IoBank0>(on_pin_irq);
+
+  auto last = Mode::None;
+  auto slept_seconds = std::uint32_t{0u};
+  auto link = io::EdgeDetector{};
+  auto heartbeat = time::Periodic{250ms, timer.now_us()};
+
+  const auto run = [&](Mode mode) {
+    io::println("Entering {}. USB unplugs now; reopen the terminal after waking.", name(mode));
+    usb.flush();
+    const auto drain_until = timer.now_us() + 100'000u;
+    while (timer.now_us() < drain_until) {
+      usb.poll();
+    }
+    usb.disconnect();
+    led.off();
+    const auto before = rtc.get_datetime();
+    power.run_from_xosc();
+    g_woke = false;
+
+    switch (mode) {
+      case Mode::SleepRtc: {
+        const auto now = rtc.get_datetime();
+        const auto target = static_cast<std::uint8_t>(((now ? now->sec : 0u) + 5u) % 60u);
+        (void)rtc.set_alarm(rp2040::hal::RtcAlarm{.sec = target});
+        nvic.enable<rp2040::hal::Irq::Rtc>();
+        power.sleep_until(rp2040::hal::kWakeOnRtc, [] { return g_woke; });
+        nvic.disable<rp2040::hal::Irq::Rtc>();
+        break;
+      }
+      case Mode::SleepPin:
+        button.set_irq_enabled(rp2040::hal::IrqEvent::EdgeFall, true);
+        nvic.enable<rp2040::hal::Irq::IoBank0>();
+        // The RTC clock stays on too, so the time asleep can be reported.
+        power.sleep_until(rp2040::hal::kWakeOnGpio | rp2040::hal::kWakeOnRtc, [] { return g_woke; });
+        nvic.disable<rp2040::hal::Irq::IoBank0>();
+        button.set_irq_enabled(rp2040::hal::IrqEvent::EdgeFall, false);
+        break;
+      case Mode::Dormant:
+        power.dormant_until(button, rp2040::hal::IrqEvent::EdgeFall);
+        break;
+      case Mode::None:
+        break;
+    }
+
+    power.restore_clocks();
+    const auto after = rtc.get_datetime();
+    // Seconds within the current hour: good enough for a demo nap, and meaningless after dormant (the RTC stops).
+    slept_seconds = (before && after)
+                        ? static_cast<std::uint32_t>(
+                              (after->min * 60 + after->sec + 3600 - (before->min * 60 + before->sec)) % 3600)
+                        : 0u;
+    last = mode;
+    usb.reconnect();
+  };
+
+  auto commands = io::CommandTable{
+      io::Command{"s", "sleep 5 s (RTC alarm)", [&] { run(Mode::SleepRtc); }},
+      io::Command{"g", "sleep until GP14 goes low", [&] { run(Mode::SleepPin); }},
+      io::Command{"d", "dormant until GP14 goes low", [&] { run(Mode::Dormant); }},
+      io::HelpCommand{"h"},
+  };
+
+  while (true) {
+    usb.poll();
+
+    if (link.update(usb.connected()) == io::Edge::Rising) {
+      io::println();
+      io::println("=== Consulate Low Power Demo ===");
+      if (last == Mode::Dormant) {
+        io::println("Woke from {}.", name(last));
+      } else if (last != Mode::None) {
+        io::println("Woke from {} after about {} s.", name(last), slept_seconds);
+      }
+      commands.print_help();
+    }
+
+    commands.poll(usb);
+
+    if (heartbeat.due(timer.now_us())) {
+      led.toggle();
+    }
+  }
+}
