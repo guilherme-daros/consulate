@@ -263,6 +263,18 @@ TEST(Rp2040CoreParkTest, RequestHandsOtherWordsToTheCallerInsteadOfDroppingThem)
   EXPECT_EQ(others, (std::vector<std::uint32_t>{0xdb000001u}));
 }
 
+TEST(Rp2040CoreParkTest, ARingCaughtDuringARequestStillReachesTheDoorbell) {
+  ParkPair hw;
+  Bell bell{FakeFifo{&hw.boxes, true, &hw.cleared}};
+  hw.boxes.to_core0.push_back(Bell::kTag << 24u | kJob);
+  hw.boxes.to_core0.push_back(Park::word(Park::Kind::Ack, 1u));
+
+  EXPECT_TRUE(hw.core0.request([] { return false; }, [&](std::uint32_t word) { EXPECT_TRUE(bell.on_word(word)); }));
+
+  EXPECT_EQ(bell.pending(), kJob);
+  EXPECT_FALSE(bell.on_word(0x12345678u));
+}
+
 TEST(Rp2040CoreParkTest, AWithdrawalThatDoesNotFitIsSentLaterWithoutBlocking) {
   ParkPair hw;
   hw.boxes.depth = 1;  // the request takes the only slot

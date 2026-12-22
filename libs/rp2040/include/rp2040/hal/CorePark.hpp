@@ -30,7 +30,8 @@
 //   bell.on_irq([&](std::uint32_t word) { (void)park.on_word(word); });
 //   park.park_if_requested();
 // Requesting core: it must not be draining its own FIFO in an interrupt while inside request(). Words that arrive
-// meanwhile are handed to request()'s second argument, e.g. to ring its own doorbell flags.
+// meanwhile are handed to request()'s second argument; with a FifoDoorbell, pass them on so no ring is lost:
+//   park.request(keep_waiting, [&](std::uint32_t word) { (void)bell.on_word(word); });
 //
 // The alternative that needs no cooperation is Multicore::reset_core1() before sleeping and launch_core1() after: core
 // 1 then stops wherever it is (a held spinlock stays held) and starts again from the top.
