@@ -57,15 +57,23 @@ class FifoDoorbell {
 
   [[nodiscard]] std::uint32_t pending() const noexcept { return flags_.pending(); }
 
+  // Takes one word that was popped from this core's mailbox: a doorbell word rings the local flags and returns true,
+  // anything else is left to the caller. For code that reads the FIFO itself, e.g. CorePark::request().
+  bool on_word(std::uint32_t word) noexcept {
+    if ((word >> 24u) != kTag) {
+      return false;
+    }
+    flags_.set(word & kMaxBellMask);
+    return true;
+  }
+
   // Call from this core's SIO_IRQ_PROCx handler. Drains the whole mailbox (the interrupt is level-sensitive on
   // non-empty), rings the local flags, and hands every other word to `other(word)`.
   template <typename Fn>
     requires std::invocable<Fn&, std::uint32_t>
   void on_irq(Fn&& other) noexcept {
     while (const std::optional<std::uint32_t> word = fifo_.try_pop()) {
-      if ((*word >> 24u) == kTag) {
-        flags_.set(*word & kMaxBellMask);
-      } else {
+      if (!on_word(*word)) {
         other(*word);
       }
     }
