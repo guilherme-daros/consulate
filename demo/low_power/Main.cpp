@@ -8,6 +8,7 @@
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/LowPower.hpp"
 #include "rp2040/hal/Nvic.hpp"
+#include "rp2040/hal/Pwm.hpp"
 #include "rp2040/hal/Rtc.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/usb/UsbSerial.hpp"
@@ -23,6 +24,9 @@ struct consulate::io::DefaultSink {
 //   [s] sleep 5 s, woken by an RTC alarm
 //   [g] sleep until GP14 is pulled low (button to GND), woken by the pin interrupt
 //   [d] dormant (crystal stopped) until GP14 is pulled low
+//   [t] does sleep really stop the clocks? Two 5 s naps with the LED blinked by PWM hardware, no CPU involved:
+//       first with the PWM clock kept on (LED keeps blinking), then gated (LED freezes, on or off). If it still blinks
+//       in the second nap something kept the clocks running: core 1 awake, or DMA busy.
 // Every mode unplugs USB, drops to the 12 MHz crystal with both PLLs off, and replugs after waking: reopen the serial
 // terminal to read what happened. The LED blinks while awake and is off while asleep.
 
@@ -46,7 +50,10 @@ void on_pin_irq() {
   port.dispatch_irqs([](rp2040::hal::GpioIrqEvent) { g_woke = true; });
 }
 
-enum class Mode : std::uint8_t { None, SleepRtc, SleepPin, Dormant };
+// PWM at 2 Hz from the 12 MHz crystal: 12 MHz / 255 / 23529.
+constexpr auto kBlinkWrap = std::uint16_t{23528u};
+
+enum class Mode : std::uint8_t { None, SleepRtc, SleepPin, Dormant, ClockCheck };
 
 const char* name(Mode mode) {
   switch (mode) {
@@ -56,6 +63,8 @@ const char* name(Mode mode) {
       return "sleep (GP14)";
     case Mode::Dormant:
       return "dormant (GP14)";
+    case Mode::ClockCheck:
+      return "clock check (two naps)";
     case Mode::None:
       break;
   }
@@ -93,8 +102,21 @@ int main() {
   };
   auto greet_at = std::uint64_t{0u};  // 0 = nothing pending
 
+  const auto rtc_nap = [&](rp2040::hal::SleepClocks keep) {
+    g_woke = false;
+    const auto now = rtc.get_datetime();
+    const auto target = static_cast<std::uint8_t>(((now ? now->sec : 0u) + 5u) % 60u);
+    (void)rtc.set_alarm(rp2040::hal::RtcAlarm{.sec = target});
+    nvic.enable<rp2040::hal::Irq::Rtc>();
+    power.sleep_until(keep, [] { return g_woke; });
+    nvic.disable<rp2040::hal::Irq::Rtc>();
+  };
+
   const auto run = [&](Mode mode) {
     io::println("Entering {}. USB unplugs now; reopen the terminal after waking.", name(mode));
+    if (mode == Mode::ClockCheck) {
+      io::println("Watch the LED: 5 s blinking (control), 2 s off, then 5 s that should be frozen.");
+    }
     usb.flush();
     const auto drain_until = timer.now_us() + 100'000u;
     while (timer.now_us() < drain_until) {
@@ -107,13 +129,27 @@ int main() {
     g_woke = false;
 
     switch (mode) {
-      case Mode::SleepRtc: {
-        const auto now = rtc.get_datetime();
-        const auto target = static_cast<std::uint8_t>(((now ? now->sec : 0u) + 5u) % 60u);
-        (void)rtc.set_alarm(rp2040::hal::RtcAlarm{.sec = target});
-        nvic.enable<rp2040::hal::Irq::Rtc>();
-        power.sleep_until(rp2040::hal::kWakeOnRtc, [] { return g_woke; });
-        nvic.disable<rp2040::hal::Irq::Rtc>();
+      case Mode::SleepRtc:
+        rtc_nap(rp2040::hal::kWakeOnRtc);
+        break;
+      case Mode::ClockCheck: {
+        auto blink = rp2040::hal::PwmOutput<rp2040::board::pico::kLedPin>{};
+        const auto start_blinking = [&] {
+          blink.init({.wrap = kBlinkWrap, .div_int = 255u});
+          blink.set_level(kBlinkWrap / 2u);
+        };
+        start_blinking();
+        rtc_nap(rp2040::hal::kWakeOnRtc | rp2040::hal::kKeepPwm);  // control: should keep blinking
+
+        led.init(/*initial_on=*/false);  // 2 s dark between the two naps
+        const auto gap_until = timer.now_us() + 2'000'000u;
+        while (timer.now_us() < gap_until) {
+        }
+
+        start_blinking();
+        rtc_nap(rp2040::hal::kWakeOnRtc);  // gated: should freeze
+        blink.set_enabled(false);
+        led.init(/*initial_on=*/false);
         break;
       }
       case Mode::SleepPin:
@@ -147,6 +183,7 @@ int main() {
       io::Command{"s", "sleep 5 s (RTC alarm)", [&] { run(Mode::SleepRtc); }},
       io::Command{"g", "sleep until GP14 goes low", [&] { run(Mode::SleepPin); }},
       io::Command{"d", "dormant until GP14 goes low", [&] { run(Mode::Dormant); }},
+      io::Command{"t", "check that sleep stops the clocks (watch the LED)", [&] { run(Mode::ClockCheck); }},
       io::HelpCommand{"h"},
   };
 
