@@ -34,10 +34,11 @@
 // with a FifoDoorbell:
 //   nvic.disable(multicore.fifo_irq());
 //   const bool parked = park.request(keep_waiting, [&](std::uint32_t word) { (void)bell.on_word(word); });
+//   nvic.enable(multicore.fifo_irq());  // before sleeping, so a ring from the parked core's interrupts gets through
 //   ... if parked: sleep, then park.resume() ...
-//   nvic.enable(multicore.fifo_irq());
 // A ring caught this way only marks its task ready: the task runs at the executor's next poll, which is after the sleep
-// if you sleep straight away. Poll first, or check the executor's ready_tasks(), if it must not wait.
+// if you sleep straight away. Poll first, or check the executor's ready_tasks() and bell.pending() (a ring nobody is
+// waiting for yet), if it must not wait.
 //
 // The alternative that needs no cooperation is Multicore::reset_core1() before sleeping and launch_core1() after: core
 // 1 then stops wherever it is (a held spinlock stays held) and starts again from the top.
