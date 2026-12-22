@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <mutex>
@@ -214,6 +215,10 @@ TEST(Rp2040CoreParkTest, TheParkedCoreSleepsDeepUntilResumedAndThenRestoresScr) 
   unsigned waits = 0u;
 
   hw.core1.poll([&] {
+    if (waits > 10u) {
+      ADD_FAILURE() << "never resumed";
+      hw.boxes.to_core1.push_back(Park::word(Park::Kind::Resume, 7u));
+    }
     EXPECT_NE(hw.scb1.scr.read() & kDeep, 0u);
     EXPECT_EQ(hw.boxes.to_core0.size(), 1u);  // already acknowledged
     if (++waits == 3u) {
@@ -245,6 +250,55 @@ TEST(Rp2040CoreParkTest, OtherFifoWordsAreNotSwallowedByOnWord) {
   EXPECT_FALSE(hw.core1.requested());
   EXPECT_TRUE(hw.core1.on_word(Park::word(Park::Kind::Request, 1u)));
   EXPECT_TRUE(hw.core1.requested());
+}
+
+TEST(Rp2040CoreParkTest, RequestHandsOtherWordsToTheCallerInsteadOfDroppingThem) {
+  ParkPair hw;
+  hw.boxes.to_core0.push_back(0xdb000001u);  // a doorbell that arrived first
+  hw.boxes.to_core0.push_back(Park::word(Park::Kind::Ack, 1u));
+  std::vector<std::uint32_t> others;
+
+  EXPECT_TRUE(hw.core0.request([] { return false; }, [&](std::uint32_t word) { others.push_back(word); }));
+
+  EXPECT_EQ(others, (std::vector<std::uint32_t>{0xdb000001u}));
+}
+
+TEST(Rp2040CoreParkTest, AWithdrawalThatDoesNotFitIsSentLaterWithoutBlocking) {
+  ParkPair hw;
+  hw.boxes.depth = 1;  // the request takes the only slot
+
+  EXPECT_FALSE(hw.core0.request([] { return false; }));  // FakeFifo::push_blocking on a full box would fail the test
+
+  EXPECT_FALSE(hw.core0.flush_withdrawal());
+  hw.boxes.to_core1.clear();
+  EXPECT_TRUE(hw.core0.flush_withdrawal());
+  EXPECT_EQ(hw.boxes.to_core1.front(), Park::word(Park::Kind::Resume, 1u));
+}
+
+// The interrupt-fed mode, with a real FifoDoorbell draining the parked core's mailbox.
+TEST(Rp2040CoreParkTest, WithADoorbellOnlyTheInterruptReadsTheFifo) {
+  ParkPair hw;
+  Bell bell{FakeFifo{&hw.boxes, false, &hw.cleared}};
+  const auto irq = [&] { bell.on_irq([&](std::uint32_t word) { (void)hw.core1.on_word(word); }); };
+  hw.boxes.to_core1.push_back(Park::word(Park::Kind::Request, 1u));
+  irq();
+  hw.boxes.to_core1.push_back(Bell::kTag << 24u | 1u);  // rings before the interrupt for it has run
+  unsigned waits = 0u;
+
+  hw.core1.park_if_requested([&] {
+    if (++waits > 10u) {
+      ADD_FAILURE() << "never resumed";
+      (void)hw.core1.on_word(Park::word(Park::Kind::Resume, 1u));
+    }
+    if (waits == 1u) {
+      EXPECT_EQ(hw.boxes.to_core1.size(), 1u) << "parking must not pop the doorbell";
+      hw.boxes.to_core1.push_back(Park::word(Park::Kind::Resume, 1u));
+      irq();
+    }
+  });
+
+  EXPECT_EQ(waits, 1u);
+  EXPECT_EQ(bell.pending(), 1u);
 }
 
 namespace {
