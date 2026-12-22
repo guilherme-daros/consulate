@@ -40,7 +40,8 @@ These blocks are entirely on-chip and only require register/HAL code against our
 - **Deliverables:** `hal/System.hpp`, `Flash::read_unique_id()`, host unit tests, `demo/system/`.
 
 ### 1.4 Low Power & Dormant Wake (`hal/LowPower.hpp`)
-- **Status:** implemented (`hal/LowPower.hpp`, `demo/low_power/`), host-tested only, not yet run on a board. ROSC
+- **Status:** implemented (`hal/LowPower.hpp`, `hal/CorePark.hpp`, `demo/low_power/`). Verified on a Pico: sleep (RTC and
+  pin wake), pin-woken dormant, clock gating, and parking or resetting core 1. Current draw has not been measured. ROSC
   dormant and wake from an externally clocked RTC are not covered.
 - **Covers:** `low_power`
 - **Implementation:**
