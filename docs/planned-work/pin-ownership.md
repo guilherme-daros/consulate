@@ -5,7 +5,7 @@ Status: planned, not started. This is an outline of the options and what each co
 ## Where things stand
 
 - **Pins are checked per block.** `NativeUart`, `NativeI2c` and `NativeSpi` take their pins as template arguments and a
-  `static_assert` rejects a pin the chip cannot route to that block (`rp2040::pinmap`). `Pwm<Pin>` and `Adc` do the same.
+  `static_assert` rejects a pin the chip cannot route to that block (`rp2040::pinmap`). `PwmOutput<Pin>` and `Adc` do the same.
 - **Nothing links two ports.** `NativeUart<0, 0, 1>` and another port on GP0 compile side by side, and a bare `GpioPin<0>`
   can be created any number of times (the constructor is public). A conflict shows up on the bench, not in the build.
 - **The board checks its own defaults only.** `rp2040/board/Pico.hpp` has a `static_assert` that no two default ports,
@@ -58,7 +58,7 @@ auto [uart1, pins3] = std::move(pins2).claim<Uart1>();
 
 ## What option B touches
 
-- Every user of a pin: `Pwm<Pin>`, `Adc`, `OnboardLed`, `GpioPort`, and the demos that use `GpioPin<N>` directly (the
+- Every user of a pin: `PwmOutput<Pin>`, `Adc`, `OnboardLed`, `GpioPort`, and the demos that use `GpioPin<N>` directly (the
   `sensors` bus-clear code, button and select pins in `irq` and `uart_bootloader`).
 - `GpioPin` construction in the host tests (they use the simulated-registers constructor, so this would need a test-only
   way in; `tests/support/PinBoard.hpp` and `SimulatedBoard.hpp` are the natural place).

@@ -143,7 +143,7 @@ TEST(Rp2040UartPins, OnlyThePinsOfThisUartAreAccepted) {
   SUCCEED();
 }
 
-TEST(Rp2040UartPins, InitMuxesTxAndRxAfterTheUartIsUp) {
+TEST(Rp2040UartPins, InitMuxesTxAndRxAndBringsTheUartUp) {
   UartRegs regs{};
   test_support::SimulatedPlatform platform{regs};
   Uart uart(regs, platform);

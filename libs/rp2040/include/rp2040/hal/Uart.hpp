@@ -32,7 +32,8 @@ struct UartConfig {
   Parity parity = Parity::None;
   bool fifo_enabled = true;
   bool enable_dma_requests = true;
-  bool rx_pull_up = false;  // only used by init(tx, rx): an idle RX line then reads high instead of floating
+  bool rx_pull_up =
+      false;  // only used by init(tx, rx): an unconnected RX line then reads high (pads reset to pull-down)
 };
 
 // Decoded single RX frame from a single atomic read of UARTDR (avoids popping
@@ -92,11 +93,11 @@ class Uart {
     return actual_baud;
   }
 
-  // Pin-aware setup: init(cfg), then TX and RX are muxed to the UART function. Needs `Platform::kInstance`, and the
-  // pins must be that UART's: UART0 takes TX on GP0, 12, 16, 28 and RX on GP1, 13, 17, 29; UART1 takes TX on GP4, 8,
-  // 20, 24 and RX on GP5, 9, 21, 25 (RP2040 datasheet, GPIO function table). Any other pin does not compile. Returns
-  // what init(cfg) returns (the actual baud rate, 0 when the clock is stopped or `cfg.baudrate` is 0, in which case the
-  // pins are left alone).
+  // Pin-aware setup: TX and RX are muxed to the UART function (before the UART is enabled, so the receiver never sees
+  // an unconnected line), then init(cfg). Needs `Platform::kInstance`, and the pins must be that UART's: UART0 takes TX
+  // on GP0, 12, 16, 28 and RX on GP1, 13, 17, 29; UART1 takes TX on GP4, 8, 20, 24 and RX on GP5, 9, 21, 25 (RP2040
+  // datasheet, GPIO function table). Any other pin does not compile. Returns what init(cfg) returns (the actual baud
+  // rate, 0 when the clock is stopped or `cfg.baudrate` is 0, in which case the pins are left alone).
   template <unsigned TxPin, unsigned RxPin>
     requires(UartPlatformWithInstance<Platform> && pinmap::is_uart_tx(TxPin, Platform::kInstance) &&
              pinmap::is_uart_rx(RxPin, Platform::kInstance))
@@ -105,13 +106,12 @@ class Uart {
     if (platform_.clock_hz() == 0u || cfg.baudrate == 0u) {
       return 0u;
     }
-    const auto actual_baud = init(cfg);
     if (cfg.rx_pull_up) {
       rx.set_pulls(Pull::Up);
     }
     tx.set_function(GpioFunction::Uart);
     rx.set_function(GpioFunction::Uart);
-    return actual_baud;
+    return init(cfg);
   }
 
   void deinit() noexcept { platform_.reset(); }
