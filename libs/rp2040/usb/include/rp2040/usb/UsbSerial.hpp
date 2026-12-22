@@ -52,6 +52,10 @@ class UsbSerial {
 
   [[nodiscard]] bool ok() const noexcept { return active_ || tusb_inited(); }
 
+  // Drops off the bus / comes back (D+ pull-up), so the host sees an unplug and replug. Used around low-power modes.
+  static void disconnect() noexcept { (void)tud_disconnect(); }
+  static void reconnect() noexcept { (void)tud_connect(); }
+
   // True once the USB host has enumerated the device (SET_CONFIGURATION received).
   [[nodiscard]] static bool mounted() noexcept { return tud_mounted(); }
 
