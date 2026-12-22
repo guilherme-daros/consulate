@@ -29,9 +29,15 @@
 // safe point (in thread mode, with that interrupt enabled):
 //   bell.on_irq([&](std::uint32_t word) { (void)park.on_word(word); });
 //   park.park_if_requested();
-// Requesting core: it must not be draining its own FIFO in an interrupt while inside request(). Words that arrive
-// meanwhile are handed to request()'s second argument; with a FifoDoorbell, pass them on so no ring is lost:
-//   park.request(keep_waiting, [&](std::uint32_t word) { (void)bell.on_word(word); });
+// Requesting core: it must not be draining its own FIFO in an interrupt while inside request(), or the handler can take
+// the acknowledgement and request() gives up. Words that arrive meanwhile are handed to request()'s second argument;
+// with a FifoDoorbell:
+//   nvic.disable(multicore.fifo_irq());
+//   const bool parked = park.request(keep_waiting, [&](std::uint32_t word) { (void)bell.on_word(word); });
+//   ... if parked: sleep, then park.resume() ...
+//   nvic.enable(multicore.fifo_irq());
+// A ring caught this way only marks its task ready: the task runs at the executor's next poll, which is after the sleep
+// if you sleep straight away. Poll first, or check the executor's ready_tasks(), if it must not wait.
 //
 // The alternative that needs no cooperation is Multicore::reset_core1() before sleeping and launch_core1() after: core
 // 1 then stops wherever it is (a held spinlock stays held) and starts again from the top.
