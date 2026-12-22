@@ -1,4 +1,3 @@
-#include <cstddef>
 #include <cstdint>
 
 #include "UsbDescriptorCommon.hpp"
@@ -60,6 +59,7 @@ const std::uint8_t kConfigDescriptor[] = {
     // USB-MIDI 1.0 Audio Control + MIDI Streaming interfaces.
     TUD_MIDI_DESCRIPTOR(kItfMidi, 6, kEpMidiOut, kEpMidiIn, 64),
 };
+static_assert(sizeof(kConfigDescriptor) == kConfigTotalLen, "wTotalLength must match the descriptor");
 
 const char* const kStringDescriptors[] = {
     nullptr,                      // 0: supported language (0x0409 English US)

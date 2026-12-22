@@ -1,4 +1,3 @@
-#include <cstddef>
 #include <cstdint>
 
 #include "UsbDescriptorCommon.hpp"
@@ -33,6 +32,7 @@ const std::uint8_t kConfigDescriptor[] = {
     // CDC-ACM console interface.
     CONSULATE_USB_CDC_DESCRIPTOR,
 };
+static_assert(sizeof(kConfigDescriptor) == kConfigTotalLen, "wTotalLength must match the descriptor");
 
 const char* const kStringDescriptors[] = {
     nullptr,                    // 0: supported language (0x0409 English US)

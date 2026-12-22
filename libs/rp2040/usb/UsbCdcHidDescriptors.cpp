@@ -1,4 +1,3 @@
-#include <cstddef>
 #include <cstdint>
 
 #include "UsbDescriptorCommon.hpp"
@@ -41,6 +40,7 @@ const std::uint8_t kConfigDescriptor[] = {
     TUD_HID_DESCRIPTOR(kItfHid, 5, HID_ITF_PROTOCOL_NONE, sizeof(kHidReportDescriptor), kEpHidIn,
                        CFG_TUD_HID_EP_BUFSIZE, 5),
 };
+static_assert(sizeof(kConfigDescriptor) == kConfigTotalLen, "wTotalLength must match the descriptor");
 
 const char* const kStringDescriptors[] = {
     nullptr,                    // 0: supported language (0x0409 English US)

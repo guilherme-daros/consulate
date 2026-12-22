@@ -31,7 +31,7 @@ namespace rp2040::usb::descriptors {
 
 inline constexpr std::uint8_t kItfCdc = 0u;
 inline constexpr std::uint8_t kItfCdcData = 1u;
-inline constexpr std::uint8_t kItfAfterCdc = 2u;  // first interface number free for a composition
+inline constexpr std::uint8_t kItfAfterCdc = kItfCdcData + 1u;  // first interface number free for a composition
 
 inline constexpr std::uint8_t kEpCdcNotif = 0x81u;
 inline constexpr std::uint8_t kEpCdcOut = 0x02u;
@@ -64,9 +64,12 @@ inline constexpr const char* kCdcInterfaceName = "Consulate CDC-ACM";
 
 // Writes string `index` of `strings` into `buffer` as a USB string descriptor (truncated to fit) and returns it, or
 // nullptr if there is no such string. Index 0 is the language list: English (US). `buffer` must stay valid until the
-// transfer is done, so callers pass static storage.
-[[nodiscard]] inline auto string_descriptor(std::span<const char* const> strings, std::uint8_t index,
-                                            std::span<std::uint16_t> buffer) noexcept -> const std::uint16_t* {
+// transfer is done, so callers pass static storage. It holds a header word and up to 126 characters (the descriptor's
+// length is one byte).
+template <std::size_t N>
+[[nodiscard]] auto string_descriptor(std::span<const char* const> strings, std::uint8_t index,
+                                     std::uint16_t (&buffer)[N]) noexcept -> const std::uint16_t* {
+  static_assert(N >= 2u && N <= 127u, "a string descriptor buffer holds 2 to 127 words");
   auto chr_count = std::size_t{0u};
   if (index == 0u) {
     buffer[1] = 0x0409u;
@@ -79,7 +82,7 @@ inline constexpr const char* kCdcInterfaceName = "Consulate CDC-ACM";
     if (str == nullptr) {
       return nullptr;
     }
-    const auto max_chars = buffer.size() - 1u;
+    constexpr auto max_chars = N - 1u;
     while (chr_count < max_chars && str[chr_count] != '\0') {
       buffer[1u + chr_count] = static_cast<std::uint16_t>(static_cast<std::uint8_t>(str[chr_count]));
       ++chr_count;
@@ -88,7 +91,7 @@ inline constexpr const char* kCdcInterfaceName = "Consulate CDC-ACM";
 
   buffer[0] = static_cast<std::uint16_t>((static_cast<std::uint16_t>(TUSB_DESC_STRING) << 8u) |
                                          static_cast<std::uint16_t>(2u * chr_count + 2u));
-  return buffer.data();
+  return buffer;
 }
 
 }  // namespace rp2040::usb::descriptors

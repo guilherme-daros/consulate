@@ -55,8 +55,9 @@ little over the helper.
 
 - Every build path that includes a descriptor file: the CDC file is compiled twice (`rp2040_usb_cdc` and
   `rp2040_usb_cdc_bootloader`, see `docs/usb-ids.md`), and `g_desc_str` is per translation unit today; with a helper the
-  buffer's lifetime and sharing must stay safe (descriptors can be requested from the USB interrupt).
-- The interface association descriptor on the MIDI interfaces and the config total lengths, which the host tests assert on.
+  buffer's lifetime and sharing must stay safe (the descriptor callbacks run from `tud_task()`).
+- The interface association descriptor on the MIDI interfaces and the config total lengths. The host tests do not build
+  the descriptor files; each file asserts its own total length at compile time.
 - `docs/usb-ids.md` and the comments in `UsbIds.hpp` mention which file builds which ID; update them with the move.
 
 ## Order of work
