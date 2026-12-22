@@ -254,6 +254,7 @@ TEST(Rp2040LowPowerTest, AWakeThatAlreadyHappenedDoesNotSleep) {
 
 TEST(Rp2040LowPowerTest, WakePresetsNameTheRightClockBits) {
   // Datasheet SLEEP_EN0 bit 21 = clk_rtc_rtc, 8 = clk_sys_io, 11 = clk_sys_pads; SLEEP_EN1 bit 5 = clk_sys_timer.
+  static_assert(rp2040::hal::kKeepPwm == rp2040::hal::SleepClocks{1u << 17, 0u});
   static_assert(rp2040::hal::kWakeOnRtc == rp2040::hal::SleepClocks{1u << 21, 0u});
   static_assert(rp2040::hal::kWakeOnGpio == rp2040::hal::SleepClocks{(1u << 8) | (1u << 11), 0u});
   static_assert(rp2040::hal::kWakeOnTimer == rp2040::hal::SleepClocks{0u, 1u << 5});

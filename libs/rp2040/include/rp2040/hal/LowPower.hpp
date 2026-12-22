@@ -55,6 +55,9 @@ inline constexpr SleepClocks kWakeOnTimer{0u, low_power_detail::SleepEn1::ClkSys
 inline constexpr SleepClocks kWakeOnGpio{
     low_power_detail::SleepEn0::ClkSysIo::shifted_mask | low_power_detail::SleepEn0::ClkSysPads::shifted_mask, 0u};
 
+// Not a wake source: keeps the PWM counters running while asleep, so a PWM output keeps toggling.
+inline constexpr SleepClocks kKeepPwm{low_power_detail::SleepEn0::ClkSysPwm::shifted_mask, 0u};
+
 namespace low_power_detail {
 
 struct WaitForInterrupt {
