@@ -2,10 +2,13 @@
 
 #include <cstdint>
 #include <deque>
+#include <mutex>
 #include <optional>
+#include <thread>
 #include <vector>
 
 #include "consulate/async/Async.hpp"
+#include "rp2040/hal/CorePark.hpp"
 #include "rp2040/hal/FifoDoorbell.hpp"
 
 namespace {
@@ -165,4 +168,143 @@ TEST(Rp2040FifoDoorbellTest, BothCoresCanWaitAndRingEachOther) {
   hw.core0.on_irq();
   (void)exec0.poll_once();
   EXPECT_EQ(from1, (std::vector<std::uint32_t>{kStop}));
+}
+
+// --- CorePark ---
+
+namespace {
+
+using SimOps = mmio::SimulatedRp2040AtomicOps;
+using Park = rp2040::hal::CorePark<FakeFifo, SimOps>;
+constexpr std::uint32_t kDeep = 1u << 2;  // SCB.SCR.SLEEPDEEP
+
+struct ParkPair {
+  Mailboxes boxes;
+  int cleared = 0;
+  rp2040::regs::Scb<SimOps> scb0{};
+  rp2040::regs::Scb<SimOps> scb1{};
+  Park core0{FakeFifo{&boxes, true, &cleared}, scb0};
+  Park core1{FakeFifo{&boxes, false, &cleared}, scb1};
+};
+
+}  // namespace
+
+TEST(Rp2040CoreParkTest, RequestReturnsOnlyForAnAckOfThisRequest) {
+  ParkPair hw;
+  unsigned spins = 0u;
+
+  const bool parked = hw.core0.request([&] {
+    ++spins;
+    if (spins == 1u) {
+      hw.boxes.to_core0.push_back(Park::word(Park::Kind::Ack, 999u));  // stale: another request's
+    } else if (spins == 2u) {
+      hw.boxes.to_core0.push_back(Park::word(Park::Kind::Ack, 1u));
+    }
+    return spins < 10u;
+  });
+
+  EXPECT_TRUE(parked);
+  EXPECT_EQ(spins, 2u);
+  EXPECT_EQ(hw.boxes.to_core1.front(), Park::word(Park::Kind::Request, 1u));
+}
+
+TEST(Rp2040CoreParkTest, TheParkedCoreSleepsDeepUntilResumedAndThenRestoresScr) {
+  ParkPair hw;
+  hw.boxes.to_core1.push_back(Park::word(Park::Kind::Request, 7u));
+  unsigned waits = 0u;
+
+  hw.core1.poll([&] {
+    EXPECT_NE(hw.scb1.scr.read() & kDeep, 0u);
+    EXPECT_EQ(hw.boxes.to_core0.size(), 1u);  // already acknowledged
+    if (++waits == 3u) {
+      hw.boxes.to_core1.push_back(Park::word(Park::Kind::Resume, 7u));
+    }
+  });
+
+  EXPECT_EQ(waits, 3u);
+  EXPECT_EQ(hw.boxes.to_core0.front(), Park::word(Park::Kind::Ack, 7u));
+  EXPECT_EQ(hw.scb1.scr.read() & kDeep, 0u);
+  EXPECT_FALSE(hw.core1.requested());
+}
+
+TEST(Rp2040CoreParkTest, AWithdrawnRequestDoesNotLeaveTheOtherCoreParkedForGood) {
+  ParkPair hw;
+  EXPECT_FALSE(hw.core0.request([] { return false; }));  // nobody answers in time
+
+  unsigned waits = 0u;
+  hw.core1.poll([&] { ++waits; });  // takes the request late, with the resume right behind it
+
+  EXPECT_EQ(waits, 0u);
+  EXPECT_FALSE(hw.core1.requested());
+}
+
+TEST(Rp2040CoreParkTest, OtherFifoWordsAreNotSwallowedByOnWord) {
+  ParkPair hw;
+  EXPECT_FALSE(hw.core1.on_word(0x12345678u));
+  EXPECT_FALSE(hw.core1.on_word(0xdb000001u));  // a doorbell
+  EXPECT_FALSE(hw.core1.requested());
+  EXPECT_TRUE(hw.core1.on_word(Park::word(Park::Kind::Request, 1u)));
+  EXPECT_TRUE(hw.core1.requested());
+}
+
+namespace {
+
+// A mailbox pair two host threads can really share.
+struct SharedBoxes {
+  std::mutex mutex;
+  std::deque<std::uint32_t> to[2];
+};
+
+struct ThreadFifo {
+  SharedBoxes* boxes;
+  unsigned core;
+  bool try_push(std::uint32_t word) const {
+    const std::lock_guard lock{boxes->mutex};
+    boxes->to[1u - core].push_back(word);
+    return true;
+  }
+  void push_blocking(std::uint32_t word) const { (void)try_push(word); }
+  std::optional<std::uint32_t> try_pop() const {
+    const std::lock_guard lock{boxes->mutex};
+    if (boxes->to[core].empty()) {
+      return std::nullopt;
+    }
+    const auto word = boxes->to[core].front();
+    boxes->to[core].pop_front();
+    return word;
+  }
+};
+
+}  // namespace
+
+TEST(Rp2040CoreParkTest, TwoRealThreadsParkAndResumeRepeatedly) {
+  using ThreadPark = rp2040::hal::CorePark<ThreadFifo, SimOps>;
+  SharedBoxes boxes;
+  rp2040::regs::Scb<SimOps> scb0{};
+  rp2040::regs::Scb<SimOps> scb1{};
+  std::atomic<bool> stop{false};
+  std::atomic<unsigned> work{0u};
+
+  std::thread core1{[&] {
+    ThreadPark park{ThreadFifo{&boxes, 1u}, scb1};
+    while (!stop.load()) {
+      ++work;
+      park.poll([] { std::this_thread::yield(); });
+    }
+  }};
+
+  ThreadPark park{ThreadFifo{&boxes, 0u}, scb0};
+  for (auto round = 0; round < 200; ++round) {
+    ASSERT_TRUE(park.request([] {
+      std::this_thread::yield();
+      return true;
+    }));
+    const auto parked_at = work.load();
+    std::this_thread::yield();
+    EXPECT_EQ(work.load(), parked_at) << "the parked core must not run";
+    park.resume();
+  }
+  stop.store(true);
+  core1.join();
+  EXPECT_GT(work.load(), 0u);
 }

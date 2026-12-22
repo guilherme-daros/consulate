@@ -55,7 +55,7 @@ consulate/
 │       ├── include/rp2040/
 │       │   ├── AddressMap.hpp, PinMap.hpp
 │       │   ├── regs/          # Hand-written + 31 SVD-generated peripheral maps
-│       │   ├── hal/           # Adc, Bootrom, Clocks, Dma, Flash, Gpio, I2c, I2cSlaveMemEngine, LowPower, Multicore, NativeI2c, NativeSpi, NativeUart, Nvic, Pio, Pwm, Resets, Rtc, Spi, SpinLock, Timer, Uart, UsbDevice, UsbHost, Watchdog
+│       │   ├── hal/           # Adc, Bootrom, Clocks, Dma, Flash, Gpio, CorePark, I2c, I2cSlaveMemEngine, LowPower, Multicore, NativeI2c, NativeSpi, NativeUart, Nvic, Pio, Pwm, Resets, Rtc, Spi, SpinLock, Timer, Uart, UsbDevice, UsbHost, Watchdog
 │       │   ├── usb/           # Host-testable HidProtocol, MscRamDisk, MidiProtocol
 │       │   ├── boot/          # UartBootProtocol, SlotTable, OtaUpdate, Ed25519, Signing
 │       │   └── board/         # Pico.hpp
