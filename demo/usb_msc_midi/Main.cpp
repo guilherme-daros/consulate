@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string_view>
 
+#include "Tune.hpp"
 #include "consulate/io/Commands.hpp"
 #include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
@@ -174,6 +175,7 @@ int main() {
 
   auto usb = rp2040::usb::UsbSerial{};
   auto triad = MidiTriadPlayer{};
+  auto player = tune::Player{};
 
   auto commands = io::CommandTable{
       io::Command{"i", "show RAM disk status & README.TXT preview", [] { print_disk_status(); }},
@@ -201,6 +203,20 @@ int main() {
                     io::println("USB-MIDI: NoteOn C4/E4/G4 (ch 0, vel 100)");
                     triad.trigger(timer.now_us());
                   }},
+      io::Command{"p", "play / stop the song over USB-MIDI",
+                  [&] {
+                    if (!rp2040::usb::UsbMidi::mounted()) {
+                      io::println("USB-MIDI not mounted yet.");
+                      return;
+                    }
+                    if (player.playing()) {
+                      player.stop();
+                      io::println("Tune stopped.");
+                    } else {
+                      player.start(timer.now_us());
+                      io::println("Playing (about a minute); p again stops.");
+                    }
+                  }},
       io::HelpCommand{"h"},
       io::Command{"\r\n", "", [] { io::println(); }},
   };
@@ -224,6 +240,7 @@ int main() {
     }
 
     triad.step(now);
+    player.step(now, [](const auto& packet) { return rp2040::usb::UsbMidi::write_packet(packet); });
     poll_incoming_midi(led);
     commands.poll();
   }
