@@ -86,6 +86,18 @@ Finish the remaining hardware capabilities on peripherals whose base HALs alread
   - `Clocks::configure_gpout<0..3>(aux, div)` and `Clocks::enable_resus(...)`.
   - `XipCache` helper on `regs::svd::XipCtrl` (`ctr_hit()`, `ctr_acc()`, `reset_counters()`, `start_stream()` for `XIP_STREAM` DMA).
 
+### 2.5 I2S Audio over PIO (`hal/I2s.hpp`)
+- **Covers:** no `pico-examples` entry (the I2S driver there lives in `pico-extras`); needed for audio work such as
+  [planned-work/guitar-pedal.md](planned-work/guitar-pedal.md).
+- **Depends on:** 2.1 (DMA completion IRQs) and 2.3 (PIO helpers and `pioasm`).
+- **Implementation:**
+  - PIO programs for I2S master transmit, receive and full duplex on a shared BCLK and LRCLK.
+  - `hal::I2s`: sample rate (clock divider), 16 or 24 bit stereo frames, pins fixed in the type like the other ports.
+  - Continuous streaming through two DMA buffers that swap on the completion IRQ, handing the free one to the caller as
+    a `std::span`, with an underrun/overrun count.
+  - Optional master clock output for codecs that need MCLK. Codec register setup (over I2C) stays in `libs/drivers/`.
+- **Deliverables:** `hal/I2s.hpp`, unit tests, `demo/i2s/` (tone out, then input passed through to output).
+
 ---
 
 ## Phase 3 — Bus Slave Modes & Portable External Device Drivers (`libs/drivers/`) — ✅ implemented
