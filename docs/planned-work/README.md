@@ -10,13 +10,14 @@ document where the work is described. For what is already built see
 |------|---------|--------|
 | One register set: make `regs/svd/` the only register definition and move the typed enums out of the hand-written headers | [register-unification.md](register-unification.md) | planned |
 | Check on a board that each USB composition still enumerates after the descriptors were made to share code (CDC, bootloader, HID, MSC/MIDI) | [usb-descriptor-cleanup.md](usb-descriptor-cleanup.md) | implemented, not run on a board |
+| Guitar effect pedal: mono effects (distortion, tremolo, delay, chorus) on the Pico, first with the built-in ADC and PWM, then an I2S codec | [guitar-pedal.md](guitar-pedal.md) | planned |
 | Make a pin conflict between two ports a compile error: a `PinPlan` that checks the ports listed, or Embassy-style pin ownership that makes a second claim impossible | [pin-ownership.md](pin-ownership.md) | planned (options outlined, nothing chosen) |
 
 ## Described in other documents
 
 | Item | Where | Status |
 |------|-------|--------|
-| The remaining `pico-examples` parity phases: 1.3 system info / flash unique ID / random numbers / double-tap BOOTSEL, 2.1-2.4 (DMA interrupts and sniffer, ADC with DMA, PIO helpers and `pioasm`, PWM capture and flash cache), 5.1-5.4 Pico W (board, CYW43439 transport, lwIP, BLE) | [../parity-roadmap.md](../parity-roadmap.md) | planned (how far 2.x got is not recorded there) |
+| The remaining `pico-examples` parity phases: 1.3 system info / flash unique ID / random numbers / double-tap BOOTSEL, 2.1-2.5 (DMA interrupts and sniffer, ADC with DMA, PIO helpers and `pioasm`, PWM capture and flash cache, I2S over PIO), 5.1-5.4 Pico W (board, CYW43439 transport, lwIP, BLE) | [../parity-roadmap.md](../parity-roadmap.md) | planned (how far 2.x got is not recorded there) |
 | `multicore_lockout` and the function-pointer runner queue | [../parity-roadmap.md](../parity-roadmap.md) (Phase 1.1) | open |
 | Run the whole USB stack and the Track 4 demos on a board: I2C/SPI slave and bus scan, sensor and display drivers, USB HID/MSC/MIDI, USB host, the `cafe:xxxx` IDs and the bootloader-skipping re-attach. None of it has run on hardware | [../parity-roadmap.md](../parity-roadmap.md) (Phases 3 and 4), [../usb-ids.md](../usb-ids.md) | not started |
 | USB host known limits: a STALL on an interrupt endpoint is not reported, and a control-transfer error while a slot polls waits out a 50 ms deadline | [../parity-roadmap.md](../parity-roadmap.md) (Phase 4.2) | known limit |
