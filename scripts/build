@@ -216,7 +216,7 @@ def main():
         action="store_true",
         help="Cross-compile RP2040 demos on top of pico-sdk.",
     )
-    parser.add_argument("--target", type=str, default=None, help="Build a specific CMake target.")
+    parser.add_argument("--target", type=str, default=None, help="Build a specific CMake target (for an app's .rpimg: <Name>AppImage).")
     parser.add_argument("--board", type=str, default="pico", help="Pico board for --picosdk (default: pico).")
     parser.add_argument("--tinyusb-dir", type=str, default=None, help="Optional local upstream TinyUSB checkout.")
     parser.add_argument("--compiler", type=str, default=None, help="Host C++ compiler (e.g. clang++, g++).")

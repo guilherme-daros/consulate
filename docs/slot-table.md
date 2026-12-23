@@ -19,8 +19,8 @@ journal), `UartBootProtocol.hpp` (host commands), `AppSlot.hpp` (what an applica
 | Slot B (`<Name>AppB`) | `0x10108000` | 992 KB |
 
 The addresses are the *defaults a blank table is formatted with*; the table stores each slot's offset and size, so the
-bootloader code does not depend on them. Applications are not position-independent, so an image only runs in the slot it
-was linked for (`flash` picks the slot from the image's reset vector).
+bootloader code does not depend on them. Applications are not position-independent, so a plain `.bin` only runs in the
+slot it was linked for (`flash` picks that slot from its reset vector); a `.rpimg` installs into either (below).
 
 ## Slot states
 
@@ -65,7 +65,8 @@ so a corrupt record cannot make the bootloader erase or boot the wrong place.
 
 In the Shell demo `slot status | confirm | rollback` do the same from the device, and it confirms itself the first time a
 terminal connects. An application that never calls `rp2040::boot::confirm()` can only be flashed without `--trial`.
-Flashing the *running* slot (the development loop) needs `--force`.
+A `.rpimg` goes to the slot that is not running. To overwrite the *running* one (the development loop), name it and force
+it: `--slot <running> --force`. A `.bin` linked for the running slot needs only `--force`.
 
 Manual overrides, both with an internal pull-up and both usable at any moment of the 3 s boot window (or held from
 power-up): GP14 low keeps the bootloader running; GP15 low boots the slot that is **not** active, once, without changing
