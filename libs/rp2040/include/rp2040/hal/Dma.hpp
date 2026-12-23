@@ -149,6 +149,14 @@ class DmaChannel {
   // both channels of a chained pair before aborting them, or one can restart the other.
   void disable() noexcept { ch_reg_raw(4u)->write_raw(ch_reg_raw(4u)->read() & ~std::uint32_t{1u}); }
 
+  // The channel counts the requests its peripheral has raised and it has not served yet, and the count survives an
+  // abort. Clearing it (which also restarts the handshake with the peripheral) before reusing a paced channel stops a
+  // restarted stream from reading or writing on requests left over from the last one.
+  void clear_dreq_counter() noexcept {
+    auto* base = reinterpret_cast<typename Regs::Ch0DbgCtdreq*>(&regs_->ch0_dbg_ctdreq);
+    (base + Channel * 16u)->clear_flags_mask(1u);  // any write clears
+  }
+
   // Completion interrupts. The DMA has two lines (DMA_IRQ_0 and DMA_IRQ_1), and each channel picks which of them it
   // raises. A pending flag stays until cleared, so the handler must call clear_irq().
   template <unsigned IrqIndex = 0u>
