@@ -1,0 +1,16 @@
+; WS2812 / SK6812 LEDs: one side-set pin, T1 + T2 + T3 = 10 cycles per bit, so run at 8 MHz for 800 kbit/s.
+.program ws2812
+.side_set 1
+
+.define public T1 2
+.define public T2 5
+.define public T3 3
+
+.wrap_target
+bitloop:
+    out x, 1        side 0 [T3 - 1]  ; line low between bits, also while waiting for data
+    jmp !x do_zero  side 1 [T1 - 1]  ; every bit starts high
+    jmp bitloop     side 1 [T2 - 1]  ; a one stays high
+do_zero:
+    nop             side 0 [T2 - 1]  ; a zero goes low early
+.wrap

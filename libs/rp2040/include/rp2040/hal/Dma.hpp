@@ -33,8 +33,8 @@ struct DmaConfig {
   bool high_priority = false;
   bool irq_quiet = false;
   bool byte_swap = false;
-  // Address ring: when not 0, one of the two addresses wraps on a 2^ring_bits byte boundary, so the buffer there must be
-  // that size and aligned to it. `ring_write` picks the write address, otherwise the read address wraps.
+  // Address ring: when not 0, one of the two addresses wraps on a 2^ring_bits byte boundary, so the buffer there must
+  // be that size and aligned to it. `ring_write` picks the write address, otherwise the read address wraps.
   unsigned ring_bits = 0u;
   bool ring_write = false;
   bool sniff = false;  // let DmaSniffer see this channel's data
@@ -174,8 +174,8 @@ class DmaChannel {
     }
   }
 
-  // Where another channel writes to reprogram this one (control blocks): a write to the first starts a transfer from the
-  // address written; writing 0 there does not start it, which ends a list of blocks.
+  // Where another channel writes to reprogram this one (control blocks): a write to the first starts a transfer from
+  // the address written; writing 0 there does not start it, which ends a list of blocks.
   [[nodiscard]] std::uintptr_t read_addr_trigger_reg() const noexcept {
     return reinterpret_cast<std::uintptr_t>(ch_reg_raw(15u));
   }

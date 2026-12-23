@@ -10,6 +10,9 @@
 
 #include "drivers/Concepts.hpp"
 #include "mmio/AtomicOps.hpp"
+#include "rp2040/hal/Gpio.hpp"
+#include "rp2040/hal/PioProgram.hpp"
+#include "rp2040/regs/svd/Dma.hpp"
 #include "rp2040/regs/svd/Pio.hpp"
 
 // RP2040 PIO0 / PIO1 block + move-only RAII PioStateMachine built on regs::svd::Pio.
@@ -20,11 +23,8 @@ namespace rp2040::hal {
 inline constexpr std::size_t kPioInstrMemSize = 32u;
 inline constexpr unsigned kPioSmCount = 4u;
 
-struct PioProgram {
-  std::span<const std::uint16_t> instructions;
-  std::uint8_t wrap_target = 0u;
-  std::uint8_t wrap = 0u;
-};
+// Which FIFO gets both 4-word FIFOs.
+enum class PioFifoJoin : std::uint8_t { None, TxOnly, RxOnly };
 
 struct PioSmConfig {
   std::uint16_t clkdiv_int = 1u;
@@ -44,7 +44,38 @@ struct PioSmConfig {
   bool autopush = false;
   std::uint8_t pull_thresh = 0u;
   std::uint8_t push_thresh = 0u;
+  bool sideset_optional = false;  // the top side-set bit enables side-set per instruction; counted in sideset_count
+  bool sideset_pindirs = false;
+  std::uint8_t jmp_pin = 0u;
+  PioFifoJoin fifo_join = PioFifoJoin::None;
 };
+
+// The config a program asks for when loaded at `offset`: its wrap points and side-set shape. Fill in pins, shifting and
+// clock divider on top.
+[[nodiscard]] constexpr PioSmConfig pio_program_config(const PioProgram& prog, std::uint8_t offset) noexcept {
+  PioSmConfig cfg{};
+  cfg.wrap_bottom = static_cast<std::uint8_t>(offset + prog.wrap_target);
+  cfg.wrap_top = static_cast<std::uint8_t>(offset + prog.wrap);
+  cfg.sideset_count = static_cast<std::uint8_t>(prog.sideset_bits + (prog.sideset_optional ? 1u : 0u));
+  cfg.sideset_optional = prog.sideset_optional;
+  cfg.sideset_pindirs = prog.sideset_pindirs;
+  return cfg;
+}
+
+// CLKDIV: the state machine runs at sys_hz / (integer + frac / 256). A fractional part adds up to one system clock of
+// jitter.
+struct PioClockDivider {
+  std::uint16_t integer = 1u;
+  std::uint8_t frac = 0u;
+};
+
+// The divider closest to a state machine clock of `sm_hz`, limited to what CLKDIV can hold.
+[[nodiscard]] constexpr PioClockDivider pio_divider_for_hz(std::uint32_t sys_hz, std::uint32_t sm_hz) noexcept {
+  const auto hz = sm_hz == 0u ? std::uint64_t{1u} : std::uint64_t{sm_hz};
+  auto q8 = (std::uint64_t{sys_hz} * 256u + hz / 2u) / hz;
+  q8 = q8 < 256u ? 256u : (q8 > 0xffffffu ? 0xffffffu : q8);
+  return {.integer = static_cast<std::uint16_t>(q8 >> 8u), .frac = static_cast<std::uint8_t>(q8 & 0xffu)};
+}
 
 template <unsigned Index, typename AtomicOps = mmio::Rp2040AtomicOps>
 class PioBlock {
@@ -59,15 +90,18 @@ class PioBlock {
 
   constexpr explicit PioBlock(Regs& regs) noexcept : regs_(regs) {}
 
-  // Loads a PIO program at `offset` in the 32-word instruction memory.
+  // Loads a PIO program at `offset` in the 32-word instruction memory, moving its jump targets there.
   [[nodiscard]] std::expected<std::uint8_t, drivers::BusError> load_program(const PioProgram& prog,
                                                                             std::uint8_t offset = 0u) noexcept {
-    if (prog.instructions.empty() || (static_cast<std::size_t>(offset) + prog.instructions.size()) > kPioInstrMemSize) {
+    if (prog.instructions.empty() || (static_cast<std::size_t>(offset) + prog.instructions.size()) > kPioInstrMemSize ||
+        (prog.origin >= 0 && prog.origin != offset)) {
       return std::unexpected(drivers::BusError::InvalidArg);
     }
     auto* imem = reinterpret_cast<typename Regs::InstrMem0*>(&regs_.instr_mem0);
     for (std::size_t i = 0; i < prog.instructions.size(); ++i) {
-      imem[offset + i].write_raw(prog.instructions[i]);
+      const auto instr = prog.instructions[i];
+      const auto is_jmp = (instr & 0xe000u) == 0u;
+      imem[offset + i].write_raw(is_jmp ? static_cast<std::uint32_t>(instr + offset) : instr);
     }
     return offset;
   }
@@ -126,7 +160,9 @@ class PioStateMachine {
 
     using Exec = typename Regs::Sm0Execctrl;
     const std::uint32_t exec_val =
-        Exec::WrapBottom::value(cfg.wrap_bottom).shifted() | Exec::WrapTop::value(cfg.wrap_top).shifted();
+        Exec::WrapBottom::value(cfg.wrap_bottom).shifted() | Exec::WrapTop::value(cfg.wrap_top).shifted() |
+        Exec::JmpPin::value(cfg.jmp_pin).shifted() | Exec::SideEn::value(cfg.sideset_optional).shifted() |
+        Exec::SidePindir::value(cfg.sideset_pindirs).shifted();
     sm_reg(1u)->write_raw(exec_val);
 
     using Shift = typename Regs::Sm0Shiftctrl;
@@ -134,8 +170,11 @@ class PioStateMachine {
         Shift::Autopush::value(cfg.autopush).shifted() | Shift::Autopull::value(cfg.autopull).shifted() |
         Shift::InShiftdir::value(cfg.shift_in_right).shifted() |
         Shift::OutShiftdir::value(cfg.shift_out_right).shifted() | Shift::PushThresh::value(cfg.push_thresh).shifted() |
-        Shift::PullThresh::value(cfg.pull_thresh).shifted();
+        Shift::PullThresh::value(cfg.pull_thresh).shifted() |
+        Shift::FjoinTx::value(cfg.fifo_join == PioFifoJoin::TxOnly).shifted() |
+        Shift::FjoinRx::value(cfg.fifo_join == PioFifoJoin::RxOnly).shifted();
     sm_reg(2u)->write_raw(shift_val);
+    clear_fifos();
 
     using Pin = typename Regs::Sm0Pinctrl;
     const std::uint32_t pin_val =
@@ -196,9 +235,59 @@ class PioStateMachine {
     return rxf[Sm].read();
   }
 
+  // Changing FJOIN_RX empties both FIFOs, so flip it and flip it back.
+  void clear_fifos() noexcept {
+    const std::uint32_t shift = sm_reg(2u)->read();
+    sm_reg(2u)->write_raw(shift ^ Regs::Sm0Shiftctrl::FjoinRx::shifted_mask);
+    sm_reg(2u)->write_raw(shift);
+  }
+
+  // Gives a GPIO's output to this PIO block (inputs need no muxing).
+  template <unsigned PinNum>
+  static void take_pin(GpioPin<PinNum, AtomicOps>& pin) noexcept {
+    pin.set_function(Index == 0u ? GpioFunction::Pio0 : GpioFunction::Pio1);
+  }
+
+  // Direction and level of `count` consecutive pins from `base`, set by running SET instructions on the state machine.
+  // Call these while it is stopped, after configure(), which they leave as it was.
+  void set_consecutive_pindirs(unsigned base, unsigned count, bool is_out) noexcept {
+    run_set(kSetPindirs, base, count, is_out);
+  }
+  void set_pins(unsigned base, unsigned count, bool high) noexcept { run_set(kSetPins, base, count, high); }
+
+  // The FIFO registers and their DMA requests.
+  [[nodiscard]] std::uintptr_t tx_fifo_addr() const noexcept {
+    return reinterpret_cast<std::uintptr_t>(reinterpret_cast<typename Regs::Txf0*>(&regs_->txf0) + Sm);
+  }
+  [[nodiscard]] std::uintptr_t rx_fifo_addr() const noexcept {
+    return reinterpret_cast<std::uintptr_t>(reinterpret_cast<typename Regs::Rxf0*>(&regs_->rxf0) + Sm);
+  }
+  [[nodiscard]] static constexpr regs::svd::DmaCh0CtrlTrigTreqSel dreq_tx() noexcept {
+    return static_cast<regs::svd::DmaCh0CtrlTrigTreqSel>(Index * 8u + Sm);
+  }
+  [[nodiscard]] static constexpr regs::svd::DmaCh0CtrlTrigTreqSel dreq_rx() noexcept {
+    return static_cast<regs::svd::DmaCh0CtrlTrigTreqSel>(Index * 8u + 4u + Sm);
+  }
+
   [[nodiscard]] bool owns_sm() const noexcept { return regs_ != nullptr; }
 
  private:
+  static constexpr std::uint16_t kSetPins = 0xe000u;
+  static constexpr std::uint16_t kSetPindirs = 0xe080u;
+
+  void run_set(std::uint16_t opcode, unsigned base, unsigned count, bool value) noexcept {
+    using Pin = typename Regs::Sm0Pinctrl;
+    const std::uint32_t saved = sm_reg(5u)->read();
+    while (count != 0u) {
+      const auto chunk = count < 5u ? count : 5u;  // SET reaches 5 pins
+      sm_reg(5u)->write_raw(Pin::SetBase::value(base & 0x1fu).shifted() | Pin::SetCount::value(chunk).shifted());
+      exec(static_cast<std::uint16_t>(opcode | (value ? (1u << chunk) - 1u : 0u)));
+      base += chunk;
+      count -= chunk;
+    }
+    sm_reg(5u)->write_raw(saved);
+  }
+
   // Each PIO state machine occupies 6 contiguous 32-bit words (0x18 bytes) starting at sm0_clkdiv.
   [[nodiscard]] auto* sm_reg(std::size_t word_offset) const noexcept {
     auto* base = reinterpret_cast<typename Regs::Sm0Clkdiv*>(&regs_->sm0_clkdiv);

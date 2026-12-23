@@ -1,4 +1,5 @@
-// DMA: completion interrupt, the checksum sniffer, address rings, control blocks and SPI. Every line ends in ok or FAIL.
+// DMA: completion interrupt, the checksum sniffer, address rings, control blocks and SPI. Every line ends in ok or
+// FAIL.
 //   [m] memory to memory, with the completion interrupt on DMA_IRQ_0
 //   [c] sniffer: CRC-32, CRC-16/CCITT and sum, checked against the standard values for "123456789"
 //   [r] address ring: a 4-word source read round and round into 16 words

@@ -1,0 +1,14 @@
+; A square wave on one SET pin. Takes the delay count once from the TX FIFO; each half period is count + 3 cycles.
+.program blink
+    pull block
+    out y, 32
+.wrap_target
+    mov x, y
+    set pins, 1
+high:
+    jmp x-- high
+    mov x, y
+    set pins, 0
+low:
+    jmp x-- low
+.wrap
