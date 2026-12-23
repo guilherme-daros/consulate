@@ -24,7 +24,8 @@ consulate/
 ├── cmake/
 │   ├── toolchains/rp2040.cmake
 │   ├── backend_baremetal.cmake
-│   └── backend_picosdk.cmake
+│   ├── backend_picosdk.cmake
+│   └── pioasm.cmake
 ├── docs/
 │   ├── architecture.md
 │   ├── shell.md
@@ -37,6 +38,7 @@ consulate/
 │   ├── {blink,pwm,async_blink}/Main.cpp
 │   ├── {usb_serial,uart,irq,adc,watchdog,rtc,multicore,i2c_bus_scan}/{BareMetalMain.cpp,PicoSdkMain.cpp}
 │   ├── {async_console,async_multicore,sensors,low_power,interp,usb_hid,usb_msc_midi,usb_host_hid}/Main.cpp
+│   ├── {dma,adc_dma,pio_blink,ws2812,i2s}/Main.cpp  # self-checking; wiring is described at the top of each
 │   ├── shell/Main.cpp         # U-Boot-style serial shell over USB CDC (see docs/shell.md)
 │   └── uart_bootloader/Main.cpp  # Standalone RP2040 USB+UART Bootloader (0x10000000..0x1000BFFF)
 ├── scripts/
@@ -46,6 +48,7 @@ consulate/
 │   ├── monitor                # serial monitor on a board's port
 │   ├── attach-serial          # WSL2: list / attach / detach the Pico with usbipd-win
 │   ├── rpimg                  # .rpimg images and keys: inspect, build, keygen
+│   ├── pioasm                 # .pio file -> C++ header (cmake/pioasm.cmake runs it)
 │   └── internal/              # libraries (ui, bootproto, slots, wsl_usb, ...) and toolchain & codegen helpers
 ├── libs/
 │   ├── mmio/include/mmio/     # Access.hpp, AtomicOps.hpp, Field.hpp, Register.hpp
@@ -55,7 +58,7 @@ consulate/
 │       ├── include/rp2040/
 │       │   ├── AddressMap.hpp, PinMap.hpp
 │       │   ├── regs/          # Hand-written + 31 SVD-generated peripheral maps
-│       │   ├── hal/           # Adc, Bootrom, Clocks, Dma, Flash, Gpio, CorePark, Divider, Interp, I2c, I2cSlaveMemEngine, LowPower, Multicore, NativeI2c, NativeSpi, NativeUart, Nvic, Pio, Pwm, Resets, Rtc, Spi, SpinLock, Timer, Uart, UsbDevice, UsbHost, Watchdog
+│       │   ├── hal/           # Adc, Bootrom, Clocks, Dma, Flash, Gpio, CorePark, Divider, Interp, I2s, I2c, I2cSlaveMemEngine, LowPower, Multicore, NativeI2c, NativeSpi, NativeUart, Nvic, Pio, PioProgram, Pwm, Resets, Rtc, Spi, SpinLock, Timer, Uart, UsbDevice, UsbHost, Watchdog
 │       │   ├── usb/           # Host-testable HidProtocol, MscRamDisk, MidiProtocol
 │       │   ├── boot/          # UartBootProtocol, SlotTable, OtaUpdate, Ed25519, Signing
 │       │   └── board/         # Pico.hpp

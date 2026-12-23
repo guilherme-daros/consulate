@@ -24,17 +24,11 @@ At 125 MHz and 44.1 kHz there are about 2,800 cycles per sample on each core.
 - Converters: the built-in ADC and PWM output for the first prototype (noticeably noisy), then an external I2S codec.
 - Potentiometers on spare ADC pins, and a footswitch with true or buffered bypass.
 
-## What the library still needs
+## What the library provides
 
-All in [../parity-roadmap.md](../parity-roadmap.md):
-
-- DMA completion IRQs (Phase 2.1)
-- ADC capture through DMA (Phase 2.2)
-- PIO helpers and `pioasm` (Phase 2.3)
-- I2S over PIO (Phase 2.5)
-
-Already there or in progress: PWM output, ADC reads, core 1 launch, and the hardware divider and interpolators
-(Phase 1.2).
+DMA completion interrupts, ADC capture through DMA, the PIO assembler and I2S over PIO are in (Phases 2.1-2.3 and 2.5 of
+[../parity-roadmap.md](../parity-roadmap.md)), along with PWM output, core 1 launch, and the hardware divider and
+interpolators (Phase 1.2). None of the DMA and I2S work has run on a board yet: check `demo/adc_dma` and `demo/i2s` first.
 
 ## Order of work
 
