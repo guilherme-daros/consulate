@@ -38,8 +38,9 @@ TEST(Rp2040DmaTest, RingAndSniffBitsReachCtrl) {
   EXPECT_TRUE(ring_on_write(regs.ch2_al1_ctrl.read()));
   EXPECT_TRUE(sniffed(regs.ch2_al1_ctrl.read()));
 
+  const auto enabled = regs.ch2_al1_ctrl.read();
   dma.disable();
-  EXPECT_EQ(regs.ch2_al1_ctrl.read(), 0u);
+  EXPECT_EQ(regs.ch2_al1_ctrl.read(), enabled & ~1u);  // only EN goes
 }
 
 TEST(Rp2040DmaTest, EachIrqLineHasItsOwnEnableAndStatus) {

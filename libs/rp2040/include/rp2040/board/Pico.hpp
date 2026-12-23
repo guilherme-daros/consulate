@@ -7,6 +7,7 @@
 #include "drivers/Led.hpp"
 #include "mmio/AtomicOps.hpp"
 #include "rp2040/hal/Gpio.hpp"
+#include "rp2040/hal/I2s.hpp"
 #include "rp2040/hal/NativeI2c.hpp"
 #include "rp2040/hal/NativeSpi.hpp"
 #include "rp2040/hal/NativeUart.hpp"
@@ -41,6 +42,13 @@ inline constexpr unsigned kDefaultSpi1TxPin = 11u;
 inline constexpr unsigned kDefaultSpi1RxPin = 12u;
 inline constexpr unsigned kDefaultSpi1CsnPin = 13u;
 
+// I2S audio (the chip has no I2S block, so the pins are free choice). LRCLK is the pin after BCLK.
+inline constexpr unsigned kDefaultI2sBclkPin = 2u;
+inline constexpr unsigned kDefaultI2sLrclkPin = kDefaultI2sBclkPin + 1u;
+inline constexpr unsigned kDefaultI2sDoutPin = 20u;
+inline constexpr unsigned kDefaultI2sDinPin = 21u;
+inline constexpr unsigned kDefaultI2sMclkPin = 22u;
+
 template <typename AtomicOps = mmio::Rp2040AtomicOps>
 using OnboardLed = drivers::Led<hal::GpioPin<kLedPin, AtomicOps>, drivers::LedPolarity::ActiveHigh>;
 
@@ -53,6 +61,10 @@ using Uart1 = hal::NativeUart<1, kDefaultUart1TxPin, kDefaultUart1RxPin>;
 using I2c1 = hal::NativeI2c<1, kDefaultI2c1SdaPin, kDefaultI2c1SclPin>;
 using Spi1 = hal::NativeSpi<1, kDefaultSpi1SckPin, kDefaultSpi1TxPin, kDefaultSpi1RxPin>;
 using Spi1Slave = hal::NativeSpiSlave<1, kDefaultSpi1SckPin, kDefaultSpi1TxPin, kDefaultSpi1RxPin, kDefaultSpi1CsnPin>;
+
+// PIO0 state machines 0 (data) and 1 (master clock), DMA channels 0..3.
+using I2s0 = hal::I2s<0, 0, kDefaultI2sDoutPin, kDefaultI2sDinPin, kDefaultI2sBclkPin>;
+using I2s0MasterClock = hal::I2sMasterClock<0, 1, kDefaultI2sMclkPin>;
 
 namespace detail {
 constexpr bool all_distinct(std::initializer_list<unsigned> pins) {
@@ -68,11 +80,28 @@ constexpr bool all_distinct(std::initializer_list<unsigned> pins) {
 }  // namespace detail
 
 // The defaults above are a board plan, so the board checks it: no pin may serve two ports (the LED included).
-static_assert(detail::all_distinct({kLedPin, kDefaultUart0TxPin, kDefaultUart0RxPin, kDefaultUart1TxPin,
-                                    kDefaultUart1RxPin, kDefaultI2c0SdaPin, kDefaultI2c0SclPin, kDefaultI2c1SdaPin,
-                                    kDefaultI2c1SclPin, kDefaultSpi0RxPin, kDefaultSpi0CsnPin, kDefaultSpi0SckPin,
-                                    kDefaultSpi0TxPin, kDefaultSpi1SckPin, kDefaultSpi1TxPin, kDefaultSpi1RxPin,
-                                    kDefaultSpi1CsnPin}),
+static_assert(detail::all_distinct({kLedPin,
+                                    kDefaultUart0TxPin,
+                                    kDefaultUart0RxPin,
+                                    kDefaultUart1TxPin,
+                                    kDefaultUart1RxPin,
+                                    kDefaultI2c0SdaPin,
+                                    kDefaultI2c0SclPin,
+                                    kDefaultI2c1SdaPin,
+                                    kDefaultI2c1SclPin,
+                                    kDefaultSpi0RxPin,
+                                    kDefaultSpi0CsnPin,
+                                    kDefaultSpi0SckPin,
+                                    kDefaultSpi0TxPin,
+                                    kDefaultSpi1SckPin,
+                                    kDefaultSpi1TxPin,
+                                    kDefaultSpi1RxPin,
+                                    kDefaultSpi1CsnPin,
+                                    kDefaultI2sBclkPin,
+                                    kDefaultI2sLrclkPin,
+                                    kDefaultI2sDoutPin,
+                                    kDefaultI2sDinPin,
+                                    kDefaultI2sMclkPin}),
               "two default ports of the Pico board share a pin");
 
 }  // namespace rp2040::board::pico

@@ -51,7 +51,7 @@ void blink(Sm& sm, std::uint8_t offset, std::uint32_t hz) {
     edges += (high && !was_high) ? 1u : 0u;
     was_high = high;
   }
-  const auto ok = edges + 1u >= hz && edges <= hz + 1u;
+  const auto ok = edges >= 1u && edges + 1u >= hz && edges <= hz + 1u;
   io::println("  {} Hz: {} rising edges in 1 s {}", hz, edges, ok ? "ok" : "FAIL");
 }
 

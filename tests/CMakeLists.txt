@@ -56,6 +56,7 @@ add_executable(consulate-rp2040-tests
   rp2040/TestAdc.cpp
   rp2040/TestDmaAdc.cpp
   rp2040/TestPio.cpp
+  rp2040/TestI2s.cpp
   rp2040/TestNvic.cpp
   rp2040/TestResets.cpp
   rp2040/TestClocks.cpp

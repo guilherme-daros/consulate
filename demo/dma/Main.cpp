@@ -78,6 +78,7 @@ void run_memory() {
   }
   auto dma = Data{};
   const auto before = g_irqs;
+  dma.clear_irq();
   dma.set_irq_enabled(true);
   dma.start_transfer(address_of(g_source.data()), address_of(g_dest.data()), g_source.size());
   check("completion interrupt", wait_for([&] { return g_irqs != before; }) ? 1u : 0u, 1u);
