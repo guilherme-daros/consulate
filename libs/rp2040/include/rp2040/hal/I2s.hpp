@@ -313,6 +313,7 @@ class I2s {
       channel.set_read_addr(to_fifo ? memory : sm_.rx_fifo_addr());
       channel.set_write_addr(to_fifo ? sm_.tx_fifo_addr() : memory);
       channel.set_transfer_count(static_cast<std::uint32_t>(words_));
+      channel.clear_dreq_counter();  // the FIFOs have just been emptied; forget requests from before
       channel.configure(cfg);
     };
     setup(first, Second::kChannel, to_fifo ? tx_[0] : rx_[0]);

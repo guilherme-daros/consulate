@@ -104,6 +104,23 @@ TEST(Rp2040I2sTest, DuplexStartChainsTwoRingedChannelsEachWay) {
   EXPECT_EQ(bus.dma.ch6_al1_ctrl.read() & 1u, 0u);
 }
 
+TEST(Rp2040I2sTest, StartClearsLeftoverDmaRequests) {
+  Bus bus;
+  ASSERT_TRUE(bus.audio.init().has_value());
+  mmio::simulate_hw_state(bus.dma.ch4_dbg_ctdreq, 0x3fu);
+  mmio::simulate_hw_state(bus.dma.ch5_dbg_ctdreq, 0x3fu);
+  mmio::simulate_hw_state(bus.dma.ch6_dbg_ctdreq, 0x3fu);
+  mmio::simulate_hw_state(bus.dma.ch7_dbg_ctdreq, 0x3fu);
+  mmio::simulate_hw_state(bus.dma.ch3_dbg_ctdreq, 0x3fu);
+  bus.audio.start(g_buffers);
+  // The simulation stores what was written; on the chip any write zeroes the counter.
+  EXPECT_EQ(raw(bus.dma.ch4_dbg_ctdreq), 1u);
+  EXPECT_EQ(raw(bus.dma.ch5_dbg_ctdreq), 1u);
+  EXPECT_EQ(raw(bus.dma.ch6_dbg_ctdreq), 1u);
+  EXPECT_EQ(raw(bus.dma.ch7_dbg_ctdreq), 1u);
+  EXPECT_EQ(raw(bus.dma.ch3_dbg_ctdreq), 0x3fu);  // not one of this stream's channels
+}
+
 TEST(Rp2040I2sTest, OneDirectionUsesItsOwnChannelsAndProgram) {
   Bus bus;
   ASSERT_TRUE(bus.audio.init({.direction = I2sDirection::Transmit}).has_value());
