@@ -124,6 +124,7 @@ class Errors(unittest.TestCase):
         self.assert_error(".program p\n" + " nop\n" * 33, 1, "33 instructions")
         self.assert_error("nop\n", 1, ".program")
         self.assert_error(".program p\n jmp 1\n", 2, "past the end")
+        self.assert_error(".program p\n .word 0x1234 [3]\n", 2, "unexpected '['")
         self.assert_error(".program p\n.define A 1\n.define A 2\n nop\n", 3, "defined twice")
         self.assert_error(".program p\n nop\n.wrap\n nop\n.wrap\n", 5, "twice")
         self.assert_error(".program p\n.wrap_target\n.wrap_target\n nop\n", 3, "twice")
