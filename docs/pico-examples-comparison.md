@@ -15,7 +15,7 @@ This document tracks how `consulate`'s standalone bare-metal C++23 RP2040 librar
 | `timer` | `hello_timer`, `timer_lowlevel`, `periodic_sampler` | `hal::Timer` (64-bit timestamps, busy-wait, 4 hardware alarms + IRQs), `hal::SteadyClock` |
 | `pwm` | `hello_pwm`, `led_fade` | `hal::PwmSlice`, `hal::PwmOutput<Pin>`, `demo/pwm` |
 | `uart` | `hello_uart`, `uart_advanced` | PL011 `hal::Uart` (baud, format, `LcrGuard`, flow control, loopback, IRQs), `demo/uart` |
-| `adc` | `hello_adc`, `onboard_temperature`, `adc_console`, `read_vsys` | 12-bit SAR `hal::Adc` + temp sensor + `constexpr` mV/°C conversions, `demo/adc` |
+| `adc` | Single-shot reads, temp sensor, FIFO, free-running capture by DMA with round robin (`demo/adc_dma`) | `microphone_adc` as its own example |
 | `watchdog` | `hello_watchdog` | `hal::Watchdog` (RP2040-E1 2× scaling, `PSM.WDSEL`, `std::chrono` timeouts, `SCRATCH0..7`, `reboot`/`reboot_to`), `demo/watchdog` |
 | `rtc` | `hello_rtc`, `rtc_alarm`, `rtc_alarm_repeat` | `hal::Rtc` (`DateTime`, `std::optional` repeating/one-shot `RtcAlarm`, tear-free `RTC_0`-first reads, `RTC_IRQ`), `demo/rtc` |
 | `hello_world/usb`, `usb/device` | USB CDC-ACM, HID (Keyboard/Mouse/Consumer), MSC (FAT12 RAM disk), MIDI, Composite | Upstream TinyUSB `0.18.0` + pure C++23 `hal::UsbDeviceController`, modular `add_rp2040_usb_device_library`, `usb::{UsbSerial,UsbHid,UsbMsc,UsbMidi}`, `demo/usb_serial`, `demo/usb_hid`, `demo/usb_msc_midi` |
@@ -35,15 +35,15 @@ This document tracks how `consulate`'s standalone bare-metal C++23 RP2040 librar
 
 | `pico-examples` Category | What Works Today | What Is Missing |
 | --- | --- | --- |
-| `dma` | Move-only RAII `hal::DmaChannel<0..11>` with basic transfers, DREQ, chaining, auto-abort | DMA IRQ helpers (`INTE0`/`INTS0`), CRC sniffer (`SNIFF_CTRL`/`SNIFF_DATA`), ring-buffer `RING_SIZE` (`channel_irq`, `control_blocks`, `sniff_crc`, `adc/dma_capture`, `spi/spi_dma`) |
-| `pio` | `hal::PioBlock<0..1>` program loading + move-only `hal::PioStateMachine<Idx, 0..3>` config, TX/RX FIFO, IRQs | `pioasm` CMake integration + `exec()`, `set_consecutive_pindirs()`, FIFO-join helpers (`ws2812`, `pio_blink`, `uart_rx`, `quadrature_encoder`, `logic_analyser`) |
-| `adc` | Single-shot reads, temp sensor, analog pin init | `ADC.FCS` FIFO + DREQ helpers (`dma_capture`, `microphone_adc`) |
+| `dma` | `hal::DmaChannel<0..11>` (DREQ, chaining, both IRQ lines, address rings, auto-abort), `hal::DmaSniffer`, `demo/dma` (`channel_irq`, `control_blocks`, `sniff_crc`) | DMA pacing timers |
+| `pio` | `hal::PioBlock` (with jump relocation), `hal::PioStateMachine`, `scripts/pioasm` + `cmake/pioasm.cmake`, I2S (`hal::I2s`), `demo/pio_blink`, `demo/ws2812` | the other examples (`uart_tx`, `uart_rx`, `quadrature_encoder`, `logic_analyser`, `spi`, `i2c`) |
+| `adc` | Single-shot reads, temp sensor, FIFO, free-running capture by DMA with round robin (`demo/adc_dma`) | `microphone_adc` as its own example |
 | `pwm` | Output PWM slices, wrap/level/clkdiv, `PwmOutput<Pin>` | Input capture / `CSR.DIVMODE` edge-gated counting (`measure_duty_cycle`) |
 | `clocks` | Full 125 MHz bring-up, `PLL_SYS`/`PLL_USB`, `CLK_PERI`/`USB`/`ADC`/`RTC`, `FC0` | `CLK_GPOUT0..3` output helpers (`hello_gpout`) and `CLK_SYS_RESUS` handler (`hello_resus`) |
 | `flash` | Bootrom `erase`/`program` + `boot2` Quad XIP re-entry | XIP cache perf counters (`cache_perfctr`), `xip_stream`, `ssi_dma`, QSPI Flash RUID (`unique_board_id`) |
 | `usb` | Full-Speed USB Device (CDC, HID, MSC, MIDI, Composite) + Full/Low-Speed USB Host (HID + Hub) | Optional CDC/MSC Host class wrappers, Dual PIO-USB (`usb/dual`) |
 | `multicore` | Core launch, FIFO mailbox, IRQs, spinlocks | `multicore_lockout` (pause Core 1 for flash writes) and the function-pointer runner queue (`multicore_runner`, `multicore_runner_queue`) |
-| `spi` / `i2c` | Master + Slave modes, `I2cSlaveMemEngine`, `Bme280`, `Ina219`, `Mpu6050`, `Ssd1306`, `Max7219`, `Lcd1602` | `spi/spi_dma` (waiting on Phase 2.1 DMA IRQs) and optional extra sensor/display drivers (`lis3dh`, `st7789`) |
+| `spi` / `i2c` | Master + Slave modes, `I2cSlaveMemEngine`, `Bme280`, `Ina219`, `Mpu6050`, `Ssd1306`, `Max7219`, `Lcd1602` | Optional extra sensor/display drivers (`lis3dh`, `st7789`) |
 
 ---
 

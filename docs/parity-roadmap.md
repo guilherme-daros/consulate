@@ -57,7 +57,10 @@ These blocks are entirely on-chip and only require register/HAL code against our
 
 Finish the remaining hardware capabilities on peripherals whose base HALs already exist.
 
-### 2.1 DMA IRQs, CRC Sniffer & Ring Transfers (`hal/Dma.hpp`)
+### 2.1 DMA IRQs, CRC Sniffer & Ring Transfers (`hal/Dma.hpp`) — ✅ implemented (not run on a board yet)
+
+> **Status:** `DmaChannel` interrupts on both lines, `DmaConfig::{ring_bits, ring_write, sniff}`, `DmaSniffer`, `demo/dma/` (copy, sniffer, ring, control blocks, SPI loopback).
+
 - **Covers:** `dma/channel_irq`, `dma/control_blocks`, `dma/sniff_crc`, `adc/dma_capture`, `spi/spi_dma`
 - **Implementation:**
   - Add `set_irq_enabled<IrqIdx>(bool)`, `irq_pending<IrqIdx>()`, `clear_irq<IrqIdx>()` (`INTE0/1`, `INTS0/1`).
@@ -65,14 +68,20 @@ Finish the remaining hardware capabilities on peripherals whose base HALs alread
   - Add `DmaSniffer` (`SNIFF_CTRL`, `SNIFF_DATA`) supporting CRC32, CRC16-CCITT, and byte-sum modes.
 - **Deliverables:** Expanded `hal/Dma.hpp`, unit tests, `demo/dma/` (memory-to-memory + CRC32 sniffer + completion IRQ).
 
-### 2.2 ADC FIFO + Free-Running DMA Capture (`hal/Adc.hpp`)
+### 2.2 ADC FIFO + Free-Running DMA Capture (`hal/Adc.hpp`) — ✅ implemented (not run on a board yet)
+
+> **Status:** `Adc` FIFO, free running, round robin, `adc_divider_for_rate()`, `demo/adc_dma/`.
+
 - **Covers:** `adc/dma_capture`, `adc/microphone_adc`
 - **Implementation:**
   - `configure_fifo(FifoConfig{enable, shift_8bit, dreq_enable, thresh, err_bit})`, `fifo_level()`, `fifo_get()`, `fifo_drain()`.
   - `set_clkdiv(float_or_fixed)`, `set_round_robin(mask)`, `run_free_running(bool)` (`CS.START_MANY`), and `fifo_data_addr()` for DMA DREQ (`DmaDreq::Adc`).
 - **Deliverables:** Expanded `hal/Adc.hpp`, unit tests, `demo/adc_dma/`.
 
-### 2.3 PIO Ergonomics & `pioasm` CMake Integration (`hal/Pio.hpp`, `cmake/pioasm.cmake`)
+### 2.3 PIO Ergonomics & `pioasm` CMake Integration (`hal/Pio.hpp`, `cmake/pioasm.cmake`) — ✅ implemented (not run on a board yet)
+
+> **Status:** `scripts/pioasm` (standard-library assembler, matches the official `pioasm` on RP2040 programs), `cmake/pioasm.cmake`, the `PioStateMachine` additions, jump relocation in `load_program`, `demo/pio_blink/` and `demo/ws2812/`. The other `pio/*` examples are not ported.
+
 - **Covers:** `pio/hello_pio`, `pio/pio_blink`, `pio/ws2812`, `pio/uart_tx`, `pio/uart_rx`, `pio/uart_dma`, `pio/quadrature_encoder`, `pio/spi`, `pio/i2c`, `pio/logic_analyser`
 - **Implementation:**
   - Add `cmake/pioasm.cmake` (or a small zero-dep Python PIO assembler / `pioasm` finder) to compile `.pio` files into C++23 `constexpr` headers.
@@ -86,7 +95,10 @@ Finish the remaining hardware capabilities on peripherals whose base HALs alread
   - `Clocks::configure_gpout<0..3>(aux, div)` and `Clocks::enable_resus(...)`.
   - `XipCache` helper on `regs::svd::XipCtrl` (`ctr_hit()`, `ctr_acc()`, `reset_counters()`, `start_stream()` for `XIP_STREAM` DMA).
 
-### 2.5 I2S Audio over PIO (`hal/I2s.hpp`)
+### 2.5 I2S Audio over PIO (`hal/I2s.hpp`) — ✅ implemented (not run on a board yet)
+
+> **Status:** `hal::I2s` (duplex, transmit or receive, 16 or 24 bit, four DMA channels), `hal::I2sMasterClock`, `libs/rp2040/pio/i2s.pio`, `demo/i2s/`.
+
 - **Covers:** no `pico-examples` entry (the I2S driver there lives in `pico-extras`); needed for audio work such as
   [planned-work/guitar-pedal.md](planned-work/guitar-pedal.md).
 - **Depends on:** 2.1 (DMA completion IRQs) and 2.3 (PIO helpers and `pioasm`).
