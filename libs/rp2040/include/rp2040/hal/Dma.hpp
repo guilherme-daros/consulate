@@ -104,7 +104,8 @@ class DmaChannel {
     configure(cfg, /*trigger=*/true);
   }
 
-  void trigger() noexcept { regs_->multi_chan_trigger.write_raw(kMask); }
+  // MULTI_CHAN_TRIGGER acts on the 1 bits written, the same single store as a write-1-to-clear.
+  void trigger() noexcept { regs_->multi_chan_trigger.clear_flags_mask(kMask); }
 
   [[nodiscard]] bool is_busy() const noexcept {
     constexpr std::uint32_t kBusyMask = Regs::Ch0CtrlTrig::Busy::shifted_mask;
@@ -133,7 +134,7 @@ class DmaChannel {
 
   // Clears the channel's enable bit: a transfer in progress pauses, and a chain trigger no longer starts it. Disable
   // both channels of a chained pair before aborting them, or one can restart the other.
-  void disable() noexcept { ch_reg_raw(4u)->write_raw(0u); }
+  void disable() noexcept { ch_reg_raw(4u)->write_raw(ch_reg_raw(4u)->read() & ~std::uint32_t{1u}); }
 
   // Completion interrupts. The DMA has two lines (DMA_IRQ_0 and DMA_IRQ_1), and each channel picks which of them it
   // raises. A pending flag stays until cleared, so the handler must call clear_irq().

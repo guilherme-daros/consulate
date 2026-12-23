@@ -1,0 +1,78 @@
+; I2S master for hal/I2s.hpp. After editing, regenerate the header (a host test checks that it is current):
+;   scripts/pioasm libs/rp2040/pio/i2s.pio -o libs/rp2040/include/rp2040/pio/i2s.pio.hpp
+;
+; Side-set bit 0 is BCLK and bit 1 is LRCLK, on two consecutive pins. Every bit takes 4 cycles: BCLK low for two, high
+; for two. Data changes as BCLK falls and is sampled as it rises; LRCLK changes one bit before the first bit of a word,
+; most significant bit first. X counts the bits of a slot: hal::I2s rewrites `set x, 14` (16-bit slots) to `set x, 30`
+; for 32-bit slots.
+
+.program i2s_duplex
+.side_set 2
+.wrap_target
+left_bit:
+    out pins, 1         side 0b00
+    nop                 side 0b00
+    in pins, 1          side 0b01
+    jmp x-- left_bit    side 0b01
+    out pins, 1         side 0b10   ; last bit of the left word: LRCLK turns to right already
+    nop                 side 0b10
+    in pins, 1          side 0b11
+    set x, 14           side 0b11
+right_bit:
+    out pins, 1         side 0b10
+    nop                 side 0b10
+    in pins, 1          side 0b11
+    jmp x-- right_bit   side 0b11
+    out pins, 1         side 0b00
+    nop                 side 0b00
+    in pins, 1          side 0b01
+public entry_point:
+    set x, 14           side 0b01
+.wrap
+
+.program i2s_tx
+.side_set 2
+.wrap_target
+left_bit:
+    out pins, 1         side 0b00 [1]
+    nop                 side 0b01
+    jmp x-- left_bit    side 0b01
+    out pins, 1         side 0b10 [1]
+    nop                 side 0b11
+    set x, 14           side 0b11
+right_bit:
+    out pins, 1         side 0b10 [1]
+    nop                 side 0b11
+    jmp x-- right_bit   side 0b11
+    out pins, 1         side 0b00 [1]
+    nop                 side 0b01
+public entry_point:
+    set x, 14           side 0b01
+.wrap
+
+.program i2s_rx
+.side_set 2
+.wrap_target
+left_bit:
+    nop                 side 0b00 [1]
+    in pins, 1          side 0b01
+    jmp x-- left_bit    side 0b01
+    nop                 side 0b10 [1]
+    in pins, 1          side 0b11
+    set x, 14           side 0b11
+right_bit:
+    nop                 side 0b10 [1]
+    in pins, 1          side 0b11
+    jmp x-- right_bit   side 0b11
+    nop                 side 0b00 [1]
+    in pins, 1          side 0b01
+public entry_point:
+    set x, 14           side 0b01
+.wrap
+
+; Master clock for codecs that need one: a square wave at half the state machine's clock.
+.program i2s_mclk
+.wrap_target
+    set pins, 1
+    set pins, 0
+.wrap

@@ -90,6 +90,14 @@ public here:
         self.assertEqual(words(source), [0xA042])
 
 
+class CommittedHeaders(unittest.TestCase):
+    def test_i2s_header_is_current(self):
+        source = ROOT / "libs" / "rp2040" / "pio" / "i2s.pio"
+        header = ROOT / "libs" / "rp2040" / "include" / "rp2040" / "pio" / "i2s.pio.hpp"
+        want = pioasm.to_header(pioasm.assemble(source.read_text()), source.name, "PIO_PROGRAMS_I2S_PIO_HPP")
+        self.assertEqual(header.read_text(), want, "run scripts/pioasm on i2s.pio again (see the top of that file)")
+
+
 class Errors(unittest.TestCase):
     def assert_error(self, source, line, text):
         with self.assertRaises(pioasm.PioError) as caught:
