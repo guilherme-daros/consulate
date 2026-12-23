@@ -66,7 +66,7 @@ consulate/
 
 ## Firmware Footprint Comparison
 
-All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptions -Os` (zero `pico-sdk`, zero `newlib`, zero `malloc`, zero `printf`). Bootloader Apps (`*App.bin`) omit the 256-byte `boot2` stage and link directly at their slot (`0x10010000` for slot A) for flashing via `UartBootloaderDemoBareMetal` (`scripts/flash`).
+All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptions -Os` (zero `pico-sdk`, zero `newlib`, zero `malloc`, zero `printf`). Bootloader Apps (`*App.rpimg`) omit the 256-byte `boot2` stage and link directly at their slot (`0x10010000` for slot A) for flashing via `UartBootloaderDemoBareMetal` (`scripts/flash`).
 
 | Demo | Bare-Metal `.uf2` (Flash / BSS) | `pico-sdk` `.uf2` (Flash / BSS) | Bootloader App `.bin` (Flash / BSS) | Bare-Metal vs `pico-sdk` |
 | --- | ---: | ---: | ---: | ---: |
@@ -87,7 +87,7 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 # Build and run all host unit + compile-fail tests
 ./scripts/build --tests
 
-# Cross-compile standalone bare-metal RP2040 demos (*DemoBareMetal.uf2 + *App.bin, zero pico-sdk)
+# Cross-compile standalone bare-metal RP2040 demos (*DemoBareMetal.uf2 + *App.rpimg, zero pico-sdk)
 ./scripts/build --baremetal
 
 # Cross-compile pico-sdk comparison demos (*DemoPicoSdk.uf2)
@@ -100,21 +100,18 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 # Or flash the standalone USB+UART Bootloader once via BOOTSEL, then upload apps over USB (/dev/ttyACM0) or UART0 (/dev/ttyUSB0)
 ./scripts/flash output/UartBootloaderDemoBareMetal.uf2 --wait
 ./scripts/attach-serial --wait
-./scripts/flash /dev/ttyACM0 output/BlinkApp.bin --wait
+./scripts/flash /dev/ttyACM0 output/BlinkApp.rpimg --wait
 
 # WSL2: the same in one command (attach the Pico, flash, re-attach the new app's USB port, open a monitor)
-./scripts/flash --attach --wait --monitor output/ShellApp.bin
+./scripts/flash --attach --wait --monitor output/ShellApp.rpimg
 
-# Two application slots: slot A (0x10010000, <Name>App) and slot B (0x10108000, <Name>AppB), 992 KB each. flash finds
-# the slot from the image. A slot table in flash (0x1000C000) remembers which slot boots and in which state each slot is
+# Two application slots: slot A (0x10010000) and slot B (0x10108000), 992 KB each. One relocatable <Name>App.rpimg
+# installs into either. A slot table in flash (0x1000C000) remembers which slot boots and in which state each slot is
 # (GP14 low keeps the bootloader running; GP15 low boots the *inactive* slot once; either can be shorted at any point
 # of the 3 s boot window).
-./scripts/flash --attach --wait --monitor output/ShellApp.bin     # slot A, active at once
-./scripts/flash --attach --wait --monitor output/ShellAppB.bin    # slot B ("slot ... ping" lists the slots)
-# Flashing the running slot needs --force (there is no way back while it is being rewritten). The safe update flashes
-# the OTHER slot as a trial: the app has 3 boots to confirm itself, otherwise the bootloader boots the old slot again.
-./scripts/flash --attach --wait --monitor output/ShellAppB.bin --trial
-./scripts/flash --attach --wait output/ShellApp.rpimg --trial   # one relocatable file: goes to the slot that is not running
+./scripts/flash --attach --wait --monitor output/ShellApp.rpimg   # goes to the slot that is not running
+# The safe update is a trial: the app has 3 boots to confirm itself, otherwise the bootloader boots the old slot again.
+./scripts/flash --attach --wait --monitor output/ShellApp.rpimg --trial
 ./scripts/rpimg inspect output/ShellApp.rpimg                        # header, checks, --rebase / --dump-relocs
 ./scripts/flash --attach --wait output/ShellApp.rpimg                 # same command: when OtaApp answers instead of the bootloader it is updated over USB (docs/slot-table.md)
 # Images are signed with the INSECURE development key by default; the bootloader checks that signature (docs/slot-table.md).

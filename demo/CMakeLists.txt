@@ -81,7 +81,7 @@ add_rp2040_demo(UsbHid         SOURCES   usb_hid/Main.cpp             USB_LIB rp
 add_rp2040_demo(UsbMscMidi     SOURCES   usb_msc_midi/Main.cpp        USB_LIB rp2040_usb_cdc_msc_midi BAREMETAL_ONLY)
 add_rp2040_demo(UsbHostHid     SOURCES   usb_host_hid/Main.cpp        USB_LIB rp2040_usb_host_hid BAREMETAL_ONLY)
 
-# --- UART-Bootloaded App Slot Binaries (slot A linked at 0x10010000 -> output/*App.bin) ---
+# --- UART-Bootloaded App Slot Binaries (one output/*App.rpimg each, installs into either slot) ---
 if(DEMO_BACKEND STREQUAL "baremetal")
   add_rp2040_bootloaded_app(Blink      SOURCES blink/Main.cpp)
   add_rp2040_bootloaded_app(Pwm        SOURCES pwm/Main.cpp)

@@ -297,11 +297,12 @@ function(add_rp2040_demo BASE_NAME)
 endfunction()
 
 # Defines, for one application, from one set of object files:
-#   <BaseName>App   -> output/<BaseName>App.bin   linked for slot A (0x10010000)
-#   <BaseName>AppB  -> output/<BaseName>AppB.bin  linked for slot B (0x10108000)
+#   <BaseName>App   -> <build>/bin/<BaseName>App.bin   linked for slot A (0x10010000)
+#   <BaseName>AppB  -> <build>/bin/<BaseName>AppB.bin  linked for slot B (0x10108000)
 #   output/<BaseName>App.rpimg  the relocatable image (scripts/rpimg build): slot A's build plus the list of address
 #                               words that differ in slot B's build, so one file installs into either slot.
-# The two .bin files still work on their own; scripts/flash picks the slot from the image's reset vector.
+# Only the .rpimg goes to output/. The two .bin files stay in the build directory; they still work on their own, and
+# scripts/flash picks the slot from the image's reset vector.
 function(add_rp2040_bootloaded_app BASE_NAME)
   cmake_parse_arguments(APP "USB_STDIO;FAULT_REPORT" "USB_LIB" "SOURCES" ${ARGN})
   if(APP_USB_STDIO AND APP_USB_LIB)
@@ -354,10 +355,10 @@ function(add_rp2040_bootloaded_app BASE_NAME)
       LINKER_LANGUAGE CXX
     )
 
-    set(BIN_FILE "${UF2_OUTPUT_DIR}/${TARGET_NAME}.bin")
+    set(BIN_FILE "${CMAKE_BINARY_DIR}/bin/${TARGET_NAME}.bin")
     add_custom_command(
       TARGET ${TARGET_NAME} POST_BUILD
-      COMMAND "${CMAKE_COMMAND}" -E make_directory "${UF2_OUTPUT_DIR}"
+      COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/bin"
       COMMAND "${CMAKE_OBJCOPY}" -Obinary "$<TARGET_FILE:${TARGET_NAME}>" "${BIN_FILE}"
       COMMAND "${CMAKE_SIZE}" "$<TARGET_FILE:${TARGET_NAME}>"
       BYPRODUCTS "${BIN_FILE}"
@@ -375,6 +376,7 @@ function(add_rp2040_bootloaded_app BASE_NAME)
   endif()
   add_custom_command(
     OUTPUT "${RPIMG_FILE}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${UF2_OUTPUT_DIR}"
     COMMAND "${Python3_EXECUTABLE}" "${SCRIPTS_DIR}/rpimg" build
             "$<TARGET_FILE:${BASE_NAME}App>" "$<TARGET_FILE:${BASE_NAME}AppB>" -o "${RPIMG_FILE}" ${SIGN_ARGS}
     DEPENDS ${BASE_NAME}App ${BASE_NAME}AppB "${SCRIPTS_DIR}/rpimg" "${SCRIPTS_DIR}/internal/rpimg.py"
