@@ -89,6 +89,8 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 
 # Cross-compile standalone bare-metal RP2040 demos (*DemoBareMetal.uf2 + *App.rpimg, zero pico-sdk)
 ./scripts/build --baremetal
+# One application's .rpimg only (the target is <Name>AppImage; <Name>App builds just the slot A .bin)
+./scripts/build --baremetal --target BlinkAppImage
 
 # Cross-compile pico-sdk comparison demos (*DemoPicoSdk.uf2)
 ./scripts/build --picosdk
@@ -112,6 +114,8 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 ./scripts/flash --attach --wait --monitor output/ShellApp.rpimg   # goes to the slot that is not running
 # The safe update is a trial: the app has 3 boots to confirm itself, otherwise the bootloader boots the old slot again.
 ./scripts/flash --attach --wait --monitor output/ShellApp.rpimg --trial
+# Until a trial confirms itself the other slot is its fallback, so flashing again is refused (SlotBusy): confirm with
+# ./scripts/slot <port> confirm, or pass --force.
 ./scripts/rpimg inspect output/ShellApp.rpimg                        # header, checks, --rebase / --dump-relocs
 ./scripts/flash --attach --wait output/ShellApp.rpimg                 # same command: when OtaApp answers instead of the bootloader it is updated over USB (docs/slot-table.md)
 # Images are signed with the INSECURE development key by default; the bootloader checks that signature (docs/slot-table.md).

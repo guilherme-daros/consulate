@@ -67,7 +67,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--monitor-uart", action="store_true",
                         help="Like --monitor, but watch the port used for flashing (an app that logs on UART0 through a USB-serial adapter).")
     parser.add_argument("--slot", choices=("a", "b"), type=str.lower,
-                        help="Bootloader: check that the image belongs in this slot. Without it the slot is found from the image.")
+                        help="Bootloader: with a .rpimg, install into this slot; with a .bin, check that it belongs there. Default: the slot "
+                             "that is not running (.rpimg), or the one the image is linked for (.bin).")
     parser.add_argument("--trial", action="store_true", help="Install as a trial: the app has 3 boots to confirm itself (rp2040::boot::confirm).")
     parser.add_argument("--no-trial", action="store_true", help="Install as confirmed at once (the default through the bootloader).")
     parser.add_argument("--no-boot", action="store_true", help="Bootloader: flash and verify, but stay in the bootloader.")
