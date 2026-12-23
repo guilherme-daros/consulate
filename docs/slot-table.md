@@ -56,8 +56,8 @@ so a corrupt record cannot make the bootloader erase or boot the wrong place.
 ## Using it
 
 ```sh
-./scripts/flash --attach --wait --monitor output/ShellApp.bin          # first install: slot A, active at once
-./scripts/flash --attach --wait --monitor output/ShellAppB.bin --trial # update: the other slot, as a trial
+./scripts/flash --attach --wait --monitor output/ShellApp.rpimg          # first install
+./scripts/flash --attach --wait --monitor output/ShellApp.rpimg --trial  # update: the other slot, as a trial
 ./scripts/slot /dev/ttyACM0 status                                  # states, active / fallback, boots left
 ./scripts/slot /dev/ttyACM0 confirm | rollback | activate a
 ./scripts/slot /dev/ttyACM0 erase b --force                               # empty a slot (refuses without --force; the running slot too)
@@ -75,7 +75,8 @@ image the bootloader stays running instead.
 ## One image for either slot (`.rpimg`)
 
 Applications run in place from flash and are not position-independent, so a plain `.bin` only runs in the slot it was
-linked for. A relocatable image fixes that: `<Name>App.rpimg` holds the slot A build plus the list of words that contain
+linked for. A relocatable image fixes that, and is the only application file the build puts in `output/` (the per-slot `.bin`
+files are in `build/baremetal/bin/`): `<Name>App.rpimg` holds the slot A build plus the list of words that contain
 absolute flash addresses (vector table entries, function pointers, literal pools, linker-made veneers). The bootloader
 adds `slot base - link base` to those words in the 256-byte page buffer it already fills before programming, so there is
 nothing to copy afterwards and the OTA server can serve a single file.

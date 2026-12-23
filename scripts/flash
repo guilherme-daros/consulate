@@ -2,7 +2,7 @@
 """Puts firmware on a Pico, whatever state it is in: the file and the board decide how.
 
   flash output/BlinkDemoBareMetal.uf2 --wait                # a board in BOOTSEL mode: copied through Windows PowerShell
-  flash /dev/ttyACM0 output/BlinkApp.bin                    # a board running the bootloader: erase, write, verify, boot
+  flash /dev/ttyACM0 output/BlinkApp.rpimg                  # a board running the bootloader: erase, write, verify, boot
   flash --attach --wait --monitor output/ShellApp.rpimg     # WSL2: attach the Pico, flash, re-attach the app, open a monitor
   flash --attach --wait output/ShellApp.rpimg               # a running OtaApp answers instead of the bootloader: it is updated over USB
 
