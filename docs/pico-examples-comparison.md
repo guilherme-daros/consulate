@@ -40,7 +40,7 @@ This document tracks how `consulate`'s standalone bare-metal C++23 RP2040 librar
 | `adc` | Single-shot reads, temp sensor, FIFO, free-running capture by DMA with round robin (`demo/adc_dma`) | `microphone_adc` as its own example |
 | `pwm` | Output PWM slices, wrap/level/clkdiv, `PwmOutput<Pin>` | Input capture / `CSR.DIVMODE` edge-gated counting (`measure_duty_cycle`) |
 | `clocks` | Full 125 MHz bring-up, `PLL_SYS`/`PLL_USB`, `CLK_PERI`/`USB`/`ADC`/`RTC`, `FC0` | `CLK_GPOUT0..3` output helpers (`hello_gpout`) and `CLK_SYS_RESUS` handler (`hello_resus`) |
-| `flash` | Bootrom `erase`/`program` + `boot2` Quad XIP re-entry | XIP cache perf counters (`cache_perfctr`), `xip_stream`, `ssi_dma`, QSPI Flash RUID (`unique_board_id`) |
+| `flash` | Bootrom `erase`/`program` + `boot2` Quad XIP re-entry | XIP cache perf counters (`cache_perfctr`), `xip_stream`, `ssi_dma` |
 | `usb` | Full-Speed USB Device (CDC, HID, MSC, MIDI, Composite) + Full/Low-Speed USB Host (HID + Hub) | Optional CDC/MSC Host class wrappers, Dual PIO-USB (`usb/dual`) |
 | `multicore` | Core launch, FIFO mailbox, IRQs, spinlocks | `multicore_lockout` (pause Core 1 for flash writes) and the function-pointer runner queue (`multicore_runner`, `multicore_runner_queue`) |
 | `spi` / `i2c` | Master + Slave modes, `I2cSlaveMemEngine`, `Bme280`, `Ina219`, `Mpu6050`, `Ssd1306`, `Max7219`, `Lcd1602` | Optional extra sensor/display drivers (`lis3dh`, `st7789`) |
@@ -57,7 +57,7 @@ All underlying register maps already exist in `libs/rp2040/include/rp2040/regs/`
 
 | `pico-examples` Category | Examples | What It Needs in Consulate |
 | --- | --- | --- |
-| `system` | `unique_board_id`, `rand`, `hello_double_tap`, `boot_info` | QSPI RUID command, `ROSC.RANDOMBIT` TRNG helper, `VREG_AND_CHIP_RESET.CHIP_RESET` decode |
+| `system` | `unique_board_id`, `rand`, `hello_double_tap`, `boot_info` | `hal::System` (chip info, reset cause, `ROSC` random bits), `Flash::read_unique_id()`, double-tap BOOTSEL (`demo/system`); partition-table boot info is RP2350 only |
 | `binary_info` | `blink_any`, `hello_anything` | Optional `picotool`-readable Flash metadata section |
 | `freertos` | `hello_freertos` | Third-party RTOS port (Consulate uses zero-heap C++23 coroutines instead) |
 

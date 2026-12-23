@@ -9,7 +9,9 @@
 
 #include "rp2040/hal/Bootrom.hpp"
 #include "rp2040/hal/Nvic.hpp"
+#include "rp2040/regs/svd/IoQspi.hpp"
 #include "rp2040/regs/svd/PadsQspi.hpp"
+#include "rp2040/regs/svd/Ssi.hpp"
 #include "rp2040/regs/svd/XipCtrl.hpp"
 
 // Safe SRAM-resident RP2040 QSPI Flash erase & program HAL (zero pico-sdk).
@@ -27,6 +29,9 @@ inline constexpr std::uint32_t kFlashSectorSize = 4096u;
 inline constexpr std::uint32_t kFlashPageSize = 256u;
 inline constexpr std::uint32_t kFlashBlockSize = 65536u;
 inline constexpr std::uint8_t kFlashBlockEraseCmd = 0xD8u;
+inline constexpr std::uint8_t kFlashReadUniqueIdCmd = 0x4Bu;
+
+using FlashUniqueId = std::array<std::uint8_t, 8>;
 
 enum class FlashError : std::uint8_t {
   UnalignedOffset,
@@ -131,6 +136,58 @@ inline bool g_boot2_cached = false;
   return true;
 }
 
+// Sends 0x4B, four dummy bytes and clocks in the flash chip's 64-bit ID over the SSI in serial mode, with chip select
+// held low by hand. Every byte sent brings one back; the last eight are the ID. No memcpy/memset: they live in flash.
+[[gnu::noinline, gnu::section(".time_critical.flash")]] inline bool unique_id_in_sram(
+    volatile std::uint8_t* id) noexcept {
+  auto connect_fn = bootrom::lookup_func<bootrom::ConnectInternalFlashFn>(bootrom::kCodeConnectInternalFlash);
+  auto exit_xip_fn = bootrom::lookup_func<bootrom::FlashExitXipFn>(bootrom::kCodeFlashExitXip);
+  auto flush_fn = bootrom::lookup_func<bootrom::FlashFlushCacheFn>(bootrom::kCodeFlashFlushCache);
+  if (connect_fn == nullptr || exit_xip_fn == nullptr || flush_fn == nullptr) {
+    return false;
+  }
+
+  auto* cs_ctrl = reinterpret_cast<volatile std::uint32_t*>(regs::svd::kIoQspiBase + 0x0cu);
+  auto* status = reinterpret_cast<const volatile std::uint32_t*>(regs::svd::kSsiBase + 0x28u);
+  auto* data = reinterpret_cast<volatile std::uint32_t*>(regs::svd::kSsiBase + 0x60u);
+  constexpr auto kOutoverMask = std::uint32_t{0x3u} << 8u;
+  constexpr auto kOutoverLow = std::uint32_t{0x2u} << 8u;
+  constexpr auto kTxNotFull = std::uint32_t{1u} << 1u;
+  constexpr auto kRxNotEmpty = std::uint32_t{1u} << 3u;
+  constexpr auto kHeader = 5u;  // command + 4 dummy bytes
+  constexpr auto kTotal = kHeader + 8u;
+
+  cache_boot2();
+  SavedQspiState saved{};
+  save_qspi_state(saved);
+  asm volatile("" ::: "memory");
+
+  connect_fn();
+  exit_xip_fn();
+  *cs_ctrl = (*cs_ctrl & ~kOutoverMask) | kOutoverLow;
+  // 13 bytes fit in the 16-entry FIFOs, so sending cannot overrun the receive side.
+  auto sent = 0u;
+  auto received = 0u;
+  while (received < kTotal) {
+    if (sent < kTotal && (*status & kTxNotFull) != 0u) {
+      *data = sent == 0u ? kFlashReadUniqueIdCmd : 0u;
+      ++sent;
+    }
+    if ((*status & kRxNotEmpty) != 0u) {
+      const auto byte = static_cast<std::uint8_t>(*data);
+      if (received >= kHeader) {
+        id[received - kHeader] = byte;
+      }
+      ++received;
+    }
+  }
+  *cs_ctrl = *cs_ctrl & ~kOutoverMask;  // chip select back to the SSI
+  flush_fn();
+  reenter_xip_via_boot2();
+  restore_qspi_state(saved);
+  return true;
+}
+
 #endif
 
 }  // namespace flash_detail
@@ -183,6 +240,21 @@ class Flash {
       return std::unexpected(FlashError::RomLookupFailed);
     }
     return {};
+#else
+    return std::unexpected(FlashError::RomLookupFailed);
+#endif
+  }
+
+  // The flash chip's factory-programmed 64-bit ID, the usual stand-in for a board serial number (the RP2040 has none).
+  // Stops XIP like erase/program: core 1 must not be running from flash.
+  [[nodiscard]] std::expected<FlashUniqueId, FlashError> read_unique_id() const noexcept {
+#if defined(__arm__) || defined(__thumb__)
+    auto id = FlashUniqueId{};
+    ScopedIrqDisable irq_guard;
+    if (!flash_detail::unique_id_in_sram(id.data())) {
+      return std::unexpected(FlashError::RomLookupFailed);
+    }
+    return id;
 #else
     return std::unexpected(FlashError::RomLookupFailed);
 #endif

@@ -71,6 +71,7 @@ add_executable(consulate-rp2040-tests
   rp2040/TestSigning.cpp
   rp2040/TestSlotTable.cpp
   rp2040/TestWatchdogAndRtc.cpp
+  rp2040/TestSystem.cpp
   rp2040/TestFaultReport.cpp
   rp2040/TestMulticore.cpp
   rp2040/TestBusSlave.cpp
