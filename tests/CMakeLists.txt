@@ -57,6 +57,7 @@ add_executable(consulate-rp2040-tests
   rp2040/TestNvic.cpp
   rp2040/TestResets.cpp
   rp2040/TestClocks.cpp
+  rp2040/TestDividerInterp.cpp
   rp2040/TestSvdAndPeripherals.cpp
   rp2040/TestUsbDevice.cpp
   rp2040/TestUsbHost.cpp

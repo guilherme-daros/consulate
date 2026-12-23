@@ -16,7 +16,8 @@ document where the work is described. For what is already built see
 
 | Item | Where | Status |
 |------|-------|--------|
-| The remaining `pico-examples` parity phases: 1.2 divider and interpolators, 1.3 system info / flash unique ID / random numbers / double-tap BOOTSEL, 2.1-2.4 (DMA interrupts and sniffer, ADC with DMA, PIO helpers and `pioasm`, PWM capture and flash cache), 5.1-5.4 Pico W (board, CYW43439 transport, lwIP, BLE) | [../parity-roadmap.md](../parity-roadmap.md) | planned (how far 2.x got is not recorded there) |
+| The remaining `pico-examples` parity phases: 1.3 system info / flash unique ID / random numbers / double-tap BOOTSEL, 2.1-2.4 (DMA interrupts and sniffer, ADC with DMA, PIO helpers and `pioasm`, PWM capture and flash cache), 5.1-5.4 Pico W (board, CYW43439 transport, lwIP, BLE) | [../parity-roadmap.md](../parity-roadmap.md) | planned (how far 2.x got is not recorded there) |
+| Run `demo/interp` on a board (both commands should report 0 failures) | [../parity-roadmap.md](../parity-roadmap.md) (Phase 1.2) | implemented, not run on a board |
 | `multicore_lockout` and the function-pointer runner queue | [../parity-roadmap.md](../parity-roadmap.md) (Phase 1.1) | open |
 | Run the whole USB stack and the Track 4 demos on a board: I2C/SPI slave and bus scan, sensor and display drivers, USB HID/MSC/MIDI, USB host, the `cafe:xxxx` IDs and the bootloader-skipping re-attach. None of it has run on hardware | [../parity-roadmap.md](../parity-roadmap.md) (Phases 3 and 4), [../usb-ids.md](../usb-ids.md) | not started |
 | USB host known limits: a STALL on an interrupt endpoint is not reported, and a control-transfer error while a slot polls waits out a 50 ms deadline | [../parity-roadmap.md](../parity-roadmap.md) (Phase 4.2) | known limit |
