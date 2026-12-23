@@ -30,7 +30,7 @@ These blocks are entirely on-chip and only require register/HAL code against our
   - `hal::Divider`: typed wrappers for `SIO.DIV_UDIVIDEND`/`DIV_SDIVIDEND`, 8-cycle wait (or `DIV_CSR.READY` poll), returning `DivResult{quotient, remainder}` plus IRQ-safe save/restore guard.
   - `hal::Interp<0..1>`: lane 0/1 `CTRL` configuration (shift, mask, signed, cross-input, blend, clamp), `ACCUM`/`BASE` writes, and `PEEK`/`POP` reads.
 - **Deliverables:** `hal/Divider.hpp`, `hal/Interp.hpp`, host unit tests, `demo/interp/`.
-- **Status:** implemented and host-tested; `demo/interp` checks the results on a board and has not been run yet. The
+- **Status:** implemented, host-tested and verified on a Pico with `demo/interp`. The
   divider masks interrupts around each use instead of saving and restoring the hardware state.
 
 ### 1.3 System Info, Flash RUID, TRNG & Double-Tap BOOTSEL (`hal/System.hpp`, `hal/Flash.hpp`)
