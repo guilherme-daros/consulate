@@ -91,4 +91,16 @@ TEST(Rp2040DoubleTapTest, ResetInsideTheWindowIsReportedOnce) {
   EXPECT_EQ(waits, 1);
 }
 
+TEST(Rp2040DoubleTapTest, ArmedSlotIsTakenOnceAndDisarmedSlotNotAtAll) {
+  auto slot = rp2040::hal::DoubleTapSlot{};
+
+  rp2040::hal::arm_double_tap(slot);
+  EXPECT_TRUE(rp2040::hal::take_double_tap(slot));
+  EXPECT_FALSE(rp2040::hal::take_double_tap(slot));
+
+  rp2040::hal::arm_double_tap(slot);
+  rp2040::hal::disarm_double_tap(slot);
+  EXPECT_FALSE(rp2040::hal::take_double_tap(slot));
+}
+
 }  // namespace

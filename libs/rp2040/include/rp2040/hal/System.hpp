@@ -36,8 +36,10 @@ class System {
   using ResetRegs = regs::svd::VregAndChipReset<AtomicOps>;
   using RoscRegs = regs::svd::Rosc<AtomicOps>;
 
-  // ROSC reads folded into each random bit, to move away from the sampling clock.
+  // ROSC reads folded into each random bit, and the idle loop before each one (about 1 us at 125 MHz), so that
+  // consecutive reads are less alike.
   static constexpr unsigned kSamplesPerBit = 9u;
+  static constexpr unsigned kSampleSpacingLoops = 32u;
 
   constexpr System() noexcept
     requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
@@ -66,13 +68,16 @@ class System {
     };
   }
 
-  // 32 bits sampled from the ring oscillator, which must be running (it is after reset). Good for seeds and jitter; it
-  // is NOT a cryptographic random number generator.
+  // 32 bits sampled from the ring oscillator, which must be running (it is after reset). Takes about 0.3 ms. Their
+  // statistical quality has not been measured, and this is NOT a cryptographic random number generator.
   [[nodiscard]] std::uint32_t random_u32() const noexcept {
     auto value = std::uint32_t{0u};
     for (auto bit = 0u; bit < 32u; ++bit) {
       auto sample = false;
       for (auto i = 0u; i < kSamplesPerBit; ++i) {
+        for (auto spin = 0u; spin < kSampleSpacingLoops; ++spin) {
+          asm volatile("nop");
+        }
         sample ^= rosc_.randombit.template read<typename RoscRegs::Randombit::RandombitField>();
       }
       value = (value << 1u) | (sample ? 1u : 0u);
@@ -99,20 +104,37 @@ inline constexpr std::uint32_t kDoubleTapMagic = 0xd0b1e7a9u;
 
 extern "C" volatile DoubleTapSlot __double_tap_slot;
 
-// Returns true when the previous boot was still inside its window, i.e. this is the second of two quick resets.
-// Otherwise arms the slot, runs `wait_for_window` (a reset during it is the second tap), disarms and returns false.
-[[nodiscard]] inline bool detect_double_tap(volatile DoubleTapSlot& slot, auto&& wait_for_window) noexcept {
-  const auto armed = slot.magic == kDoubleTapMagic && slot.check == ~kDoubleTapMagic;
-  slot.magic = 0u;
-  slot.check = 0u;
-  if (armed) {
-    return true;
-  }
+// How long after a reset a second one counts as a double tap.
+inline constexpr std::uint32_t kDoubleTapWindowUs = 500'000u;
+
+inline void arm_double_tap(volatile DoubleTapSlot& slot) noexcept {
   slot.magic = kDoubleTapMagic;
   slot.check = ~kDoubleTapMagic;
-  wait_for_window();
+}
+
+inline void disarm_double_tap(volatile DoubleTapSlot& slot) noexcept {
   slot.magic = 0u;
   slot.check = 0u;
+}
+
+// Was the slot still armed by the boot before this one? Disarms it.
+[[nodiscard]] inline bool take_double_tap(volatile DoubleTapSlot& slot) noexcept {
+  const auto armed = slot.magic == kDoubleTapMagic && slot.check == ~kDoubleTapMagic;
+  disarm_double_tap(slot);
+  return armed;
+}
+
+// Returns true when the previous boot was still inside its window, i.e. this is the second of two quick resets.
+// Otherwise arms the slot, runs `wait_for_window` (a reset during it is the second tap), disarms and returns false.
+// A caller that has other work during the window uses the three functions above instead (the UART bootloader does).
+// A watchdog reboot inside the window looks the same as a tap: check Watchdog::caused_reboot() to rule it out.
+[[nodiscard]] inline bool detect_double_tap(volatile DoubleTapSlot& slot, auto&& wait_for_window) noexcept {
+  if (take_double_tap(slot)) {
+    return true;
+  }
+  arm_double_tap(slot);
+  wait_for_window();
+  disarm_double_tap(slot);
   return false;
 }
 

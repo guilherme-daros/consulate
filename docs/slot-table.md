@@ -73,6 +73,8 @@ power-up): GP14 low keeps the bootloader running; GP15 low boots the slot that i
 the table (no trial boot is spent, nothing is rolled back; the LED goes dark to show it was taken). If that slot holds no
 image the bootloader stays running instead.
 
+Two resets on RUN within half a second enter the ROM's BOOTSEL (UF2) mode.
+
 ## One image for either slot (`.rpimg`)
 
 Applications run in place from flash and are not position-independent, so a plain `.bin` only runs in the slot it was
