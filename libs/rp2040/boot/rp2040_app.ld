@@ -70,12 +70,17 @@ SECTIONS {
   /* HardFault record (rp2040/boot/FaultReport.hpp): a fixed 64-byte block at the top of the RAM this script uses
    * (0x2003FFC0), outside .data/.bss, so it survives the watchdog reset that follows a fault and every image
    * (bootloader and apps) finds it at the same address. The bootrom's boot2 area is higher up (0x20041F00). The stack
-   * grows down from just below the record. */
+   * grows down from below the double-tap slot. */
   __fault_slot = ORIGIN(RAM) + LENGTH(RAM) - 0x40;  /* 0x2003FFC0 */
   ASSERT(_ebss <= __fault_slot, "RAM is full: .data/.bss run into the fault record")
 
+  /* Double-tap marker (rp2040/hal/System.hpp): 8 bytes under the fault record that no startup code touches, so they
+   * survive a RUN-pin reset. */
+  __double_tap_slot = __fault_slot - 0x8;  /* 0x2003FFB8 */
+  ASSERT(_ebss <= __double_tap_slot, "RAM is full: .data/.bss run into the double-tap slot")
+
   /* Top of the stack (8-byte aligned per ARM AAPCS) */
-  _estack = __fault_slot;
+  _estack = __double_tap_slot;
 
   /DISCARD/ : {
     *(.ARM.exidx*)

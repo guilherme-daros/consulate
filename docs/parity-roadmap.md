@@ -33,7 +33,8 @@ These blocks are entirely on-chip and only require register/HAL code against our
 - **Status:** implemented, host-tested and verified on a Pico with `demo/interp`. The
   divider masks interrupts around each use instead of saving and restoring the hardware state.
 
-### 1.3 System Info, Flash RUID, TRNG & Double-Tap BOOTSEL (`hal/System.hpp`, `hal/Flash.hpp`)
+### 1.3 System Info, Flash RUID, TRNG & Double-Tap BOOTSEL (`hal/System.hpp`, `hal/Flash.hpp`) — implemented, validated on hardware
+> **Status:** `hal::System`, `Flash::read_unique_id()`, `detect_double_tap()` and `demo/system/` are in. The double-tap marker is in SRAM (`__double_tap_slot`), not `WATCHDOG.SCRATCH`, which a RUN-pin reset clears. A UART bootloader built before this change has its stack over that slot, so reflash it to use double-tap in a slot app. Still open: `.binary_info` and the unique ID as the USB serial number.
 - **Covers:** `system/unique_board_id`, `system/rand`, `system/boot_info`, `system/hello_double_tap`, `binary_info`
 - **Implementation:**
   - Extend `hal::Flash` with SRAM-resident `read_unique_id()` (QSPI `0x4B` command + 4 dummy bytes → 64-bit Winbond RUID) so USB serial descriptors can even expose each board's true hardware serial number.
