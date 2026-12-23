@@ -244,7 +244,10 @@ def _encode(source: _Source, line: int, text: str, symbols: dict) -> int:
     cur = _Cursor(_tokens(text), line, symbols)
     name = cur.take().lower()
     if name == ".word":
-        return cur.bounded(0, 0xFFFF, "instruction word")
+        value = cur.bounded(0, 0xFFFF, "instruction word")
+        if not cur.done():
+            raise PioError(line, f"unexpected '{cur.peek()}'")
+        return value
     if name not in _INSTRUCTIONS:
         raise PioError(line, f"'{name}' is not an instruction")
     word = _INSTRUCTIONS[name](cur)
