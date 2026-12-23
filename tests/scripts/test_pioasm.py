@@ -90,6 +90,15 @@ public here:
         self.assertEqual(words(source), [0xA042])
 
 
+class Directives(unittest.TestCase):
+    def test_word_is_emitted_as_written(self):
+        self.assertEqual(words(".program p\n .word 0x001f\n nop\n"), [0x001F, 0xA042])
+
+    def test_file_level_public_defines_reach_every_program(self):
+        programs = pioasm.assemble(".define public N 4\n.program a\n nop\n.program b\n nop\n")
+        self.assertEqual([program.public for program in programs], [{"N": 4}, {"N": 4}])
+
+
 class CommittedHeaders(unittest.TestCase):
     def test_i2s_header_is_current(self):
         source = ROOT / "libs" / "rp2040" / "pio" / "i2s.pio"
@@ -114,6 +123,11 @@ class Errors(unittest.TestCase):
         self.assert_error(".program p\n frob x\n", 2, "not an instruction")
         self.assert_error(".program p\n" + " nop\n" * 33, 1, "33 instructions")
         self.assert_error("nop\n", 1, ".program")
+        self.assert_error(".program p\n jmp 1\n", 2, "past the end")
+        self.assert_error(".program p\n.define A 1\n.define A 2\n nop\n", 3, "defined twice")
+        self.assert_error(".program p\n nop\n.wrap\n nop\n.wrap\n", 5, "twice")
+        self.assert_error(".program p\n.wrap_target\n.wrap_target\n nop\n", 3, "twice")
+        self.assert_error(".program p\n nop\n.origin 0\n", 3, "before the first instruction")
 
 
 class CommandLine(unittest.TestCase):

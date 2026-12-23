@@ -164,6 +164,7 @@ class I2s {
       return std::unexpected(drivers::BusError::InvalidArg);
     }
     stop();
+    initialised_ = false;
     cfg_ = cfg;
 
     const auto slot = cfg.bits == 16u ? 16u : 32u;

@@ -33,6 +33,7 @@ namespace {
 constexpr auto kSettleUs = std::uint64_t{500'000u};
 
 using Dma = rp2040::hal::DmaChannel<0>;
+using HwAdc = rp2040::hal::Adc<mmio::Rp2040AtomicOps>;
 using rp2040::hal::AdcInput;
 
 unsigned g_failures = 0u;
@@ -86,7 +87,7 @@ void run_temperature() {
   const auto out = std::span{g_samples}.first<1000>();
   const auto took = capture(out, 10'000u, AdcInput::TempSensor, 0u);
   check_range("time (us)", static_cast<std::int64_t>(took), 99'500, 100'500);
-  const auto temp = rp2040::hal::Adc<>::raw_to_temp_c_x10(static_cast<std::uint16_t>(average(out, 0u, 1u)));
+  const auto temp = HwAdc::raw_to_temp_c_x10(static_cast<std::uint16_t>(average(out, 0u, 1u)));
   check_range("temperature (tenths of C)", temp, 0, 600);
   io::println("temperature: {} failures", g_failures);
 }
@@ -95,7 +96,7 @@ void run_full_rate() {
   g_failures = 0u;
   const auto took = capture(g_samples, rp2040::hal::kAdcMaxSampleRate, AdcInput::Ch0, 0u);
   check_range("time (us)", static_cast<std::int64_t>(took), 8150, 8250);
-  const auto mv = rp2040::hal::Adc<>::raw_to_millivolts(static_cast<std::uint16_t>(average(g_samples, 0u, 1u)));
+  const auto mv = HwAdc::raw_to_millivolts(static_cast<std::uint16_t>(average(g_samples, 0u, 1u)));
   io::println("  GP26 average: {} mV", mv);
   io::println("full rate: {} failures", g_failures);
 }
@@ -105,9 +106,9 @@ void run_round_robin() {
   const auto out = std::span{g_samples}.first<1000>();
   const auto took = capture(out, 10'000u, AdcInput::Ch0, 0b10001u);
   check_range("time (us)", static_cast<std::int64_t>(took), 99'500, 100'500);
-  const auto mv = rp2040::hal::Adc<>::raw_to_millivolts(static_cast<std::uint16_t>(average(out, 0u, 2u)));
+  const auto mv = HwAdc::raw_to_millivolts(static_cast<std::uint16_t>(average(out, 0u, 2u)));
   io::println("  GP26 average: {} mV", mv);
-  const auto temp = rp2040::hal::Adc<>::raw_to_temp_c_x10(static_cast<std::uint16_t>(average(out, 1u, 2u)));
+  const auto temp = HwAdc::raw_to_temp_c_x10(static_cast<std::uint16_t>(average(out, 1u, 2u)));
   check_range("temperature from the odd samples (tenths of C)", temp, 0, 600);
   io::println("round robin: {} failures", g_failures);
 }

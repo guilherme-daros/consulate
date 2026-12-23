@@ -24,6 +24,12 @@ using DmaSniffMode = regs::svd::DmaSniffCtrlCalc;
 // Largest address ring: the address wraps on a 2^15 = 32 KiB boundary.
 inline constexpr unsigned kDmaMaxRingBits = 15u;
 
+namespace dma_detail {
+// The DMA reads and writes memory the compiler cannot see it touching. This keeps ordinary accesses to a buffer on the
+// right side of starting a transfer and of seeing it finish.
+inline void compiler_barrier() noexcept { asm volatile("" ::: "memory"); }
+}  // namespace dma_detail
+
 struct DmaConfig {
   DmaDataSize data_size = DmaDataSize::SizeWord;
   bool incr_read = true;
@@ -85,6 +91,7 @@ class DmaChannel {
 
   void configure(const DmaConfig& cfg, bool trigger = false) noexcept {
     const std::uint32_t ctrl_val = encode_ctrl(cfg);
+    dma_detail::compiler_barrier();
     if (trigger) {
       ch_reg_raw(3u)->write_raw(ctrl_val);  // CTRL_TRIG (+0x0c)
     } else {
@@ -105,11 +112,16 @@ class DmaChannel {
   }
 
   // MULTI_CHAN_TRIGGER acts on the 1 bits written, the same single store as a write-1-to-clear.
-  void trigger() noexcept { regs_->multi_chan_trigger.clear_flags_mask(kMask); }
+  void trigger() noexcept {
+    dma_detail::compiler_barrier();
+    regs_->multi_chan_trigger.clear_flags_mask(kMask);
+  }
 
   [[nodiscard]] bool is_busy() const noexcept {
     constexpr std::uint32_t kBusyMask = Regs::Ch0CtrlTrig::Busy::shifted_mask;
-    return (ch_reg_raw(3u)->read() & kBusyMask) != 0u;
+    const auto busy = (ch_reg_raw(3u)->read() & kBusyMask) != 0u;
+    dma_detail::compiler_barrier();
+    return busy;
   }
 
   template <typename WaitFn = void (*)()>
@@ -127,7 +139,8 @@ class DmaChannel {
   void abort() noexcept {
     regs_->chan_abort.clear_flags_mask(kMask);
     if constexpr (!std::is_same_v<AtomicOps, mmio::SimulatedRp2040AtomicOps>) {
-      while ((regs_->chan_abort.read() & kMask) != 0u) {
+      // CHAN_ABORT can clear while a transfer is still in flight (RP2040-E13), so wait for BUSY as well.
+      while ((regs_->chan_abort.read() & kMask) != 0u || is_busy()) {
       }
     }
   }
