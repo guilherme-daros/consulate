@@ -80,7 +80,7 @@ Finish the remaining hardware capabilities on peripherals whose base HALs alread
 
 ### 2.3 PIO Ergonomics & `pioasm` CMake Integration (`hal/Pio.hpp`, `cmake/pioasm.cmake`) — ✅ implemented (not run on a board yet)
 
-> **Status:** `scripts/pioasm` (standard-library assembler, matches the official `pioasm` on RP2040 programs), `cmake/pioasm.cmake`, the `PioStateMachine` additions, jump relocation in `load_program`, `demo/pio_blink/` and `demo/ws2812/`. The other `pio/*` examples are not ported.
+> **Status:** `scripts/pioasm` (standard-library assembler for a subset of the syntax; what it accepts it encodes as the official `pioasm` does), `cmake/pioasm.cmake`, the `PioStateMachine` additions, jump relocation in `load_program`, `demo/pio_blink/` and `demo/ws2812/`. The other `pio/*` examples are not ported.
 
 - **Covers:** `pio/hello_pio`, `pio/pio_blink`, `pio/ws2812`, `pio/uart_tx`, `pio/uart_rx`, `pio/uart_dma`, `pio/quadrature_encoder`, `pio/spi`, `pio/i2c`, `pio/logic_analyser`
 - **Implementation:**

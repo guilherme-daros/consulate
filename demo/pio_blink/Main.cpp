@@ -38,14 +38,16 @@ void blink(Sm& sm, std::uint8_t offset, std::uint32_t hz) {
   cfg.set_count = 1u;
   sm.configure(cfg, offset);
   sm.set_consecutive_pindirs(kPin, 1u, true);
+  sm.set_pins(kPin, 1u, false);
   Sm::take_pin(pin);
-  sm.set_enabled(true);
-  (void)sm.try_put(rp2040::board::pico::kDefaultSysClockHz / (2u * hz) - 3u);
+  sm.set_enabled(true);  // waits for the delay count with the pin low
 
+  // Start watching before the count goes in, or the first edge is over before the first look.
   const auto timer = rp2040::hal::Timer{};
-  const auto start = timer.now_us();
   auto was_high = pin.read_in();
   auto edges = std::uint32_t{0u};
+  const auto start = timer.now_us();
+  (void)sm.try_put(rp2040::board::pico::kDefaultSysClockHz / (2u * hz) - 3u);
   while (timer.now_us() - start < 1'000'000u) {
     const auto high = pin.read_in();
     edges += (high && !was_high) ? 1u : 0u;

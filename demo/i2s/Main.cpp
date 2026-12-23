@@ -103,7 +103,8 @@ void loopback(Audio& audio, std::uint8_t bits) {
   }
   const auto timer = rp2040::hal::Timer{};
   auto next = std::uint32_t{1u};
-  auto expected = std::uint32_t{0u};  // 0: the pattern has not arrived yet
+  auto expected = std::uint32_t{1u};
+  auto synced = false;  // silence comes back until the pattern arrives
   auto received = std::uint32_t{0u};
   auto wrong = std::uint32_t{0u};
   const auto begin = timer.now_us();
@@ -113,10 +114,8 @@ void loopback(Audio& audio, std::uint8_t bits) {
       continue;
     }
     for (const auto word : half->in) {
-      if (expected == 0u && word != 0u) {
-        expected = word;
-      }
-      if (expected != 0u) {
+      synced = synced || word != 0u;
+      if (synced) {
         wrong += word == expected ? 0u : 1u;
         expected = word + 1u;
         ++received;

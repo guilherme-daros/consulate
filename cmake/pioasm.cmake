@@ -11,9 +11,12 @@ set(CONSULATE_PIOASM "${CMAKE_CURRENT_LIST_DIR}/../scripts/pioasm")
 function(consulate_pio_header TARGET PIO_FILE)
   get_filename_component(PIO_PATH "${PIO_FILE}" ABSOLUTE)
   get_filename_component(PIO_NAME "${PIO_FILE}" NAME)
-  set(OUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/pio")
+  # Named after the file's full path and the calling directory, so two files with one name cannot be taken for each other.
+  string(MD5 KEY "${CMAKE_CURRENT_BINARY_DIR}|${PIO_PATH}")
+  string(SUBSTRING "${KEY}" 0 8 KEY)
+  set(OUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/pio/${KEY}")
   set(HEADER "${OUT_DIR}/${PIO_NAME}.hpp")
-  string(MAKE_C_IDENTIFIER "pio_header_${PIO_NAME}" GEN_TARGET)
+  string(MAKE_C_IDENTIFIER "pio_header_${PIO_NAME}_${KEY}" GEN_TARGET)
 
   # One generator per .pio file, however many targets include it.
   if(NOT TARGET ${GEN_TARGET})

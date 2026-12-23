@@ -35,6 +35,7 @@ constexpr auto kTimeoutUs = std::uint32_t{100'000u};
 
 using Data = rp2040::hal::DmaChannel<0>;
 using Control = rp2040::hal::DmaChannel<1>;
+using Sniffer = rp2040::hal::DmaSniffer<mmio::Rp2040AtomicOps>;
 
 unsigned g_failures = 0u;
 volatile std::uint32_t g_irqs = 0u;
@@ -91,26 +92,26 @@ void run_memory() {
   io::println("memory: {} failures", g_failures);
 }
 
-void sniff(const char* what, void (rp2040::hal::DmaSniffer<>::*enable)(unsigned) noexcept, std::uint32_t want) {
+void sniff(const char* what, void (Sniffer::*enable)(unsigned) noexcept, std::uint32_t want,
+           std::uint32_t mask = 0xffffffffu) {
   static constexpr char kText[] = "123456789";
   static auto sink = std::array<std::uint8_t, 9>{};
   auto dma = Data{};
-  auto sniffer = rp2040::hal::DmaSniffer<>{};
+  auto sniffer = Sniffer{rp2040::regs::svd::dma()};
   auto cfg = Data::default_config();
   cfg.data_size = rp2040::hal::DmaDataSize::SizeByte;
   cfg.sniff = true;
   (sniffer.*enable)(Data::kChannel);
   dma.start_transfer(address_of(kText), address_of(sink.data()), sink.size(), cfg);
   (void)wait_for([&] { return !dma.is_busy(); });
-  check(what, sniffer.result(), want);
+  check(what, sniffer.result() & mask, want);
   sniffer.disable();
 }
 
 void run_sniffer() {
   g_failures = 0u;
-  using Sniffer = rp2040::hal::DmaSniffer<>;
   sniff("CRC-32", &Sniffer::enable_crc32, 0xcbf43926u);
-  sniff("CRC-16/CCITT", &Sniffer::enable_crc16_ccitt, 0x29b1u);
+  sniff("CRC-16/CCITT", &Sniffer::enable_crc16_ccitt, 0x29b1u, 0xffffu);
   sniff("sum", &Sniffer::enable_sum, 477u);
   io::println("sniffer: {} failures", g_failures);
 }

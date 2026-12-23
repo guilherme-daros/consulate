@@ -1,9 +1,11 @@
 """A PIO assembler for the RP2040, standard library only.
 
-Reads the .pio syntax of pico-sdk's pioasm (RP2040 subset) and writes a C++23 header of constexpr instruction arrays and
+Reads a subset of the .pio syntax of pico-sdk's pioasm (RP2040 only) and writes a C++23 header of constexpr instruction arrays and
 rp2040::hal::PioProgram descriptions. Supported: .pio_version 0, .program, .define [public], .origin, .side_set N [opt] [pindirs],
 .wrap_target, .wrap, .word, labels, every RP2040 instruction, `side` and `[delay]`. Code blocks for other outputs
 (`% c-sdk { ... %}`) and comments are skipped.
+What it accepts it encodes as pioasm does; some pioasm syntax is not supported (`<<`, an omitted `wait` polarity, `.fifo`,
+`.clock_div` and the other PIO version 1 directives, among others).
 """
 
 import re
@@ -37,9 +39,10 @@ class _Source:
     defines: dict
     labels: dict = field(default_factory=dict)
     lines: list = field(default_factory=list)  # (line number, text) of each instruction
+    seen: set = field(default_factory=set)  # directives allowed once
 
 
-_TOKEN = re.compile(r"\s*(::|!=|--|0x[0-9a-fA-F]+|0b[01]+|\d+|[A-Za-z_]\w*|.)")
+_TOKEN = re.compile(r"\s*(::|!=|--|0x[0-9a-fA-F]+|0b[01]+|\d+|\.?[A-Za-z_]\w*|.)")
 
 
 def _tokens(text: str) -> list:
@@ -245,6 +248,8 @@ def _encode(source: _Source, line: int, text: str, symbols: dict) -> int:
     if name not in _INSTRUCTIONS:
         raise PioError(line, f"'{name}' is not an instruction")
     word = _INSTRUCTIONS[name](cur)
+    if name == "jmp" and (word & 0x1F) >= len(source.lines):
+        raise PioError(line, f"jump target {word & 0x1F} is past the end of the program")
 
     side = None
     delay = 0
@@ -282,6 +287,7 @@ def assemble(text: str) -> list:
     """Assembles a .pio source into its programs."""
     sources: list = []
     global_defines: dict = {}
+    global_public: dict = {}
     current = None
 
     # First pass: directives and labels, so that jumps can look ahead.
@@ -314,8 +320,12 @@ def assemble(text: str) -> list:
             value = cur.value()
             if not cur.done():
                 raise PioError(number, f"unexpected '{cur.peek()}'")
+            if parts[0] in (global_defines if current is None else current.defines):
+                raise PioError(number, f"'{parts[0]}' is defined twice")
             if current is None:
                 global_defines[parts[0]] = value
+                if public:
+                    global_public[parts[0]] = value
             else:
                 current.defines[parts[0]] = value
                 if public:
@@ -341,10 +351,18 @@ def assemble(text: str) -> list:
             if program.sideset_bits + program.sideset_optional > 5:
                 raise PioError(number, "side-set and its enable bit take at most 5 bits")
         elif directive == ".origin":
+            if current.lines:
+                raise PioError(number, ".origin comes before the first instruction")
             program.origin = cursor(line[len(words[0]) :]).bounded(0, 31, "origin")
         elif directive == ".wrap_target":
+            if "wrap_target" in current.seen:
+                raise PioError(number, ".wrap_target appears twice")
+            current.seen.add("wrap_target")
             program.wrap_target = len(current.lines)
         elif directive == ".wrap":
+            if "wrap" in current.seen:
+                raise PioError(number, ".wrap appears twice")
+            current.seen.add("wrap")
             if not current.lines:
                 raise PioError(number, ".wrap needs an instruction before it")
             program.wrap = len(current.lines) - 1
@@ -376,6 +394,7 @@ def assemble(text: str) -> list:
             raise PioError(program.line, ".wrap_target must come before .wrap")
         symbols = {**global_defines, **source.defines, **source.labels}
         program.instructions = [_encode(source, number, line, symbols) for number, line in source.lines]
+        program.public = {**global_public, **program.public}
     return [source.program for source in sources]
 
 
