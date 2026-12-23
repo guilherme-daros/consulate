@@ -177,8 +177,8 @@ class Adc {
     return *this;
   }
 
-  // Bit n enables input n; in free-running mode the ADC then takes them in turn, starting from the selected one. 0 turns
-  // round robin off.
+  // Bit n enables input n; in free-running mode the ADC then takes them in turn, starting from the selected one. 0
+  // turns round robin off.
   Adc& set_round_robin(std::uint8_t input_mask) noexcept {
     regs_.cs.modify(Regs::Cs::RRobin::value(input_mask & 0x1fu));
     return *this;
@@ -194,9 +194,7 @@ class Adc {
   }
 
   // The FIFO's address, the DMA source for capture.
-  [[nodiscard]] std::uintptr_t fifo_data_addr() const noexcept {
-    return reinterpret_cast<std::uintptr_t>(&regs_.fifo);
-  }
+  [[nodiscard]] std::uintptr_t fifo_data_addr() const noexcept { return reinterpret_cast<std::uintptr_t>(&regs_.fifo); }
 
   Regs& regs() noexcept { return regs_; }
   const Regs& regs() const noexcept { return regs_; }

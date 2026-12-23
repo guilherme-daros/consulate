@@ -55,6 +55,7 @@ add_executable(consulate-rp2040-tests
   rp2040/TestPwm.cpp
   rp2040/TestAdc.cpp
   rp2040/TestDmaAdc.cpp
+  rp2040/TestPio.cpp
   rp2040/TestNvic.cpp
   rp2040/TestResets.cpp
   rp2040/TestClocks.cpp
@@ -139,6 +140,7 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
   add_test(NAME scripts.rpimg COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_rpimg.py")
   add_test(NAME scripts.signing COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_signing.py")
+  add_test(NAME scripts.pioasm COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_pioasm.py")
   add_test(NAME scripts.ui COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_ui.py")
   add_test(NAME scripts.attach_serial COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_attach_serial.py")
   add_test(NAME scripts.flash_uf2 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_flash_uf2.py")
