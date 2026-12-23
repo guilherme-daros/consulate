@@ -269,6 +269,16 @@ def wait_for_tty(before: set[str], timeout_s: float) -> str | None:
         time.sleep(0.2)
 
 
+def wait_for_access(path: str, timeout_s: float = 2.0) -> bool:
+    """A new device node is root-only until udev gives it to its group: give udev a moment before calling it denied."""
+    deadline = time.monotonic() + timeout_s
+    while not os.access(path, os.R_OK | os.W_OK):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+    return True
+
+
 def wait_for_device(
     usbipd: str,
     busid: str | None,
@@ -314,7 +324,7 @@ def attach_device(usbipd: str, dev: UsbDevice, allow_uac: bool = True, tty_timeo
             return None
         already = " (was already attached)" if dev.attached else ""
         step.ok(f"{log.value(dev.busid)} -> {log.value(tty)} " + log.dim(f"({dev.description}){already}"), took=not dev.attached)
-    if not os.access(tty, os.R_OK | os.W_OK):
+    if not wait_for_access(tty):
         log.warn(
             f"the current user cannot read and write {tty}",
             f"quick fix: sudo chmod a+rw {tty}\npermanent: sudo usermod -aG dialout $USER (then restart WSL)".replace("\n", "\n        "),
