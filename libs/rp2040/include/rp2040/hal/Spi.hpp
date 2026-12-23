@@ -191,6 +191,9 @@ class Spi {
     return result;
   }
 
+  // The data register, as a DMA source or destination (DmaDreq::Spi0Tx/Rx, Spi1Tx/Rx). init() leaves DMA requests on.
+  [[nodiscard]] std::uintptr_t data_reg_addr() const noexcept { return reinterpret_cast<std::uintptr_t>(&regs_.sspdr); }
+
   void deinit() noexcept { regs_.sspcr1.template clear<typename Regs::Sspcr1::Sse>(); }
 
   void set_loopback(bool enable) noexcept { regs_.sspcr1.modify(Regs::Sspcr1::Lbm::value(enable)); }

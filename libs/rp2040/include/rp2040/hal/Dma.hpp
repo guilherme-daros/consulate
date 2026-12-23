@@ -17,6 +17,13 @@ inline constexpr unsigned kDmaChannelCount = 12u;
 using DmaDataSize = regs::svd::DmaCh0CtrlTrigDataSize;
 using DmaDreq = regs::svd::DmaCh0CtrlTrigTreqSel;
 
+// What the sniffer computes over the data of the one channel it watches (SNIFF_CTRL.CALC). The `Reflected` variants
+// feed each byte in bit-reversed, which is what the common file and network CRCs do.
+using DmaSniffMode = regs::svd::DmaSniffCtrlCalc;
+
+// Largest address ring: the address wraps on a 2^15 = 32 KiB boundary.
+inline constexpr unsigned kDmaMaxRingBits = 15u;
+
 struct DmaConfig {
   DmaDataSize data_size = DmaDataSize::SizeWord;
   bool incr_read = true;
@@ -26,6 +33,11 @@ struct DmaConfig {
   bool high_priority = false;
   bool irq_quiet = false;
   bool byte_swap = false;
+  // Address ring: when not 0, one of the two addresses wraps on a 2^ring_bits byte boundary, so the buffer there must be
+  // that size and aligned to it. `ring_write` picks the write address, otherwise the read address wraps.
+  unsigned ring_bits = 0u;
+  bool ring_write = false;
+  bool sniff = false;  // let DmaSniffer see this channel's data
 };
 
 template <unsigned Channel, typename AtomicOps = mmio::Rp2040AtomicOps>
@@ -119,17 +131,54 @@ class DmaChannel {
     }
   }
 
-  void set_irq0_enabled(bool enable) noexcept {
+  // Clears the channel's enable bit: a transfer in progress pauses, and a chain trigger no longer starts it. Disable
+  // both channels of a chained pair before aborting them, or one can restart the other.
+  void disable() noexcept { ch_reg_raw(4u)->write_raw(0u); }
+
+  // Completion interrupts. The DMA has two lines (DMA_IRQ_0 and DMA_IRQ_1), and each channel picks which of them it
+  // raises. A pending flag stays until cleared, so the handler must call clear_irq().
+  template <unsigned IrqIndex = 0u>
+  void set_irq_enabled(bool enable) noexcept {
+    static_assert(IrqIndex < 2u, "The RP2040 DMA has two interrupt lines");
+    auto& inte = [this]() -> auto& {
+      if constexpr (IrqIndex == 0u) {
+        return regs_->inte0;
+      } else {
+        return regs_->inte1;
+      }
+    }();
     if (enable) {
-      regs_->inte0.set_mask(kMask);
+      inte.set_mask(kMask);
     } else {
-      regs_->inte0.clear_mask(kMask);
+      inte.clear_mask(kMask);
     }
   }
 
-  [[nodiscard]] bool irq0_pending() const noexcept { return (regs_->ints0.read() & kMask) != 0u; }
+  template <unsigned IrqIndex = 0u>
+  [[nodiscard]] bool irq_pending() const noexcept {
+    static_assert(IrqIndex < 2u, "The RP2040 DMA has two interrupt lines");
+    if constexpr (IrqIndex == 0u) {
+      return (regs_->ints0.read() & kMask) != 0u;
+    } else {
+      return (regs_->ints1.read() & kMask) != 0u;
+    }
+  }
 
-  void ack_irq0() noexcept { regs_->ints0.clear_flags_mask(kMask); }
+  template <unsigned IrqIndex = 0u>
+  void clear_irq() noexcept {
+    static_assert(IrqIndex < 2u, "The RP2040 DMA has two interrupt lines");
+    if constexpr (IrqIndex == 0u) {
+      regs_->ints0.clear_flags_mask(kMask);
+    } else {
+      regs_->ints1.clear_flags_mask(kMask);
+    }
+  }
+
+  // Where another channel writes to reprogram this one (control blocks): a write to the first starts a transfer from the
+  // address written; writing 0 there does not start it, which ends a list of blocks.
+  [[nodiscard]] std::uintptr_t read_addr_trigger_reg() const noexcept {
+    return reinterpret_cast<std::uintptr_t>(ch_reg_raw(15u));
+  }
 
   [[nodiscard]] bool owns_channel() const noexcept { return regs_ != nullptr; }
 
@@ -146,6 +195,9 @@ class DmaChannel {
     v |= Ctrl::TreqSel::value(cfg.dreq).shifted();
     v |= Ctrl::IrqQuiet::value(cfg.irq_quiet).shifted();
     v |= Ctrl::Bswap::value(cfg.byte_swap).shifted();
+    v |= Ctrl::RingSize::value(static_cast<regs::svd::DmaCh0CtrlTrigRingSize>(cfg.ring_bits & 0xfu)).shifted();
+    v |= Ctrl::RingSel::value(cfg.ring_write).shifted();
+    v |= Ctrl::SniffEn::value(cfg.sniff).shifted();
     return v;
   }
 
@@ -156,6 +208,49 @@ class DmaChannel {
   }
 
   Regs* regs_{nullptr};
+};
+
+// The DMA's one checksum unit: it watches the data of a single channel (whose DmaConfig has `sniff` set) and
+// accumulates into SNIFF_DATA as the transfer runs.
+template <typename AtomicOps = mmio::Rp2040AtomicOps>
+class DmaSniffer {
+ public:
+  using Regs = regs::svd::Dma<AtomicOps>;
+  using Ctrl = typename Regs::SniffCtrl;
+
+  constexpr DmaSniffer() noexcept
+    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+      : regs_(regs::svd::dma()) {}
+
+  constexpr explicit DmaSniffer(Regs& regs) noexcept : regs_(regs) {}
+
+  // Watches `channel`, starting from `seed`. `reverse_out` and `invert_out` change what result() reads, not what is
+  // accumulated.
+  void enable(unsigned channel, DmaSniffMode mode, std::uint32_t seed, bool reverse_out = false,
+              bool invert_out = false) noexcept {
+    regs_.sniff_data.write_raw(seed);
+    regs_.sniff_ctrl.write_raw(Ctrl::En::value(true).shifted() | Ctrl::Dmach::value(channel & 0xfu).shifted() |
+                               Ctrl::Calc::value(mode).shifted() | Ctrl::OutRev::value(reverse_out).shifted() |
+                               Ctrl::OutInv::value(invert_out).shifted());
+  }
+
+  // The CRC-32 of zip, PNG and Ethernet. Use byte transfers to get the same value as software over the same bytes.
+  void enable_crc32(unsigned channel) noexcept {
+    enable(channel, DmaSniffMode::Crc32r, 0xffffffffu, /*reverse_out=*/true, /*invert_out=*/true);
+  }
+
+  // CRC-16/CCITT-FALSE: polynomial 0x1021, seed 0xffff, nothing reversed. Byte transfers, as above.
+  void enable_crc16_ccitt(unsigned channel) noexcept { enable(channel, DmaSniffMode::Crc16, 0xffffu); }
+
+  // Plain 32-bit sum of the transferred items.
+  void enable_sum(unsigned channel) noexcept { enable(channel, DmaSniffMode::Sum, 0u); }
+
+  [[nodiscard]] std::uint32_t result() const noexcept { return regs_.sniff_data.read(); }
+
+  void disable() noexcept { regs_.sniff_ctrl.write_raw(0u); }
+
+ private:
+  Regs& regs_;
 };
 
 }  // namespace rp2040::hal
