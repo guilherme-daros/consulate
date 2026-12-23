@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 os.environ.pop("FORCE_COLOR", None)  # the scripts are run in a pipe: plain lines, whatever the machine sets
 os.environ["NO_COLOR"] = "1"
@@ -16,6 +17,9 @@ os.environ["NO_COLOR"] = "1"
 ROOT = Path(__file__).resolve().parents[2]
 ATTACH = ROOT / "scripts" / "attach-serial"
 USBIPD_FALLBACK = "/mnt/c/Program Files/usbipd-win/usbipd.exe"
+
+sys.path.insert(0, str(ROOT / "scripts" / "internal"))
+import wsl_usb  # noqa: E402
 
 FAKE_USBIPD = """#!/usr/bin/env python3
 import json, os, sys
@@ -31,6 +35,17 @@ elif sys.argv[1] == "attach":
     print("usbipd: error: Failed to attach device with busid '2-2'.", file=sys.stderr)
     sys.exit(1)
 """
+
+
+class WaitForAccess(unittest.TestCase):
+    def test_permissions_that_arrive_late_are_not_reported_as_denied(self):
+        with mock.patch.object(wsl_usb.os, "access", side_effect=[False, False, True]) as access:
+            self.assertTrue(wsl_usb.wait_for_access("/dev/ttyACM0", timeout_s=5.0))
+        self.assertEqual(access.call_count, 3)
+
+    def test_permissions_that_never_arrive_are_denied(self):
+        with mock.patch.object(wsl_usb.os, "access", return_value=False):
+            self.assertFalse(wsl_usb.wait_for_access("/dev/ttyACM0", timeout_s=0.2))
 
 
 class AttachSerial(unittest.TestCase):
