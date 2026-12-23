@@ -49,7 +49,7 @@ This document tracks how `consulate`'s standalone bare-metal C++23 RP2040 librar
 
 `low_power` (sleep and pin-woken dormant) is covered by `hal/LowPower.hpp` and `demo/low_power/`, verified on a Pico (current draw not measured).
 
-`divider` and `interp` are covered by `hal/Divider.hpp`, `hal/Interp.hpp` and `demo/interp/`, not yet run on a board.
+`divider` and `interp` are covered by `hal/Divider.hpp`, `hal/Interp.hpp` and `demo/interp/`, verified on a Pico.
 
 ## 3. Not Yet Supported on RP2040 (Future Roadmap Candidates)
 

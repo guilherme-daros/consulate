@@ -1,5 +1,6 @@
 // The SIO hardware divider and interpolators. Ordinary divisions are checked against the same sum done in software, the
-// rest against the values the datasheet (or the HAL header) gives.
+// rest against fixed values: the datasheet's interpolator behaviour, and what hal/Divider.hpp says about division by
+// zero and INT32_MIN / -1 (confirmed on a Pico).
 //   [d] unsigned and signed division, including by zero and INT32_MIN / -1
 //   [i] interpolators: accumulate, shift and mask, sign extension, blend (INTERP0) and clamp (INTERP1)
 // Every line ends in ok or FAIL, and each command finishes with the number of failures.

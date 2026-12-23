@@ -31,7 +31,8 @@ struct InterpLane {
   std::uint8_t shift = 0u;      // right shift, 0..31
   std::uint8_t mask_lsb = 0u;   // lowest bit kept, 0..31
   std::uint8_t mask_msb = 31u;  // highest bit kept, 0..31
-  // Sign-extend from mask_msb. It also makes clamping (lane 0's flag) and blending (lane 1's flag) compare as signed.
+  // Sign-extend from mask_msb. It also makes clamping compare as signed (lane 0's flag) and blending treat BASE0 and
+  // BASE1 as signed (lane 1's flag).
   bool is_signed = false;
   bool cross_input = false;     // take the other lane's accumulator as input
   bool cross_result = false;    // on pop, write the other lane's result to this accumulator
