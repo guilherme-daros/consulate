@@ -19,6 +19,40 @@ struct NoOpWait {
 };
 }  // namespace adc_detail
 
+// The ADC runs from clk_adc, 48 MHz after the standard bring-up, and one conversion takes 96 of those cycles.
+inline constexpr std::uint32_t kAdcClockHz = 48'000'000u;
+inline constexpr std::uint32_t kAdcCyclesPerSample = 96u;
+inline constexpr std::uint32_t kAdcMaxSampleRate = kAdcClockHz / kAdcCyclesPerSample;  // 500 ksps
+
+// DIV: in free-running mode a conversion starts every (1 + integer + frac/256) clk_adc cycles.
+struct AdcClockDivider {
+  std::uint16_t integer = 0u;
+  std::uint8_t frac = 0u;
+};
+
+// The divider closest to `rate_hz` samples per second (across all inputs when round robin is on). Rates of 500 ksps and
+// above mean back-to-back conversions; the slowest the divider reaches is about 733 samples per second.
+[[nodiscard]] constexpr AdcClockDivider adc_divider_for_rate(std::uint32_t rate_hz) noexcept {
+  if (rate_hz >= kAdcMaxSampleRate) {
+    return {};
+  }
+  const auto rate = rate_hz == 0u ? std::uint64_t{1u} : std::uint64_t{rate_hz};
+  const auto period_q8 = (std::uint64_t{kAdcClockHz} * 256u + rate / 2u) / rate;
+  const auto div_q8 = period_q8 - 256u;
+  if (div_q8 > 0xffffffu) {
+    return {.integer = 0xffffu, .frac = 0xffu};
+  }
+  return {.integer = static_cast<std::uint16_t>(div_q8 >> 8u), .frac = static_cast<std::uint8_t>(div_q8 & 0xffu)};
+}
+
+// The four-entry sample FIFO, which DMA reads in free-running capture.
+struct AdcFifoConfig {
+  bool shift_8bit = false;  // drop to 8 bits, for byte-wide DMA
+  bool dreq = true;         // raise DmaDreq::Adc while the FIFO holds `threshold` samples
+  std::uint8_t threshold = 1u;
+  bool err_bit = false;  // flag a failed conversion in bit 15 of the sample
+};
+
 // RP2040 12-bit SAR ADC driver (channels 0..3 on GP26..GP29 + channel 4 temp sensor).
 template <typename AtomicOps = mmio::Rp2040AtomicOps>
 class Adc {
@@ -97,6 +131,71 @@ class Adc {
     const std::int64_t uv = (static_cast<std::int64_t>(raw) * static_cast<std::int64_t>(vref_mv) * 1000) / 4096;
     const std::int64_t delta_x10 = ((uv - 706'000) * 10) / 1721;
     return static_cast<std::int32_t>(270 - delta_x10);
+  }
+
+  // --- FIFO and free-running capture ---
+
+  Adc& enable_fifo(const AdcFifoConfig& cfg = {}) noexcept {
+    using Fcs = typename Regs::Fcs;
+    // Writing the whole register also clears the sticky UNDER and OVER flags.
+    regs_.fcs.write_raw(Fcs::En::value(true).shifted() | Fcs::Shift::value(cfg.shift_8bit).shifted() |
+                        Fcs::Err::value(cfg.err_bit).shifted() | Fcs::DreqEn::value(cfg.dreq).shifted() |
+                        Fcs::Thresh::value(cfg.threshold & 0xfu).shifted() | Fcs::Under::value(true).shifted() |
+                        Fcs::Over::value(true).shifted());
+    return *this;
+  }
+
+  Adc& disable_fifo() noexcept {
+    regs_.fcs.write_raw(0u);
+    return *this;
+  }
+
+  [[nodiscard]] unsigned fifo_level() const noexcept {
+    return static_cast<unsigned>(regs_.fcs.template read<typename Regs::Fcs::Level>());
+  }
+
+  // True once a sample has been lost because the FIFO was full: capture was not being drained fast enough.
+  [[nodiscard]] bool fifo_overflowed() const noexcept { return regs_.fcs.template read<typename Regs::Fcs::Over>(); }
+
+  // Pops one sample; only meaningful when fifo_level() is not 0.
+  [[nodiscard]] std::uint16_t fifo_get() noexcept { return static_cast<std::uint16_t>(regs_.fifo.read()); }
+
+  // Waits for a conversion in progress to end, then empties the FIFO. Stop free running first.
+  template <typename OnWait = adc_detail::NoOpWait>
+  Adc& fifo_drain(OnWait&& on_wait = {}) noexcept {
+    while (!regs_.cs.template read<typename Regs::Cs::Ready>()) {
+      on_wait();
+    }
+    while (!regs_.fcs.template read<typename Regs::Fcs::Empty>()) {
+      static_cast<void>(regs_.fifo.read());
+    }
+    return *this;
+  }
+
+  Adc& set_clkdiv(AdcClockDivider div) noexcept {
+    regs_.div.write(Regs::Div::Int::value(div.integer), Regs::Div::Frac::value(div.frac));
+    return *this;
+  }
+
+  // Bit n enables input n; in free-running mode the ADC then takes them in turn, starting from the selected one. 0 turns
+  // round robin off.
+  Adc& set_round_robin(std::uint8_t input_mask) noexcept {
+    regs_.cs.modify(Regs::Cs::RRobin::value(input_mask & 0x1fu));
+    return *this;
+  }
+
+  Adc& run_free_running(bool run) noexcept {
+    if (run) {
+      regs_.cs.template set<typename Regs::Cs::StartMany>();
+    } else {
+      regs_.cs.template clear<typename Regs::Cs::StartMany>();
+    }
+    return *this;
+  }
+
+  // The FIFO's address, the DMA source for capture.
+  [[nodiscard]] std::uintptr_t fifo_data_addr() const noexcept {
+    return reinterpret_cast<std::uintptr_t>(&regs_.fifo);
   }
 
   Regs& regs() noexcept { return regs_; }
