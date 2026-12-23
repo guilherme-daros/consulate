@@ -10,8 +10,10 @@
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/hal/Resets.hpp"
+#include "rp2040/hal/System.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Uart.hpp"
+#include "rp2040/hal/Watchdog.hpp"
 #include "rp2040/usb/UsbSerial.hpp"
 
 #if defined(CONSULATE_BOOT_SIGNING)
@@ -36,6 +38,7 @@
 //   - Hardware UART0 (GP0 TX / GP1 RX @ 115200 8N1)
 //
 // Controls & LED:
+//   RUN (Pin 30) -> Pull LOW twice within half a second to enter the ROM's BOOTSEL (UF2) mode
 //   GP14 (Pin 19) -> Optional: pull LOW to force bootloader mode indefinitely
 //   GP15 (Pin 20) -> Pull LOW at any point of the 3s window to boot the slot that is NOT active, once, without
 //                    changing the table (the LED goes dark to confirm it); if that slot is empty, stay in the
@@ -116,6 +119,8 @@ struct BootloaderActions {
 
   [[noreturn]] void boot_app(std::uintptr_t app_xip_base) const noexcept {
     led.off();
+    // The app must not find our marker and take its own start for a second tap.
+    rp2040::hal::disarm_double_tap(rp2040::hal::__double_tap_slot);
     // Cleanly tear down USB and UART0 so the loaded app sees a fresh hardware state
     // and the host observes a clean USB detach before the app re-enumerates (if it uses USB).
     rp2040::hal::Nvic{}.disable<rp2040::hal::Irq::UsbCtrl>();
@@ -125,6 +130,7 @@ struct BootloaderActions {
 
   [[noreturn]] void enter_bootsel() const noexcept {
     led.off();
+    rp2040::hal::disarm_double_tap(rp2040::hal::__double_tap_slot);
     rp2040::hal::Nvic{}.disable<rp2040::hal::Irq::UsbCtrl>();
     rp2040::hal::Resets{}.reset_block<rp2040::hal::ResetBlock::UsbCtrl, rp2040::hal::ResetBlock::Uart0>();
     rp2040::hal::bootrom::reset_usb_boot();
@@ -239,6 +245,15 @@ struct BootloaderStateMachine {
 }  // namespace
 
 int main() {
+  // Double tap on RUN: the boot before this one was reset while the marker was still armed. A watchdog reboot is not a
+  // tap. The window is closed from the main loop, so it costs no boot time.
+  if (rp2040::hal::take_double_tap(rp2040::hal::__double_tap_slot) && !rp2040::hal::Watchdog{}.caused_reboot()) {
+    rp2040::hal::bootrom::reset_usb_boot(1u << rp2040::board::pico::kLedPin);
+  }
+  rp2040::hal::arm_double_tap(rp2040::hal::__double_tap_slot);
+  const auto tap_deadline_us = rp2040::hal::Timer{}.now_us() + rp2040::hal::kDoubleTapWindowUs;
+  auto tap_window_open = true;
+
   auto led = rp2040::board::pico::OnboardLed{};
   led.init(/*initial_on=*/true);
 
@@ -298,6 +313,11 @@ int main() {
       if (!frame.has_error()) {
         sm.process_event(SmDef::UartByte{frame.data});
       }
+    }
+
+    if (tap_window_open && timer.now_us() >= tap_deadline_us) {
+      rp2040::hal::disarm_double_tap(rp2040::hal::__double_tap_slot);
+      tap_window_open = false;
     }
 
     sm.process_event(SmDef::Tick{timer.now_us()});

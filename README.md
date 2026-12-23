@@ -58,7 +58,7 @@ consulate/
 │       ├── include/rp2040/
 │       │   ├── AddressMap.hpp, PinMap.hpp
 │       │   ├── regs/          # Hand-written + 31 SVD-generated peripheral maps
-│       │   ├── hal/           # Adc, Bootrom, Clocks, Dma, Flash, Gpio, CorePark, Divider, Interp, I2s, I2c, I2cSlaveMemEngine, LowPower, Multicore, NativeI2c, NativeSpi, NativeUart, Nvic, Pio, PioProgram, Pwm, Resets, Rtc, Spi, SpinLock, Timer, Uart, UsbDevice, UsbHost, Watchdog
+│       │   ├── hal/           # Adc, Bootrom, Clocks, Dma, Flash, Gpio, CorePark, Divider, Interp, I2s, I2c, I2cSlaveMemEngine, LowPower, Multicore, NativeI2c, NativeSpi, NativeUart, Nvic, Pio, PioProgram, Pwm, Resets, Rtc, Spi, SpinLock, System, Timer, Uart, UsbDevice, UsbHost, Watchdog
 │       │   ├── usb/           # Host-testable HidProtocol, MscRamDisk, MidiProtocol
 │       │   ├── boot/          # UartBootProtocol, SlotTable, OtaUpdate, Ed25519, Signing
 │       │   └── board/         # Pico.hpp
@@ -113,7 +113,7 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 # Two application slots: slot A (0x10010000) and slot B (0x10108000), 992 KB each. One relocatable <Name>App.rpimg
 # installs into either. A slot table in flash (0x1000C000) remembers which slot boots and in which state each slot is
 # (GP14 low keeps the bootloader running; GP15 low boots the *inactive* slot once; either can be shorted at any point
-# of the 3 s boot window).
+# of the 3 s boot window). Two quick resets on RUN enter BOOTSEL.
 ./scripts/flash --attach --wait --monitor output/ShellApp.rpimg   # goes to the slot that is not running
 # The safe update is a trial: the app has 3 boots to confirm itself, otherwise the bootloader boots the old slot again.
 ./scripts/flash --attach --wait --monitor output/ShellApp.rpimg --trial

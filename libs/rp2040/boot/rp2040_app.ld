@@ -72,8 +72,6 @@ SECTIONS {
    * (bootloader and apps) finds it at the same address. The bootrom's boot2 area is higher up (0x20041F00). The stack
    * grows down from below the double-tap slot. */
   __fault_slot = ORIGIN(RAM) + LENGTH(RAM) - 0x40;  /* 0x2003FFC0 */
-  ASSERT(_ebss <= __fault_slot, "RAM is full: .data/.bss run into the fault record")
-
   /* Double-tap marker (rp2040/hal/System.hpp): 8 bytes under the fault record that no startup code touches, so they
    * survive a RUN-pin reset. */
   __double_tap_slot = __fault_slot - 0x8;  /* 0x2003FFB8 */

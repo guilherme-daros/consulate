@@ -49,6 +49,8 @@ This document tracks how `consulate`'s standalone bare-metal C++23 RP2040 librar
 
 `low_power` (sleep and pin-woken dormant) is covered by `hal/LowPower.hpp` and `demo/low_power/`, verified on a Pico (current draw not measured).
 
+`system` (`unique_board_id`, `rand`, `hello_double_tap`, `boot_info`) is covered by `hal/System.hpp`, `Flash::read_unique_id()` and `demo/system/`, verified on a Pico standalone; double-tap through the UART bootloader is not yet verified, and `boot_info`'s partition tables are RP2350 only.
+
 `divider` and `interp` are covered by `hal/Divider.hpp`, `hal/Interp.hpp` and `demo/interp/`, verified on a Pico.
 
 ## 3. Not Yet Supported on RP2040 (Future Roadmap Candidates)
@@ -57,7 +59,6 @@ All underlying register maps already exist in `libs/rp2040/include/rp2040/regs/`
 
 | `pico-examples` Category | Examples | What It Needs in Consulate |
 | --- | --- | --- |
-| `system` | `unique_board_id`, `rand`, `hello_double_tap`, `boot_info` | `hal::System` (chip info, reset cause, `ROSC` random bits), `Flash::read_unique_id()`, double-tap BOOTSEL (`demo/system`); partition-table boot info is RP2350 only |
 | `binary_info` | `blink_any`, `hello_anything` | Optional `picotool`-readable Flash metadata section |
 | `freertos` | `hello_freertos` | Third-party RTOS port (Consulate uses zero-heap C++23 coroutines instead) |
 

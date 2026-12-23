@@ -29,8 +29,6 @@ struct consulate::io::DefaultSource {
 
 namespace {
 
-constexpr auto kDoubleTapWindowUs = std::uint32_t{500'000u};
-
 void print_info() {
   const auto system = rp2040::hal::System{};
   const auto chip = system.chip_info();
@@ -59,8 +57,9 @@ void print_reset_cause() {
 
 int main() {
   // First thing, so that the second tap is seen however early it comes.
-  if (rp2040::hal::detect_double_tap(rp2040::hal::__double_tap_slot,
-                                     [] { rp2040::hal::Timer{}.busy_wait_us(kDoubleTapWindowUs); })) {
+  const auto tapped = rp2040::hal::detect_double_tap(
+      rp2040::hal::__double_tap_slot, [] { rp2040::hal::Timer{}.busy_wait_us(rp2040::hal::kDoubleTapWindowUs); });
+  if (tapped && !rp2040::hal::Watchdog{}.caused_reboot()) {
     rp2040::hal::bootrom::reset_usb_boot(1u << rp2040::board::pico::kLedPin);
   }
 

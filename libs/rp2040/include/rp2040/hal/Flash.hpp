@@ -137,7 +137,8 @@ inline bool g_boot2_cached = false;
 }
 
 // Sends 0x4B, four dummy bytes and clocks in the flash chip's 64-bit ID over the SSI in serial mode, with chip select
-// held low by hand. Every byte sent brings one back; the last eight are the ID. No memcpy/memset: they live in flash.
+// held low by hand. Every byte sent brings one back; the last eight are the ID. Once XIP is off nothing may call
+// into flash, memcpy/memset included (the initialiser of `saved` may, but it runs before).
 [[gnu::noinline, gnu::section(".time_critical.flash")]] inline bool unique_id_in_sram(
     volatile std::uint8_t* id) noexcept {
   auto connect_fn = bootrom::lookup_func<bootrom::ConnectInternalFlashFn>(bootrom::kCodeConnectInternalFlash);
