@@ -1,10 +1,12 @@
-// The SIO hardware divider and interpolators, each result checked against the same sum done in software.
-//   [d] unsigned and signed division, including by zero
+// The SIO hardware divider and interpolators. Ordinary divisions are checked against the same sum done in software, the
+// rest against the values the datasheet (or the HAL header) gives.
+//   [d] unsigned and signed division, including by zero and INT32_MIN / -1
 //   [i] interpolators: accumulate, shift and mask, sign extension, blend (INTERP0) and clamp (INTERP1)
 // Every line ends in ok or FAIL, and each command finishes with the number of failures.
 
 #include <chrono>
 #include <cstdint>
+#include <limits>
 
 #include "consulate/io/Commands.hpp"
 #include "consulate/io/EdgeDetector.hpp"
@@ -62,7 +64,18 @@ void run_divider() {
   check("5 / 0 (unsigned)", divider.divide(5u, 0u).quotient, 0xffffffffu);
   check("5 % 0 (unsigned)", divider.divide(5u, 0u).remainder, 5u);
   check_signed("5 / 0", divider.divide_signed(5, 0).quotient, -1);
+  check_signed("5 % 0", divider.divide_signed(5, 0).remainder, 5);
   check_signed("-5 / 0", divider.divide_signed(-5, 0).quotient, 1);
+  check_signed("-5 % 0", divider.divide_signed(-5, 0).remainder, -5);
+  check("0 / 0 (unsigned)", divider.divide(0u, 0u).quotient, 0xffffffffu);
+  check("0 % 0 (unsigned)", divider.divide(0u, 0u).remainder, 0u);
+  check_signed("0 / 0", divider.divide_signed(0, 0).quotient, -1);
+  check_signed("0 % 0", divider.divide_signed(0, 0).remainder, 0);
+
+  // The one signed division whose true answer does not fit.
+  constexpr auto kMin = std::numeric_limits<std::int32_t>::min();
+  check_signed("INT32_MIN / -1", divider.divide_signed(kMin, -1).quotient, kMin);
+  check_signed("INT32_MIN % -1", divider.divide_signed(kMin, -1).remainder, 0);
   io::println("divider: {} failures", g_failures);
 }
 

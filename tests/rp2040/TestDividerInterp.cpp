@@ -120,12 +120,51 @@ TEST(Rp2040InterpTest, EachInterpolatorUsesItsOwnRegisters) {
   EXPECT_EQ(interp.pop_full(), 12u);
 }
 
-TEST(Rp2040InterpTest, SaveAndRestoreRoundTripTheState) {
+namespace {
+
+// Every result register gets its own value, so reading the wrong one shows.
+template <unsigned Index>
+void expect_reads_its_own_results(Sio& sio, std::uint32_t first) {
+  const auto interp = rp2040::hal::Interp<Index, SimOps>{sio};
+  EXPECT_EQ(interp.template peek<0>(), first);
+  EXPECT_EQ(interp.template peek<1>(), first + 1u);
+  EXPECT_EQ(interp.peek_full(), first + 2u);
+  EXPECT_EQ(interp.template pop<0>(), first + 3u);
+  EXPECT_EQ(interp.template pop<1>(), first + 4u);
+  EXPECT_EQ(interp.pop_full(), first + 5u);
+}
+
+}  // namespace
+
+TEST(Rp2040InterpTest, PeekAndPopReadTheMatchingResultRegister) {
+  Sio sio{};
+  mmio::simulate_hw_state(sio.interp0_peek_lane0, 10u);
+  mmio::simulate_hw_state(sio.interp0_peek_lane1, 11u);
+  mmio::simulate_hw_state(sio.interp0_peek_full, 12u);
+  mmio::simulate_hw_state(sio.interp0_pop_lane0, 13u);
+  mmio::simulate_hw_state(sio.interp0_pop_lane1, 14u);
+  mmio::simulate_hw_state(sio.interp0_pop_full, 15u);
+  mmio::simulate_hw_state(sio.interp1_peek_lane0, 20u);
+  mmio::simulate_hw_state(sio.interp1_peek_lane1, 21u);
+  mmio::simulate_hw_state(sio.interp1_peek_full, 22u);
+  mmio::simulate_hw_state(sio.interp1_pop_lane0, 23u);
+  mmio::simulate_hw_state(sio.interp1_pop_lane1, 24u);
+  mmio::simulate_hw_state(sio.interp1_pop_full, 25u);
+
+  expect_reads_its_own_results<0u>(sio, 10u);
+  expect_reads_its_own_results<1u>(sio, 20u);
+}
+
+TEST(Rp2040InterpTest, SaveAndRestoreRoundTripEveryField) {
   Sio sio{};
   auto interp = rp2040::hal::Interp<0u, SimOps>{sio};
+  interp.configure<0>({.shift = 3u});
   interp.configure<1>({.shift = 8u});
   interp.set_accum<0>(100u);
-  interp.set_base<2>(200u);
+  interp.set_accum<1>(101u);
+  interp.set_base<0>(200u);
+  interp.set_base<1>(201u);
+  interp.set_base<2>(202u);
   const auto state = interp.save();
 
   interp.reset();
@@ -133,6 +172,10 @@ TEST(Rp2040InterpTest, SaveAndRestoreRoundTripTheState) {
   interp.restore(state);
 
   EXPECT_EQ(sio.interp0_accum0.read(), 100u);
-  EXPECT_EQ(sio.interp0_base2.read(), 200u);
+  EXPECT_EQ(sio.interp0_accum1.read(), 101u);
+  EXPECT_EQ(sio.interp0_base0.read(), 200u);
+  EXPECT_EQ(sio.interp0_base1.read(), 201u);
+  EXPECT_EQ(sio.interp0_base2.read(), 202u);
+  EXPECT_EQ(sio.interp0_ctrl_lane0.read<Sio::Interp0CtrlLane0::Shift>(), 3u);
   EXPECT_EQ(sio.interp0_ctrl_lane1.read<Sio::Interp0CtrlLane1::Shift>(), 8u);
 }
