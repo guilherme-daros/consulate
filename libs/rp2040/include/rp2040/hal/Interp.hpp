@@ -31,10 +31,11 @@ struct InterpLane {
   std::uint8_t shift = 0u;      // right shift, 0..31
   std::uint8_t mask_lsb = 0u;   // lowest bit kept, 0..31
   std::uint8_t mask_msb = 31u;  // highest bit kept, 0..31
-  bool is_signed = false;       // sign-extend from mask_msb (and compare as signed when clamping or blending)
+  // Sign-extend from mask_msb. It also makes clamping (lane 0's flag) and blending (lane 1's flag) compare as signed.
+  bool is_signed = false;
   bool cross_input = false;     // take the other lane's accumulator as input
   bool cross_result = false;    // on pop, write the other lane's result to this accumulator
-  bool add_raw = false;         // add the unshifted, unmasked accumulator instead
+  bool add_raw = false;         // the lane result adds the unshifted, unmasked accumulator; the full result does not
   std::uint8_t force_msb = 0u;  // 0..3, ORed into result bits 29:28 (e.g. to point into flash or SRAM)
 
   // The SIO.INTERPx_CTRL_LANEy value.
@@ -72,7 +73,8 @@ class Interp {
   }
 
   // Blend mode: peek<1>() is BASE0 + (BASE1 - BASE0) * alpha / 256, alpha being the low 8 bits of lane 1's shifted and
-  // masked value. Call after configure<0>(), which clears it.
+  // masked value, and lane 1's is_signed decides whether BASE0 and BASE1 are signed. In this mode peek<0>() returns
+  // alpha itself, and peek_full() leaves lane 1 out. Call after configure<0>(), which clears it.
   void enable_blend() const noexcept
     requires(Index == 0u)
   {
@@ -104,7 +106,8 @@ class Interp {
     base_reg<Base>().write_raw(value);
   }
 
-  // Adds to an accumulator without a read-modify-write.
+  // Adds to an accumulator without a read-modify-write. The hardware register takes 24 bits: `value` must be below
+  // 2^24, so there is no negative step. Use set_accum() for those.
   template <unsigned Lane>
     requires(Lane < 2u)
   void add_accum(std::uint32_t value) const noexcept {
