@@ -49,7 +49,7 @@ This document tracks how `consulate`'s standalone bare-metal C++23 RP2040 librar
 
 `low_power` (sleep and pin-woken dormant) is covered by `hal/LowPower.hpp` and `demo/low_power/`, verified on a Pico (current draw not measured).
 
-`system` (`unique_board_id`, `rand`, `hello_double_tap`, `boot_info`) is covered by `hal/System.hpp`, `Flash::read_unique_id()` and `demo/system/`, verified on a Pico standalone; double-tap through the UART bootloader is not yet verified, and `boot_info`'s partition tables are RP2350 only.
+`system` (`unique_board_id`, `rand`, `hello_double_tap`, `boot_info`) is covered by `hal/System.hpp`, `Flash::read_unique_id()` and `demo/system/`, verified on a Pico, standalone and through the UART bootloader; `boot_info`'s partition tables are RP2350 only.
 
 `divider` and `interp` are covered by `hal/Divider.hpp`, `hal/Interp.hpp` and `demo/interp/`, verified on a Pico.
 
