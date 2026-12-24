@@ -1,7 +1,7 @@
 # Consulate Workspace Rules
 
 ## C++ Style & Conventions
-- **Prefer `auto var = Type{...};` / `const auto var = ...;` (Almost Always Auto) for local variable declarations** so variable names align cleanly and scalars cannot be left uninitialized (e.g., `auto timer = rp2040::hal::Timer{};`, `auto uart = BootUart{rp2040::regs::uart<0>(), platform};`, `const auto now_us = timer.now_us();`).
+- **Prefer `auto var = Type{...};` / `const auto var = ...;` (Almost Always Auto) for local variable declarations** so variable names align cleanly and scalars cannot be left uninitialized (e.g., `auto timer = rp2040::hal::Timer{};`, `auto uart = BootUart{rp2040::regs::svd::uart<0>(), platform};`, `const auto now_us = timer.now_us();`).
 - **Never write empty `<>` template arguments.** Rely on C++20/23 CTAD for variable declarations and temporaries (e.g., `auto timer = rp2040::hal::Timer{};`, `rp2040::hal::Nvic{}.enable<...>();`), use `auto&` / template parameters for helper functions, use concrete `Hw*` aliases (e.g., `rp2040::regs::svd::HwSysinfo`) or explicit template arguments (e.g., `mmio::Rp2040AtomicOps`, `std::coroutine_handle<void>`) when a concrete type is required.
 - Format all C/C++ files with `clang-format` using `.clang-format` (Google style, 120-column width).
 - All targets must compile cleanly with C++23 under `-Wall -Wextra -Wpedantic -Werror`.

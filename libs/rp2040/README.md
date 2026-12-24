@@ -4,7 +4,7 @@ RP2040 silicon register maps, peripheral HAL drivers, and Raspberry Pi Pico boar
 
 ## Layout
 
-- `rp2040/AddressMap.hpp` (`rp2040::addr`) — Peripheral MMIO base addresses and `mmio_at<RegBlock, Base>()`.
+- `rp2040/AddressMap.hpp` (`rp2040::addr`) — `mmio_at<RegBlock, Base>()`, which binds a register struct to its address.
 - `rp2040/PinMap.hpp` (`rp2040::pinmap`) — `constexpr` RP2040 GPIO 0..29 peripheral mux validation (UART, I2C, SPI, PWM, ADC).
 - `rp2040/regs/svd/` (`rp2040::regs::svd`) — The only register maps: generated from `RP2040.svd` by `scripts/internal/svd2mmio`, covering all 36 RP2040 blocks. Do not edit them; change `scripts/internal/svd2mmio_overrides.toml` (register arrays, enum types, helpers, SVD corrections) and regenerate.
 - `rp2040/regs/types/` (`rp2040::regs`) — Hand-written enums, constants and helper mixins that say what register values mean. No layouts.

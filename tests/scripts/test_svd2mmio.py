@@ -33,6 +33,13 @@ def emit(registers, spec):
     return svd2mmio.emit_header("Block", block, [block], spec)
 
 
+def find_svd():
+    """RP2040_SVD (CI downloads just that file), else the copy inside pico-sdk."""
+    sdk = Path(os.environ.get("PICO_SDK_PATH") or "/nonexistent") / "src" / "rp2040" / "hardware_regs" / "RP2040.svd"
+    path = Path(os.environ.get("RP2040_SVD") or sdk)
+    return path if path.is_file() else None
+
+
 class Grouping(unittest.TestCase):
     def test_an_array_of_one_register(self):
         header = emit(
@@ -60,6 +67,21 @@ class Grouping(unittest.TestCase):
             emit(registers, {"struct": [{"type": "Slice", "member": "slice", "prefix": "CH{n}_", "count": 2}]})
 
 
+    def test_array_instances_must_agree(self):
+        array = {"array": [{"match": "A{n}", "count": 2, "type": "A", "member": "a"}]}
+        with self.assertRaisesRegex(ValueError, "access modes"):
+            emit([register("A0", 0), register("A1", 4, access="RO")], array)
+        with self.assertRaisesRegex(ValueError, "different fields"):
+            emit([register("A0", 0, ("X", 0, 1)), register("A1", 4, ("Y", 0, 1))], array)
+
+    def test_struct_instances_must_agree(self):
+        group = {"struct": [{"type": "C", "member": "c", "prefix": "C{n}_", "count": 2}]}
+        with self.assertRaisesRegex(ValueError, "share an offset"):
+            emit([register("C0_B", 0), register("C1_Z", 4)], group)
+        with self.assertRaisesRegex(ValueError, "different registers"):
+            emit([register("C0_B", 0), register("C0_Z", 4), register("C1_B", 8)], group)
+
+
 class Overrides(unittest.TestCase):
     def test_enum_and_access(self):
         header = emit([register("ICR", 0, ("MODE", 0, 2))], {"enums": {"Icr.Mode": "Mode"}, "access": {"Icr": "W1C"}})
@@ -71,15 +93,32 @@ class Overrides(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "match no"):
                 emit([register("ICR", 0, ("MODE", 0, 2))], spec)
 
+    def test_typos_are_errors(self):
+        for spec, message in (
+            ({"value_field": True}, "unknown keys"),
+            ({"strip_prefix": "UART"}, "matches no register"),
+            ({"array": [{"match": "ICR", "count": 1, "type": "I", "member": "i", "feilds": False}]}, "unknown keys"),
+            ({"struct": [{"type": "C", "member": "c", "prefix": "C_", "raw_fields": ["Ctrl.No"]}]}, "raw_fields"),
+        ):
+            with self.assertRaisesRegex(ValueError, message):
+                emit([register("ICR", 0), register("C_CTRL", 4, ("SRC", 0, 2))], spec)
+        with self.assertRaisesRegex(ValueError, "no register"):
+            block = svd2mmio.SvdPeripheral("PPB", 0, None, "", [register("ICR", 0)])
+            svd2mmio.make_view("Nvic", {"source": "PPB", "base_offset": 0, "prefix": "NVCI_"}, [block])
 
-def find_svd():
-    sdk = os.environ.get("PICO_SDK_PATH")
-    path = Path(sdk or "/nonexistent") / "src" / "rp2040" / "hardware_regs" / "RP2040.svd"
-    return path if path.is_file() else None
+
+class Selection(unittest.TestCase):
+    @unittest.skipUnless(find_svd(), "needs RP2040_SVD or PICO_SDK_PATH")
+    def test_selecting_by_the_new_name_leaves_the_umbrella_alone(self):
+        with tempfile.TemporaryDirectory() as out:
+            self.assertEqual(svd2mmio.generate(find_svd(), Path(out), ["Pll"]), ["Pll"])
+            self.assertEqual([p.name for p in Path(out).iterdir()], ["Pll.hpp"])
+            with self.assertRaisesRegex(ValueError, "nothing to generate"):
+                svd2mmio.generate(find_svd(), Path(out), ["Nope"])
 
 
 class CommittedHeaders(unittest.TestCase):
-    @unittest.skipUnless(find_svd(), "needs PICO_SDK_PATH for RP2040.svd")
+    @unittest.skipUnless(find_svd(), "needs RP2040_SVD or PICO_SDK_PATH")
     def test_they_are_what_the_generator_writes(self):
         with tempfile.TemporaryDirectory() as out:
             subprocess.run([sys.executable, str(SCRIPT), str(find_svd()), "-o", out, "-q"], check=True)

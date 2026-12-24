@@ -351,9 +351,13 @@ def build_items(registers: list[SvdRegister], spec: dict) -> list[Item]:
                     reg = replace(reg, fields=[replace(reg.fields[0], name=reg.name)])
                 relative = replace(reg, offset=reg.offset - base)
                 previous = merged.get(relative.offset)
+                if previous is not None and previous.name != relative.name:
+                    raise ValueError(f"{group['member']}: {suffix} and {previous.name} share an offset")
                 merged[relative.offset] = (
                     relative if previous is None else merge_register(previous, relative, union)
                 )
+        if not union and any(len(inst) != len(merged) for inst in instances):
+            raise ValueError(f"{group['member']}: instances have different registers (union = true allows it)")
         count = len(ids) if "{n}" in pattern else None
         item = Item(group["type"], group["member"], bases[0], count, children=build_items(
             [merged[o] for o in sorted(merged)], group), constant=group.get("constant"))
@@ -380,9 +384,13 @@ def build_items(registers: list[SvdRegister], spec: dict) -> list[Item]:
             if found[index].offset != first.offset + 4 * index:
                 raise ValueError(f"{array['match']}: register {index} is not contiguous")
         with_fields = array.get("fields", True)
-        if with_fields and any(
-            [(f.lsb, f.width) for f in r.fields] != [(f.lsb, f.width) for f in first.fields] for r in found.values()
-        ):
+        if any(r.access_policy != first.access_policy for r in found.values()):
+            raise ValueError(f"{array['match']}: instances have different access modes")
+
+        def shape(reg: SvdRegister) -> list[tuple[str, int, int]]:
+            return [("" if f.name == reg.name else f.name, f.lsb, f.width) for f in reg.fields]
+
+        if with_fields and any(shape(r) != shape(first) for r in found.values()):
             raise ValueError(f"{array['match']}: instances have different fields")
         items.append(Item(array["type"], array["member"], first.offset, array["count"], register=first,
                           with_fields=with_fields, constant=array.get("constant")))
@@ -405,6 +413,27 @@ def build_items(registers: list[SvdRegister], spec: dict) -> list[Item]:
 
     items.sort(key=lambda i: i.offset)
     return items
+
+
+PERIPHERAL_KEYS = {"name", "accessor", "accessors", "strip_prefix", "value_fields", "includes", "mixin", "enums",
+                   "access", "array", "struct"}
+STRUCT_KEYS = {"type", "member", "prefix", "count", "ids", "constant", "union", "raw_fields", "enums", "array"}
+ARRAY_KEYS = {"match", "count", "type", "member", "fields", "constant"}
+VIEW_KEYS = {"source", "base_offset", "prefix", "registers"}
+
+
+def check_keys(where: str, table: dict, allowed: set[str]) -> None:
+    unknown = sorted(set(table) - allowed)
+    if unknown:
+        raise ValueError(f"{where}: unknown keys {unknown}")
+
+
+def check_spec(where: str, spec: dict, allowed: set[str] = PERIPHERAL_KEYS) -> None:
+    check_keys(where, spec, allowed)
+    for array in spec.get("array", []):
+        check_keys(f"{where} array {array.get('member')}", array, ARRAY_KEYS)
+    for group in spec.get("struct", []):
+        check_spec(f"{where} struct {group.get('member')}", group, STRUCT_KEYS)
 
 
 def enum_overrides(spec: dict, prefix: str = "") -> dict[str, str]:
@@ -502,12 +531,26 @@ def member_asserts(hw: str, items: list[Item]) -> list[str]:
     return out
 
 
+def has_field(items: list[Item], path: list[str]) -> bool:
+    """Whether "Type.Field" (or "Struct.Type.Field") names a field of `items`."""
+    for item in items:
+        if item.type_name != path[0]:
+            continue
+        if item.register:
+            return len(path) == 2 and any(to_pascal(f.name) == path[1] for f in item.register.fields)
+        return has_field(item.children, path[1:])
+    return False
+
+
 def emit_header(struct_name: str, base_periph: SvdPeripheral, instances: list[SvdPeripheral], spec: dict) -> str:
     guard = f"CONSULATE_RP2040_REGS_SVD_{struct_name.upper()}_HPP"
     includes = ["mmio/Access.hpp", "mmio/AtomicOps.hpp", "mmio/Field.hpp", "mmio/Register.hpp",
                 "rp2040/AddressMap.hpp", *spec.get("includes", [])]
+    check_spec(struct_name, spec)
     registers = base_periph.registers
     prefix = spec.get("strip_prefix")
+    if prefix and not any(r.name.startswith(prefix) for r in registers):
+        raise ValueError(f"{struct_name}: strip_prefix {prefix!r} matches no register")
     if prefix:
         def strip(reg: SvdRegister) -> SvdRegister:
             if not reg.name.startswith(prefix):
@@ -530,6 +573,10 @@ def emit_header(struct_name: str, base_periph: SvdPeripheral, instances: list[Sv
             item.type_name += "Reg"
     emitter = Emitter(struct_name, spec)
     body = emitter.body(items, "", "  ")
+    declared = {f"{g['type']}.{f}" for g in spec.get("struct", []) for f in g.get("raw_fields", [])}
+    unmatched = sorted(name for name in declared if not has_field(items, name.split(".")))
+    if unmatched:
+        raise ValueError(f"{struct_name}: raw_fields match no field: {unmatched}")
     if emitter.unused_enums:
         raise ValueError(f"{struct_name}: enum overrides match no field: {sorted(emitter.unused_enums)}")
 
@@ -596,6 +643,7 @@ def emit_header(struct_name: str, base_periph: SvdPeripheral, instances: list[Sv
 
 
 def make_view(name: str, view: dict, periphs: list[SvdPeripheral]) -> SvdPeripheral:
+    check_keys(f"view {name}", view, VIEW_KEYS)
     source = next(p for p in periphs if p.name == view["source"])
     base = view["base_offset"]
     if "registers" in view:
@@ -605,9 +653,54 @@ def make_view(name: str, view: dict, periphs: list[SvdPeripheral]) -> SvdPeriphe
     else:
         prefix = view["prefix"]
         picked = [replace(r, name=r.name[len(prefix):]) for r in source.registers if r.name.startswith(prefix)]
+    if not picked:
+        raise ValueError(f"view {name}: no register of {source.name} matches")
     registers = [replace(r, offset=r.offset - base) for r in picked]
     description = f"part of {source.name}"
     return SvdPeripheral(name, source.base_address + base, None, description, registers)
+
+
+def generate(svd: Path, output_dir: Path, selected: list[str] | None) -> list[str]:
+    """Writes the headers (all of them and All.hpp, or only the `selected` ones) and returns their names."""
+    with (Path(__file__).parent / "svd2mmio_overrides.toml").open("rb") as handle:
+        overrides = tomllib.load(handle)
+    check_keys("svd2mmio_overrides.toml", overrides, {"peripheral", "view"})
+    periphs = parse_svd(svd)
+    groups = group_peripherals(periphs)
+    for view_name, view in overrides.get("view", {}).items():
+        base = make_view(view_name, view, periphs)
+        groups.append((view_name, base, [base]))
+
+    specs = overrides.get("peripheral", {})
+    unused = sorted(set(specs) - {base.name for _, base, _ in groups})
+    if unused:
+        raise ValueError(f"no such peripheral for [peripheral.*]: {unused}")
+
+    wanted = {s.lower() for s in selected} if selected else None
+    headers: dict[str, str] = {}
+    for struct_name, base_periph, instances in groups:
+        spec = specs.get(base_periph.name, {})
+        names = {struct_name.lower(), base_periph.name.lower(), spec.get("name", struct_name).lower()}
+        if (wanted and not wanted & names) or not base_periph.registers:
+            continue
+        struct_name = spec.get("name", struct_name)
+        headers[struct_name] = emit_header(struct_name, base_periph, instances, spec)
+    if not headers:
+        raise ValueError(f"nothing to generate for {selected}")
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for name, text in headers.items():
+        (output_dir / f"{name}.hpp").write_text(text, encoding="utf-8")
+    if wanted is None:
+        umbrella_lines = [
+            "#ifndef CONSULATE_RP2040_REGS_SVD_ALL_HPP",
+            "#define CONSULATE_RP2040_REGS_SVD_ALL_HPP",
+            "",
+            "// Auto-generated umbrella header including all RP2040 SVD register maps.",
+            "",
+        ] + [f'#include "rp2040/regs/svd/{name}.hpp"' for name in sorted(headers)] + ["", "#endif", ""]
+        (output_dir / "All.hpp").write_text("\n".join(umbrella_lines), encoding="utf-8")
+    return list(headers)
 
 
 def main() -> None:
@@ -628,44 +721,11 @@ def main() -> None:
         log.error(f"no SVD file at {args.svd}", "it ships with pico-sdk: src/rp2040/hardware_regs/RP2040.svd")
         sys.exit(1)
 
-    with (Path(__file__).parent / "svd2mmio_overrides.toml").open("rb") as handle:
-        overrides = tomllib.load(handle)
-    periphs = parse_svd(args.svd)
-    groups = group_peripherals(periphs)
-    for view_name, view in overrides.get("view", {}).items():
-        base = make_view(view_name, view, periphs)
-        groups.append((view_name, base, [base]))
-
-    selected_filter = {s.lower() for s in args.peripherals} if args.peripherals else None
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-
-    generated: list[str] = []
-    for struct_name, base_periph, instances in groups:
-        if selected_filter and struct_name.lower() not in selected_filter and base_periph.name.lower() not in selected_filter:
-            continue
-        if not base_periph.registers:
-            continue
-        spec = overrides.get("peripheral", {}).get(base_periph.name, {})
-        struct_name = spec.get("name", struct_name)
-        header_code = emit_header(struct_name, base_periph, instances, spec)
-        out_path = args.output_dir / f"{struct_name}.hpp"
-        out_path.write_text(header_code, encoding="utf-8")
-        generated.append(struct_name)
-
-    # Emit umbrella header
-    umbrella_lines = [
-        "#ifndef CONSULATE_RP2040_REGS_SVD_ALL_HPP",
-        "#define CONSULATE_RP2040_REGS_SVD_ALL_HPP",
-        "",
-        "// Auto-generated umbrella header including all RP2040 SVD register maps.",
-        "",
-    ] + [f'#include "rp2040/regs/svd/{name}.hpp"' for name in sorted(generated)] + [
-        "",
-        "#endif",
-        "",
-    ]
-    (args.output_dir / "All.hpp").write_text("\n".join(umbrella_lines), encoding="utf-8")
-
+    try:
+        generated = generate(args.svd, args.output_dir, args.peripherals)
+    except ValueError as error:
+        log.error(str(error), "check svd2mmio_overrides.toml and the peripheral names against the SVD")
+        sys.exit(1)
     log.done(f"Generated {len(generated)} register headers in {args.output_dir}: {', '.join(sorted(generated))}")
 
 
