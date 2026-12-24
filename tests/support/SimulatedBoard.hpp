@@ -6,9 +6,9 @@
 #include "rp2040/hal/NativeI2c.hpp"
 #include "rp2040/hal/NativeSpi.hpp"
 #include "rp2040/hal/NativeUart.hpp"
-#include "rp2040/regs/Uart.hpp"
 #include "rp2040/regs/svd/I2c.hpp"
 #include "rp2040/regs/svd/Spi.hpp"
+#include "rp2040/regs/svd/Uart.hpp"
 #include "support/PinBoard.hpp"
 #include "support/SimulatedPlatform.hpp"
 
@@ -30,7 +30,7 @@ struct SimulatedBoard {
                                                 pico::kDefaultSpi0RxPin, pico::kDefaultSpi0CsnPin, Ops>;
 
   PinBoard pins{};
-  rp2040::regs::Uart<Ops> uart0_regs{};
+  rp2040::regs::svd::Uart<Ops> uart0_regs{};
   rp2040::regs::svd::I2c<Ops> i2c0_regs{};
   rp2040::regs::svd::Spi<Ops> spi0_regs{};
 

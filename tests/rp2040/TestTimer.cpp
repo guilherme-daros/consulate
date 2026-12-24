@@ -13,7 +13,7 @@ namespace {
 
 using namespace std::chrono_literals;
 using SimOps = mmio::SimulatedRp2040AtomicOps;
-using SimTimerRegs = rp2040::regs::Timer<SimOps>;
+using SimTimerRegs = rp2040::regs::svd::Timer<SimOps>;
 using SimTimer = rp2040::hal::Timer<SimOps>;
 
 void set_sim_time(SimTimerRegs& regs, std::uint64_t us) {
@@ -39,7 +39,7 @@ TEST(Rp2040TimerTest, Rw1cAccessPolicyMatchesTimerIntrAndArmed) {
 
   static_assert(CanRawRead<SimTimerRegs::Armed>);
   static_assert(!CanRawWrite<SimTimerRegs::Armed>);
-  static_assert(CanClearFlags<SimTimerRegs::Armed, SimTimerRegs::Armed::Alarm2>);
+  static_assert(CanClearFlags<SimTimerRegs::Armed, mmio::FlagField<SimTimerRegs::Armed, 2>>);
 
   SUCCEED();
 }
@@ -121,10 +121,10 @@ TEST(Rp2040TimerTest, AlarmsIrqsAndPauseControls) {
   EXPECT_EQ(regs.intr.read(), 1u << 3);
 
   timer.set_paused(true);
-  EXPECT_TRUE(regs.pause.read<SimTimerRegs::Pause::Enable>());
+  EXPECT_TRUE(regs.pause.read<SimTimerRegs::Pause::Value>());
   timer.set_debug_pause(/*core0=*/true, /*core1=*/false);
-  EXPECT_TRUE(regs.dbgpause.read<SimTimerRegs::DbgPause::Dbg0>());
-  EXPECT_FALSE(regs.dbgpause.read<SimTimerRegs::DbgPause::Dbg1>());
+  EXPECT_TRUE(regs.dbgpause.read<SimTimerRegs::Dbgpause::Dbg0>());
+  EXPECT_FALSE(regs.dbgpause.read<SimTimerRegs::Dbgpause::Dbg1>());
 }
 
 // ----- TimerAlarm: hardware policy for consulate::async::TimerQueue -----

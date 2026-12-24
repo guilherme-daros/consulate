@@ -9,10 +9,10 @@
 namespace {
 
 using SimOps = mmio::SimulatedRp2040AtomicOps;
-using SimAdcRegs = rp2040::regs::Adc<SimOps>;
-using SimIo = rp2040::regs::IoBank0<SimOps>;
-using SimPads = rp2040::regs::PadsBank0<SimOps>;
-using SimSio = rp2040::regs::Sio<SimOps>;
+using SimAdcRegs = rp2040::regs::svd::Adc<SimOps>;
+using SimIo = rp2040::regs::svd::IoBank0<SimOps>;
+using SimPads = rp2040::regs::svd::PadsBank0<SimOps>;
+using SimSio = rp2040::regs::svd::Sio<SimOps>;
 
 }  // namespace
 

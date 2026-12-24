@@ -6,8 +6,8 @@
 #include <type_traits>
 
 #include "mmio/AtomicOps.hpp"
-#include "rp2040/regs/Watchdog.hpp"
 #include "rp2040/regs/svd/Psm.hpp"
+#include "rp2040/regs/svd/Watchdog.hpp"
 
 // RP2040 Hardware Watchdog HAL driver (zero pico-sdk).
 //
@@ -41,12 +41,12 @@ enum class WatchdogReason : std::uint8_t {
 template <typename AtomicOps = mmio::Rp2040AtomicOps>
 class Watchdog {
  public:
-  using Regs = regs::Watchdog<AtomicOps>;
+  using Regs = regs::svd::Watchdog<AtomicOps>;
   using PsmRegs = regs::svd::Psm<AtomicOps>;
 
   constexpr Watchdog() noexcept
     requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
-      : regs_(regs::watchdog()), psm_(regs::svd::psm()) {}
+      : regs_(regs::svd::watchdog()), psm_(regs::svd::psm()) {}
 
   constexpr Watchdog(Regs& regs, PsmRegs& psm) noexcept : regs_(regs), psm_(psm) {}
 

@@ -8,9 +8,11 @@
 #include "rp2040/hal/Clocks.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/Rtc.hpp"
-#include "rp2040/regs/Nvic.hpp"
 #include "rp2040/regs/svd/Clocks.hpp"
+#include "rp2040/regs/svd/Nvic.hpp"
 #include "rp2040/regs/svd/Ppb.hpp"
+#include "rp2040/regs/svd/Scb.hpp"
+#include "rp2040/regs/types/Resets.hpp"
 
 // RP2040 sleep and dormant (datasheet 2.11 "Power Control").
 //
@@ -94,17 +96,17 @@ inline void restore_interrupts([[maybe_unused]] std::uint32_t primask) noexcept 
 template <typename AtomicOps = mmio::Rp2040AtomicOps>
 class LowPower {
  public:
-  using ClocksRegs = regs::Clocks<AtomicOps>;
-  using XoscRegs = regs::Xosc<AtomicOps>;
-  using PllRegs = regs::Pll<AtomicOps>;
-  using WatchdogRegs = regs::Watchdog<AtomicOps>;
-  using ResetsRegs = regs::Resets<AtomicOps>;
-  using ScbRegs = regs::Scb<AtomicOps>;
+  using ClocksRegs = regs::svd::Clocks<AtomicOps>;
+  using XoscRegs = regs::svd::Xosc<AtomicOps>;
+  using PllRegs = regs::svd::Pll<AtomicOps>;
+  using WatchdogRegs = regs::svd::Watchdog<AtomicOps>;
+  using ResetsRegs = regs::svd::Resets<AtomicOps>;
+  using ScbRegs = regs::svd::Scb<AtomicOps>;
 
   LowPower() noexcept
     requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
-      : LowPower(regs::clocks(), regs::xosc(), regs::pll_sys(), regs::pll_usb(), regs::watchdog(), regs::resets(),
-                 regs::scb()) {}
+      : LowPower(regs::svd::clocks(), regs::svd::xosc(), regs::svd::pll_sys(), regs::svd::pll_usb(),
+                 regs::svd::watchdog(), regs::svd::resets(), regs::svd::scb()) {}
 
   LowPower(ClocksRegs& clocks_regs, XoscRegs& xosc_regs, PllRegs& pll_sys_regs, PllRegs& pll_usb_regs,
            WatchdogRegs& watchdog_regs, ResetsRegs& resets_regs, ScbRegs& scb_regs) noexcept
@@ -141,11 +143,11 @@ class LowPower {
   template <typename DoneFn, typename WfiFn = low_power_detail::WaitForInterrupt>
   void sleep_until(SleepClocks keep, DoneFn&& done, WfiFn&& wfi = {}) noexcept {
     constexpr auto kSleepDeep = regs::svd::Ppb<AtomicOps>::Scr::Sleepdeep::shifted_mask;
-    const auto saved_en0 = clock_regs_.sleep_en[0].read();
-    const auto saved_en1 = clock_regs_.sleep_en[1].read();
+    const auto saved_en0 = clock_regs_.sleep_en0.read();
+    const auto saved_en1 = clock_regs_.sleep_en1.read();
     const auto saved_scr = scb_.scr.read();
-    clock_regs_.sleep_en[0].write_raw(keep.en0);
-    clock_regs_.sleep_en[1].write_raw(keep.en1);
+    clock_regs_.sleep_en0.write_raw(keep.en0);
+    clock_regs_.sleep_en1.write_raw(keep.en1);
     scb_.scr.write_raw(saved_scr | kSleepDeep);
     for (;;) {
       const auto primask = low_power_detail::mask_interrupts();
@@ -159,15 +161,15 @@ class LowPower {
       }
     }
     scb_.scr.write_raw(saved_scr);
-    clock_regs_.sleep_en[0].write_raw(saved_en0);
-    clock_regs_.sleep_en[1].write_raw(saved_en1);
+    clock_regs_.sleep_en0.write_raw(saved_en0);
+    clock_regs_.sleep_en1.write_raw(saved_en1);
   }
 
   // Stops the crystal. Returns when a dormant-wake event has restarted it and it is stable again. Call run_from_xosc()
   // first: a clock still fed by a PLL would not survive. With no wake source enabled this never returns.
   template <typename WaitFn = detail::NoOpClockWait>
   void enter_dormant(WaitFn&& on_wait = {}) noexcept {
-    xosc_.dormant.write(XoscRegs::Dormant::Mode::value(regs::XoscDormantMode::Dormant));
+    xosc_.dormant.write(XoscRegs::Dormant::Value::value(regs::XoscDormantMode::Dormant));
     while (!clocks_.xosc_stable()) {
       on_wait();
     }

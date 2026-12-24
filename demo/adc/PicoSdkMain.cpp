@@ -7,6 +7,7 @@
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
+#include "rp2040/regs/types/Resets.hpp"
 
 int main() {
   stdio_init_all();

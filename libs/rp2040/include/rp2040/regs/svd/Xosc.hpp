@@ -10,23 +10,12 @@
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/regs/types/Xosc.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: XOSC (Controls the crystal oscillator)
 
 namespace rp2040::regs::svd {
-
-enum class XoscCtrlFreqRange : std::uint32_t {
-  V115mhz = 0xaa0u,
-  Reserved1 = 0xaa1u,
-  Reserved2 = 0xaa2u,
-  Reserved3 = 0xaa3u,
-};
-
-enum class XoscCtrlEnable : std::uint32_t {
-  Disable = 0xd1eu,
-  Enable = 0xfabu,
-};
 
 enum class XoscStatusFreqRange : std::uint32_t {
   V115mhz = 0x0u,
@@ -35,16 +24,11 @@ enum class XoscStatusFreqRange : std::uint32_t {
   Reserved3 = 0x3u,
 };
 
-enum class XoscDormantDormant : std::uint32_t {
-  Dormant = 0x636f6d61u,
-  Wake = 0x77616b65u,
-};
-
 template <typename AtomicOps = mmio::Rp2040AtomicOps>
 struct Xosc {
   struct Ctrl : mmio::Register<Ctrl, mmio::access::RW, AtomicOps> {
-    using FreqRange = mmio::EnumField<Ctrl, 0, 12, XoscCtrlFreqRange>;
-    using Enable = mmio::EnumField<Ctrl, 12, 12, XoscCtrlEnable>;
+    using FreqRange = mmio::EnumField<Ctrl, 0, 12, rp2040::regs::XoscFreqRange>;
+    using Enable = mmio::EnumField<Ctrl, 12, 12, rp2040::regs::XoscEnable>;
   };
   struct Status : mmio::Register<Status, mmio::access::RW1C, AtomicOps> {
     using FreqRange = mmio::EnumField<Status, 0, 2, XoscStatusFreqRange>;
@@ -53,14 +37,14 @@ struct Xosc {
     using Stable = mmio::FlagField<Status, 31>;
   };
   struct Dormant : mmio::Register<Dormant, mmio::access::RW, AtomicOps> {
-    using DormantField = mmio::EnumField<Dormant, 0, 32, XoscDormantDormant>;
+    using Value = mmio::EnumField<Dormant, 0, 32, rp2040::regs::XoscDormantMode>;
   };
   struct Startup : mmio::Register<Startup, mmio::access::RW, AtomicOps> {
     using Delay = mmio::Field<Startup, 0, 14>;
     using X4 = mmio::FlagField<Startup, 20>;
   };
   struct Count : mmio::Register<Count, mmio::access::RW, AtomicOps> {
-    using CountField = mmio::Field<Count, 0, 8>;
+    using Value = mmio::Field<Count, 0, 8>;
   };
 
   Ctrl ctrl;  // 0x0000

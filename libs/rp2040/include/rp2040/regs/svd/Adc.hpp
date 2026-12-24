@@ -10,6 +10,7 @@
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/regs/types/Adc.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: ADC (Control and data interface to SAR ADC)
@@ -26,11 +27,11 @@ struct Adc {
     using Ready = mmio::FlagField<Cs, 8>;
     using Err = mmio::FlagField<Cs, 9>;
     using ErrSticky = mmio::FlagField<Cs, 10>;
-    using Ainsel = mmio::Field<Cs, 12, 3>;
+    using Ainsel = mmio::EnumField<Cs, 12, 3, rp2040::regs::AdcInput>;
     using Rrobin = mmio::Field<Cs, 16, 5>;
   };
   struct Result : mmio::Register<Result, mmio::access::RO, AtomicOps> {
-    using ResultField = mmio::Field<Result, 0, 12>;
+    using Value = mmio::Field<Result, 0, 12>;
   };
   struct Fcs : mmio::Register<Fcs, mmio::access::RW, AtomicOps> {
     using En = mmio::FlagField<Fcs, 0>;

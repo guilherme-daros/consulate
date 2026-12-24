@@ -9,10 +9,10 @@
 namespace {
 
 using SimOps = mmio::SimulatedRp2040AtomicOps;
-using SimPwmRegs = rp2040::regs::Pwm<SimOps>;
-using SimIo = rp2040::regs::IoBank0<SimOps>;
-using SimPads = rp2040::regs::PadsBank0<SimOps>;
-using SimSio = rp2040::regs::Sio<SimOps>;
+using SimPwmRegs = rp2040::regs::svd::Pwm<SimOps>;
+using SimIo = rp2040::regs::svd::IoBank0<SimOps>;
+using SimPads = rp2040::regs::svd::PadsBank0<SimOps>;
+using SimSio = rp2040::regs::svd::Sio<SimOps>;
 
 }  // namespace
 
@@ -32,7 +32,7 @@ TEST(Rp2040PwmTest, SliceConfigureWrapDividerLevelsAndIrq) {
 
   EXPECT_TRUE(slice.is_enabled());
   EXPECT_EQ(slice.wrap(), 1000u);
-  EXPECT_EQ(regs.slice[4].div.read<SimPwmRegs::Slice::Div::Int>(), 12u);
+  EXPECT_EQ(regs.slice[4].div.read<SimPwmRegs::Slice::Div::Int_>(), 12u);
   EXPECT_EQ(regs.slice[4].div.read<SimPwmRegs::Slice::Div::Frac>(), 8u);
   EXPECT_TRUE(regs.slice[4].csr.read<SimPwmRegs::Slice::Csr::PhCorrect>());
   EXPECT_FALSE(regs.slice[4].csr.read<SimPwmRegs::Slice::Csr::AInv>());
@@ -85,7 +85,7 @@ TEST(Rp2040PwmTest, SliceSettersChain) {
       .set_level(rp2040::hal::PwmChannel::B, 750u)
       .set_enabled(true);
   EXPECT_EQ(slice.wrap(), 1000u);
-  EXPECT_EQ(regs.slice[4].div.read<SimPwmRegs::Slice::Div::Int>(), 12u);
+  EXPECT_EQ(regs.slice[4].div.read<SimPwmRegs::Slice::Div::Int_>(), 12u);
   EXPECT_EQ(slice.level(rp2040::hal::PwmChannel::A), 250u);
   EXPECT_EQ(slice.level(rp2040::hal::PwmChannel::B), 750u);
   EXPECT_TRUE(slice.is_enabled());

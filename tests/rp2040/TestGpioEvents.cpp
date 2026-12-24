@@ -12,9 +12,9 @@
 namespace {
 
 using SimOps = mmio::SimulatedRp2040AtomicOps;
-using SimIo = rp2040::regs::IoBank0<SimOps>;
-using SimPads = rp2040::regs::PadsBank0<SimOps>;
-using SimSio = rp2040::regs::Sio<SimOps>;
+using SimIo = rp2040::regs::svd::IoBank0<SimOps>;
+using SimPads = rp2040::regs::svd::PadsBank0<SimOps>;
+using SimSio = rp2040::regs::svd::Sio<SimOps>;
 using rp2040::hal::IrqEvent;
 
 struct Hardware {

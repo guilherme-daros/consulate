@@ -8,9 +8,10 @@
 #include "drivers/Concepts.hpp"
 #include "mmio/AtomicOps.hpp"
 #include "rp2040/PinMap.hpp"
-#include "rp2040/regs/IoBank0.hpp"
-#include "rp2040/regs/PadsBank0.hpp"
-#include "rp2040/regs/Sio.hpp"
+#include "rp2040/regs/svd/IoBank0.hpp"
+#include "rp2040/regs/svd/PadsBank0.hpp"
+#include "rp2040/regs/svd/Sio.hpp"
+#include "rp2040/regs/types/IoBank0.hpp"
 
 namespace rp2040::hal {
 
@@ -81,9 +82,9 @@ class GpioPin {
   static_assert(PinNum < regs::kNumBank0Gpios, "RP2040 Bank 0 only supports GPIO pins 0..29!");
 
  public:
-  using IoRegs = regs::IoBank0<AtomicOps>;
-  using PadsRegs = regs::PadsBank0<AtomicOps>;
-  using SioRegs = regs::Sio<AtomicOps>;
+  using IoRegs = regs::svd::IoBank0<AtomicOps>;
+  using PadsRegs = regs::svd::PadsBank0<AtomicOps>;
+  using SioRegs = regs::svd::Sio<AtomicOps>;
 
   static constexpr unsigned kPin = PinNum;
   static constexpr std::uint32_t kMask = std::uint32_t{1} << PinNum;
@@ -92,7 +93,7 @@ class GpioPin {
 
   GpioPin() noexcept
     requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
-      : io_(regs::io_bank0()), pads_(regs::pads_bank0()), sio_(regs::sio()) {}
+      : io_(regs::svd::io_bank0()), pads_(regs::svd::pads_bank0()), sio_(regs::svd::sio()) {}
 
   GpioPin(IoRegs& io, PadsRegs& pads, SioRegs& sio_regs) noexcept : io_(io), pads_(pads), sio_(sio_regs) {}
 
@@ -106,11 +107,13 @@ class GpioPin {
   // on the pad, then sets FUNCSEL (clearing all signal overrides).
   GpioPin& set_function(GpioFunction fn) noexcept {
     pads_.io[PinNum].modify(PadsRegs::PadCtrl::Ie::enable(), PadsRegs::PadCtrl::Od::disable());
-    io_.io[PinNum].ctrl.write(IoRegs::Ctrl::FuncSel::value(fn));
+    io_.io[PinNum].ctrl.write(IoRegs::PinRegs::Ctrl::Funcsel::value(fn));
     return *this;
   }
 
-  GpioFunction function() const noexcept { return io_.io[PinNum].ctrl.template read<typename IoRegs::Ctrl::FuncSel>(); }
+  GpioFunction function() const noexcept {
+    return io_.io[PinNum].ctrl.template read<typename IoRegs::PinRegs::Ctrl::Funcsel>();
+  }
 
   // Glitch-free SIO output initialization: disables OE, sets initial output
   // level, muxes pin to SIO, then enables OE.
@@ -143,35 +146,35 @@ class GpioPin {
   // --- Signal overrides (IO_BANK0 CTRL) ---
 
   GpioPin& set_out_override(SignalOverride ov) noexcept {
-    io_.io[PinNum].ctrl.modify(IoRegs::Ctrl::OutOver::value(ov));
+    io_.io[PinNum].ctrl.modify(IoRegs::PinRegs::Ctrl::Outover::value(ov));
     return *this;
   }
   SignalOverride out_override() const noexcept {
-    return io_.io[PinNum].ctrl.template read<typename IoRegs::Ctrl::OutOver>();
+    return io_.io[PinNum].ctrl.template read<typename IoRegs::PinRegs::Ctrl::Outover>();
   }
 
   GpioPin& set_oe_override(SignalOverride ov) noexcept {
-    io_.io[PinNum].ctrl.modify(IoRegs::Ctrl::OeOver::value(ov));
+    io_.io[PinNum].ctrl.modify(IoRegs::PinRegs::Ctrl::Oeover::value(ov));
     return *this;
   }
   SignalOverride oe_override() const noexcept {
-    return io_.io[PinNum].ctrl.template read<typename IoRegs::Ctrl::OeOver>();
+    return io_.io[PinNum].ctrl.template read<typename IoRegs::PinRegs::Ctrl::Oeover>();
   }
 
   GpioPin& set_in_override(SignalOverride ov) noexcept {
-    io_.io[PinNum].ctrl.modify(IoRegs::Ctrl::InOver::value(ov));
+    io_.io[PinNum].ctrl.modify(IoRegs::PinRegs::Ctrl::Inover::value(ov));
     return *this;
   }
   SignalOverride in_override() const noexcept {
-    return io_.io[PinNum].ctrl.template read<typename IoRegs::Ctrl::InOver>();
+    return io_.io[PinNum].ctrl.template read<typename IoRegs::PinRegs::Ctrl::Inover>();
   }
 
   GpioPin& set_irq_override(SignalOverride ov) noexcept {
-    io_.io[PinNum].ctrl.modify(IoRegs::Ctrl::IrqOver::value(ov));
+    io_.io[PinNum].ctrl.modify(IoRegs::PinRegs::Ctrl::Irqover::value(ov));
     return *this;
   }
   SignalOverride irq_override() const noexcept {
-    return io_.io[PinNum].ctrl.template read<typename IoRegs::Ctrl::IrqOver>();
+    return io_.io[PinNum].ctrl.template read<typename IoRegs::PinRegs::Ctrl::Irqover>();
   }
 
   // --- Pad electrical controls (PADS_BANK0) ---
@@ -201,10 +204,10 @@ class GpioPin {
   }
 
   GpioPin& set_slew_rate(SlewRate slew) noexcept {
-    pads_.io[PinNum].modify(PadsRegs::PadCtrl::SlewFast::value(slew));
+    pads_.io[PinNum].modify(PadsRegs::PadCtrl::Slewfast::value(slew));
     return *this;
   }
-  SlewRate slew_rate() const noexcept { return pads_.io[PinNum].template read<typename PadsRegs::PadCtrl::SlewFast>(); }
+  SlewRate slew_rate() const noexcept { return pads_.io[PinNum].template read<typename PadsRegs::PadCtrl::Slewfast>(); }
 
   GpioPin& set_hysteresis(bool enabled) noexcept {
     pads_.io[PinNum].modify(PadsRegs::PadCtrl::Schmitt::value(enabled));
@@ -261,16 +264,16 @@ class GpioPin {
   // Raw pad level bypassing muxing & overrides (mirrors pico-sdk gpio_get_pad()).
   bool read_pad() noexcept {
     pads_.io[PinNum].template set<typename PadsRegs::PadCtrl::Ie>();
-    return io_.io[PinNum].status.template read<typename IoRegs::Status::InFromPad>();
+    return io_.io[PinNum].status.template read<typename IoRegs::PinRegs::Status::Infrompad>();
   }
 
   PinStatus status() const noexcept {
     const std::uint32_t raw = io_.io[PinNum].status.read();
     return PinStatus{
-        IoRegs::Status::OutFromPeri::extract(raw), IoRegs::Status::OutToPad::extract(raw),
-        IoRegs::Status::OeFromPeri::extract(raw),  IoRegs::Status::OeToPad::extract(raw),
-        IoRegs::Status::InFromPad::extract(raw),   IoRegs::Status::InToPeri::extract(raw),
-        IoRegs::Status::IrqFromPad::extract(raw),  IoRegs::Status::IrqToProc::extract(raw),
+        IoRegs::PinRegs::Status::Outfromperi::extract(raw), IoRegs::PinRegs::Status::Outtopad::extract(raw),
+        IoRegs::PinRegs::Status::Oefromperi::extract(raw),  IoRegs::PinRegs::Status::Oetopad::extract(raw),
+        IoRegs::PinRegs::Status::Infrompad::extract(raw),   IoRegs::PinRegs::Status::Intoperi::extract(raw),
+        IoRegs::PinRegs::Status::Irqfrompad::extract(raw),  IoRegs::PinRegs::Status::Irqtoproc::extract(raw),
     };
   }
 
@@ -353,13 +356,13 @@ class GpioPin {
 template <typename AtomicOps = mmio::Rp2040AtomicOps>
 class GpioPort {
  public:
-  using IoRegs = regs::IoBank0<AtomicOps>;
-  using PadsRegs = regs::PadsBank0<AtomicOps>;
-  using SioRegs = regs::Sio<AtomicOps>;
+  using IoRegs = regs::svd::IoBank0<AtomicOps>;
+  using PadsRegs = regs::svd::PadsBank0<AtomicOps>;
+  using SioRegs = regs::svd::Sio<AtomicOps>;
 
   GpioPort() noexcept
     requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
-      : io_(regs::io_bank0()), pads_(regs::pads_bank0()), sio_(regs::sio()) {}
+      : io_(regs::svd::io_bank0()), pads_(regs::svd::pads_bank0()), sio_(regs::svd::sio()) {}
 
   GpioPort(IoRegs& io, PadsRegs& pads, SioRegs& sio_regs) noexcept : io_(io), pads_(pads), sio_(sio_regs) {}
 
@@ -367,11 +370,11 @@ class GpioPort {
   GpioPort& operator=(const GpioPort&) = delete;
 
   void set_bank_voltage(PadVoltage voltage) noexcept {
-    pads_.voltage_select.modify(PadsRegs::VoltageSelect::Select::value(voltage));
+    pads_.voltage_select.modify(PadsRegs::VoltageSelect::Value::value(voltage));
   }
 
   PadVoltage bank_voltage() const noexcept {
-    return pads_.voltage_select.template read<typename PadsRegs::VoltageSelect::Select>();
+    return pads_.voltage_select.template read<typename PadsRegs::VoltageSelect::Value>();
   }
 
   void set_function_masked(std::uint32_t mask, GpioFunction fn) noexcept {
@@ -379,7 +382,7 @@ class GpioPort {
     for (unsigned pin = 0; mask != 0u && pin < regs::kNumBank0Gpios; ++pin, mask >>= 1u) {
       if ((mask & 1u) != 0u) {
         pads_.io[pin].modify(PadsRegs::PadCtrl::Ie::enable(), PadsRegs::PadCtrl::Od::disable());
-        io_.io[pin].ctrl.write(IoRegs::Ctrl::FuncSel::value(fn));
+        io_.io[pin].ctrl.write(IoRegs::PinRegs::Ctrl::Funcsel::value(fn));
       }
     }
   }

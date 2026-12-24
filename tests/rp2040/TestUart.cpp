@@ -14,7 +14,7 @@
 
 namespace {
 
-using UartRegs = rp2040::regs::Uart<mmio::SimulatedRp2040AtomicOps>;
+using UartRegs = rp2040::regs::svd::Uart<mmio::SimulatedRp2040AtomicOps>;
 using Uart = rp2040::hal::Uart<mmio::SimulatedRp2040AtomicOps, test_support::SimulatedPlatform>;
 
 }  // namespace
@@ -69,8 +69,8 @@ TEST(Rp2040UartDriverTest, FlowControlLoopbackIrqsAndClearFlags) {
 
   uart.init();
   uart.set_hw_flow(/*cts=*/true, /*rts=*/true);
-  EXPECT_TRUE(regs.cr.read<UartRegs::Cr::CtsEn>());
-  EXPECT_TRUE(regs.cr.read<UartRegs::Cr::RtsEn>());
+  EXPECT_TRUE(regs.cr.read<UartRegs::Cr::Ctsen>());
+  EXPECT_TRUE(regs.cr.read<UartRegs::Cr::Rtsen>());
 
   uart.set_loopback(true);
   EXPECT_TRUE(regs.cr.read<UartRegs::Cr::Lbe>());
@@ -79,9 +79,9 @@ TEST(Rp2040UartDriverTest, FlowControlLoopbackIrqsAndClearFlags) {
 
   uart.set_irqs_enabled(/*rx_has_data=*/true, /*tx_needs_data=*/false);
   EXPECT_EQ(regs.imsc.read(), 0x00000050u);  // RTIM | RXIM
-  EXPECT_EQ(regs.ifls.read<UartRegs::Ifls::RxIflSel>(), rp2040::hal::FifoLevel::Eighth);
+  EXPECT_EQ(regs.ifls.read<UartRegs::Ifls::Rxiflsel>(), rp2040::hal::FifoLevel::Eighth);
 
-  uart.clear_irqs<UartRegs::Icr::RxIc, UartRegs::Icr::RtIc>();
+  uart.clear_irqs<UartRegs::Icr::Rxic, UartRegs::Icr::Rtic>();
   const auto icr_written = *reinterpret_cast<const volatile std::uint32_t*>(&regs.icr);
   EXPECT_EQ(icr_written, 0x00000050u);
 }

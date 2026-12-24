@@ -16,9 +16,9 @@ using Audio = rp2040::hal::I2s<0, 0, 20, 21, 2, 4, SimOps>;
 struct Bus {
   rp2040::regs::svd::Pio<SimOps> pio{};
   rp2040::regs::svd::Dma<SimOps> dma{};
-  rp2040::regs::IoBank0<SimOps> io{};
-  rp2040::regs::PadsBank0<SimOps> pads{};
-  rp2040::regs::Sio<SimOps> sio{};
+  rp2040::regs::svd::IoBank0<SimOps> io{};
+  rp2040::regs::svd::PadsBank0<SimOps> pads{};
+  rp2040::regs::svd::Sio<SimOps> sio{};
   Audio audio{pio, dma, io, pads, sio};
 
   // What the DMA does when the channels of `mask` finish.

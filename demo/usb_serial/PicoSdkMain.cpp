@@ -7,6 +7,7 @@
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/regs/svd/Sysinfo.hpp"
+#include "rp2040/regs/types/Resets.hpp"
 
 // Interactive USB CDC-ACM serial demo running on top of pico-sdk USB stdio
 // (side-by-side counterpart to demo/usb_serial/BareMetalMain.cpp).

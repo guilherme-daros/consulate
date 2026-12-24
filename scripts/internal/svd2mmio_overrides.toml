@@ -1,0 +1,160 @@
+# What RP2040.svd cannot say, for scripts/internal/svd2mmio.
+#
+# Offsets, bit positions and widths always come from the SVD. This file groups repeated registers into arrays and
+# structs, gives fields their C++ enum types, attaches hand-written helpers (from
+# libs/rp2040/include/rp2040/regs/types/) to the generated structs, and corrects the few access modes the SVD gets wrong.
+#
+# Keys under [peripheral.<SVD name>]:
+#   name          C++ struct and header name
+#   accessor      accessor function name (accessors = [...] for one per instance)
+#   strip_prefix  dropped from the start of every register name
+#   value_fields  a register's only field, when named like the register, is called Value
+#   includes      headers the generated file needs
+#   mixin         CRTP base template <Derived, AtomicOps> adding member functions (no data)
+#   access        Register = access mode, where the SVD is wrong; say why next to it
+#   enums         "Type.Field" (or "Struct.Type.Field") = C++ enum type
+#   array         one register repeated: match ("ALARM{n}"), count, type, member; fields = false drops the bit fields
+#   struct        (union, raw_fields: for instances that differ) a group of registers: prefix ("CH{n}_"), type, member, count or ids; may hold its own array entries
+#
+# [view.<Name>] is a struct of its own cut out of another peripheral: source, base_offset, and prefix or registers.
+
+[view.Nvic]
+source = "PPB"
+base_offset = 0xe100
+prefix = "NVIC_"
+
+[view.Scb]
+source = "PPB"
+base_offset = 0xed00
+registers = ["CPUID", "ICSR", "VTOR", "AIRCR", "SCR"]
+
+[peripheral.Nvic]
+includes = ["rp2040/regs/types/Nvic.hpp"]
+mixin = "rp2040::regs::NvicMaskOps"
+array = [{ match = "IPR{n}", count = 8, type = "Ipr", member = "ipr", fields = false }]
+
+[peripheral.ADC]
+value_fields = true
+includes = ["rp2040/regs/types/Adc.hpp"]
+enums = { "Cs.Ainsel" = "rp2040::regs::AdcInput" }
+
+[peripheral.CLOCKS]
+includes = ["rp2040/regs/types/Clocks.hpp"]
+mixin = "rp2040::regs::ClockSliceAccess"
+value_fields = true
+
+# Resus comes first: its CLK_SYS_RESUS_ registers would otherwise be taken for part of clock SYS.
+[[peripheral.CLOCKS.struct]]
+type = "Resus"
+member = "resus"
+prefix = "CLK_SYS_RESUS_"
+
+[[peripheral.CLOCKS.struct]]
+type = "ClockSlice"
+member = "clk"
+prefix = "CLK_{n}_"
+ids = ["GPOUT0", "GPOUT1", "GPOUT2", "GPOUT3", "REF", "SYS", "PERI", "USB", "ADC", "RTC"]
+constant = "rp2040::regs::kClockCount"
+union = true                              # the clocks differ: each register has the fields of all of them
+raw_fields = ["Ctrl.Src", "Ctrl.Auxsrc"]  # their values mean something else on each clock, so no enum
+
+[[peripheral.CLOCKS.struct]]
+type = "FreqCounter"
+member = "fc0"
+prefix = "FC0_"
+enums = { "Src.Value" = "rp2040::regs::Fc0Src" }
+
+[peripheral.IO_BANK0]
+accessor = "io_bank0"
+includes = ["rp2040/regs/types/IoBank0.hpp"]
+mixin = "rp2040::regs::IoIrqCtrlAccess"
+array = [{ match = "INTR{n}", count = 4, type = "RawIntrReg", member = "intr", fields = false }]
+
+[[peripheral.IO_BANK0.struct]]
+type = "PinRegs"
+member = "io"
+prefix = "GPIO{n}_"
+count = 30
+constant = "rp2040::regs::kNumBank0Gpios"
+enums = { "Ctrl.Funcsel" = "rp2040::regs::GpioFunction", "Ctrl.Outover" = "rp2040::regs::SignalOverride", "Ctrl.Oeover" = "rp2040::regs::SignalOverride", "Ctrl.Inover" = "rp2040::regs::SignalOverride", "Ctrl.Irqover" = "rp2040::regs::SignalOverride" }
+
+[[peripheral.IO_BANK0.struct]]
+type = "IrqCtrl"
+member = "proc0_irq_ctrl"
+prefix = "PROC0_"
+array = [
+  { match = "INTE{n}", count = 4, type = "IrqMaskReg", member = "inte", fields = false },
+  { match = "INTF{n}", count = 4, type = "IrqMaskReg", member = "intf", fields = false },
+  { match = "INTS{n}", count = 4, type = "IrqStatusReg", member = "ints", fields = false },
+]
+
+[[peripheral.IO_BANK0.struct]]
+type = "IrqCtrl"
+member = "proc1_irq_ctrl"
+prefix = "PROC1_"
+array = [
+  { match = "INTE{n}", count = 4, type = "IrqMaskReg", member = "inte", fields = false },
+  { match = "INTF{n}", count = 4, type = "IrqMaskReg", member = "intf", fields = false },
+  { match = "INTS{n}", count = 4, type = "IrqStatusReg", member = "ints", fields = false },
+]
+
+[[peripheral.IO_BANK0.struct]]
+type = "IrqCtrl"
+member = "dormant_wake_irq_ctrl"
+prefix = "DORMANT_WAKE_"
+array = [
+  { match = "INTE{n}", count = 4, type = "IrqMaskReg", member = "inte", fields = false },
+  { match = "INTF{n}", count = 4, type = "IrqMaskReg", member = "intf", fields = false },
+  { match = "INTS{n}", count = 4, type = "IrqStatusReg", member = "ints", fields = false },
+]
+
+[peripheral.PADS_BANK0]
+accessor = "pads_bank0"
+value_fields = true
+includes = ["rp2040/regs/types/PadsBank0.hpp"]
+enums = { "VoltageSelect.Value" = "rp2040::regs::PadVoltage", "PadCtrl.Slewfast" = "rp2040::regs::SlewRate", "PadCtrl.Drive" = "rp2040::regs::DriveStrength" }
+array = [{ match = "GPIO{n}", count = 30, type = "PadCtrl", member = "io", constant = "rp2040::regs::kNumBank0Gpios" }]
+
+[peripheral.PLL_SYS]
+name = "Pll"
+accessors = ["pll_sys", "pll_usb"]
+value_fields = true
+
+[peripheral.PWM]
+value_fields = true
+includes = ["rp2040/regs/types/Pwm.hpp"]
+
+[[peripheral.PWM.struct]]
+type = "Slice"
+member = "slice"
+prefix = "CH{n}_"
+count = 8
+constant = "rp2040::regs::kNumPwmSlices"
+enums = { "Csr.Divmode" = "rp2040::regs::PwmDivMode" }
+
+[peripheral.SIO]
+includes = ["rp2040/regs/types/Sio.hpp"]
+mixin = "rp2040::regs::SioGpioOps"
+
+[peripheral.TIMER]
+value_fields = true
+includes = ["rp2040/regs/types/Timer.hpp"]
+array = [{ match = "ALARM{n}", count = 4, type = "Alarm", member = "alarm", fields = false, constant = "rp2040::regs::kNumTimerAlarms" }]
+
+[peripheral.UART0]
+strip_prefix = "UART"
+# The SVD leaves out how these behave: ICR is write-only, and a write of any value to RSR/ECR clears the errors, so
+# neither may be read-modify-written.
+access = { Icr = "W1C", Rsr = "Fifo" }
+value_fields = true
+includes = ["rp2040/regs/types/Uart.hpp"]
+enums = { "LcrH.Eps" = "rp2040::regs::ParitySelect", "LcrH.Stp2" = "rp2040::regs::StopBits", "LcrH.Wlen" = "rp2040::regs::WordLength", "Ifls.Txiflsel" = "rp2040::regs::FifoLevel", "Ifls.Rxiflsel" = "rp2040::regs::FifoLevel" }
+
+[peripheral.WATCHDOG]
+value_fields = true
+array = [{ match = "SCRATCH{n}", count = 8, type = "Scratch", member = "scratch", fields = false }]
+
+[peripheral.XOSC]
+value_fields = true
+includes = ["rp2040/regs/types/Xosc.hpp"]
+enums = { "Ctrl.FreqRange" = "rp2040::regs::XoscFreqRange", "Ctrl.Enable" = "rp2040::regs::XoscEnable", "Dormant.Value" = "rp2040::regs::XoscDormantMode" }

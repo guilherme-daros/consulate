@@ -1,22 +1,22 @@
 #include "mmio/AtomicOps.hpp"
-#include "rp2040/regs/Uart.hpp"
+#include "rp2040/regs/svd/Uart.hpp"
 
 // Negative compilation test harness invoked by CTest with -DTEST_FAIL_*.
 void compile_fail_cases() {
-  using UartRegs = rp2040::regs::Uart<mmio::SimulatedRp2040AtomicOps>;
+  using UartRegs = rp2040::regs::svd::Uart<mmio::SimulatedRp2040AtomicOps>;
   UartRegs regs{};
 
 #ifdef TEST_FAIL_CROSS_REGISTER
-  regs.lcr_h.modify(UartRegs::Cr::UartEn::enable());
+  regs.lcr_h.modify(UartRegs::Cr::Uarten::enable());
 #endif
 #ifdef TEST_FAIL_WRITE_RO
-  regs.fr.write(UartRegs::Fr::TxFe::enable());
+  regs.fr.write(UartRegs::Fr::Txfe::enable());
 #endif
 #ifdef TEST_FAIL_READ_W1C
   (void)regs.icr.read();
 #endif
 #ifdef TEST_FAIL_MODIFY_W1C
-  regs.icr.modify(UartRegs::Icr::RxIc::enable());
+  regs.icr.modify(UartRegs::Icr::Rxic::enable());
 #endif
 #ifdef TEST_FAIL_MODIFY_FIFO
   regs.dr.modify(UartRegs::Dr::Data::value('B'));

@@ -9,6 +9,7 @@
 #include "mmio/AtomicOps.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/regs/svd/Rtc.hpp"
+#include "rp2040/regs/types/Resets.hpp"
 
 // RP2040 Real-Time Clock (RTC) HAL driver built on SVD regs::svd::Rtc (zero pico-sdk).
 //
@@ -96,11 +97,11 @@ template <typename AtomicOps = mmio::Rp2040AtomicOps>
 class Rtc {
  public:
   using Regs = regs::svd::Rtc<AtomicOps>;
-  using ResetsRegs = regs::Resets<AtomicOps>;
+  using ResetsRegs = regs::svd::Resets<AtomicOps>;
 
   constexpr Rtc() noexcept
     requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
-      : regs_(regs::svd::rtc()), resets_(regs::resets()) {}
+      : regs_(regs::svd::rtc()), resets_(regs::svd::resets()) {}
 
   constexpr Rtc(Regs& regs, ResetsRegs& resets) noexcept : regs_(regs), resets_(resets) {}
 

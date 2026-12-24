@@ -11,6 +11,7 @@
 #include "consulate/async/Async.hpp"
 #include "rp2040/hal/CorePark.hpp"
 #include "rp2040/hal/FifoDoorbell.hpp"
+#include "rp2040/regs/svd/Scb.hpp"
 
 namespace {
 
@@ -182,8 +183,8 @@ constexpr std::uint32_t kDeep = 1u << 2;  // SCB.SCR.SLEEPDEEP
 struct ParkPair {
   Mailboxes boxes;
   int cleared = 0;
-  rp2040::regs::Scb<SimOps> scb0{};
-  rp2040::regs::Scb<SimOps> scb1{};
+  rp2040::regs::svd::Scb<SimOps> scb0{};
+  rp2040::regs::svd::Scb<SimOps> scb1{};
   Park core0{FakeFifo{&boxes, true, &cleared}, scb0};
   Park core1{FakeFifo{&boxes, false, &cleared}, scb1};
 };
@@ -346,8 +347,8 @@ struct ThreadFifo {
 TEST(Rp2040CoreParkTest, TwoRealThreadsParkAndResumeRepeatedly) {
   using ThreadPark = rp2040::hal::CorePark<ThreadFifo, SimOps>;
   SharedBoxes boxes;
-  rp2040::regs::Scb<SimOps> scb0{};
-  rp2040::regs::Scb<SimOps> scb1{};
+  rp2040::regs::svd::Scb<SimOps> scb0{};
+  rp2040::regs::svd::Scb<SimOps> scb1{};
   std::atomic<bool> stop{false};
   std::atomic<unsigned> work{0u};
 

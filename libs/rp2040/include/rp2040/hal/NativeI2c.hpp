@@ -10,6 +10,7 @@
 #include "rp2040/PinMap.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/I2c.hpp"
+#include "rp2040/regs/types/Resets.hpp"
 
 // An I2C block with its SDA/SCL pins fixed in the type:
 //

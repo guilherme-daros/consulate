@@ -20,6 +20,7 @@
 #include "rp2040/hal/I2c.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
+#include "rp2040/regs/types/Resets.hpp"
 #include "rp2040/usb/UsbSerial.hpp"
 
 using namespace consulate;

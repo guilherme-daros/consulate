@@ -10,6 +10,7 @@
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/regs/types/Sio.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: SIO (Single-cycle IO block Provides core-local and inter-core hardware for the two processors, with single-cycle access.)
@@ -17,7 +18,7 @@
 namespace rp2040::regs::svd {
 
 template <typename AtomicOps = mmio::Rp2040AtomicOps>
-struct Sio {
+struct Sio : rp2040::regs::SioGpioOps<Sio<AtomicOps>, AtomicOps> {
   struct Cpuid : mmio::Register<Cpuid, mmio::access::RO, AtomicOps> {
     using CpuidField = mmio::Field<Cpuid, 0, 32>;
   };

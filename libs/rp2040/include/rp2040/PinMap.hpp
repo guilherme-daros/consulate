@@ -3,7 +3,8 @@
 
 #include <cstdint>
 
-#include "rp2040/regs/IoBank0.hpp"
+#include "rp2040/regs/svd/IoBank0.hpp"
+#include "rp2040/regs/types/IoBank0.hpp"
 
 // Compile-time RP2040 GPIO 0..29 peripheral function mapping (RP2040 Datasheet Table 280).
 

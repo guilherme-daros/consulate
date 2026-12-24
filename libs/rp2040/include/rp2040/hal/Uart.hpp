@@ -8,7 +8,7 @@
 
 #include "rp2040/PinMap.hpp"
 #include "rp2040/hal/Gpio.hpp"
-#include "rp2040/regs/Uart.hpp"
+#include "rp2040/regs/svd/Uart.hpp"
 
 // Higher-level RP2040 PL011 UART driver modeled after pico-sdk's
 // src/rp2_common/hardware_uart/uart.c and include/hardware/uart.h.
@@ -59,7 +59,7 @@ template <typename AtomicOps, typename Platform>
 class Uart {
  public:
   static constexpr std::string_view kLineEnding = "\r\n";
-  using Regs = regs::Uart<AtomicOps>;
+  using Regs = regs::svd::Uart<AtomicOps>;
 
   Uart(Regs& regs, Platform& platform) noexcept : regs_(regs), platform_(platform) {}
 
@@ -84,10 +84,10 @@ class Uart {
         Regs::LcrH::Eps::value(cfg.parity == Parity::Even ? regs::ParitySelect::Even : regs::ParitySelect::Odd),
         Regs::LcrH::Fen::value(cfg.fifo_enabled));
 
-    regs_.cr.write(Regs::Cr::UartEn::enable(), Regs::Cr::TxE::enable(), Regs::Cr::RxE::enable());
+    regs_.cr.write(Regs::Cr::Uarten::enable(), Regs::Cr::Txe::enable(), Regs::Cr::Rxe::enable());
 
     if (cfg.enable_dma_requests) {
-      regs_.dmacr.write(Regs::Dmacr::TxDmaE::enable(), Regs::Dmacr::RxDmaE::enable());
+      regs_.dmacr.write(Regs::Dmacr::Txdmae::enable(), Regs::Dmacr::Rxdmae::enable());
     }
 
     return actual_baud;
@@ -134,8 +134,8 @@ class Uart {
       fbrd = (baud_rate_div & 0x7fu) >> 1;
     }
 
-    regs_.ibrd.write(Regs::Ibrd::BaudDivInt::value(ibrd));
-    regs_.fbrd.write(Regs::Fbrd::BaudDivFrac::value(fbrd));
+    regs_.ibrd.write(Regs::Ibrd::BaudDivint::value(ibrd));
+    regs_.fbrd.write(Regs::Fbrd::BaudDivfrac::value(fbrd));
 
     // PL011 requires an LCR_H write to latch updated IBRD/FBRD divisors.
     {
@@ -165,7 +165,7 @@ class Uart {
   }
 
   void set_hw_flow(bool cts, bool rts) noexcept {
-    regs_.cr.modify(Regs::Cr::CtsEn::value(cts), Regs::Cr::RtsEn::value(rts));
+    regs_.cr.modify(Regs::Cr::Ctsen::value(cts), Regs::Cr::Rtsen::value(rts));
   }
 
   void set_loopback(bool enabled) noexcept {
@@ -177,14 +177,14 @@ class Uart {
   }
 
   void set_irqs_enabled(bool rx_has_data, bool tx_needs_data) noexcept {
-    regs_.imsc.write(Regs::Imsc::TxIm::value(tx_needs_data), Regs::Imsc::RxIm::value(rx_has_data),
-                     Regs::Imsc::RtIm::value(rx_has_data));
+    regs_.imsc.write(Regs::Imsc::Txim::value(tx_needs_data), Regs::Imsc::Rxim::value(rx_has_data),
+                     Regs::Imsc::Rtim::value(rx_has_data));
 
     if (rx_has_data) {
-      regs_.ifls.modify(Regs::Ifls::RxIflSel::value(FifoLevel::Eighth));
+      regs_.ifls.modify(Regs::Ifls::Rxiflsel::value(FifoLevel::Eighth));
     }
     if (tx_needs_data) {
-      regs_.ifls.modify(Regs::Ifls::TxIflSel::value(FifoLevel::Eighth));
+      regs_.ifls.modify(Regs::Ifls::Txiflsel::value(FifoLevel::Eighth));
     }
   }
 
@@ -193,9 +193,9 @@ class Uart {
     regs_.icr.template clear_flags<IcrFlags...>();
   }
 
-  bool is_enabled() const noexcept { return regs_.cr.template read<typename Regs::Cr::UartEn>(); }
-  bool is_writable() const noexcept { return !regs_.fr.template read<typename Regs::Fr::TxFf>(); }
-  bool is_readable() const noexcept { return !regs_.fr.template read<typename Regs::Fr::RxFe>(); }
+  bool is_enabled() const noexcept { return regs_.cr.template read<typename Regs::Cr::Uarten>(); }
+  bool is_writable() const noexcept { return !regs_.fr.template read<typename Regs::Fr::Txff>(); }
+  bool is_readable() const noexcept { return !regs_.fr.template read<typename Regs::Fr::Rxfe>(); }
   bool is_busy() const noexcept { return regs_.fr.template read<typename Regs::Fr::Busy>(); }
 
   void tx_wait_blocking() const noexcept {
@@ -245,11 +245,11 @@ class Uart {
   class LcrGuard {
    public:
     explicit LcrGuard(Uart& drv) noexcept : drv_(drv), cr_save_(drv.regs_.cr.read()) {
-      if (Regs::Cr::UartEn::extract(cr_save_)) {
-        drv_.regs_.cr.template clear<typename Regs::Cr::UartEn, typename Regs::Cr::TxE, typename Regs::Cr::RxE>();
+      if (Regs::Cr::Uarten::extract(cr_save_)) {
+        drv_.regs_.cr.template clear<typename Regs::Cr::Uarten, typename Regs::Cr::Txe, typename Regs::Cr::Rxe>();
 
-        const std::uint32_t cur_ibrd = drv_.regs_.ibrd.template read<typename Regs::Ibrd::BaudDivInt>();
-        const std::uint32_t cur_fbrd = drv_.regs_.fbrd.template read<typename Regs::Fbrd::BaudDivFrac>();
+        const std::uint32_t cur_ibrd = drv_.regs_.ibrd.template read<typename Regs::Ibrd::BaudDivint>();
+        const std::uint32_t cur_fbrd = drv_.regs_.fbrd.template read<typename Regs::Fbrd::BaudDivfrac>();
 
         const std::uint32_t brdiv_ratio = (64u * cur_ibrd + cur_fbrd) << 10;
         const std::uint32_t scaled_freq = drv_.platform_.clock_hz() / 3662u;
