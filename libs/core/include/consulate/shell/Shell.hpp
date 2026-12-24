@@ -44,15 +44,56 @@ namespace consulate::shell {
 
 namespace detail {
 
-// Calls fn(std::string_view) for each literal choice the usage synopsis gives argument `index` (0 = the first): in
-// "<pin> [on|off]" argument 1 has "on" and "off". Arguments are the space-separated items outside any brackets, on the
-// first line only. A choice that is itself a placeholder ("<n>" in "<n>|all") or ends in "..." is skipped, and an item
-// with no '|' has no choices.
-template <typename Fn>
-void for_each_usage_choice(std::string_view usage, std::size_t index, Fn&& fn) {
-  const auto opens = [](char c) { return c == '<' || c == '['; };
-  const auto closes = [](char c) { return c == '>' || c == ']'; };
+// A non-owning reference to any callable taking a std::string_view. The completion code passes it around instead of
+// being a template, so there is one copy of each walk in flash. It must not outlive the callable.
+class NameSink {
+ public:
+  template <typename Fn>
+    requires(!std::is_same_v<std::remove_cvref_t<Fn>, NameSink>)
+  NameSink(Fn&& fn) noexcept  // NOLINT(google-explicit-constructor): a lambda converts where a sink is expected
+      : ctx_(const_cast<void*>(static_cast<const void*>(&fn))),
+        call_([](void* ctx, std::string_view name) { (*static_cast<std::remove_reference_t<Fn>*>(ctx))(name); }) {}
 
+  void operator()(std::string_view name) const { call_(ctx_, name); }
+
+ private:
+  void* ctx_;
+  void (*call_)(void*, std::string_view);
+};
+
+[[nodiscard]] constexpr bool opens_group(char c) noexcept { return c == '<' || c == '['; }
+[[nodiscard]] constexpr bool closes_group(char c) noexcept { return c == '>' || c == ']'; }
+
+// True if the bracket that starts `text` is the one its last character closes, as in "<a|b>" but not "<a>|<b>".
+[[nodiscard]] constexpr bool is_wrapped(std::string_view text) noexcept {
+  if (text.size() < 2u || !opens_group(text.front()) || !closes_group(text.back())) {
+    return false;
+  }
+  auto depth = 0;
+  for (auto pos = std::size_t{0u}; pos + 1u < text.size(); ++pos) {
+    depth += opens_group(text[pos]) ? 1 : closes_group(text[pos]) ? -1 : 0;
+    if (depth == 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// True if `choice` can be typed as it stands: not empty, not "name...", and free of blanks and notation characters.
+[[nodiscard]] constexpr bool is_literal_choice(std::string_view choice) noexcept {
+  for (const char c : choice) {
+    if (is_blank(c) || find_char("<>[]{}()", c, 0u) != kNotFound) {
+      return false;
+    }
+  }
+  return !choice.empty() && choice.back() != '.';
+}
+
+// Calls `sink` for each literal choice the usage synopsis gives argument `index` (0 = the first): in "<pin> [on|off]"
+// argument 1 has "on" and "off". Arguments are the blank-separated items outside any brackets, on the first line only.
+// A choice that is itself a placeholder ("<n>" in "<n>|all") or ends in "..." is skipped, and an item with no '|' has
+// no choices.
+inline void for_each_usage_choice(std::string_view usage, std::size_t index, NameSink sink) {
   auto item = std::string_view{};
   auto depth = 0;
   auto start = std::size_t{0u};
@@ -60,11 +101,11 @@ void for_each_usage_choice(std::string_view usage, std::size_t index, Fn&& fn) {
   for (auto pos = std::size_t{0u}; pos <= usage.size(); ++pos) {
     const auto c = pos < usage.size() ? usage[pos] : '\n';
     const auto line_end = c == '\r' || c == '\n';
-    if (opens(c)) {
+    if (opens_group(c)) {
       ++depth;
-    } else if (closes(c)) {
+    } else if (closes_group(c)) {
       --depth;
-    } else if ((c == ' ' && depth == 0) || line_end) {
+    } else if ((is_blank(c) && depth == 0) || line_end) {
       if (pos > start && seen++ == index) {
         item = slice(usage, start, pos - start);
         break;
@@ -76,15 +117,15 @@ void for_each_usage_choice(std::string_view usage, std::size_t index, Fn&& fn) {
     }
   }
 
-  while (item.size() >= 2u && opens(item.front()) && closes(item.back())) {
+  while (is_wrapped(item)) {
     item = slice(item, 1u, item.size() - 2u);
   }
   // The next '|' outside any nested brackets, or the end of the item.
-  const auto next_bar = [&](std::string_view text) {
+  const auto next_bar = [](std::string_view text) {
     auto nesting = 0;
     auto pos = std::size_t{0u};
     for (; pos < text.size() && (nesting != 0 || text[pos] != '|'); ++pos) {
-      nesting += opens(text[pos]) ? 1 : closes(text[pos]) ? -1 : 0;
+      nesting += opens_group(text[pos]) ? 1 : closes_group(text[pos]) ? -1 : 0;
     }
     return pos;
   };
@@ -95,11 +136,8 @@ void for_each_usage_choice(std::string_view usage, std::size_t index, Fn&& fn) {
     const auto bar = next_bar(item);
     const auto choice = slice(item, 0u, bar);
     item = bar == item.size() ? std::string_view{} : slice(item, bar + 1u, item.size() - bar - 1u);
-    const auto literal = !choice.empty() && find_char(choice, '<', 0u) == std::string_view::npos &&
-                         find_char(choice, '[', 0u) == std::string_view::npos &&
-                         find_char(choice, ' ', 0u) == std::string_view::npos && choice.back() != '.';
-    if (literal) {
-      fn(choice);
+    if (is_literal_choice(choice)) {
+      sink(choice);
     }
   }
 }
@@ -421,39 +459,46 @@ class ShellBase {
     return length;
   }
 
-  // Calls fn(std::string_view) for the command names that can follow the path `words`: every root command for an empty
-  // path, else the subcommands of the group it names.
-  template <typename Fn>
-  void for_each_name(Args words, Fn&& fn) const {
+  // Follows `words` (at least one) from a root command down through groups. `used` is how many it consumed; `node` is
+  // the command or group reached, or nullptr if the last consumed word names nothing.
+  struct Resolved {
+    const Node* node;
+    std::size_t used;
+  };
+
+  [[nodiscard]] Resolved resolve(Args words) const noexcept {
+    const Node* node = find_root(words[0]);
+    auto used = std::size_t{1u};
+    while (node != nullptr && node->is_group() && used < words.size()) {
+      node = find_child(*node, words[used]);
+      ++used;
+    }
+    return {node, used};
+  }
+
+  // Passes `sink` the command names that can follow the path `words`: every root command for an empty path, else the
+  // subcommands of the group it names.
+  void for_each_name(Args words, detail::NameSink sink) const {
     if (words.empty()) {
-      for_each_root([&](const Node& node) { fn(node.name); });
+      for_each_root([&](const Node& node) { sink(node.name); });
       return;
     }
-    const Node* node = find_root(words[0]);
-    for (auto i = std::size_t{1u}; node != nullptr && node->is_group() && i < words.size(); ++i) {
-      node = find_child(*node, words[i]);
-    }
+    const Node* node = resolve(words).node;
     if (node == nullptr || !node->is_group()) {
       return;
     }
     for (const auto& child : node->subcommands()) {
-      fn(child.name);
+      sink(child.name);
     }
   }
 
-  // Calls fn(std::string_view) for everything that can follow `completed` (the finished words before the cursor):
-  // command and subcommand names, then a command's arguments. `help` takes command names and `set` / `unset` /
-  // `printenv` variable names; for other commands the choices written in the usage synopsis are offered.
-  template <typename Fn>
-  void for_each_candidate(Args completed, Fn&& fn) const {
-    const Node* node = completed.empty() ? nullptr : find_root(completed[0]);
-    auto used = std::size_t{1u};
-    while (node != nullptr && node->is_group() && used < completed.size()) {
-      node = find_child(*node, completed[used]);
-      ++used;
-    }
+  // Passes `sink` everything that can follow `completed` (the finished words before the cursor): command and subcommand
+  // names, then a command's arguments. `help` takes command names and `set` / `unset` / `printenv` variable names; for
+  // other commands the choices written in the usage synopsis are offered.
+  void for_each_candidate(Args completed, detail::NameSink sink) const {
+    const auto [node, used] = completed.empty() ? Resolved{nullptr, 0u} : resolve(completed);
     if (completed.empty() || (node != nullptr && node->is_group())) {
-      for_each_name(completed, fn);
+      for_each_name(completed, sink);
       return;
     }
     if (node == nullptr) {
@@ -462,50 +507,41 @@ class ShellBase {
 
     const auto args = completed.subspan(used);
     if (node->invoke == &run_help) {
-      for_each_name(args, fn);
+      for_each_name(args, sink);
     } else if (node->invoke == &run_set || node->invoke == &run_unset || node->invoke == &run_printenv) {
       if (args.empty()) {
         for (auto i = std::size_t{0u}; i < env_.size(); ++i) {
-          fn(env_.key_at(i));
+          sink(env_.key_at(i));
         }
       }
     } else {
-      detail::for_each_usage_choice(node->usage, args.size(), fn);
+      detail::for_each_usage_choice(node->usage, args.size(), sink);
     }
   }
 
   void complete(io::OutputStream out) {
     const auto before = detail::slice(editor_.line(), 0u, editor_.cursor());
 
-    // Split the text before the cursor into finished words and the word being typed.
-    auto words = std::array<std::string_view, 8>{};
-    auto word_count = std::size_t{0u};
-    auto current = std::string_view{};
-    for (auto pos = std::size_t{0u}; pos < before.size();) {
-      if (before[pos] == ' ' || before[pos] == '\t') {
-        ++pos;
-        continue;
-      }
-      auto end = pos;
-      while (end < before.size() && before[end] != ' ' && before[end] != '\t') {
-        ++end;
-      }
-      const auto word = detail::slice(before, pos, end - pos);
-      if (end == before.size()) {
-        current = word;  // the cursor is at the end of this word: it is the one being completed
-      } else if (word_count < words.size()) {
-        words[word_count++] = word;
-      } else {
-        out.write_char('\a');
-        return;
-      }
-      pos = end;
+    // The word being typed runs from the last blank to the cursor. What comes before it is read the way execute() would
+    // read it, so quoting and variables give each argument its real position. No completion inside quotes, after an
+    // escaped blank or in a comment, nor while a command runs (its arguments live in the storage used here).
+    auto start = before.size();
+    while (start > 0u && !detail::is_blank(before[start - 1u])) {
+      --start;
     }
+    const auto current = detail::slice(before, start, before.size() - start);
+    const auto parsed =
+        executing_ ? TokenizeResult{} : tokenize(detail::slice(before, 0u, start), scratch_, tokens_, env_.resolver());
+    if (executing_ || !parsed.ok() || parsed.open) {
+      out.write_char('\a');
+      return;
+    }
+    const auto completed = Args{tokens_.data(), parsed.count};
 
     auto count = std::size_t{0u};
     auto first = std::string_view{};
     auto common = std::size_t{0u};
-    for_each_candidate(Args{words.data(), word_count}, [&](std::string_view name) {
+    for_each_candidate(completed, [&](std::string_view name) {
       if (!detail::starts_with(name, current)) {
         return;
       }
@@ -533,14 +569,14 @@ class ShellBase {
 
     // Ambiguous and nothing more can be added: show the candidates, then redraw the prompt and line.
     auto width = std::size_t{0u};
-    for_each_candidate(Args{words.data(), word_count}, [&](std::string_view name) {
+    for_each_candidate(completed, [&](std::string_view name) {
       if (detail::starts_with(name, current) && name.size() > width) {
         width = name.size();
       }
     });
     out.write("\r\n");
     auto column = std::size_t{0u};
-    for_each_candidate(Args{words.data(), word_count}, [&](std::string_view name) {
+    for_each_candidate(completed, [&](std::string_view name) {
       if (!detail::starts_with(name, current)) {
         return;
       }
@@ -565,12 +601,7 @@ class ShellBase {
       self.print_all_help(out);
       return kOk;
     }
-    const Node* node = self.find_root(args[0]);
-    auto used = std::size_t{1u};
-    while (node != nullptr && node->is_group() && used < args.size()) {
-      node = find_child(*node, args[used]);
-      ++used;
-    }
+    const auto [node, used] = self.resolve(args);
     if (node == nullptr) {
       out.write("No help for '");
       write_path(args.first(used), out);

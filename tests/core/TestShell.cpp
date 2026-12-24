@@ -554,6 +554,61 @@ TEST(ShellCompletionTest, UsageChoicesStopAtTheFirstLine) {
   EXPECT_EQ(offered, "up,down,");
 }
 
+TEST(ShellCompletionTest, UsageChoicesSkipWhatCannotBeTypedAsItStands) {
+  const auto choices = [](std::string_view usage, std::size_t index) {
+    auto offered = std::string{};
+    shell::detail::for_each_usage_choice(usage, index,
+                                         [&](std::string_view choice) { offered.append(choice).append(","); });
+    return offered;
+  };
+
+  EXPECT_EQ(choices("<n>|all|<m>", 0u), "all,");
+  EXPECT_EQ(choices("<on|off>|<n>", 0u), "");
+  EXPECT_EQ(choices("[a|b]|[c|d]", 0u), "");
+  EXPECT_EQ(choices("{on|off}", 0u), "");
+  EXPECT_EQ(choices("(on|off)", 0u), "");
+  EXPECT_EQ(choices("<on | off>", 0u), "");
+  EXPECT_EQ(choices("<pin>\t<in|out>", 0u), "");
+  EXPECT_EQ(choices("<pin>\t<in|out>", 1u), "in,out,");
+  EXPECT_EQ(choices("<a|b", 0u), "");
+  EXPECT_EQ(choices("a> <c|d>", 0u), "");
+  EXPECT_EQ(choices("a> <c|d>", 1u), "");
+  EXPECT_EQ(choices("<", 0u), "");
+  EXPECT_EQ(choices("|", 0u), "");
+}
+
+TEST(ShellCompletionTest, ArgumentPositionsFollowTheTokenizer) {
+  auto commands = shell::TupleRegistry{shell::Command{"gpio", "", "<pin> [in|out] [x|y]", 1, 3, [] {}}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+  const auto completes = [&](std::string_view typed) {
+    session.type("\x15");
+    session.type(typed);
+    session.type("\t");
+    return std::string{sh.editor().line()};
+  };
+
+  EXPECT_EQ(completes("gpio   3   o"), "gpio   3   out ");
+  EXPECT_EQ(completes("gpio \"3 4\" o"), "gpio \"3 4\" out ");
+  EXPECT_EQ(completes("gpio 3\\ 4 o"), "gpio 3\\ 4 out ");
+  EXPECT_EQ(completes("gpio $nope 3 o"), "gpio $nope 3 out ");
+
+  // Inside quotes, after an escaped blank and in a comment there is nothing to complete.
+  for (const auto typed : {"gpio \"3 o", "gpio '3 o", "gpio 3\\ o", "gpio 3 # o"}) {
+    session.terminal().clear();
+    EXPECT_EQ(completes(typed), typed);
+    EXPECT_NE(session.terminal().text().find('\a'), std::string::npos) << typed;
+  }
+}
+
+TEST(ShellCompletionTest, CompletionStopsAtTheEndOfTheLineBuffer) {
+  auto commands = shell::TupleRegistry{shell::Command{"led", "", "<toggle|on>", 1, 1, [] {}}};
+  auto sh = shell::make_shell<shell::Config{.line_bytes = 8u}>(commands);
+  auto session = Session{sh};
+  session.type("led to\t");
+  EXPECT_EQ(sh.editor().line(), "led togg");
+}
+
 TEST(ShellCompletionTest, BuiltInsCompleteCommandAndVariableNames) {
   auto commands = shell::TupleRegistry{shell::Group{"i2c", "", shell::Command{"probe", "", "", 0, 0, [] {}}}};
   auto sh = shell::Shell{commands};
@@ -568,6 +623,8 @@ TEST(ShellCompletionTest, BuiltInsCompleteCommandAndVariableNames) {
 
   EXPECT_EQ(completes("help i"), "help i2c ");
   EXPECT_EQ(completes("help i2c p"), "help i2c probe ");
+  EXPECT_EQ(completes("? i"), "? i2c ");
+  EXPECT_EQ(completes("set sp"), "set speed ");
   EXPECT_EQ(completes("unset sp"), "unset speed ");
   EXPECT_EQ(completes("printenv "), "printenv speed ");
   EXPECT_EQ(completes("set speed "), "set speed ") << "the value is free text";
