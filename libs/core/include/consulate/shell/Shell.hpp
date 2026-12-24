@@ -44,8 +44,8 @@ namespace consulate::shell {
 
 namespace detail {
 
-// A non-owning reference to any callable taking a std::string_view. The completion code passes it around instead of
-// being a template, so there is one copy of each walk in flash. It must not outlive the callable.
+// A non-owning reference to any function object taking a std::string_view. The completion code passes it around instead
+// of being a template, so there is one copy of each walk in flash. It must not outlive the callable.
 class NameSink {
  public:
   template <typename Fn>

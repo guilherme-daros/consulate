@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -636,6 +637,25 @@ TEST(ShellCompletionTest, ARegistryCommandReplacingABuiltInUsesItsOwnUsage) {
   auto session = Session{sh};
   session.type("unset a\t");
   EXPECT_EQ(sh.editor().line(), "unset all ");
+}
+
+TEST(ShellCompletionTest, TabWhileACommandRunsLeavesItsArgumentsAlone) {
+  auto feed_tab = std::function<void()>{};
+  auto seen = std::string{};
+  auto commands = shell::TupleRegistry{shell::Command{"run", "", "<x|y>", 1, 1, [&](shell::Args args) {
+                                                        feed_tab();
+                                                        seen = std::string{args[0]};
+                                                      }}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+  feed_tab = [&] {
+    session.terminal().clear();
+    session.type("\t");
+  };
+
+  session.line("run hello");
+  EXPECT_EQ(seen, "hello");
+  EXPECT_NE(session.terminal().text().find('\a'), std::string::npos);
 }
 
 // ---- Polling

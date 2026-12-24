@@ -59,7 +59,7 @@ enum class TokenizeError {
 struct TokenizeResult {
   std::size_t count = 0u;  // tokens written to the output span
   TokenizeError error = TokenizeError::None;
-  bool open = false;  // the line ends inside a word or a comment, not between words
+  bool open = false;  // if ok(): the line ends inside a word or comment, not between words
 
   [[nodiscard]] constexpr bool ok() const noexcept { return error == TokenizeError::None; }
 };
