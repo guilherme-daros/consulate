@@ -177,3 +177,15 @@ TEST(TokenizerTest, ErrorsHaveMessages) {
   EXPECT_EQ(shell::to_string(shell::TokenizeError::UnterminatedQuote), "unterminated quote");
   EXPECT_EQ(shell::to_string(shell::TokenizeError::None), "ok");
 }
+
+TEST(TokenizerTest, OpenMeansTheLineEndsInsideAWordOrAComment) {
+  auto scratch = std::array<char, 32>{};
+  auto tokens = std::array<std::string_view, 4>{};
+  const auto open = [&](std::string_view line) { return shell::tokenize(line, scratch, tokens).open; };
+
+  EXPECT_FALSE(open(""));
+  EXPECT_FALSE(open("a "));
+  EXPECT_TRUE(open("a"));
+  EXPECT_TRUE(open("a\\ "));
+  EXPECT_TRUE(open("# x"));
+}
