@@ -30,7 +30,8 @@ Compared on the current `master`, the following is copied in all three:
 
 What differs, and must stay per file: the interface layout and total interface count, the endpoint numbers and the DPRAM
 budget comment of each composition, the HID report descriptor, the MIDI interface association descriptor, the product
-name, the per-composition serial number string (`CONSULATE-RP2040-0001`, `-HID1`, `-MM01`; since replaced by the flash unique ID) and the VID/PID.
+name, the per-composition serial number string (`CONSULATE-RP2040-0001`, `-HID1`, `-MM01`; since replaced by the flash
+unique ID) and the VID/PID.
 
 The cost of the copies: a fix to the string conversion (or to a shared field) has to be made three times, and a fourth
 composition would add a fourth copy.
