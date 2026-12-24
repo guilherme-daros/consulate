@@ -17,9 +17,9 @@
 // Safe SRAM-resident RP2040 QSPI Flash erase & program HAL (zero pico-sdk).
 //
 // All code that executes while XIP is disabled lives in `.time_critical.flash.<function>` (copied to SRAM by
-// Startup.cpp) and runs with interrupts masked via ScopedIrqDisable. Each function needs a section of its own, see
-// tests/scripts/test_ram_sections.py. Before exiting XIP, the 256-byte boot2 at 0x10000000 is snapshotted into SRAM and
-// invoked afterward to restore Quad Continuous XIP.
+// Startup.cpp) and runs with interrupts masked via ScopedIrqDisable. Each function needs a section of its own, or the
+// linker can drop one and turn calls to it into no-ops (tests/scripts/test_ram_sections.py). Before exiting XIP, the
+// 256-byte boot2 at 0x10000000 is snapshotted into SRAM and invoked afterward to restore Quad Continuous XIP.
 
 namespace rp2040::hal {
 

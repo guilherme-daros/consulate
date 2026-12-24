@@ -43,7 +43,8 @@ inline constexpr std::uint8_t kStrCdc = 4u;
 inline constexpr const char* kManufacturerName = "Consulate";
 inline constexpr const char* kCdcInterfaceName = "Consulate CDC-ACM";
 
-// The flash chip's unique ID; all zeroes if the boot ROM routines cannot be found.
+// The flash chip's unique ID; all zeroes if the boot ROM routines cannot be found. A flash chip without command 0x4B
+// still counts as read and gives a meaningless value.
 [[nodiscard]] inline auto read_serial_number() noexcept -> SerialNumber {
   const auto id = rp2040::hal::Flash{}.read_unique_id().value_or(rp2040::hal::FlashUniqueId{});
   return format_serial_number(id);

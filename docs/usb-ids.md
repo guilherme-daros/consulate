@@ -22,7 +22,8 @@ use the same idea under `0x4000`; `0x1000` keeps the two apart.
 
 Serial number: every bare-metal composition reports the flash chip's 64-bit unique ID as 16 hex digits, so two boards
 can be told apart. It is read once at startup (`libs/rp2040/usb/UsbDescriptorCommon.hpp`) and is all zeroes if the
-read fails. The pico-sdk builds use pico-sdk's own serial number.
+boot ROM routines cannot be found; a flash chip without the unique ID command (0x4B) gives a meaningless value. The
+pico-sdk builds use pico-sdk's own serial number.
 
 Where the numbers live:
 
@@ -41,5 +42,8 @@ What the scripts do with them:
   selects one.
 
 After flashing firmware with the new IDs, Windows sees a new device, and every product ID is a separate device to
-Windows and usbipd. Expect one `usbipd bind` per ID you use (at least `1011` for the bootloader and `1001` for an
+Windows and usbipd. Expect one `usbipd bind` per ID and board you use (at least `1011` for the bootloader and `1001` for an
 application in the usual flash-then-monitor flow); the script offers the UAC prompt for each.
+
+The Windows device instance also includes the serial number, so expect that for each board, once more after updating
+firmware that had a fixed serial, and possibly a new COM port number.

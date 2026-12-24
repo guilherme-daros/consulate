@@ -62,13 +62,13 @@ const std::uint8_t kConfigDescriptor[] = {
 static_assert(sizeof(kConfigDescriptor) == kConfigTotalLen, "wTotalLength must match the descriptor");
 
 const char* const kStringDescriptors[] = {
-    nullptr,                      // 0: supported language (0x0409 English US)
-    common::kManufacturerName,    // 1: Manufacturer
-    "Consulate RP2040 MSC+MIDI",  // 2: Product
+    nullptr,                         // 0: supported language (0x0409 English US)
+    common::kManufacturerName,       // 1: Manufacturer
+    "Consulate RP2040 MSC+MIDI",     // 2: Product
     common::g_serial_number.data(),  // 3: Serial number
-    common::kCdcInterfaceName,    // 4: CDC Interface
-    "Consulate RAM Disk",         // 5: MSC Interface
-    "Consulate USB-MIDI",         // 6: MIDI Interface
+    common::kCdcInterfaceName,       // 4: CDC Interface
+    "Consulate RAM Disk",            // 5: MSC Interface
+    "Consulate USB-MIDI",            // 6: MIDI Interface
 };
 
 std::uint16_t g_desc_str[32]{};
