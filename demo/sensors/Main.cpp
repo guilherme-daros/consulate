@@ -300,6 +300,8 @@ void read_and_display(SensorRig& rig) {
   }
 }
 
+static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::board::pico::I2c0>());
+
 }  // namespace
 
 int main() {

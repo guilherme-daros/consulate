@@ -2,7 +2,6 @@
 #define CONSULATE_RP2040_BOARD_PICO_HPP
 
 #include <cstdint>
-#include <initializer_list>
 
 #include "drivers/Led.hpp"
 #include "mmio/AtomicOps.hpp"
@@ -11,6 +10,7 @@
 #include "rp2040/hal/NativeI2c.hpp"
 #include "rp2040/hal/NativeSpi.hpp"
 #include "rp2040/hal/NativeUart.hpp"
+#include "rp2040/hal/PinPlan.hpp"
 
 // Board-level definitions for the standard Raspberry Pi Pico (RP2040): which pins the default UART/I2C/SPI use (the
 // same ones pico-sdk defaults to). The chip-level rules about which pins a block may use stay in hal/; the simulated
@@ -66,43 +66,12 @@ using Spi1Slave = hal::NativeSpiSlave<1, kDefaultSpi1SckPin, kDefaultSpi1TxPin, 
 using I2s0 = hal::I2s<0, 0, kDefaultI2sDoutPin, kDefaultI2sDinPin, kDefaultI2sBclkPin>;
 using I2s0MasterClock = hal::I2sMasterClock<0, 1, kDefaultI2sMclkPin>;
 
-namespace detail {
-constexpr bool all_distinct(std::initializer_list<unsigned> pins) {
-  for (auto a = pins.begin(); a != pins.end(); ++a) {
-    for (auto b = a + 1; b != pins.end(); ++b) {
-      if (*a == *b) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-}  // namespace detail
+// The LED as a plain pin, to list in a pin check.
+using LedPin = hal::GpioPin<kLedPin>;
 
-// The defaults above are a board plan, so the board checks it: no pin may serve two ports (the LED included).
-static_assert(detail::all_distinct({kLedPin,
-                                    kDefaultUart0TxPin,
-                                    kDefaultUart0RxPin,
-                                    kDefaultUart1TxPin,
-                                    kDefaultUart1RxPin,
-                                    kDefaultI2c0SdaPin,
-                                    kDefaultI2c0SclPin,
-                                    kDefaultI2c1SdaPin,
-                                    kDefaultI2c1SclPin,
-                                    kDefaultSpi0RxPin,
-                                    kDefaultSpi0CsnPin,
-                                    kDefaultSpi0SckPin,
-                                    kDefaultSpi0TxPin,
-                                    kDefaultSpi1SckPin,
-                                    kDefaultSpi1TxPin,
-                                    kDefaultSpi1RxPin,
-                                    kDefaultSpi1CsnPin,
-                                    kDefaultI2sBclkPin,
-                                    kDefaultI2sLrclkPin,
-                                    kDefaultI2sDoutPin,
-                                    kDefaultI2sDinPin,
-                                    kDefaultI2sMclkPin}),
-              "two default ports of the Pico board share a pin");
+// The defaults above are a board plan, so the board checks it: no pin may serve two ports (the LED included). The SPI
+// slaves stand for their blocks, as they use the master's pins and CSn.
+static_assert(hal::pins_are_exclusive<LedPin, Uart0, Uart1, I2c0, I2c1, Spi0Slave, Spi1Slave, I2s0, I2s0MasterClock>());
 
 }  // namespace rp2040::board::pico
 

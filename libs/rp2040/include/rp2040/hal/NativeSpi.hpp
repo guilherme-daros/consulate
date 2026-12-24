@@ -1,6 +1,7 @@
 #ifndef CONSULATE_RP2040_HAL_NATIVESPI_HPP
 #define CONSULATE_RP2040_HAL_NATIVESPI_HPP
 
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <type_traits>
@@ -38,6 +39,8 @@ class NativeSpi : public Spi<Index, AtomicOps> {
   using Base = Spi<Index, AtomicOps>;
 
  public:
+  static constexpr auto kPins = std::array{SckPin, TxPin, RxPin};  // for PinPlan.hpp
+
   NativeSpi() noexcept
     requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
       : Base(), sck_(), tx_(), rx_() {}
@@ -71,6 +74,8 @@ class NativeSpiSlave : public Spi<Index, AtomicOps> {
   using Base = Spi<Index, AtomicOps>;
 
  public:
+  static constexpr auto kPins = std::array{SckPin, TxPin, RxPin, CsnPin};  // for PinPlan.hpp
+
   NativeSpiSlave() noexcept
     requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
       : Base(), sck_(), tx_(), rx_(), csn_() {}

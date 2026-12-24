@@ -1,6 +1,9 @@
 # Pin ownership: no two ports on one pin
 
-Status: planned, not started. This is an outline of the options and what each costs, not a decision.
+Status: **option A implemented** (`rp2040/hal/PinPlan.hpp`), as `static_assert(rp2040::hal::pins_are_exclusive<...>())`
+rather than the alias sketched below: a `using` alias instantiates nothing, so it would check nothing. The board checks
+its own defaults with it, and the demos that use several pins list them. Option B (claim) is not started; the rest of
+this page is the outline as written.
 
 ## Where things stand
 

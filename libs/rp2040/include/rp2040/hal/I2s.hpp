@@ -135,6 +135,9 @@ class I2s {
   template <unsigned Offset>
   using Channel = DmaChannel<FirstDma + Offset, AtomicOps>;
 
+  // For PinPlan.hpp. All four, whichever direction is configured at run time.
+  static constexpr auto kPins = std::array{DoutPin, DinPin, BclkPin, BclkPin + 1u};
+
   I2s() noexcept
     requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
   = default;
@@ -407,6 +410,8 @@ class I2s {
 template <unsigned PioIndex, unsigned Sm, unsigned Pin, typename AtomicOps = mmio::Rp2040AtomicOps>
 class I2sMasterClock {
  public:
+  static constexpr auto kPins = std::array{Pin};  // for PinPlan.hpp
+
   using Block = PioBlock<PioIndex, AtomicOps>;
   using StateMachine = PioStateMachine<PioIndex, Sm, AtomicOps>;
 

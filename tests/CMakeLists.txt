@@ -64,6 +64,7 @@ add_executable(consulate-rp2040-tests
   rp2040/TestSvdAndPeripherals.cpp
   rp2040/TestUsbDevice.cpp
   rp2040/TestUsbHost.cpp
+  rp2040/TestPinPlan.cpp
   rp2040/TestUsbClasses.cpp
   rp2040/TestUartBootloader.cpp
   rp2040/TestOtaUpdate.cpp
@@ -91,6 +92,7 @@ function(add_compile_fail_test NAME SOURCE DEFINE EXPECTED_REGEX)
       "-DINCLUDE_MMIO=${CMAKE_SOURCE_DIR}/libs/mmio/include"
       "-DINCLUDE_RP2040=${CMAKE_SOURCE_DIR}/libs/rp2040/include"
       "-DINCLUDE_CORE=${CMAKE_SOURCE_DIR}/libs/core/include"
+      "-DINCLUDE_DRIVERS=${CMAKE_SOURCE_DIR}/libs/drivers/include"
       "-DDEFINE=${DEFINE}"
       "-DEXPECTED_REGEX=${EXPECTED_REGEX}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ExpectCompileFail.cmake"
@@ -104,6 +106,8 @@ add_compile_fail_test(ModifyFifo        mmio/TestCompileFail.cpp TEST_FAIL_MODIF
 add_compile_fail_test(CrossRegister     mmio/TestCompileFail.cpp TEST_FAIL_CROSS_REGISTER     "Attempted to modify a field belonging to a different register")
 add_compile_fail_test(OverlappingFields mmio/TestCompileFail.cpp TEST_FAIL_OVERLAPPING_FIELDS "Duplicate or overlapping bitfields in modify")
 add_compile_fail_test(SetMultiBit       mmio/TestCompileFail.cpp TEST_FAIL_SET_MULTIBIT       "set\\(\\) only accepts 1-bit FlagFields")
+
+add_compile_fail_test(SharedPin rp2040/TestPinPlanCompileFail.cpp TEST_FAIL_PIN_SHARED "PinConflictCheck<1u?>")
 
 add_compile_fail_test(FormatUnclosedBrace    core/TestFormatCompileFail.cpp TEST_FAIL_FMT_UNCLOSED_BRACE      "format_error_unclosed_brace")
 add_compile_fail_test(FormatStrayBrace       core/TestFormatCompileFail.cpp TEST_FAIL_FMT_STRAY_BRACE         "format_error_stray_closing_brace")

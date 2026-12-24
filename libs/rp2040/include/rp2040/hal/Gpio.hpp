@@ -1,6 +1,7 @@
 #ifndef CONSULATE_RP2040_HAL_GPIO_HPP
 #define CONSULATE_RP2040_HAL_GPIO_HPP
 
+#include <array>
 #include <concepts>
 #include <cstdint>
 #include <type_traits>
@@ -82,6 +83,8 @@ class GpioPin {
   static_assert(PinNum < regs::kNumBank0Gpios, "RP2040 Bank 0 only supports GPIO pins 0..29!");
 
  public:
+  static constexpr auto kPins = std::array{PinNum};  // for PinPlan.hpp
+
   using IoRegs = regs::svd::IoBank0<AtomicOps>;
   using PadsRegs = regs::svd::PadsBank0<AtomicOps>;
   using SioRegs = regs::svd::Sio<AtomicOps>;

@@ -1,6 +1,7 @@
 #ifndef CONSULATE_RP2040_HAL_NATIVEUART_HPP
 #define CONSULATE_RP2040_HAL_NATIVEUART_HPP
 
+#include <array>
 #include <concepts>
 #include <cstdint>
 #include <type_traits>
@@ -67,6 +68,8 @@ class NativeUart : private detail::UartPlatformHolder<Platform>, public Uart<Ato
   using Base = Uart<AtomicOps, Platform>;
 
  public:
+  static constexpr auto kPins = std::array{TxPin, RxPin};  // for PinPlan.hpp
+
   // The real block on real hardware.
   NativeUart() noexcept
     requires(std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps> && std::default_initializable<Platform>)

@@ -10,7 +10,7 @@ document where the work is described. For what is already built see
 |------|---------|--------|
 | Check on a board that each USB composition still enumerates after the descriptors were made to share code (CDC, bootloader, HID, MSC/MIDI) | [usb-descriptor-cleanup.md](usb-descriptor-cleanup.md) | implemented, not run on a board |
 | Guitar effect pedal: mono effects (distortion, tremolo, delay, chorus) on the Pico, first with the built-in ADC and PWM, then an I2S codec | [guitar-pedal.md](guitar-pedal.md) | planned |
-| Make a pin conflict between two ports a compile error: a `PinPlan` that checks the ports listed, or Embassy-style pin ownership that makes a second claim impossible | [pin-ownership.md](pin-ownership.md) | planned (options outlined, nothing chosen) |
+| Make a pin used twice impossible to write: Embassy-style pin ownership (option B). Option A, the listed-ports check `pins_are_exclusive`, is in | [pin-ownership.md](pin-ownership.md) | option A implemented, B not started |
 
 ## Described in other documents
 
