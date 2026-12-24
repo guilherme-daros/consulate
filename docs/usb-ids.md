@@ -44,6 +44,5 @@ What the scripts do with them:
 After flashing firmware with the new IDs, Windows sees a new device, and every product ID is a separate device to
 Windows and usbipd. Expect one `usbipd bind` per ID and board you use (at least `1011` for the bootloader and `1001` for an
 application in the usual flash-then-monitor flow); the script offers the UAC prompt for each.
-
 The Windows device instance also includes the serial number, so expect that for each board, once more after updating
 firmware that had a fixed serial, and possibly a new COM port number.
