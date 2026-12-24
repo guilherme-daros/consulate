@@ -8,7 +8,6 @@ document where the work is described. For what is already built see
 
 | Item | Outline | Status |
 |------|---------|--------|
-| One register set: make `regs/svd/` the only register definition and move the typed enums out of the hand-written headers | [register-unification.md](register-unification.md) | planned |
 | Check on a board that each USB composition still enumerates after the descriptors were made to share code (CDC, bootloader, HID, MSC/MIDI) | [usb-descriptor-cleanup.md](usb-descriptor-cleanup.md) | implemented, not run on a board |
 | Guitar effect pedal: mono effects (distortion, tremolo, delay, chorus) on the Pico, first with the built-in ADC and PWM, then an I2S codec | [guitar-pedal.md](guitar-pedal.md) | planned |
 | Make a pin conflict between two ports a compile error: a `PinPlan` that checks the ports listed, or Embassy-style pin ownership that makes a second claim impossible | [pin-ownership.md](pin-ownership.md) | planned (options outlined, nothing chosen) |

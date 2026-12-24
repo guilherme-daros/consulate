@@ -18,7 +18,8 @@
 #include "rp2040/boot/SlotTable.hpp"
 #include "rp2040/hal/Bootrom.hpp"
 #include "rp2040/hal/Flash.hpp"
-#include "rp2040/regs/Nvic.hpp"
+#include "rp2040/regs/svd/Nvic.hpp"
+#include "rp2040/regs/svd/Scb.hpp"
 
 // Framed binary UART bootloader protocol & engine for RP2040.
 //
@@ -128,7 +129,7 @@ enum class Status : std::uint8_t {
   asm volatile("cpsid i" ::: "memory");
 
   // Disable and clear all NVIC interrupts so the app starts in a clean hardware state.
-  auto& nvic = regs::nvic();
+  auto& nvic = regs::svd::nvic();
   nvic.clear_enable_mask(0xffffffffu);
   nvic.clear_pending_mask(0xffffffffu);
 
@@ -136,7 +137,7 @@ enum class Status : std::uint8_t {
   *reinterpret_cast<volatile std::uint32_t*>(0xE000E010u) = 0u;
 
   // Point VTOR at the application vector table.
-  regs::scb().vtor.write_raw(static_cast<std::uint32_t>(app_xip_base));
+  regs::svd::scb().vtor.write_raw(static_cast<std::uint32_t>(app_xip_base));
   asm volatile("dsb\n\tisb" ::: "memory");
 
   const auto* vec = reinterpret_cast<const volatile std::uint32_t*>(app_xip_base);
@@ -219,10 +220,11 @@ class UartBootloaderEngine {
     }
   }
 
-  // The GP15 override: the slot that is not active becomes the one that boots, once, without touching the table (no trial
-  // boot is spent and nothing is rolled back). Callable at any point before the automatic boot, and again with no further
-  // effect; it does nothing without a table or a second slot. Whether the other slot holds an image that can boot shows in
-  // auto_boot_ready(): when it does not, the caller should stay in the bootloader, as it does at power-up.
+  // The GP15 override: the slot that is not active becomes the one that boots, once, without touching the table (no
+  // trial boot is spent and nothing is rolled back). Callable at any point before the automatic boot, and again with no
+  // further effect; it does nothing without a table or a second slot. Whether the other slot holds an image that can
+  // boot shows in auto_boot_ready(): when it does not, the caller should stay in the bootloader, as it does at
+  // power-up.
   void use_other_slot() noexcept {
     if (ctx_.table == nullptr || ctx_.slot_count < 2u) {
       return;

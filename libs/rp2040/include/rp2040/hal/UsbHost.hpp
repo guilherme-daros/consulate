@@ -14,6 +14,7 @@
 #include "rp2040/hal/UsbDevice.hpp"
 #include "rp2040/regs/svd/Sysinfo.hpp"
 #include "rp2040/regs/svd/Usb.hpp"
+#include "rp2040/regs/types/Resets.hpp"
 
 // Pure C++23 RP2040 USB Full/Low-Speed Host Controller Driver (HCD) HAL.
 // Built directly on SVD-generated rp2040::regs::svd::Usb (0x50110000) and the
@@ -226,12 +227,15 @@ template <typename AtomicOps = mmio::Rp2040AtomicOps>
 class UsbHostController {
  public:
   using UsbRegs = regs::svd::Usb<AtomicOps>;
-  using ResetsRegs = regs::Resets<AtomicOps>;
+  using ResetsRegs = regs::svd::Resets<AtomicOps>;
   using SysinfoRegs = regs::svd::Sysinfo<AtomicOps>;
 
   UsbHostController() noexcept
     requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
-      : usb_(regs::svd::usb()), dpram_(usb_host_dpram()), resets_(regs::resets()), sysinfo_(regs::svd::sysinfo()) {}
+      : usb_(regs::svd::usb()),
+        dpram_(usb_host_dpram()),
+        resets_(regs::svd::resets()),
+        sysinfo_(regs::svd::sysinfo()) {}
 
   UsbHostController(UsbRegs& usb_regs, UsbHostDpram& dpram, ResetsRegs& resets_regs, SysinfoRegs& sysinfo_regs) noexcept
       : usb_(usb_regs), dpram_(dpram), resets_(resets_regs), sysinfo_(sysinfo_regs) {}

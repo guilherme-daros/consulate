@@ -17,6 +17,7 @@
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/hal/Pio.hpp"
 #include "rp2040/pio/i2s.pio.hpp"
+#include "rp2040/regs/types/IoBank0.hpp"
 
 // Stereo I2S audio, this chip as the bus master, on one PIO state machine and two or four DMA channels.
 //
@@ -138,8 +139,8 @@ class I2s {
     requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
   = default;
 
-  I2s(typename Block::Regs& pio, regs::svd::Dma<AtomicOps>& dma, regs::IoBank0<AtomicOps>& io,
-      regs::PadsBank0<AtomicOps>& pads, regs::Sio<AtomicOps>& sio) noexcept
+  I2s(typename Block::Regs& pio, regs::svd::Dma<AtomicOps>& dma, regs::svd::IoBank0<AtomicOps>& io,
+      regs::svd::PadsBank0<AtomicOps>& pads, regs::svd::Sio<AtomicOps>& sio) noexcept
       : block_(pio),
         sm_(pio),
         tx0_(dma),
@@ -413,8 +414,8 @@ class I2sMasterClock {
     requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
   = default;
 
-  I2sMasterClock(typename Block::Regs& pio, regs::IoBank0<AtomicOps>& io, regs::PadsBank0<AtomicOps>& pads,
-                 regs::Sio<AtomicOps>& sio) noexcept
+  I2sMasterClock(typename Block::Regs& pio, regs::svd::IoBank0<AtomicOps>& io, regs::svd::PadsBank0<AtomicOps>& pads,
+                 regs::svd::Sio<AtomicOps>& sio) noexcept
       : block_(pio), sm_(pio), pin_(io, pads, sio) {}
 
   // `offset` must leave the two instructions clear of the I2S program (which uses up to 16 from its own offset).

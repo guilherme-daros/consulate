@@ -7,14 +7,16 @@
 
 #include "mmio/AtomicOps.hpp"
 #include "rp2040/hal/Multicore.hpp"
+#include "rp2040/regs/svd/Nvic.hpp"
+#include "rp2040/regs/svd/Scb.hpp"
 
 namespace {
 
 using SimOps = mmio::SimulatedRp2040AtomicOps;
 using SimSioRegs = rp2040::regs::svd::Sio<SimOps>;
 using SimPsmRegs = rp2040::regs::svd::Psm<SimOps>;
-using SimScbRegs = rp2040::regs::Scb<SimOps>;
-using SimNvicRegs = rp2040::regs::Nvic<SimOps>;
+using SimScbRegs = rp2040::regs::svd::Scb<SimOps>;
+using SimNvicRegs = rp2040::regs::svd::Nvic<SimOps>;
 using rp2040::hal::Core1LaunchError;
 using rp2040::hal::Irq;
 

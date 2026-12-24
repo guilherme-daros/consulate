@@ -13,9 +13,9 @@
 namespace {
 
 using SimOps = mmio::SimulatedRp2040AtomicOps;
-using SimIo = rp2040::regs::IoBank0<SimOps>;
-using SimPads = rp2040::regs::PadsBank0<SimOps>;
-using SimSio = rp2040::regs::Sio<SimOps>;
+using SimIo = rp2040::regs::svd::IoBank0<SimOps>;
+using SimPads = rp2040::regs::svd::PadsBank0<SimOps>;
+using SimSio = rp2040::regs::svd::Sio<SimOps>;
 
 struct MockGpioHardware {
   SimIo io{};
@@ -121,8 +121,8 @@ TEST(Rp2040GpioTest, PadControlsAndRawStatusRead) {
   EXPECT_FALSE(pin.input_enabled());
 
   // read_pad() re-enables IE and reads IO_BANK0.STATUS.INFROMPAD
-  mmio::simulate_hw_state(hw.io.io[14].status,
-                          SimIo::Status::InFromPad::shifted_mask | SimIo::Status::OutToPad::shifted_mask);
+  mmio::simulate_hw_state(hw.io.io[14].status, SimIo::PinRegs::Status::Infrompad::shifted_mask |
+                                                   SimIo::PinRegs::Status::Outtopad::shifted_mask);
   EXPECT_TRUE(pin.read_pad());
   EXPECT_TRUE(pin.input_enabled());
 

@@ -3,7 +3,10 @@
 
 #include "rp2040/hal/Clocks.hpp"
 #include "rp2040/hal/Resets.hpp"
-#include "rp2040/regs/Nvic.hpp"
+#include "rp2040/regs/svd/Nvic.hpp"
+#include "rp2040/regs/svd/Scb.hpp"
+#include "rp2040/regs/types/Nvic.hpp"
+#include "rp2040/regs/types/Resets.hpp"
 
 // Standalone C++23 RP2040 vector table & cold-boot startup (zero pico-sdk).
 
@@ -156,7 +159,7 @@ extern "C" [[noreturn]] void Reset_Handler() noexcept {
   for (std::size_t i = 0; i < rp2040::regs::kVtableEntryCount; ++i) {
     g_ram_vectors[i] = g_flash_vectors[i];
   }
-  rp2040::regs::scb().vtor.write_raw(static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(g_ram_vectors)));
+  rp2040::regs::svd::scb().vtor.write_raw(static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(g_ram_vectors)));
   asm volatile("dsb\n\tisb" ::: "memory");
 
   // 4. Bring up XOSC (12 MHz), PLL_SYS (125 MHz), PLL_USB (48 MHz), clocks, and 1 MHz TIMER tick

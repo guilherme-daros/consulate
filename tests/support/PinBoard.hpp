@@ -3,9 +3,9 @@
 
 #include "mmio/AtomicOps.hpp"
 #include "rp2040/hal/Gpio.hpp"
-#include "rp2040/regs/IoBank0.hpp"
-#include "rp2040/regs/PadsBank0.hpp"
-#include "rp2040/regs/Sio.hpp"
+#include "rp2040/regs/svd/IoBank0.hpp"
+#include "rp2040/regs/svd/PadsBank0.hpp"
+#include "rp2040/regs/svd/Sio.hpp"
 
 namespace test_support {
 
@@ -14,9 +14,9 @@ namespace test_support {
 struct PinBoard {
   using Ops = mmio::SimulatedRp2040AtomicOps;
 
-  rp2040::regs::IoBank0<Ops> io{};
-  rp2040::regs::PadsBank0<Ops> pads{};
-  rp2040::regs::Sio<Ops> sio{};
+  rp2040::regs::svd::IoBank0<Ops> io{};
+  rp2040::regs::svd::PadsBank0<Ops> pads{};
+  rp2040::regs::svd::Sio<Ops> sio{};
 
   template <unsigned N>
   auto pin() noexcept {

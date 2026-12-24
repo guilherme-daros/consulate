@@ -11,7 +11,7 @@ namespace {
 
 using SimOps = mmio::SimulatedRp2040AtomicOps;
 using SimDma = rp2040::regs::svd::Dma<SimOps>;
-using SimAdc = rp2040::regs::Adc<SimOps>;
+using SimAdc = rp2040::regs::svd::Adc<SimOps>;
 
 std::uint32_t low32(const void* p) { return static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(p)); }
 

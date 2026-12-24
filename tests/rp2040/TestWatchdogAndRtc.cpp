@@ -6,15 +6,16 @@
 #include "mmio/AtomicOps.hpp"
 #include "rp2040/hal/Rtc.hpp"
 #include "rp2040/hal/Watchdog.hpp"
+#include "rp2040/regs/types/Resets.hpp"
 
 namespace {
 
 using namespace std::chrono_literals;
 using SimOps = mmio::SimulatedRp2040AtomicOps;
-using SimWatchdogRegs = rp2040::regs::Watchdog<SimOps>;
+using SimWatchdogRegs = rp2040::regs::svd::Watchdog<SimOps>;
 using SimPsmRegs = rp2040::regs::svd::Psm<SimOps>;
 using SimRtcRegs = rp2040::regs::svd::Rtc<SimOps>;
-using SimResetsRegs = rp2040::regs::Resets<SimOps>;
+using SimResetsRegs = rp2040::regs::svd::Resets<SimOps>;
 
 template <typename RegT>
 void set_raw_reg(RegT& reg, std::uint32_t value) noexcept {

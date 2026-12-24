@@ -6,10 +6,11 @@
 
 #include "mmio/AtomicOps.hpp"
 #include "rp2040/hal/Resets.hpp"
-#include "rp2040/regs/Clocks.hpp"
-#include "rp2040/regs/Pll.hpp"
-#include "rp2040/regs/Watchdog.hpp"
-#include "rp2040/regs/Xosc.hpp"
+#include "rp2040/regs/svd/Clocks.hpp"
+#include "rp2040/regs/svd/Pll.hpp"
+#include "rp2040/regs/svd/Watchdog.hpp"
+#include "rp2040/regs/svd/Xosc.hpp"
+#include "rp2040/regs/types/Resets.hpp"
 
 // RP2040 Clock Tree, XOSC, PLL (PLL_SYS / PLL_USB), and Watchdog 1 MHz Tick HAL.
 // Provides compile-time validated PLL configuration, glitchless clock switching,
@@ -133,20 +134,20 @@ struct NoOpClockWait {
 template <typename AtomicOps = mmio::Rp2040AtomicOps>
 class Clocks {
  public:
-  using ClocksRegs = regs::Clocks<AtomicOps>;
-  using XoscRegs = regs::Xosc<AtomicOps>;
-  using PllRegs = regs::Pll<AtomicOps>;
-  using WatchdogRegs = regs::Watchdog<AtomicOps>;
-  using ResetsRegs = regs::Resets<AtomicOps>;
+  using ClocksRegs = regs::svd::Clocks<AtomicOps>;
+  using XoscRegs = regs::svd::Xosc<AtomicOps>;
+  using PllRegs = regs::svd::Pll<AtomicOps>;
+  using WatchdogRegs = regs::svd::Watchdog<AtomicOps>;
+  using ResetsRegs = regs::svd::Resets<AtomicOps>;
 
   constexpr Clocks() noexcept
     requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
-      : clocks_(regs::clocks()),
-        xosc_(regs::xosc()),
-        pll_sys_(regs::pll_sys()),
-        pll_usb_(regs::pll_usb()),
-        watchdog_(regs::watchdog()),
-        resets_(regs::resets()) {}
+      : clocks_(regs::svd::clocks()),
+        xosc_(regs::svd::xosc()),
+        pll_sys_(regs::svd::pll_sys()),
+        pll_usb_(regs::svd::pll_usb()),
+        watchdog_(regs::svd::watchdog()),
+        resets_(regs::svd::resets()) {}
 
   constexpr Clocks(ClocksRegs& clocks_regs, XoscRegs& xosc_regs, PllRegs& pll_sys_regs, PllRegs& pll_usb_regs,
                    WatchdogRegs& watchdog_regs, ResetsRegs& resets_regs) noexcept
@@ -334,11 +335,11 @@ class Clocks {
     if ((sel & (1u << static_cast<std::uint32_t>(ClkRefSrc::Xosc))) != 0u) {
       src_hz = xosc_hz;
     } else if ((sel & (1u << static_cast<std::uint32_t>(ClkRefSrc::Aux))) != 0u) {
-      const auto aux = static_cast<ClkRefAuxSrc>(s.ctrl.template read<typename Ctrl::AuxSrc>());
+      const auto aux = static_cast<ClkRefAuxSrc>(s.ctrl.template read<typename Ctrl::Auxsrc>());
       src_hz = (aux == ClkRefAuxSrc::PllUsb) ? pll_usb_hz(xosc_hz) : 0u;
     }
 
-    const std::uint32_t div_int = s.div.template read<typename Div::Int>() & 0x3u;
+    const std::uint32_t div_int = s.div.template read<typename Div::Int_>() & 0x3u;
     return (div_int <= 1u) ? src_hz : (src_hz / div_int);
   }
 
@@ -349,7 +350,7 @@ class Clocks {
 
     std::uint32_t src_hz = 0u;
     if ((sel & (1u << static_cast<std::uint32_t>(ClkSysSrc::Aux))) != 0u) {
-      const auto aux = static_cast<ClkSysAuxSrc>(s.ctrl.template read<typename Ctrl::AuxSrc>());
+      const auto aux = static_cast<ClkSysAuxSrc>(s.ctrl.template read<typename Ctrl::Auxsrc>());
       switch (aux) {
         case ClkSysAuxSrc::PllSys:
           src_hz = pll_sys_hz(xosc_hz);
@@ -384,7 +385,7 @@ class Clocks {
     if (!s.ctrl.template read<typename Ctrl::Enable>()) {
       return 0u;
     }
-    const auto aux = static_cast<ClkPeriAuxSrc>(s.ctrl.template read<typename Ctrl::AuxSrc>());
+    const auto aux = static_cast<ClkPeriAuxSrc>(s.ctrl.template read<typename Ctrl::Auxsrc>());
     switch (aux) {
       case ClkPeriAuxSrc::ClkSys:
         return sys_clock_hz(xosc_hz);
@@ -415,7 +416,7 @@ class Clocks {
     if (!s.ctrl.template read<typename Ctrl::Enable>()) {
       return 0u;
     }
-    const auto aux = static_cast<ClkUsbAdcRtcAuxSrc>(s.ctrl.template read<typename Ctrl::AuxSrc>());
+    const auto aux = static_cast<ClkUsbAdcRtcAuxSrc>(s.ctrl.template read<typename Ctrl::Auxsrc>());
     std::uint32_t src_hz = 0u;
     switch (aux) {
       case ClkUsbAdcRtcAuxSrc::PllUsb:
@@ -468,7 +469,7 @@ class Clocks {
   void configure_pll_impl(PllRegs& pll, ResetBlock reset_block, const PllConfig& cfg, WaitFn&& on_wait) const noexcept {
     using Cs = typename PllRegs::Cs;
     using Pwr = typename PllRegs::Pwr;
-    using FbDiv = typename PllRegs::FbDivInt;
+    using FbDiv = typename PllRegs::FbdivInt;
     using Prim = typename PllRegs::Prim;
 
     Resets<AtomicOps> resets_hal(resets_);
@@ -476,34 +477,34 @@ class Clocks {
     // Skip reconfiguration if the PLL is already out of reset and locked with identical parameters.
     // Checking is_reset_done() first avoids a BusFault on cold boot when PLLs are held in reset.
     if (resets_hal.is_reset_done(reset_block) && pll.cs.template read<typename Cs::Lock>() &&
-        pll.cs.template read<typename Cs::RefDiv>() == cfg.refdiv &&
+        pll.cs.template read<typename Cs::Refdiv>() == cfg.refdiv &&
         pll.fbdiv_int.template read<typename FbDiv::Value>() == cfg.fbdiv &&
-        pll.prim.template read<typename Prim::PostDiv1>() == cfg.postdiv1 &&
-        pll.prim.template read<typename Prim::PostDiv2>() == cfg.postdiv2) {
+        pll.prim.template read<typename Prim::Postdiv1>() == cfg.postdiv1 &&
+        pll.prim.template read<typename Prim::Postdiv2>() == cfg.postdiv2) {
       return;
     }
 
     resets_hal.reset_unreset_block_blocking(reset_block, on_wait);
 
     // Load VCO dividers before powering on VCO.
-    pll.cs.write(Cs::RefDiv::value(cfg.refdiv));
+    pll.cs.write(Cs::Refdiv::value(cfg.refdiv));
     pll.fbdiv_int.write(FbDiv::Value::value(cfg.fbdiv));
 
     // Power up main PLL and VCO (keep post-dividers powered down until locked).
-    pll.pwr.template clear<typename Pwr::Pd, typename Pwr::VcoPd>();
+    pll.pwr.template clear<typename Pwr::Pd, typename Pwr::Vcopd>();
 
     while (!pll.cs.template read<typename Cs::Lock>()) {
       on_wait();
     }
 
     // Configure post-dividers and enable post-divider output.
-    pll.prim.write(Prim::PostDiv1::value(cfg.postdiv1), Prim::PostDiv2::value(cfg.postdiv2));
-    pll.pwr.template clear<typename Pwr::PostDivPd>();
+    pll.prim.write(Prim::Postdiv1::value(cfg.postdiv1), Prim::Postdiv2::value(cfg.postdiv2));
+    pll.pwr.template clear<typename Pwr::Postdivpd>();
   }
 
   void deinit_pll_impl(PllRegs& pll) const noexcept {
     using Pwr = typename PllRegs::Pwr;
-    pll.pwr.template set<typename Pwr::Pd, typename Pwr::DsmPd, typename Pwr::PostDivPd, typename Pwr::VcoPd>();
+    pll.pwr.template set<typename Pwr::Pd, typename Pwr::Dsmpd, typename Pwr::Postdivpd, typename Pwr::Vcopd>();
   }
 
   template <typename WaitFn>
@@ -540,7 +541,7 @@ class Clocks {
       }
     }
 
-    slice.ctrl.modify(Ctrl::AuxSrc::value(auxsrc));
+    slice.ctrl.modify(Ctrl::Auxsrc::value(auxsrc));
 
     if (detail::has_glitchless_mux(id)) {
       slice.ctrl.modify(Ctrl::Src::value(src));
@@ -559,17 +560,17 @@ class Clocks {
   [[nodiscard]] std::uint32_t compute_pll_hz(const PllRegs& pll, std::uint32_t xosc_hz) const noexcept {
     using Cs = typename PllRegs::Cs;
     using Pwr = typename PllRegs::Pwr;
-    using FbDiv = typename PllRegs::FbDivInt;
+    using FbDiv = typename PllRegs::FbdivInt;
     using Prim = typename PllRegs::Prim;
 
-    if (pll.pwr.template read<typename Pwr::Pd>() || pll.pwr.template read<typename Pwr::VcoPd>() ||
-        pll.pwr.template read<typename Pwr::PostDivPd>()) {
+    if (pll.pwr.template read<typename Pwr::Pd>() || pll.pwr.template read<typename Pwr::Vcopd>() ||
+        pll.pwr.template read<typename Pwr::Postdivpd>()) {
       return 0u;
     }
-    const std::uint32_t refdiv = pll.cs.template read<typename Cs::RefDiv>();
+    const std::uint32_t refdiv = pll.cs.template read<typename Cs::Refdiv>();
     const std::uint32_t fbdiv = pll.fbdiv_int.template read<typename FbDiv::Value>();
-    const std::uint32_t pd1 = pll.prim.template read<typename Prim::PostDiv1>();
-    const std::uint32_t pd2 = pll.prim.template read<typename Prim::PostDiv2>();
+    const std::uint32_t pd1 = pll.prim.template read<typename Prim::Postdiv1>();
+    const std::uint32_t pd2 = pll.prim.template read<typename Prim::Postdiv2>();
     if (refdiv == 0u || pd1 == 0u || pd2 == 0u) {
       return 0u;
     }
@@ -584,7 +585,7 @@ class Clocks {
     if (!s.ctrl.template read<typename Ctrl::Enable>()) {
       return 0u;
     }
-    const auto aux = static_cast<ClkUsbAdcRtcAuxSrc>(s.ctrl.template read<typename Ctrl::AuxSrc>());
+    const auto aux = static_cast<ClkUsbAdcRtcAuxSrc>(s.ctrl.template read<typename Ctrl::Auxsrc>());
     std::uint32_t src_hz = 0u;
     switch (aux) {
       case ClkUsbAdcRtcAuxSrc::PllUsb:
@@ -603,7 +604,7 @@ class Clocks {
         src_hz = 0u;
         break;
     }
-    const std::uint32_t div_int = s.div.template read<typename Div::Int>() & 0x3u;
+    const std::uint32_t div_int = s.div.template read<typename Div::Int_>() & 0x3u;
     return (div_int <= 1u) ? src_hz : (src_hz / div_int);
   }
 

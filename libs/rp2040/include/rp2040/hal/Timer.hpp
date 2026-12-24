@@ -9,7 +9,7 @@
 #include "drivers/Concepts.hpp"
 #include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
-#include "rp2040/regs/Timer.hpp"
+#include "rp2040/regs/svd/Timer.hpp"
 
 namespace rp2040::hal {
 
@@ -23,11 +23,11 @@ struct NoOpWait {
 template <typename AtomicOps = mmio::Rp2040AtomicOps>
 class Timer {
  public:
-  using Regs = regs::Timer<AtomicOps>;
+  using Regs = regs::svd::Timer<AtomicOps>;
 
   Timer() noexcept
     requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
-      : regs_(regs::timer()) {}
+      : regs_(regs::svd::timer()) {}
 
   explicit Timer(Regs& regs) noexcept : regs_(regs) {}
 
@@ -165,10 +165,10 @@ class Timer {
     return regs_.ints.template read<mmio::FlagField<typename Regs::Ints, AlarmNum>>();
   }
 
-  void set_paused(bool paused) noexcept { regs_.pause.modify(Regs::Pause::Enable::value(paused)); }
+  void set_paused(bool paused) noexcept { regs_.pause.modify(Regs::Pause::Value::value(paused)); }
 
   void set_debug_pause(bool core0, bool core1) noexcept {
-    regs_.dbgpause.modify(Regs::DbgPause::Dbg0::value(core0), Regs::DbgPause::Dbg1::value(core1));
+    regs_.dbgpause.modify(Regs::Dbgpause::Dbg0::value(core0), Regs::Dbgpause::Dbg1::value(core1));
   }
 
   Regs& regs() noexcept { return regs_; }

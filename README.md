@@ -11,7 +11,7 @@ A freestanding, zero-overhead C++23 bare-metal embedded framework — typed MMIO
 | `mmio` | `consulate::mmio` | Access policies & concepts (`RO`, `WO`, `RW`, `Fifo`, `W1C`, `RW1C`), RP2040 atomic alias backends, `Field` / `EnumField` / `FlagField`, CRTP `Register` |
 | `core` | `consulate::core` | Freestanding `consulate::io` (`consteval` `print`/`println`/`Format`), `consulate::sync` (lock-free SPSC `RingBuffer`), and `consulate::async` (zero-heap C++23 coroutines) |
 | `drivers` | `consulate::drivers` | Chip-agnostic HAL concepts (`OutputPin`, `InputPin`, `DelayTimer`, `PwmChannel`, `SpiBus`, `I2cBus`) and portable device drivers (`Led`, `Bme280`, `Ina219`, `Mpu6050`, `Ssd1306`, `Max7219`, `Lcd1602`) |
-| `rp2040` | `consulate::rp2040` | RP2040 `AddressMap`, `PinMap`, hand-written + SVD silicon register maps (`regs/`), peripheral HAL (`hal/`), standalone boot/USB runtime, and Pico board bindings (`board/Pico.hpp`) |
+| `rp2040` | `consulate::rp2040` | RP2040 `AddressMap`, `PinMap`, SVD-generated silicon register maps (`regs/svd/`), peripheral HAL (`hal/`), standalone boot/USB runtime, and Pico board bindings (`board/Pico.hpp`) |
 | Everything | `consulate::all` | Umbrella interface target linking all libraries |
 
 ## Project Layout
@@ -57,7 +57,7 @@ consulate/
 │   └── rp2040/
 │       ├── include/rp2040/
 │       │   ├── AddressMap.hpp, PinMap.hpp
-│       │   ├── regs/          # Hand-written + 31 SVD-generated peripheral maps
+│       │   ├── regs/          # svd/: generated register maps; types/: what their values mean
 │       │   ├── hal/           # Adc, Bootrom, Clocks, Dma, Flash, Gpio, CorePark, Divider, Interp, I2s, I2c, I2cSlaveMemEngine, LowPower, Multicore, NativeI2c, NativeSpi, NativeUart, Nvic, Pio, PioProgram, Pwm, Resets, Rtc, Spi, SpinLock, System, Timer, Uart, UsbDevice, UsbHost, Watchdog
 │       │   ├── usb/           # Host-testable HidProtocol, MscRamDisk, MidiProtocol
 │       │   ├── boot/          # UartBootProtocol, SlotTable, OtaUpdate, Ed25519, Signing

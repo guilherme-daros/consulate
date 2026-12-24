@@ -13,8 +13,9 @@
 
 #include "mmio/AtomicOps.hpp"
 #include "rp2040/hal/Nvic.hpp"
-#include "rp2040/regs/Nvic.hpp"
+#include "rp2040/regs/svd/Nvic.hpp"
 #include "rp2040/regs/svd/Psm.hpp"
+#include "rp2040/regs/svd/Scb.hpp"
 #include "rp2040/regs/svd/Sio.hpp"
 
 // RP2040 dual-core support: SIO inter-core FIFO + Core 1 launch (RP2040 datasheet section 2.8.2).
@@ -218,12 +219,12 @@ class Multicore {
  public:
   using SioRegs = regs::svd::Sio<AtomicOps>;
   using PsmRegs = regs::svd::Psm<AtomicOps>;
-  using ScbRegs = regs::Scb<AtomicOps>;
-  using NvicRegs = regs::Nvic<AtomicOps>;
+  using ScbRegs = regs::svd::Scb<AtomicOps>;
+  using NvicRegs = regs::svd::Nvic<AtomicOps>;
 
   constexpr Multicore() noexcept
     requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
-      : sio_(regs::svd::sio()), psm_(regs::svd::psm()), scb_(regs::scb()), nvic_(regs::nvic()) {}
+      : sio_(regs::svd::sio()), psm_(regs::svd::psm()), scb_(regs::svd::scb()), nvic_(regs::svd::nvic()) {}
 
   constexpr Multicore(SioRegs& sio, PsmRegs& psm, ScbRegs& scb, NvicRegs& nvic) noexcept
       : sio_(sio), psm_(psm), scb_(scb), nvic_(nvic) {}

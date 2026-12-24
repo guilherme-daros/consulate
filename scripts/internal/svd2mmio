@@ -10,14 +10,18 @@ Features:
   - Emits typed `mmio::FlagField`, `mmio::Field`, and `mmio::EnumField` descriptors.
   - Groups `derivedFrom` peripheral instances (e.g. SPI0/SPI1, I2C0/I2C1, PIO0/PIO1, UART0/UART1)
     into a single header with `template <unsigned N>` accessors.
+  - Applies svd2mmio_overrides.toml: register arrays and structs, enum types, helper mixins and views.
 """
 
 import argparse
 import re
 import sys
+import tomllib
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+
+import ui
 
 CPP_KEYWORDS = {
     "alignas", "alignof", "and", "asm", "auto", "bool", "break", "case", "catch", "char",
@@ -251,8 +255,284 @@ def group_peripherals(periphs: list[SvdPeripheral]) -> list[tuple[str, SvdPeriph
     return groups
 
 
-def emit_header(struct_name: str, base_periph: SvdPeripheral, instances: list[SvdPeripheral]) -> str:
+@dataclass
+class Item:
+    """One member of a generated struct: a register, or a struct of members, either of them possibly an array."""
+
+    type_name: str
+    member: str
+    offset: int  # from the start of the enclosing struct
+    count: int | None = None
+    register: SvdRegister | None = None
+    children: list["Item"] = field(default_factory=list)
+    with_fields: bool = True
+    constant: str | None = None
+
+    @property
+    def element_size(self) -> int:
+        return 4 if self.register else max(c.offset + c.size for c in self.children)
+
+    @property
+    def size(self) -> int:
+        return self.element_size * (self.count or 1)
+
+
+def field_names(reg: SvdRegister, type_name: str, value_fields: bool) -> list[tuple[str, SvdField]]:
+    used: set[str] = set()
+    out: list[tuple[str, SvdField]] = []
+    for f in reg.fields:
+        fname = to_pascal(f.name)
+        if value_fields and len(reg.fields) == 1 and f.name.upper() == reg.name.upper():
+            fname = "Value"
+        if fname == type_name:
+            fname += "Field"
+        while fname in used:
+            fname += "_"
+        used.add(fname)
+        out.append((fname, f))
+    return out
+
+
+def pattern_index(pattern: str, name: str, ids: list[str]) -> tuple[int, str] | None:
+    """Matches "CH{n}_" style patterns against the start of `name`: returns (index, rest of name)."""
+    head, tail = pattern.split("{n}")
+    for index, ident in sorted(enumerate(ids), key=lambda entry: -len(entry[1])):
+        prefix = head + ident + tail
+        if name.startswith(prefix):
+            return index, name[len(prefix):]
+    return None
+
+
+def merge_register(seen: SvdRegister, new: SvdRegister, union: bool) -> SvdRegister:
+    """The union of two instances of a repeated register: fields must agree on position; the widest one wins."""
+    if seen.access_policy != new.access_policy:
+        raise ValueError(f"{new.name}: access differs from {seen.name}")
+    fields = {f.name: f for f in seen.fields}
+    for f in new.fields:
+        old = fields.get(f.name)
+        if old is None:
+            fields[f.name] = f
+        elif old.lsb != f.lsb or (old.width != f.width and not union):
+            raise ValueError(f"{new.name}.{f.name}: position differs from {seen.name}")
+        elif f.width > old.width:
+            fields[f.name] = f
+    return replace(seen, fields=sorted(fields.values(), key=lambda f: f.lsb))
+
+
+def build_items(registers: list[SvdRegister], spec: dict) -> list[Item]:
+    """Turns a flat register list into members, folding the `struct` and `array` entries of `spec`."""
+    items: list[Item] = []
+    remaining = list(registers)
+
+    for group in spec.get("struct", []):
+        pattern = group["prefix"]
+        ids = group.get("ids") or [str(i) for i in range(group.get("count", 1))]
+        instances: list[dict[str, SvdRegister]] = [{} for _ in ids]
+        rest: list[SvdRegister] = []
+        for reg in remaining:
+            if "{n}" in pattern:
+                hit = pattern_index(pattern, reg.name, ids)
+            else:
+                hit = (0, reg.name[len(pattern):]) if reg.name.startswith(pattern) else None
+            if hit is None:
+                rest.append(reg)
+            else:
+                index, suffix = hit
+                instances[index][suffix] = replace(reg, name=suffix)
+        remaining = rest
+
+        bases = [min(r.offset for r in inst.values()) for inst in instances]
+        merged: dict[int, SvdRegister] = {}
+        union = group.get("union", False)
+        for base, inst in zip(bases, instances):
+            for suffix, reg in inst.items():
+                if reg.fields and reg.fields[0].name.upper().endswith(reg.name.upper()) and len(reg.fields) == 1:
+                    # "CH3_CTR" in register CH3_CTR: name it like the register so instances agree.
+                    reg = replace(reg, fields=[replace(reg.fields[0], name=reg.name)])
+                relative = replace(reg, offset=reg.offset - base)
+                previous = merged.get(relative.offset)
+                merged[relative.offset] = (
+                    relative if previous is None else merge_register(previous, relative, union)
+                )
+        count = len(ids) if "{n}" in pattern else None
+        item = Item(group["type"], group["member"], bases[0], count, children=build_items(
+            [merged[o] for o in sorted(merged)], group), constant=group.get("constant"))
+        for index, base in enumerate(bases):
+            if base != bases[0] + index * item.element_size:
+                raise ValueError(f"{group['member']}: instance {index} is not contiguous")
+        items.append(item)
+
+    for array in spec.get("array", []):
+        ids = [str(i) for i in range(array["count"])]
+        found: dict[int, SvdRegister] = {}
+        rest = []
+        names = {array["match"].replace("{n}", ident): index for index, ident in enumerate(ids)}
+        for reg in remaining:
+            if reg.name in names:
+                found[names[reg.name]] = reg
+            else:
+                rest.append(reg)
+        remaining = rest
+        if len(found) != array["count"]:
+            raise ValueError(f"{array['match']}: found {len(found)} of {array['count']}")
+        first = found[0]
+        for index in range(array["count"]):
+            if found[index].offset != first.offset + 4 * index:
+                raise ValueError(f"{array['match']}: register {index} is not contiguous")
+        with_fields = array.get("fields", True)
+        if with_fields and any(
+            [(f.lsb, f.width) for f in r.fields] != [(f.lsb, f.width) for f in first.fields] for r in found.values()
+        ):
+            raise ValueError(f"{array['match']}: instances have different fields")
+        items.append(Item(array["type"], array["member"], first.offset, array["count"], register=first,
+                          with_fields=with_fields, constant=array.get("constant")))
+
+    used_types: set[str] = set()
+    used_members: set[str] = set()
+    for item in items:
+        used_types.add(item.type_name)
+        used_members.add(item.member)
+    for reg in remaining:
+        tname = to_pascal(reg.name)
+        while tname in used_types:
+            tname += "_"
+        used_types.add(tname)
+        mname = to_snake(reg.name)
+        while mname in used_members:
+            mname += "_"
+        used_members.add(mname)
+        items.append(Item(tname, mname, reg.offset, register=reg))
+
+    items.sort(key=lambda i: i.offset)
+    return items
+
+
+def enum_overrides(spec: dict, prefix: str = "") -> dict[str, str]:
+    out = {prefix + key: value for key, value in spec.get("enums", {}).items()}
+    for group in spec.get("struct", []):
+        out.update(enum_overrides(group, f"{prefix}{group['type']}."))
+    return out
+
+
+def raw_field_names(spec: dict) -> set[str]:
+    return {f"{g['type']}.{name}" for g in spec.get("struct", []) for name in g.get("raw_fields", [])}
+
+
+class Emitter:
+    def __init__(self, struct_name: str, spec: dict) -> None:
+        self.struct_name = struct_name
+        self.value_fields = spec.get("value_fields", False)
+        self.enums = enum_overrides(spec)
+        self.raw = raw_field_names(spec)
+        self.unused_enums = set(self.enums)
+        self.enum_decls: list[str] = []
+
+    def register_type(self, item: Item, path: str, indent: str) -> list[str]:
+        reg = item.register
+        name = item.type_name
+        head = f"{indent}struct {name} : mmio::Register<{name}, mmio::access::{reg.access_policy}, AtomicOps>"
+        if not reg.fields or not item.with_fields:
+            return [head + " {};"]
+        out = [head + " {"]
+        for fname, f in field_names(reg, name, self.value_fields):
+            key = f"{path}{name}.{fname}"
+            enum_type = self.enums.get(key)
+            self.unused_enums.discard(key)
+            if enum_type is None and f.enums and f.width > 1 and key not in self.raw:
+                enum_type = f"{self.struct_name}{path.replace('.', '')}{name}{to_pascal(f.name)}"
+                self.enum_decls.append(f"enum class {enum_type} : std::uint32_t {{")
+                self.enum_decls.extend(f"  {ev.name} = 0x{ev.value:x}u," for ev in f.enums)
+                self.enum_decls.extend(["};", ""])
+            if enum_type is not None:
+                out.append(f"{indent}  using {fname} = mmio::EnumField<{name}, {f.lsb}, {f.width}, {enum_type}>;")
+            elif f.width == 1:
+                out.append(f"{indent}  using {fname} = mmio::FlagField<{name}, {f.lsb}>;")
+            else:
+                out.append(f"{indent}  using {fname} = mmio::Field<{name}, {f.lsb}, {f.width}>;")
+        out.append(f"{indent}}};")
+        return out
+
+    def body(self, items: list[Item], path: str, indent: str) -> list[str]:
+        """Nested types, then the data members with exact padding."""
+        out: list[str] = []
+        declared: dict[str, list] = {}
+        for item in items:
+            if item.register:
+                text = self.register_type(item, path, indent)
+            else:
+                text = [f"{indent}struct {item.type_name} {{"]
+                text += self.body(item.children, f"{path}{item.type_name}.", indent + "  ")
+                text.append(f"{indent}}};")
+            if item.type_name in declared:
+                if declared[item.type_name] != text:
+                    raise ValueError(f"{item.type_name} declared twice with different contents")
+                continue
+            declared[item.type_name] = text
+            out.extend(text)
+        out.append("")
+
+        cursor = 0
+        pad_idx = 0
+        for item in items:
+            gap = item.offset - cursor
+            if gap < 0 or gap % 4 != 0:
+                raise ValueError(f"Overlapping or unaligned member {item.member} at 0x{item.offset:x}")
+            if gap:
+                words = gap // 4
+                out.append(f"{indent}std::uint32_t _pad{pad_idx}{'' if words == 1 else f'[{words}]'};")
+                pad_idx += 1
+            extent = "" if item.count is None else f"[{item.count}]"
+            out.append(f"{indent}{item.type_name} {item.member}{extent};  // 0x{item.offset:04x}")
+            cursor = item.offset + item.size
+        return out
+
+
+def member_asserts(hw: str, items: list[Item]) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        out.append(f"static_assert(offsetof({hw}, {item.member}) == 0x{item.offset:04x});")
+        if item.constant:
+            out.append(f"static_assert(std::extent_v<decltype({hw}::{item.member})> == {item.constant});")
+        if not item.register and item.type_name not in seen:
+            seen.add(item.type_name)
+            inner = f"{hw}::{item.type_name}"
+            out.append(f"static_assert(sizeof({inner}) == 0x{item.element_size:04x});")
+            out.extend(member_asserts(inner, item.children))
+    return out
+
+
+def emit_header(struct_name: str, base_periph: SvdPeripheral, instances: list[SvdPeripheral], spec: dict) -> str:
     guard = f"CONSULATE_RP2040_REGS_SVD_{struct_name.upper()}_HPP"
+    includes = ["mmio/Access.hpp", "mmio/AtomicOps.hpp", "mmio/Field.hpp", "mmio/Register.hpp",
+                "rp2040/AddressMap.hpp", *spec.get("includes", [])]
+    registers = base_periph.registers
+    prefix = spec.get("strip_prefix")
+    if prefix:
+        def strip(reg: SvdRegister) -> SvdRegister:
+            if not reg.name.startswith(prefix):
+                return reg
+            name = reg.name[len(prefix):]
+            fields = [replace(f, name=name) if f.name == reg.name else f for f in reg.fields]
+            return replace(reg, name=name, fields=fields)
+
+        registers = [strip(r) for r in registers]
+
+    access = spec.get("access", {})
+    unused_access = set(access) - {to_pascal(r.name) for r in registers}
+    if unused_access:
+        raise ValueError(f"{struct_name}: access overrides match no register: {sorted(unused_access)}")
+    registers = [replace(r, access_policy=access.get(to_pascal(r.name), r.access_policy)) for r in registers]
+
+    items = build_items(registers, spec)
+    for item in items:
+        if item.type_name == struct_name:
+            item.type_name += "Reg"
+    emitter = Emitter(struct_name, spec)
+    body = emitter.body(items, "", "  ")
+    if emitter.unused_enums:
+        raise ValueError(f"{struct_name}: enum overrides match no field: {sorted(emitter.unused_enums)}")
+
     lines: list[str] = [
         f"#ifndef {guard}",
         f"#define {guard}",
@@ -261,144 +541,73 @@ def emit_header(struct_name: str, base_periph: SvdPeripheral, instances: list[Sv
         "#include <cstdint>",
         "#include <type_traits>",
         "",
-        '#include "mmio/Access.hpp"',
-        '#include "mmio/AtomicOps.hpp"',
-        '#include "mmio/Field.hpp"',
-        '#include "mmio/Register.hpp"',
-        '#include "rp2040/AddressMap.hpp"',
+        *[f'#include "{name}"' for name in sorted(includes)],
         "",
-        f"// Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.",
+        "// Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.",
         f"// Peripheral: {base_periph.name}" + (f" ({base_periph.description})" if base_periph.description else ""),
         "",
         "namespace rp2040::regs::svd {",
         "",
+        *emitter.enum_decls,
+        "template <typename AtomicOps = mmio::Rp2040AtomicOps>",
     ]
+    mixin = spec.get("mixin")
+    base = f" : {mixin}<{struct_name}<AtomicOps>, AtomicOps>" if mixin else ""
+    lines.append(f"struct {struct_name}{base} {{")
+    lines.extend(body)
+    lines.extend(["};", ""])
 
-    # Collect enum declarations outside the template struct so they don't depend on AtomicOps.
-    enum_decls: list[str] = []
-    reg_type_names: dict[int, str] = {}
-    reg_member_names: dict[int, str] = {}
-    used_type_names: set[str] = set()
-    used_member_names: set[str] = set()
-
-    for reg in base_periph.registers:
-        tname = to_pascal(reg.name)
-        if tname == struct_name:
-            tname += "Reg"
-        while tname in used_type_names:
-            tname += "_"
-        used_type_names.add(tname)
-        reg_type_names[reg.offset] = tname
-
-        mname = to_snake(reg.name)
-        while mname in used_member_names:
-            mname += "_"
-        used_member_names.add(mname)
-        reg_member_names[reg.offset] = mname
-
-        for f in reg.fields:
-            if f.enums and f.width > 1:
-                enum_name = f"{struct_name}{tname}{to_pascal(f.name)}"
-                enum_decls.append(f"enum class {enum_name} : std::uint32_t {{")
-                for ev in f.enums:
-                    enum_decls.append(f"  {ev.name} = 0x{ev.value:x}u,")
-                enum_decls.append("};")
-                enum_decls.append("")
-
-    lines.extend(enum_decls)
-
-    lines.append("template <typename AtomicOps = mmio::Rp2040AtomicOps>")
-    lines.append(f"struct {struct_name} {{")
-
-    # Emit register nested types
-    for reg in base_periph.registers:
-        tname = reg_type_names[reg.offset]
-        if not reg.fields:
-            lines.append(f"  struct {tname} : mmio::Register<{tname}, mmio::access::{reg.access_policy}, AtomicOps> {{}};")
-            continue
-
-        lines.append(f"  struct {tname} : mmio::Register<{tname}, mmio::access::{reg.access_policy}, AtomicOps> {{")
-        used_fnames: set[str] = set()
-        for f in reg.fields:
-            fname = to_pascal(f.name)
-            if fname == tname:
-                fname += "Field"
-            while fname in used_fnames:
-                fname += "_"
-            used_fnames.add(fname)
-
-            if f.width == 1:
-                lines.append(f"    using {fname} = mmio::FlagField<{tname}, {f.lsb}>;")
-            elif f.enums:
-                enum_name = f"{struct_name}{tname}{to_pascal(f.name)}"
-                lines.append(f"    using {fname} = mmio::EnumField<{tname}, {f.lsb}, {f.width}, {enum_name}>;")
-            else:
-                lines.append(f"    using {fname} = mmio::Field<{tname}, {f.lsb}, {f.width}>;")
-        lines.append("  };")
-    lines.append("")
-
-    # Emit layout fields with exact padding
-    cursor = 0
-    pad_idx = 0
-    for reg in base_periph.registers:
-        if reg.offset < cursor:
-            raise ValueError(f"Overlapping register {reg.name} at 0x{reg.offset:x} in {base_periph.name}")
-        gap = reg.offset - cursor
-        if gap > 0:
-            if gap % 4 != 0:
-                raise ValueError(f"Unaligned gap {gap} before {reg.name} in {base_periph.name}")
-            words = gap // 4
-            if words == 1:
-                lines.append(f"  std::uint32_t _pad{pad_idx};")
-            else:
-                lines.append(f"  std::uint32_t _pad{pad_idx}[{words}];")
-            pad_idx += 1
-        tname = reg_type_names[reg.offset]
-        mname = reg_member_names[reg.offset]
-        lines.append(f"  {tname} {mname};  // 0x{reg.offset:04x}")
-        cursor = reg.offset + 4
-
-    total_size = cursor
-    lines.append("};")
-    lines.append("")
-
-    # Emit MMIO base addresses & accessors
+    hw = f"Hw{struct_name}"
+    fn_name = spec.get("accessor", to_snake(struct_name))
     if len(instances) == 1:
-        inst = instances[0]
-        fn_name = to_snake(struct_name)
-        lines.append(f"inline constexpr std::uintptr_t k{struct_name}Base = 0x{inst.base_address:08x}u;")
+        lines.append(f"inline constexpr std::uintptr_t k{struct_name}Base = 0x{instances[0].base_address:08x}u;")
         lines.append(f"inline {struct_name}<mmio::Rp2040AtomicOps>& {fn_name}() noexcept {{")
         lines.append(f"  return addr::mmio_at<{struct_name}<mmio::Rp2040AtomicOps>, k{struct_name}Base>();")
         lines.append("}")
     else:
         for idx, inst in enumerate(instances):
             lines.append(f"inline constexpr std::uintptr_t k{struct_name}{idx}Base = 0x{inst.base_address:08x}u;")
-        fn_name = to_snake(struct_name)
         lines.append("")
-        lines.append("template <unsigned Index>")
-        lines.append(f"inline {struct_name}<mmio::Rp2040AtomicOps>& {fn_name}() noexcept {{")
-        lines.append(f"  static_assert(Index < {len(instances)}u, \"Invalid {struct_name} instance index\");")
-        for idx in range(len(instances)):
-            prefix = "if constexpr" if idx == 0 else "} else if constexpr"
-            lines.append(f"  {prefix} (Index == {idx}u) {{")
-            lines.append(f"    return addr::mmio_at<{struct_name}<mmio::Rp2040AtomicOps>, k{struct_name}{idx}Base>();")
-        lines.append("  }")
-        lines.append("}")
+        if "accessors" in spec:
+            for idx, accessor in enumerate(spec["accessors"]):
+                lines.append(f"inline {struct_name}<mmio::Rp2040AtomicOps>& {accessor}() noexcept {{")
+                lines.append(f"  return addr::mmio_at<{struct_name}<mmio::Rp2040AtomicOps>, k{struct_name}{idx}Base>();")
+                lines.append("}")
+        else:
+            lines.append("template <unsigned Index>")
+            lines.append(f"inline {struct_name}<mmio::Rp2040AtomicOps>& {fn_name}() noexcept {{")
+            lines.append(f'  static_assert(Index < {len(instances)}u, "Invalid {struct_name} instance index");')
+            for idx in range(len(instances)):
+                keyword = "if constexpr" if idx == 0 else "} else if constexpr"
+                lines.append(f"  {keyword} (Index == {idx}u) {{")
+                lines.append(
+                    f"    return addr::mmio_at<{struct_name}<mmio::Rp2040AtomicOps>, k{struct_name}{idx}Base>();")
+            lines.append("  }")
+            lines.append("}")
 
+    total = max(i.offset + i.size for i in items)
     lines.append("")
-    lines.append(f"using Hw{struct_name} = {struct_name}<mmio::Rp2040AtomicOps>;")
-    lines.append(f"static_assert(std::is_standard_layout_v<Hw{struct_name}>);")
-    lines.append(f"static_assert(sizeof(Hw{struct_name}) == 0x{total_size:04x});")
-    for reg in base_periph.registers:
-        mname = reg_member_names[reg.offset]
-        lines.append(f"static_assert(offsetof(Hw{struct_name}, {mname}) == 0x{reg.offset:04x});")
-
-    lines.append("")
-    lines.append("}  // namespace rp2040::regs::svd")
-    lines.append("")
-    lines.append("#endif")
-    lines.append("")
+    lines.append(f"using {hw} = {struct_name}<mmio::Rp2040AtomicOps>;")
+    lines.append(f"static_assert(std::is_standard_layout_v<{hw}>);")
+    lines.append(f"static_assert(sizeof({hw}) == 0x{total:04x});")
+    lines.extend(member_asserts(hw, items))
+    lines.extend(["", "}  // namespace rp2040::regs::svd", "", "#endif", ""])
     return "\n".join(lines)
+
+
+def make_view(name: str, view: dict, periphs: list[SvdPeripheral]) -> SvdPeripheral:
+    source = next(p for p in periphs if p.name == view["source"])
+    base = view["base_offset"]
+    if "registers" in view:
+        picked = [r for r in source.registers if r.name in view["registers"]]
+        if len(picked) != len(view["registers"]):
+            raise ValueError(f"view {name}: a listed register is missing from {source.name}")
+    else:
+        prefix = view["prefix"]
+        picked = [replace(r, name=r.name[len(prefix):]) for r in source.registers if r.name.startswith(prefix)]
+    registers = [replace(r, offset=r.offset - base) for r in picked]
+    description = f"part of {source.name}"
+    return SvdPeripheral(name, source.base_address + base, None, description, registers)
 
 
 def main() -> None:
@@ -412,10 +621,20 @@ def main() -> None:
         default=None,
         help="Optional list of peripheral group names to generate (default: all).",
     )
+    ui.add_arguments(parser)
     args = parser.parse_args()
+    log = ui.configure(args)
+    if not args.svd.is_file():
+        log.error(f"no SVD file at {args.svd}", "it ships with pico-sdk: src/rp2040/hardware_regs/RP2040.svd")
+        sys.exit(1)
 
+    with (Path(__file__).parent / "svd2mmio_overrides.toml").open("rb") as handle:
+        overrides = tomllib.load(handle)
     periphs = parse_svd(args.svd)
     groups = group_peripherals(periphs)
+    for view_name, view in overrides.get("view", {}).items():
+        base = make_view(view_name, view, periphs)
+        groups.append((view_name, base, [base]))
 
     selected_filter = {s.lower() for s in args.peripherals} if args.peripherals else None
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -426,7 +645,9 @@ def main() -> None:
             continue
         if not base_periph.registers:
             continue
-        header_code = emit_header(struct_name, base_periph, instances)
+        spec = overrides.get("peripheral", {}).get(base_periph.name, {})
+        struct_name = spec.get("name", struct_name)
+        header_code = emit_header(struct_name, base_periph, instances, spec)
         out_path = args.output_dir / f"{struct_name}.hpp"
         out_path.write_text(header_code, encoding="utf-8")
         generated.append(struct_name)
@@ -445,8 +666,7 @@ def main() -> None:
     ]
     (args.output_dir / "All.hpp").write_text("\n".join(umbrella_lines), encoding="utf-8")
 
-    print(f"Generated {len(generated)} RP2040 SVD register headers in {args.output_dir}:")
-    print("  " + ", ".join(sorted(generated)))
+    log.done(f"Generated {len(generated)} register headers in {args.output_dir}: {', '.join(sorted(generated))}")
 
 
 if __name__ == "__main__":

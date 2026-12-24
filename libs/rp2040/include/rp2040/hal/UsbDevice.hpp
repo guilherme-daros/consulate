@@ -13,6 +13,7 @@
 #include "rp2040/regs/svd/Sysinfo.hpp"
 #include "rp2040/regs/svd/Usb.hpp"
 #include "rp2040/regs/svd/UsbDeviceDpram.hpp"
+#include "rp2040/regs/types/Resets.hpp"
 
 // Pure C++23 RP2040 USB Full-Speed Device Controller Driver (DCD) HAL.
 // Built directly on SVD-generated rp2040::regs::svd::Usb (0x50110000) and the
@@ -151,16 +152,16 @@ template <typename AtomicOps = mmio::Rp2040AtomicOps>
 class UsbDeviceController {
  public:
   using UsbRegs = regs::svd::Usb<AtomicOps>;
-  using ResetsRegs = regs::Resets<AtomicOps>;
-  using TimerRegs = regs::Timer<AtomicOps>;
+  using ResetsRegs = regs::svd::Resets<AtomicOps>;
+  using TimerRegs = regs::svd::Timer<AtomicOps>;
   using SysinfoRegs = regs::svd::Sysinfo<AtomicOps>;
 
   UsbDeviceController() noexcept
     requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
       : usb_(regs::svd::usb()),
         dpram_(usb_dpram()),
-        resets_(regs::resets()),
-        timer_(regs::timer()),
+        resets_(regs::svd::resets()),
+        timer_(regs::svd::timer()),
         sysinfo_(regs::svd::sysinfo()) {}
 
   UsbDeviceController(UsbRegs& usb_regs, UsbDpram& dpram, ResetsRegs& resets_regs, TimerRegs& timer_regs,

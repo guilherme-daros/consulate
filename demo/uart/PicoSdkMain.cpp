@@ -8,6 +8,7 @@
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Uart.hpp"
+#include "rp2040/regs/types/Resets.hpp"
 
 namespace {
 
@@ -39,7 +40,7 @@ int main() {
 
   // Initialize real PL011 UART0 silicon and enable internal hardware loopback
   NativeUart0Platform platform{};
-  Uart uart(rp2040::regs::uart<0>(), platform);
+  Uart uart(rp2040::regs::svd::uart<0>(), platform);
   const std::uint32_t actual_baud = uart.init({.baudrate = 115200});
   uart.set_loopback(true);
 

@@ -6,16 +6,18 @@
 #include "mmio/Register.hpp"
 #include "rp2040/hal/Clocks.hpp"
 #include "rp2040/hal/LowPower.hpp"
+#include "rp2040/regs/svd/Scb.hpp"
+#include "rp2040/regs/types/Resets.hpp"
 #include "support/PinBoard.hpp"
 
 namespace {
 
 using SimOps = mmio::SimulatedRp2040AtomicOps;
-using SimClocksRegs = rp2040::regs::Clocks<SimOps>;
-using SimXoscRegs = rp2040::regs::Xosc<SimOps>;
-using SimPllRegs = rp2040::regs::Pll<SimOps>;
-using SimWatchdogRegs = rp2040::regs::Watchdog<SimOps>;
-using SimResetsRegs = rp2040::regs::Resets<SimOps>;
+using SimClocksRegs = rp2040::regs::svd::Clocks<SimOps>;
+using SimXoscRegs = rp2040::regs::svd::Xosc<SimOps>;
+using SimPllRegs = rp2040::regs::svd::Pll<SimOps>;
+using SimWatchdogRegs = rp2040::regs::svd::Watchdog<SimOps>;
+using SimResetsRegs = rp2040::regs::svd::Resets<SimOps>;
 
 struct MockClockTree {
   SimClocksRegs clocks{};
@@ -44,16 +46,16 @@ struct MockClockTree {
   // glitchless mux SELECTED, and WATCHDOG.TICK.RUNNING) on each poll step.
   void step_hardware() {
     if (xosc.ctrl.read<SimXoscRegs::Ctrl::Enable>() == rp2040::regs::XoscEnable::Enable) {
-      xosc.status.set<SimXoscRegs::Status::Stable>();
+      mmio::simulate_hw_state(xosc.status, xosc.status.read() | SimXoscRegs::Status::Stable::shifted_mask);
     }
 
     const std::uint32_t unreset_bits = (~resets.reset.read()) & rp2040::regs::kAllResetsMask;
     mmio::simulate_hw_state(resets.reset_done, unreset_bits);
 
-    if (!pll_sys.pwr.read<SimPllRegs::Pwr::Pd>() && !pll_sys.pwr.read<SimPllRegs::Pwr::VcoPd>()) {
+    if (!pll_sys.pwr.read<SimPllRegs::Pwr::Pd>() && !pll_sys.pwr.read<SimPllRegs::Pwr::Vcopd>()) {
       pll_sys.cs.set<SimPllRegs::Cs::Lock>();
     }
-    if (!pll_usb.pwr.read<SimPllRegs::Pwr::Pd>() && !pll_usb.pwr.read<SimPllRegs::Pwr::VcoPd>()) {
+    if (!pll_usb.pwr.read<SimPllRegs::Pwr::Pd>() && !pll_usb.pwr.read<SimPllRegs::Pwr::Vcopd>()) {
       pll_usb.cs.set<SimPllRegs::Cs::Lock>();
     }
 
@@ -130,8 +132,8 @@ TEST(Rp2040ClocksTest, Full125MHzBringUpAndLiveFrequencyReadback) {
   // Verify PLL registers and computed frequencies
   EXPECT_EQ(clk.pll_sys_hz(), 125'000'000u);
   EXPECT_EQ(clk.pll_usb_hz(), 48'000'000u);
-  EXPECT_FALSE(hw.pll_sys.pwr.read<SimPllRegs::Pwr::PostDivPd>());
-  EXPECT_FALSE(hw.pll_usb.pwr.read<SimPllRegs::Pwr::PostDivPd>());
+  EXPECT_FALSE(hw.pll_sys.pwr.read<SimPllRegs::Pwr::Postdivpd>());
+  EXPECT_FALSE(hw.pll_usb.pwr.read<SimPllRegs::Pwr::Postdivpd>());
 
   // Verify clock domains derived directly from silicon registers
   EXPECT_EQ(clk.ref_clock_hz(), 12'000'000u);
@@ -139,7 +141,7 @@ TEST(Rp2040ClocksTest, Full125MHzBringUpAndLiveFrequencyReadback) {
   EXPECT_EQ(clk.peri_clock_hz(), 125'000'000u);
   EXPECT_EQ(clk.usb_clock_hz(), 48'000'000u);
   EXPECT_EQ(clk.adc_clock_hz(), 48'000'000u);
-  EXPECT_EQ(hw.clocks.slice(rp2040::regs::ClockId::Rtc).div.read<SimClocksRegs::ClockSlice::Div::Int>(), 1024u);
+  EXPECT_EQ(hw.clocks.slice(rp2040::regs::ClockId::Rtc).div.read<SimClocksRegs::ClockSlice::Div::Int_>(), 1024u);
 
   // Verify 1 MHz watchdog tick driving TIMER
   EXPECT_TRUE(clk.watchdog_tick_running());
@@ -175,7 +177,7 @@ namespace {
 
 struct LowPowerBench {
   MockClockTree hw;
-  rp2040::regs::Scb<SimOps> scb{};
+  rp2040::regs::svd::Scb<SimOps> scb{};
 
   rp2040::hal::LowPower<SimOps> power() noexcept {
     return rp2040::hal::LowPower<SimOps>(hw.clocks, hw.xosc, hw.pll_sys, hw.pll_usb, hw.watchdog, hw.resets, scb);
@@ -230,8 +232,8 @@ TEST(Rp2040LowPowerTest, RestoreClocksBringsBack125MHz) {
 
 TEST(Rp2040LowPowerTest, SleepGatesClocksAndSetsSleepDeepOnlyWhileAsleep) {
   LowPowerBench bench;
-  bench.hw.clocks.sleep_en[0].write_raw(0xffffffffu);
-  bench.hw.clocks.sleep_en[1].write_raw(0x7fffu);
+  bench.hw.clocks.sleep_en0.write_raw(0xffffffffu);
+  bench.hw.clocks.sleep_en1.write_raw(0x7fffu);
   auto power = bench.power();
   unsigned wakes = 0u;
 
@@ -239,15 +241,15 @@ TEST(Rp2040LowPowerTest, SleepGatesClocksAndSetsSleepDeepOnlyWhileAsleep) {
       rp2040::hal::kWakeOnRtc | rp2040::hal::kWakeOnGpio, [&] { return wakes == 3u; },
       [&] {
         const auto keep = rp2040::hal::kWakeOnRtc | rp2040::hal::kWakeOnGpio;
-        EXPECT_EQ(bench.hw.clocks.sleep_en[0].read(), keep.en0);
-        EXPECT_EQ(bench.hw.clocks.sleep_en[1].read(), keep.en1);
+        EXPECT_EQ(bench.hw.clocks.sleep_en0.read(), keep.en0);
+        EXPECT_EQ(bench.hw.clocks.sleep_en1.read(), keep.en1);
         EXPECT_NE(bench.scb.scr.read() & kSleepDeepBit, 0u);
         ++wakes;
       });
 
   EXPECT_EQ(wakes, 3u);  // other interrupts put it back to sleep until done() is true
-  EXPECT_EQ(bench.hw.clocks.sleep_en[0].read(), 0xffffffffu);
-  EXPECT_EQ(bench.hw.clocks.sleep_en[1].read(), 0x7fffu);
+  EXPECT_EQ(bench.hw.clocks.sleep_en0.read(), 0xffffffffu);
+  EXPECT_EQ(bench.hw.clocks.sleep_en1.read(), 0x7fffu);
   EXPECT_EQ(bench.scb.scr.read() & kSleepDeepBit, 0u);
 }
 
@@ -277,7 +279,7 @@ TEST(Rp2040LowPowerTest, DormantStopsTheCrystalWithThePinArmedAndDisarmsItOnWake
   auto power = bench.power();
   bench.hw.hal().init_default_125mhz(bench.step());  // starts the crystal, as boot does
   power.run_from_xosc(bench.step());
-  bench.hw.xosc.status.clear<SimXoscRegs::Status::Stable>();
+  mmio::simulate_hw_state(bench.hw.xosc.status, 0u);
   const auto wake_bits = [&] { return board.io.dormant_wake_irq_ctrl.inte[14 / 8].read(); };
   auto armed_while_dormant = std::uint32_t{0u};
 

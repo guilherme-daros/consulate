@@ -6,7 +6,8 @@ RP2040 silicon register maps, peripheral HAL drivers, and Raspberry Pi Pico boar
 
 - `rp2040/AddressMap.hpp` (`rp2040::addr`) — Peripheral MMIO base addresses and `mmio_at<RegBlock, Base>()`.
 - `rp2040/PinMap.hpp` (`rp2040::pinmap`) — `constexpr` RP2040 GPIO 0..29 peripheral mux validation (UART, I2C, SPI, PWM, ADC).
-- `rp2040/regs/` (`rp2040::regs`) — Hand-written 1:1 silicon register maps (`Adc`, `Clocks`, `IoBank0`, `Nvic`, `PadsBank0`, `Pll`, `Pwm`, `Resets`, `Sio`, `Timer`, `Uart`, `Watchdog`, `Xosc`) plus SVD-generated `rp2040/regs/svd/` (`rp2040::regs::svd`, 31 peripheral groups covering all 36 RP2040 blocks via `scripts/internal/svd2mmio`).
+- `rp2040/regs/svd/` (`rp2040::regs::svd`) — The only register maps: generated from `RP2040.svd` by `scripts/internal/svd2mmio`, covering all 36 RP2040 blocks. Do not edit them; change `scripts/internal/svd2mmio_overrides.toml` (register arrays, enum types, helpers, SVD corrections) and regenerate.
+- `rp2040/regs/types/` (`rp2040::regs`) — Hand-written enums, constants and helper mixins that say what register values mean. No layouts.
 - `rp2040/hal/` (`rp2040::hal`) — Peripheral drivers (`Adc`, `Bootrom`, `Clocks`, `DmaChannel`, `Flash`, `GpioPin` + `GpioPort`, `I2c`, `Multicore` + `SioFifo`, `Nvic` + `ScopedIrqDisable`, `PioBlock` + `PioStateMachine`, `PwmSlice` + `PwmOutput`, `Resets`, `Rtc`, `Spi`, `SpinLock` + `SpinLockGuard`, `Timer` + `SteadyClock`, `Uart`, `UsbDeviceController`, `Watchdog`).
 - HAL setters (`GpioPin`, `Nvic`, `PwmSlice`/`PwmOutput`, `Adc`, `Watchdog`) return `*this`, so setup chains: `button.init_input(Pull::Up).set_hysteresis(true).set_irq_enabled(IrqEvent::EdgeFall, true);`. `Nvic::attach<Irq>(handler)` installs the handler and then unmasks the line, and chains too.
 - `rp2040/hal/FifoDoorbell.hpp` — `SioDoorbell`: wake a `consulate::async` task on the other core through the SIO mailbox FIFO (one executor per core, distinct `PoolId`s).

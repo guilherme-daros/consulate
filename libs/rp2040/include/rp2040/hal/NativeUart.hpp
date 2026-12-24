@@ -13,6 +13,7 @@
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Uart.hpp"
+#include "rp2040/regs/types/Resets.hpp"
 
 // A PL011 UART with its pins fixed in the type, so a program never names pins or a platform:
 //
@@ -69,7 +70,7 @@ class NativeUart : private detail::UartPlatformHolder<Platform>, public Uart<Ato
   // The real block on real hardware.
   NativeUart() noexcept
     requires(std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps> && std::default_initializable<Platform>)
-      : NativeUart(regs::uart<Instance>(), Platform{}, GpioPin<TxPin, AtomicOps>{}, GpioPin<RxPin, AtomicOps>{}) {}
+      : NativeUart(regs::svd::uart<Instance>(), Platform{}, GpioPin<TxPin, AtomicOps>{}, GpioPin<RxPin, AtomicOps>{}) {}
 
   // Any registers, platform and pins: how the host tests bring a simulated board's UART up.
   NativeUart(typename Base::Regs& regs, Platform platform, GpioPin<TxPin, AtomicOps> tx,

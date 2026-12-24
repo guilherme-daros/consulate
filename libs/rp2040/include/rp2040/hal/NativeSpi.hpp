@@ -10,6 +10,7 @@
 #include "rp2040/PinMap.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/Spi.hpp"
+#include "rp2040/regs/types/Resets.hpp"
 
 // An SPI block with its pins fixed in the type, as a master or as a slave:
 //

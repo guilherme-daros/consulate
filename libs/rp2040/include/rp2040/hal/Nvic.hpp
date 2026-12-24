@@ -8,7 +8,9 @@
 #include <type_traits>
 
 #include "mmio/AtomicOps.hpp"
-#include "rp2040/regs/Nvic.hpp"
+#include "rp2040/regs/svd/Nvic.hpp"
+#include "rp2040/regs/svd/Scb.hpp"
+#include "rp2040/regs/types/Nvic.hpp"
 
 // RP2040 Cortex-M0+ NVIC HAL driver.
 // Provides type-safe interrupt enable/disable, pending control, 2-bit priority
@@ -49,12 +51,12 @@ class Nvic {
  public:
   constexpr Nvic() noexcept
     requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
-      : nvic_(regs::nvic()), scb_(&regs::scb()), vtable_override_(nullptr) {}
+      : nvic_(regs::svd::nvic()), scb_(&regs::svd::scb()), vtable_override_(nullptr) {}
 
-  constexpr explicit Nvic(regs::Nvic<AtomicOps>& nvic_regs, IrqHandler* vtable = nullptr) noexcept
+  constexpr explicit Nvic(regs::svd::Nvic<AtomicOps>& nvic_regs, IrqHandler* vtable = nullptr) noexcept
       : nvic_(nvic_regs), scb_(nullptr), vtable_override_(vtable) {}
 
-  constexpr Nvic(regs::Nvic<AtomicOps>& nvic_regs, std::span<IrqHandler, regs::kVtableEntryCount> vtable) noexcept
+  constexpr Nvic(regs::svd::Nvic<AtomicOps>& nvic_regs, std::span<IrqHandler, regs::kVtableEntryCount> vtable) noexcept
       : nvic_(nvic_regs), scb_(nullptr), vtable_override_(vtable.data()) {}
 
   // Clears any stale pending state before enabling, matching pico-sdk's irq_set_enabled().
@@ -227,8 +229,8 @@ class Nvic {
     }
   }
 
-  regs::Nvic<AtomicOps>& nvic_;
-  regs::Scb<AtomicOps>* scb_;
+  regs::svd::Nvic<AtomicOps>& nvic_;
+  regs::svd::Scb<AtomicOps>* scb_;
   IrqHandler* vtable_override_;
 };
 

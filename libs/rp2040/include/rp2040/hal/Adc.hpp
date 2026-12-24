@@ -7,7 +7,7 @@
 #include "mmio/AtomicOps.hpp"
 #include "rp2040/PinMap.hpp"
 #include "rp2040/hal/Gpio.hpp"
-#include "rp2040/regs/Adc.hpp"
+#include "rp2040/regs/svd/Adc.hpp"
 
 namespace rp2040::hal {
 
@@ -57,11 +57,11 @@ struct AdcFifoConfig {
 template <typename AtomicOps = mmio::Rp2040AtomicOps>
 class Adc {
  public:
-  using Regs = regs::Adc<AtomicOps>;
+  using Regs = regs::svd::Adc<AtomicOps>;
 
   Adc() noexcept
     requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
-      : regs_(regs::adc()) {}
+      : regs_(regs::svd::adc()) {}
 
   explicit Adc(Regs& regs) noexcept : regs_(regs) {}
 
@@ -89,11 +89,11 @@ class Adc {
   }
 
   Adc& select_input(AdcInput input) noexcept {
-    regs_.cs.modify(Regs::Cs::AinSel::value(input));
+    regs_.cs.modify(Regs::Cs::Ainsel::value(input));
     return *this;
   }
 
-  AdcInput selected_input() const noexcept { return regs_.cs.template read<typename Regs::Cs::AinSel>(); }
+  AdcInput selected_input() const noexcept { return regs_.cs.template read<typename Regs::Cs::Ainsel>(); }
 
   // Configure GPIO 26..29 for analog input (disables digital IE, pulls, and funcsel).
   template <unsigned PinNum>
@@ -173,14 +173,14 @@ class Adc {
   }
 
   Adc& set_clkdiv(AdcClockDivider div) noexcept {
-    regs_.div.write(Regs::Div::Int::value(div.integer), Regs::Div::Frac::value(div.frac));
+    regs_.div.write(Regs::Div::Int_::value(div.integer), Regs::Div::Frac::value(div.frac));
     return *this;
   }
 
   // Bit n enables input n; in free-running mode the ADC then takes them in turn, starting from the selected one. 0
   // turns round robin off.
   Adc& set_round_robin(std::uint8_t input_mask) noexcept {
-    regs_.cs.modify(Regs::Cs::RRobin::value(input_mask & 0x1fu));
+    regs_.cs.modify(Regs::Cs::Rrobin::value(input_mask & 0x1fu));
     return *this;
   }
 

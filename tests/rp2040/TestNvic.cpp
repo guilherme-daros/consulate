@@ -5,11 +5,12 @@
 
 #include "mmio/AtomicOps.hpp"
 #include "rp2040/hal/Nvic.hpp"
+#include "rp2040/regs/svd/Nvic.hpp"
 
 namespace {
 
 using SimOps = mmio::SimulatedRp2040AtomicOps;
-using SimNvicRegs = rp2040::regs::Nvic<SimOps>;
+using SimNvicRegs = rp2040::regs::svd::Nvic<SimOps>;
 
 int g_handler_calls = 0;
 

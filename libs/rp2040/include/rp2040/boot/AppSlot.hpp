@@ -6,7 +6,7 @@
 
 #include "rp2040/boot/SlotTable.hpp"
 #include "rp2040/hal/Flash.hpp"
-#include "rp2040/regs/Nvic.hpp"
+#include "rp2040/regs/svd/Nvic.hpp"
 
 // What a running application can do with the slot table: look at it, confirm itself after an update, or give the update
 // up. The bootloader owns everything else (writing slots, activating one).

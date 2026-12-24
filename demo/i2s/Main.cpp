@@ -20,6 +20,7 @@
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
+#include "rp2040/regs/types/Resets.hpp"
 #include "rp2040/usb/UsbSerial.hpp"
 
 struct consulate::io::DefaultSink {

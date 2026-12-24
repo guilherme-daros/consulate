@@ -7,7 +7,8 @@
 #include "consulate/async/Signals.hpp"
 #include "mmio/AtomicOps.hpp"
 #include "rp2040/hal/Gpio.hpp"
-#include "rp2040/regs/IoBank0.hpp"
+#include "rp2040/regs/svd/IoBank0.hpp"
+#include "rp2040/regs/types/IoBank0.hpp"
 
 namespace rp2040::hal {
 

@@ -12,6 +12,7 @@
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
+#include "rp2040/regs/types/Resets.hpp"
 
 // pico-sdk comparison build of the I2C bus scan & in-memory slave demo:
 // uses our rp2040::hal::I2c + boost::sml I2cSlaveMemEngine on top of pico_stdlib USB stdio.

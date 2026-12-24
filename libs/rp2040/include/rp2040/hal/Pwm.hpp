@@ -8,7 +8,7 @@
 #include "mmio/AtomicOps.hpp"
 #include "rp2040/PinMap.hpp"
 #include "rp2040/hal/Gpio.hpp"
-#include "rp2040/regs/Pwm.hpp"
+#include "rp2040/regs/svd/Pwm.hpp"
 
 namespace rp2040::hal {
 
@@ -32,7 +32,7 @@ class PwmSlice {
   static_assert(SliceNum < regs::kNumPwmSlices, "RP2040 only has PWM slices 0..7!");
 
  public:
-  using Regs = regs::Pwm<AtomicOps>;
+  using Regs = regs::svd::Pwm<AtomicOps>;
   using SliceRegs = typename Regs::Slice;
 
   static constexpr unsigned kSlice = SliceNum;
@@ -40,7 +40,7 @@ class PwmSlice {
 
   PwmSlice() noexcept
     requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
-      : regs_(regs::pwm()) {}
+      : regs_(regs::svd::pwm()) {}
 
   explicit PwmSlice(Regs& regs) noexcept : regs_(regs) {}
 
@@ -53,9 +53,9 @@ class PwmSlice {
     s.ctr.write(SliceRegs::Ctr::Value::value(0u));
     s.cc.write(SliceRegs::Cc::A::value(0u), SliceRegs::Cc::B::value(0u));
     s.top.write(SliceRegs::Top::Value::value(cfg.wrap));
-    s.div.write(SliceRegs::Div::Int::value(cfg.div_int), SliceRegs::Div::Frac::value(cfg.div_frac));
+    s.div.write(SliceRegs::Div::Int_::value(cfg.div_int), SliceRegs::Div::Frac::value(cfg.div_frac));
     s.csr.write(SliceRegs::Csr::PhCorrect::value(cfg.phase_correct), SliceRegs::Csr::AInv::value(cfg.invert_a),
-                SliceRegs::Csr::BInv::value(cfg.invert_b), SliceRegs::Csr::DivMode::value(cfg.div_mode),
+                SliceRegs::Csr::BInv::value(cfg.invert_b), SliceRegs::Csr::Divmode::value(cfg.div_mode),
                 SliceRegs::Csr::En::value(cfg.enable));
     return *this;
   }
@@ -80,7 +80,7 @@ class PwmSlice {
   }
 
   PwmSlice& set_clkdiv(std::uint8_t div_int, std::uint8_t div_frac = 0u) noexcept {
-    slice().div.write(SliceRegs::Div::Int::value(div_int), SliceRegs::Div::Frac::value(div_frac));
+    slice().div.write(SliceRegs::Div::Int_::value(div_int), SliceRegs::Div::Frac::value(div_frac));
     return *this;
   }
 

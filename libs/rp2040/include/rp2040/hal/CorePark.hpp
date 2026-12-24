@@ -8,8 +8,9 @@
 
 #include "mmio/AtomicOps.hpp"
 #include "rp2040/hal/Multicore.hpp"
-#include "rp2040/regs/Nvic.hpp"
+#include "rp2040/regs/svd/Nvic.hpp"
 #include "rp2040/regs/svd/Ppb.hpp"
+#include "rp2040/regs/svd/Scb.hpp"
 
 // Parks the other core in deep sleep on request, over the SIO FIFO, so that one core can sleep or go dormant
 // (hal::LowPower) without the other one holding the clocks on or having them changed under it.
@@ -57,7 +58,7 @@ struct DropWord {
 template <typename Fifo = SioFifo<mmio::Rp2040AtomicOps>, typename AtomicOps = mmio::Rp2040AtomicOps>
 class CorePark {
  public:
-  using ScbRegs = regs::Scb<AtomicOps>;
+  using ScbRegs = regs::svd::Scb<AtomicOps>;
 
   // Words are tag (8 bits) | kind (8) | sequence (16). The tag differs from FifoDoorbell's.
   static constexpr std::uint32_t kTag = 0xdau;
@@ -68,7 +69,7 @@ class CorePark {
 
   CorePark() noexcept
     requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
-      : CorePark(Fifo{}, regs::scb()) {}
+      : CorePark(Fifo{}, regs::svd::scb()) {}
   CorePark(Fifo fifo, ScbRegs& scb) noexcept : fifo_(fifo), scb_(scb) {}
 
   CorePark(const CorePark&) = delete;

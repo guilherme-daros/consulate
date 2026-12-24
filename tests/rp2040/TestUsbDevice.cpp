@@ -7,12 +7,13 @@
 
 #include "mmio/AtomicOps.hpp"
 #include "rp2040/hal/UsbDevice.hpp"
+#include "rp2040/regs/types/Resets.hpp"
 
 namespace {
 
 using HostUsbRegs = rp2040::regs::svd::Usb<mmio::SimulatedRp2040AtomicOps>;
-using HostResetsRegs = rp2040::regs::Resets<mmio::SimulatedRp2040AtomicOps>;
-using HostTimerRegs = rp2040::regs::Timer<mmio::SimulatedRp2040AtomicOps>;
+using HostResetsRegs = rp2040::regs::svd::Resets<mmio::SimulatedRp2040AtomicOps>;
+using HostTimerRegs = rp2040::regs::svd::Timer<mmio::SimulatedRp2040AtomicOps>;
 using HostSysinfoRegs = rp2040::regs::svd::Sysinfo<mmio::SimulatedRp2040AtomicOps>;
 using HostUsbController = rp2040::hal::UsbDeviceController<mmio::SimulatedRp2040AtomicOps>;
 
