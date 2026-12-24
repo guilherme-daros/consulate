@@ -6,7 +6,8 @@ units use different sets of them, the linker keeps one unit's group, drops the o
 missing (weak) functions into no-ops.
 
 A function template has the same problem, since all its instantiations share one section, so it must not name one.
-Limit: this reads the source, so it does not see a RAM function that is a member of a class template.
+Limit: this reads the source, so it does not see a RAM function that is a member of a class template, takes `auto`
+parameters, or has braces or semicolons in its template header.
 """
 
 import collections
