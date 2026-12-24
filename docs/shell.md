@@ -161,10 +161,11 @@ common prefix; if nothing more can be added, the candidates are listed and the p
 to offer, the shell rings the bell.
 
 Arguments complete from the command's `usage` synopsis, so there is nothing extra to declare: items are separated by
-spaces, and an item that lists alternatives with `|` offers them. With `<pin> [in|out]`, Tab offers nothing for the pin,
-then `in` and `out`. A placeholder alternative (`<n>` in `<n>|all`) is not offered, and only the first line of the
-synopsis is read. `help` completes command names, and `set`, `unset` and `printenv` variable names. Values known only at
-run time (other than those) cannot be completed yet.
+blanks, and an item that lists alternatives with `|` (no spaces around it) offers them. With `<pin> [in|out]`, Tab offers
+nothing for the pin, then `in` and `out`. Only `<>` and `[]` group, placeholders such as `<n>` in `<n>|all` are left out,
+and only the first line of the synopsis is read. `help` completes command names, and `set`, `unset` and `printenv`
+variable names. Quoting and variables count as they do when the line runs; there is no completion inside quotes or a
+comment. Values known only at run time (other than those) cannot be completed yet.
 
 Bytes of 0x80 and above are ignored, so the editor works in columns. A malformed escape sequence is dropped and the
 byte that broke it is handled normally, so line noise cannot wedge the editor.
@@ -194,11 +195,11 @@ Measured on the RP2040 (Cortex-M0+, GCC 14, `-Os`):
 
 | | |
 | --- | --- |
-| Shell code in flash (`demo/shell`, all built-ins, completion, history) | about 8 KB |
+| Shell code in flash (`demo/shell`, all built-ins, completion, history) | about 10 KB |
 | `Shell` object, default `Config`, one registry (+8 B per extra registry) | 1,700 B of RAM |
 | `Shell` object, `line_bytes=64, scratch=128, max_args=8, history 128 B x 4, env 4 x 128 B`, one registry | 1,084 B of RAM |
 | One command `Node` | 44 B (flash for section commands, RAM for `TupleRegistry` commands) |
-| Whole `ShellDemoBareMetal` image (shell + USB CDC stack + 3 section commands + 2 stateful commands) | 25,472 B flash, 2,892 B static RAM |
+| Whole `ShellDemoBareMetal` image (shell + USB CDC stack + 3 section commands + 2 stateful commands) | 32,340 B flash, 3,628 B static RAM |
 
 The `Shell` object lives wherever you create it (the demo keeps it on the stack of `main`, so it is not in the static RAM
 figure). The built image links with no `malloc`, `printf`, `operator new` or unresolved symbol.
