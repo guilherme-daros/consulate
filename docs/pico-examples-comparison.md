@@ -2,7 +2,7 @@
 
 This document tracks how `consulate`'s standalone bare-metal C++23 RP2040 libraries and demos compare against Raspberry Pi's official `pico-examples` repository.
 
-> **Note:** Every RP2040 silicon peripheral (all 36 instances across 31 groups) already has compile-time verified SVD register bindings under `libs/rp2040/include/rp2040/regs/svd/`. The tables below track **HAL drivers** and **working bare-metal demos**.
+> **Note:** Every RP2040 silicon peripheral (all 36 instances across 33 headers) already has compile-time verified SVD register bindings under `libs/rp2040/include/rp2040/regs/svd/`. The tables below track **HAL drivers** and **working bare-metal demos**.
 
 ---
 
@@ -55,7 +55,7 @@ This document tracks how `consulate`'s standalone bare-metal C++23 RP2040 librar
 
 ## 3. Not Yet Supported on RP2040 (Future Roadmap Candidates)
 
-All underlying register maps already exist in `libs/rp2040/include/rp2040/regs/` or `regs/svd/`:
+All underlying register maps already exist in `libs/rp2040/include/rp2040/regs/svd/`:
 
 | `pico-examples` Category | Examples | What It Needs in Consulate |
 | --- | --- | --- |

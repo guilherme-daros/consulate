@@ -55,7 +55,9 @@ member = "clk"
 prefix = "CLK_{n}_"
 ids = ["GPOUT0", "GPOUT1", "GPOUT2", "GPOUT3", "REF", "SYS", "PERI", "USB", "ADC", "RTC"]
 constant = "rp2040::regs::kClockCount"
-union = true                              # the clocks differ: each register has the fields of all of them
+# The clocks differ, so a ClockSlice has every register and field any of them has. Some are reserved on some clocks:
+# CLK_PERI, for one, has no DIV.
+union = true
 raw_fields = ["Ctrl.Src", "Ctrl.Auxsrc"]  # their values mean something else on each clock, so no enum
 
 [[peripheral.CLOCKS.struct]]
@@ -137,6 +139,7 @@ includes = ["rp2040/regs/types/Sio.hpp"]
 mixin = "rp2040::regs::SioGpioOps"
 
 [peripheral.TIMER]
+# ARMED is one 4-bit field in the SVD; hal/Timer.hpp names an alarm's bit with mmio::FlagField<Armed, N>.
 value_fields = true
 includes = ["rp2040/regs/types/Timer.hpp"]
 array = [{ match = "ALARM{n}", count = 4, type = "Alarm", member = "alarm", fields = false, constant = "rp2040::regs::kNumTimerAlarms" }]
