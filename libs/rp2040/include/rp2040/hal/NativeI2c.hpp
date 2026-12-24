@@ -1,6 +1,7 @@
 #ifndef CONSULATE_RP2040_HAL_NATIVEI2C_HPP
 #define CONSULATE_RP2040_HAL_NATIVEI2C_HPP
 
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <type_traits>
@@ -34,6 +35,8 @@ class NativeI2c : public I2c<Index, AtomicOps> {
   using Base = I2c<Index, AtomicOps>;
 
  public:
+  static constexpr auto kPins = std::array{SdaPin, SclPin};  // for PinPlan.hpp
+
   NativeI2c() noexcept
     requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
       : Base(), sda_(), scl_() {}

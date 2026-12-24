@@ -1,6 +1,7 @@
 #ifndef CONSULATE_RP2040_HAL_PWM_HPP
 #define CONSULATE_RP2040_HAL_PWM_HPP
 
+#include <array>
 #include <cstdint>
 #include <type_traits>
 
@@ -130,6 +131,7 @@ class PwmOutput {
 
  public:
   static constexpr unsigned kPin = PinNum;
+  static constexpr auto kPins = std::array{PinNum};  // for PinPlan.hpp
   static constexpr unsigned kSlice = pinmap::pwm_slice(PinNum);
   static constexpr PwmChannel kChannel = pinmap::pwm_channel(PinNum);
 

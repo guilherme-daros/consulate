@@ -193,6 +193,9 @@ void test_loopback_write_read(rp2040::hal::I2c<0>& i2c0, const auto& timer, rp20
               std::to_integer<std::uint8_t>(rx[2]), std::to_integer<std::uint8_t>(rx[3]), match ? "OK" : "MISMATCH");
 }
 
+static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::board::pico::I2c0,
+                                              rp2040::board::pico::I2c1>());
+
 }  // namespace
 
 int main() {

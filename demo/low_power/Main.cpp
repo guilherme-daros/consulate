@@ -39,6 +39,7 @@ struct consulate::io::DefaultSink {
 namespace {
 
 constexpr unsigned kWakePin = 14u;
+static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::hal::GpioPin<kWakePin>>());
 // A host tty can echo what we print back to us until the terminal program has put it in raw mode, and our own text
 // contains command letters ("Demo" would start dormant). So say nothing, and ignore input, until the port has settled.
 constexpr auto kSettleUs = std::uint64_t{500'000u};

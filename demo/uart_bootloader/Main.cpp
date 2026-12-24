@@ -58,6 +58,9 @@ inline constexpr unsigned kForceBootPin = 14u;
 inline constexpr unsigned kSlotSelectPin = 15u;
 
 using BootUart = rp2040::board::pico::Uart0;
+static_assert(
+    rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, BootUart, rp2040::hal::GpioPin<kForceBootPin>,
+                                    rp2040::hal::GpioPin<kSlotSelectPin>>());
 
 enum class ActiveChannel : std::uint8_t {
   Usb,
