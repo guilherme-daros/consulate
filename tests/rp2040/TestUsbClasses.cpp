@@ -10,6 +10,7 @@
 #include "rp2040/usb/HidProtocol.hpp"
 #include "rp2040/usb/MidiProtocol.hpp"
 #include "rp2040/usb/MscRamDisk.hpp"
+#include "rp2040/usb/SerialNumber.hpp"
 
 namespace {
 
@@ -529,3 +530,10 @@ TEST(UsbMidiProtocolTest, RejectsMalformedPackets) {
 }
 
 }  // namespace
+
+TEST(UsbSerialNumber, FormatsTheBoardIdAsUppercaseHex) {
+  constexpr auto id = std::array<std::uint8_t, 8>{0xE6u, 0x60u, 0x04u, 0x0Au, 0x00u, 0xFFu, 0x1Bu, 0x9Cu};
+  constexpr auto text = rp2040::usb::format_serial_number(id);
+  static_assert(text.back() == '\0');
+  EXPECT_STREQ(text.data(), "E660040A00FF1B9C");
+}

@@ -65,7 +65,7 @@ const char* const kStringDescriptors[] = {
     nullptr,                      // 0: supported language (0x0409 English US)
     common::kManufacturerName,    // 1: Manufacturer
     "Consulate RP2040 MSC+MIDI",  // 2: Product
-    "CONSULATE-RP2040-MM01",      // 3: Serial number
+    common::g_serial_number.data(),  // 3: Serial number
     common::kCdcInterfaceName,    // 4: CDC Interface
     "Consulate RAM Disk",         // 5: MSC Interface
     "Consulate USB-MIDI",         // 6: MIDI Interface
