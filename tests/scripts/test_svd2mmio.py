@@ -107,6 +107,18 @@ class Overrides(unittest.TestCase):
             svd2mmio.make_view("Nvic", {"source": "PPB", "base_offset": 0, "prefix": "NVCI_"}, [block])
 
 
+    def test_broken_entries_are_reported(self):
+        for spec, message in (
+            ({"array": [{"match": "ICR", "count": 1, "type": "I"}]}, "missing keys"),
+            ({"struct": [{"type": "C", "member": "c", "prefix": "NOPE_"}]}, "matches no register"),
+            ({"access": {"Icr": "W1c"}}, "unknown access modes"),
+        ):
+            with self.assertRaisesRegex(ValueError, message):
+                emit([register("ICR", 0)], spec)
+        with self.assertRaisesRegex(ValueError, "no peripheral"):
+            svd2mmio.make_view("Nvic", {"source": "PBP", "base_offset": 0, "prefix": "NVIC_"}, [])
+
+
 class Selection(unittest.TestCase):
     @unittest.skipUnless(find_svd(), "needs RP2040_SVD or PICO_SDK_PATH")
     def test_selecting_by_the_new_name_leaves_the_umbrella_alone(self):
@@ -115,6 +127,8 @@ class Selection(unittest.TestCase):
             self.assertEqual([p.name for p in Path(out).iterdir()], ["Pll.hpp"])
             with self.assertRaisesRegex(ValueError, "nothing to generate"):
                 svd2mmio.generate(find_svd(), Path(out), ["Nope"])
+            with self.assertRaisesRegex(ValueError, "nope"):
+                svd2mmio.generate(find_svd(), Path(out), ["Pll", "Nope"])
 
 
 class CommittedHeaders(unittest.TestCase):
