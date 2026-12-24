@@ -5,6 +5,7 @@
 #include "pico/stdlib.h"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Clocks.hpp"
+#include "rp2040/hal/PinPlan.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Uart.hpp"
@@ -22,6 +23,8 @@ struct NativeUart0Platform {
 };
 
 }  // namespace
+
+static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::board::pico::Uart0>());
 
 int main() {
   using Uart = rp2040::hal::Uart<mmio::Rp2040AtomicOps, NativeUart0Platform>;

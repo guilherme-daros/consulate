@@ -6,6 +6,7 @@
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Adc.hpp"
 #include "rp2040/hal/Gpio.hpp"
+#include "rp2040/hal/PinPlan.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/regs/types/Resets.hpp"
@@ -20,6 +21,8 @@ struct consulate::io::DefaultSink {
 
 // Standalone bare-metal 12-bit SAR ADC (On-Chip Temp + GP26/ADC0) + USB CDC demo.
 // Zero pico-sdk, zero newlib, zero printf, zero heap allocation.
+
+static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::hal::GpioPin<26>>());
 
 int main() {
   rp2040::usb::UsbSerial usb;
