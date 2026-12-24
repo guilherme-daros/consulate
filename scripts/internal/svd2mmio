@@ -340,6 +340,9 @@ def build_items(registers: list[SvdRegister], spec: dict) -> list[Item]:
                 index, suffix = hit
                 instances[index][suffix] = replace(reg, name=suffix)
         remaining = rest
+        for ident, inst in zip(ids, instances):
+            if not inst:
+                raise ValueError(f"{group['member']}: prefix {pattern.replace('{n}', ident)!r} matches no register")
 
         bases = [min(r.offset for r in inst.values()) for inst in instances]
         merged: dict[int, SvdRegister] = {}
@@ -420,6 +423,7 @@ PERIPHERAL_KEYS = {"name", "accessor", "accessors", "strip_prefix", "value_field
 STRUCT_KEYS = {"type", "member", "prefix", "count", "ids", "constant", "union", "raw_fields", "enums", "array"}
 ARRAY_KEYS = {"match", "count", "type", "member", "fields", "constant"}
 VIEW_KEYS = {"source", "base_offset", "prefix", "registers"}
+ACCESS_MODES = {"RO", "WO", "RW", "Fifo", "W1C", "RW1C"}  # the policies in mmio/Access.hpp
 
 
 def check_keys(where: str, table: dict, allowed: set[str]) -> None:
@@ -428,12 +432,22 @@ def check_keys(where: str, table: dict, allowed: set[str]) -> None:
         raise ValueError(f"{where}: unknown keys {unknown}")
 
 
+def require_keys(where: str, table: dict, needed: tuple[str, ...]) -> None:
+    missing = [key for key in needed if key not in table]
+    if missing:
+        raise ValueError(f"{where}: missing keys {missing}")
+
+
 def check_spec(where: str, spec: dict, allowed: set[str] = PERIPHERAL_KEYS) -> None:
     check_keys(where, spec, allowed)
     for array in spec.get("array", []):
-        check_keys(f"{where} array {array.get('member')}", array, ARRAY_KEYS)
+        name = f"{where} array {array.get('member')}"
+        check_keys(name, array, ARRAY_KEYS)
+        require_keys(name, array, ("match", "count", "type", "member"))
     for group in spec.get("struct", []):
-        check_spec(f"{where} struct {group.get('member')}", group, STRUCT_KEYS)
+        name = f"{where} struct {group.get('member')}"
+        require_keys(name, group, ("prefix", "type", "member"))
+        check_spec(name, group, STRUCT_KEYS)
 
 
 def enum_overrides(spec: dict, prefix: str = "") -> dict[str, str]:
@@ -547,6 +561,9 @@ def emit_header(struct_name: str, base_periph: SvdPeripheral, instances: list[Sv
     includes = ["mmio/Access.hpp", "mmio/AtomicOps.hpp", "mmio/Field.hpp", "mmio/Register.hpp",
                 "rp2040/AddressMap.hpp", *spec.get("includes", [])]
     check_spec(struct_name, spec)
+    bad_modes = sorted(set(spec.get("access", {}).values()) - ACCESS_MODES)
+    if bad_modes:
+        raise ValueError(f"{struct_name}: unknown access modes {bad_modes}")
     registers = base_periph.registers
     prefix = spec.get("strip_prefix")
     if prefix and not any(r.name.startswith(prefix) for r in registers):
@@ -644,7 +661,12 @@ def emit_header(struct_name: str, base_periph: SvdPeripheral, instances: list[Sv
 
 def make_view(name: str, view: dict, periphs: list[SvdPeripheral]) -> SvdPeripheral:
     check_keys(f"view {name}", view, VIEW_KEYS)
-    source = next(p for p in periphs if p.name == view["source"])
+    require_keys(f"view {name}", view, ("source", "base_offset"))
+    if "registers" not in view:
+        require_keys(f"view {name}", view, ("prefix",))
+    source = next((p for p in periphs if p.name == view["source"]), None)
+    if source is None:
+        raise ValueError(f"view {name}: no peripheral {view['source']!r} in the SVD")
     base = view["base_offset"]
     if "registers" in view:
         picked = [r for r in source.registers if r.name in view["registers"]]
@@ -678,15 +700,18 @@ def generate(svd: Path, output_dir: Path, selected: list[str] | None) -> list[st
 
     wanted = {s.lower() for s in selected} if selected else None
     headers: dict[str, str] = {}
+    matched: set[str] = set()
     for struct_name, base_periph, instances in groups:
         spec = specs.get(base_periph.name, {})
         names = {struct_name.lower(), base_periph.name.lower(), spec.get("name", struct_name).lower()}
         if (wanted and not wanted & names) or not base_periph.registers:
             continue
+        matched |= names
         struct_name = spec.get("name", struct_name)
         headers[struct_name] = emit_header(struct_name, base_periph, instances, spec)
-    if not headers:
-        raise ValueError(f"nothing to generate for {selected}")
+    unknown = sorted((wanted or set()) - matched)
+    if unknown or not headers:
+        raise ValueError(f"nothing to generate for {unknown or selected}")
 
     output_dir.mkdir(parents=True, exist_ok=True)
     for name, text in headers.items():
