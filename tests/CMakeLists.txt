@@ -108,6 +108,7 @@ add_compile_fail_test(OverlappingFields mmio/TestCompileFail.cpp TEST_FAIL_OVERL
 add_compile_fail_test(SetMultiBit       mmio/TestCompileFail.cpp TEST_FAIL_SET_MULTIBIT       "set\\(\\) only accepts 1-bit FlagFields")
 
 add_compile_fail_test(SharedPin rp2040/TestPinPlanCompileFail.cpp TEST_FAIL_PIN_SHARED "PinConflictCheck<1u?>")
+add_compile_fail_test(PinOutOfRange rp2040/TestPinPlanCompileFail.cpp TEST_FAIL_PIN_OUT_OF_RANGE "pin_number_above_gpio29")
 
 add_compile_fail_test(FormatUnclosedBrace    core/TestFormatCompileFail.cpp TEST_FAIL_FMT_UNCLOSED_BRACE      "format_error_unclosed_brace")
 add_compile_fail_test(FormatStrayBrace       core/TestFormatCompileFail.cpp TEST_FAIL_FMT_STRAY_BRACE         "format_error_stray_closing_brace")

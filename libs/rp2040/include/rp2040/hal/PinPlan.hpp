@@ -4,6 +4,8 @@
 #include <concepts>
 #include <cstdint>
 
+#include "rp2040/PinMap.hpp"
+
 // Compile-time check that no two ports of a program use the same GPIO:
 //
 //   static_assert(rp2040::hal::pins_are_exclusive<board::pico::Uart0, board::pico::I2c0, hal::GpioPin<14>>());
@@ -40,7 +42,7 @@ template <PinUser... Users>
   auto shared = kNoSharedPin;
   [[maybe_unused]] const auto add = [&](const auto& pins) {
     for (const auto pin : pins) {
-      if (static_cast<unsigned>(pin) >= 30u) {
+      if (!pinmap::is_valid_gpio(static_cast<unsigned>(pin))) {
         detail::pin_number_above_gpio29();
       }
       const auto bit = std::uint64_t{1u} << pin;
