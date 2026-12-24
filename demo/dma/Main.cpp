@@ -17,6 +17,7 @@
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Dma.hpp"
 #include "rp2040/hal/Nvic.hpp"
+#include "rp2040/hal/PinPlan.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/regs/types/Resets.hpp"
@@ -215,6 +216,8 @@ void run_spi() {
 }
 
 }  // namespace
+
+static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::board::pico::Spi0>());
 
 int main() {
   auto led = rp2040::board::pico::OnboardLed{};

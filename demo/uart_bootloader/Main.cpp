@@ -9,6 +9,7 @@
 #include "rp2040/hal/Flash.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/Nvic.hpp"
+#include "rp2040/hal/PinPlan.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/System.hpp"
 #include "rp2040/hal/Timer.hpp"
@@ -58,9 +59,6 @@ inline constexpr unsigned kForceBootPin = 14u;
 inline constexpr unsigned kSlotSelectPin = 15u;
 
 using BootUart = rp2040::board::pico::Uart0;
-static_assert(
-    rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, BootUart, rp2040::hal::GpioPin<kForceBootPin>,
-                                    rp2040::hal::GpioPin<kSlotSelectPin>>());
 
 enum class ActiveChannel : std::uint8_t {
   Usb,
@@ -247,6 +245,10 @@ struct BootloaderStateMachine {
 };
 
 }  // namespace
+
+static_assert(
+    rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, BootUart, rp2040::hal::GpioPin<kForceBootPin>,
+                                    rp2040::hal::GpioPin<kSlotSelectPin>>());
 
 int main() {
   // Double tap on RUN: the boot before this one was reset while the marker was still armed. A watchdog reboot is not a

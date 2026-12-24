@@ -8,6 +8,7 @@
 #include "consulate/io/Format.hpp"
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/board/Pico.hpp"
+#include "rp2040/hal/PinPlan.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Uart.hpp"
 #include "rp2040/hal/UsbHost.hpp"
@@ -250,6 +251,8 @@ void handle_host_event(KeyboardTracker& tracker, const rp2040::usb::HidHostEvent
 }
 
 }  // namespace
+
+static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::board::pico::Uart0>());
 
 int main() {
   auto led = rp2040::board::pico::OnboardLed{};

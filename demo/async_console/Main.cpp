@@ -9,6 +9,7 @@
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/GpioEvents.hpp"
 #include "rp2040/hal/Nvic.hpp"
+#include "rp2040/hal/PinPlan.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/TimerAlarm.hpp"
 #include "rp2040/usb/AsyncUsbSerial.hpp"
@@ -128,6 +129,8 @@ Runtime::Task heartbeat_task() {
 }
 
 }  // namespace
+
+static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::hal::GpioPin<kButtonPin>>());
 
 int main() {
   auto usb = rp2040::usb::UsbSerial{};  // Brings up TinyUSB; its interrupt feeds usb_stream().

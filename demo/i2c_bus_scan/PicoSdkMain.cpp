@@ -10,6 +10,7 @@
 #include "rp2040/hal/I2c.hpp"
 #include "rp2040/hal/I2cSlaveMemEngine.hpp"
 #include "rp2040/hal/Nvic.hpp"
+#include "rp2040/hal/PinPlan.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/regs/types/Resets.hpp"
@@ -165,6 +166,10 @@ void test_loopback_write_read(rp2040::hal::I2c<0>& i2c0, const auto& timer, std:
 }
 
 }  // namespace
+
+static_assert(
+    rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::hal::GpioPin<4>, rp2040::hal::GpioPin<5>,
+                                    rp2040::hal::GpioPin<6>, rp2040::hal::GpioPin<7>>());
 
 int main() {
   stdio_init_all();

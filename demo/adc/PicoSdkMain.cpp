@@ -5,9 +5,12 @@
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Adc.hpp"
 #include "rp2040/hal/Gpio.hpp"
+#include "rp2040/hal/PinPlan.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/regs/types/Resets.hpp"
+
+static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::hal::GpioPin<26>>());
 
 int main() {
   stdio_init_all();

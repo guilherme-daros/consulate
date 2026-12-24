@@ -8,6 +8,7 @@
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/Nvic.hpp"
+#include "rp2040/hal/PinPlan.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/usb/UsbSerial.hpp"
 
@@ -52,6 +53,8 @@ void print_banner() {
 }
 
 }  // namespace
+
+static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::hal::GpioPin<kButtonPin>>());
 
 int main() {
   rp2040::usb::UsbSerial serial;

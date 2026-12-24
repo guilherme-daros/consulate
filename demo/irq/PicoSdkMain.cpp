@@ -6,6 +6,7 @@
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/Nvic.hpp"
+#include "rp2040/hal/PinPlan.hpp"
 #include "rp2040/hal/Timer.hpp"
 
 using namespace consulate;
@@ -35,6 +36,8 @@ void on_io_bank0_irq() {
 }
 
 }  // namespace
+
+static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::hal::GpioPin<kButtonPin>>());
 
 int main() {
   stdio_init_all();

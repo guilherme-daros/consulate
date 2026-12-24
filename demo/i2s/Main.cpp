@@ -18,6 +18,7 @@
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/I2s.hpp"
 #include "rp2040/hal/Nvic.hpp"
+#include "rp2040/hal/PinPlan.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/regs/types/Resets.hpp"
@@ -38,7 +39,6 @@ constexpr auto kWords = std::size_t{256u};
 
 using Audio = rp2040::board::pico::I2s0;
 using MasterClock = rp2040::board::pico::I2s0MasterClock;
-static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, Audio, MasterClock>());
 using rp2040::hal::I2sDirection;
 
 enum class Mode : std::uint8_t { Off, Tone, Through };
@@ -172,6 +172,8 @@ void service(Audio& audio) {
 }
 
 }  // namespace
+
+static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, Audio, MasterClock>());
 
 int main() {
   auto led = rp2040::board::pico::OnboardLed{};

@@ -11,6 +11,11 @@
 // Anything with a constexpr list of GPIO numbers called kPins can be listed: the Native* ports, I2s, I2sMasterClock,
 // PwmOutput, and GpioPin for a plain pin. Only what is listed is checked, so a GpioPin made elsewhere goes unnoticed,
 // and nothing but GPIOs is compared (two PwmOutputs may still share a PWM slice and channel).
+//
+// - List a pin once, even if the program uses it in two ways at different times (GPIO, then PWM).
+// - A type that derives from a port and drives more pins must declare its own kPins; it inherits the port's otherwise.
+// - A NativeSpi master does not include a chip select: list it as a GpioPin.
+// - List board::pico::LedPin for the LED, not OnboardLed.
 
 namespace rp2040::hal {
 
@@ -23,6 +28,11 @@ concept PinUser = requires {
   T::kPins.end();
 };
 
+namespace detail {
+// Not constexpr: reaching it during first_shared_pin() is the compile error.
+void pin_number_above_gpio29();
+}  // namespace detail
+
 // The first GPIO, in listing order, that appears a second time.
 template <PinUser... Users>
 [[nodiscard]] consteval unsigned first_shared_pin() noexcept {
@@ -30,6 +40,9 @@ template <PinUser... Users>
   auto shared = kNoSharedPin;
   [[maybe_unused]] const auto add = [&](const auto& pins) {
     for (const auto pin : pins) {
+      if (static_cast<unsigned>(pin) >= 30u) {
+        detail::pin_number_above_gpio29();
+      }
       const auto bit = std::uint64_t{1u} << pin;
       if ((used & bit) != 0u && shared == kNoSharedPin) {
         shared = pin;

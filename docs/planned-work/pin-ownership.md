@@ -5,7 +5,7 @@ rather than the alias sketched below: a `using` alias instantiates nothing, so i
 its own defaults with it, and the demos that use several pins list them. Option B (claim) is not started; the rest of
 this page is the outline as written.
 
-## Where things stand
+## Where things stood (before option A)
 
 - **Pins are checked per block.** `NativeUart`, `NativeI2c` and `NativeSpi` take their pins as template arguments and a
   `static_assert` rejects a pin the chip cannot route to that block (`rp2040::pinmap`). `PwmOutput<Pin>` and `Adc` do the same.
@@ -15,6 +15,8 @@ this page is the outline as written.
   and no port and the LED, share a pin. It does not cover pins a program picks itself.
 
 ## Option A: `PinPlan` (declare the ports in one place)
+
+Built as `pins_are_exclusive` in `PinPlan.hpp`; there is no `PinPlan` type.
 
 ```cpp
 using Plan = rp2040::hal::PinPlan<board::pico::Uart0, board::pico::I2c0, board::pico::Uart1>;
