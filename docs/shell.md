@@ -152,13 +152,19 @@ registry is empty. Section order is link order, so command listings from `Sectio
 | Backspace / DEL, Delete | erase before / at the cursor |
 | Left, Right, Home, End, Ctrl-B/F/A/E | move the cursor |
 | Up, Down, Ctrl-P, Ctrl-N | browse history; Down past the newest restores what was being typed |
-| Tab | complete a command or subcommand name |
+| Tab | complete a command, subcommand or argument |
 | Ctrl-U, Ctrl-K, Ctrl-W | kill the line / to the end / the previous word |
 | Ctrl-C | abandon the line |
 
 Tab completes at the cursor: a unique match is finished and followed by a space; several matches are extended to their
-common prefix; if nothing more can be added, the candidates are listed and the prompt is redrawn. Completing
-*arguments* is not supported yet (the shell rings the bell).
+common prefix; if nothing more can be added, the candidates are listed and the prompt is redrawn. When there is nothing
+to offer, the shell rings the bell.
+
+Arguments complete from the command's `usage` synopsis, so there is nothing extra to declare: items are separated by
+spaces, and an item that lists alternatives with `|` offers them. With `<pin> [in|out]`, Tab offers nothing for the pin,
+then `in` and `out`. A placeholder alternative (`<n>` in `<n>|all`) is not offered, and only the first line of the
+synopsis is read. `help` completes command names, and `set`, `unset` and `printenv` variable names. Values known only at
+run time (other than those) cannot be completed yet.
 
 Bytes of 0x80 and above are ignored, so the editor works in columns. A malformed escape sequence is dropped and the
 byte that broke it is handled normally, so line noise cannot wedge the editor.

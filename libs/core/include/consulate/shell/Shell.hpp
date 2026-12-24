@@ -42,6 +42,70 @@
 
 namespace consulate::shell {
 
+namespace detail {
+
+// Calls fn(std::string_view) for each literal choice the usage synopsis gives argument `index` (0 = the first): in
+// "<pin> [on|off]" argument 1 has "on" and "off". Arguments are the space-separated items outside any brackets, on the
+// first line only. A choice that is itself a placeholder ("<n>" in "<n>|all") or ends in "..." is skipped, and an item
+// with no '|' has no choices.
+template <typename Fn>
+void for_each_usage_choice(std::string_view usage, std::size_t index, Fn&& fn) {
+  const auto opens = [](char c) { return c == '<' || c == '['; };
+  const auto closes = [](char c) { return c == '>' || c == ']'; };
+
+  auto item = std::string_view{};
+  auto depth = 0;
+  auto start = std::size_t{0u};
+  auto seen = std::size_t{0u};
+  for (auto pos = std::size_t{0u}; pos <= usage.size(); ++pos) {
+    const auto c = pos < usage.size() ? usage[pos] : '\n';
+    const auto line_end = c == '\r' || c == '\n';
+    if (opens(c)) {
+      ++depth;
+    } else if (closes(c)) {
+      --depth;
+    } else if ((c == ' ' && depth == 0) || line_end) {
+      if (pos > start && seen++ == index) {
+        item = slice(usage, start, pos - start);
+        break;
+      }
+      start = pos + 1u;
+      if (line_end) {
+        break;
+      }
+    }
+  }
+
+  while (item.size() >= 2u && opens(item.front()) && closes(item.back())) {
+    item = slice(item, 1u, item.size() - 2u);
+  }
+  // The next '|' outside any nested brackets, or the end of the item.
+  const auto next_bar = [&](std::string_view text) {
+    auto nesting = 0;
+    auto pos = std::size_t{0u};
+    for (; pos < text.size() && (nesting != 0 || text[pos] != '|'); ++pos) {
+      nesting += opens(text[pos]) ? 1 : closes(text[pos]) ? -1 : 0;
+    }
+    return pos;
+  };
+  if (next_bar(item) == item.size()) {
+    return;
+  }
+  while (!item.empty()) {
+    const auto bar = next_bar(item);
+    const auto choice = slice(item, 0u, bar);
+    item = bar == item.size() ? std::string_view{} : slice(item, bar + 1u, item.size() - bar - 1u);
+    const auto literal = !choice.empty() && find_char(choice, '<', 0u) == std::string_view::npos &&
+                         find_char(choice, '[', 0u) == std::string_view::npos &&
+                         find_char(choice, ' ', 0u) == std::string_view::npos && choice.back() != '.';
+    if (literal) {
+      fn(choice);
+    }
+  }
+}
+
+}  // namespace detail
+
 // Compile-time sizing of a shell instance (all RAM it needs is a few arrays of these sizes).
 struct Config {
   std::size_t line_bytes = 128u;     // longest line that can be typed
@@ -357,26 +421,57 @@ class ShellBase {
     return length;
   }
 
-  // Calls fn(const Node&) for every command that can follow `completed` (the finished words before the cursor).
-  // Returns false when that position takes no command name (unknown word, or a command whose arguments follow).
+  // Calls fn(std::string_view) for the command names that can follow the path `words`: every root command for an empty
+  // path, else the subcommands of the group it names.
   template <typename Fn>
-  bool for_each_candidate(Args completed, Fn&& fn) const {
-    if (completed.empty()) {
-      for_each_root(fn);
-      return true;
+  void for_each_name(Args words, Fn&& fn) const {
+    if (words.empty()) {
+      for_each_root([&](const Node& node) { fn(node.name); });
+      return;
     }
-    const Node* node = find_root(completed[0]);
-    for (auto i = std::size_t{1u}; node != nullptr && node->is_group() && i < completed.size(); ++i) {
-      node = find_child(*node, completed[i]);
+    const Node* node = find_root(words[0]);
+    for (auto i = std::size_t{1u}; node != nullptr && node->is_group() && i < words.size(); ++i) {
+      node = find_child(*node, words[i]);
     }
-    // `node` is now the node the last completed word named; only a group has subcommands to offer.
     if (node == nullptr || !node->is_group()) {
-      return false;
+      return;
     }
     for (const auto& child : node->subcommands()) {
-      fn(child);
+      fn(child.name);
     }
-    return true;
+  }
+
+  // Calls fn(std::string_view) for everything that can follow `completed` (the finished words before the cursor):
+  // command and subcommand names, then a command's arguments. `help` takes command names and `set` / `unset` /
+  // `printenv` variable names; for other commands the choices written in the usage synopsis are offered.
+  template <typename Fn>
+  void for_each_candidate(Args completed, Fn&& fn) const {
+    const Node* node = completed.empty() ? nullptr : find_root(completed[0]);
+    auto used = std::size_t{1u};
+    while (node != nullptr && node->is_group() && used < completed.size()) {
+      node = find_child(*node, completed[used]);
+      ++used;
+    }
+    if (completed.empty() || (node != nullptr && node->is_group())) {
+      for_each_name(completed, fn);
+      return;
+    }
+    if (node == nullptr) {
+      return;
+    }
+
+    const auto args = completed.subspan(used);
+    if (node->invoke == &run_help) {
+      for_each_name(args, fn);
+    } else if (node->invoke == &run_set || node->invoke == &run_unset || node->invoke == &run_printenv) {
+      if (args.empty()) {
+        for (auto i = std::size_t{0u}; i < env_.size(); ++i) {
+          fn(env_.key_at(i));
+        }
+      }
+    } else {
+      detail::for_each_usage_choice(node->usage, args.size(), fn);
+    }
   }
 
   void complete(io::OutputStream out) {
@@ -410,17 +505,17 @@ class ShellBase {
     auto count = std::size_t{0u};
     auto first = std::string_view{};
     auto common = std::size_t{0u};
-    const auto offers_names = for_each_candidate(Args{words.data(), word_count}, [&](const Node& node) {
-      if (!detail::starts_with(node.name, current)) {
+    for_each_candidate(Args{words.data(), word_count}, [&](std::string_view name) {
+      if (!detail::starts_with(name, current)) {
         return;
       }
-      common = count == 0u ? node.name.size()
-                           : (common < common_prefix_length(first, node.name) ? common
-                                                                              : common_prefix_length(first, node.name));
-      first = count == 0u ? node.name : first;
+      common = count == 0u                                  ? name.size()
+               : common < common_prefix_length(first, name) ? common
+                                                            : common_prefix_length(first, name);
+      first = count == 0u ? name : first;
       ++count;
     });
-    if (!offers_names || count == 0u) {
+    if (count == 0u) {
       out.write_char('\a');
       return;
     }
@@ -438,23 +533,23 @@ class ShellBase {
 
     // Ambiguous and nothing more can be added: show the candidates, then redraw the prompt and line.
     auto width = std::size_t{0u};
-    (void)for_each_candidate(Args{words.data(), word_count}, [&](const Node& node) {
-      if (detail::starts_with(node.name, current) && node.name.size() > width) {
-        width = node.name.size();
+    for_each_candidate(Args{words.data(), word_count}, [&](std::string_view name) {
+      if (detail::starts_with(name, current) && name.size() > width) {
+        width = name.size();
       }
     });
     out.write("\r\n");
     auto column = std::size_t{0u};
-    (void)for_each_candidate(Args{words.data(), word_count}, [&](const Node& node) {
-      if (!detail::starts_with(node.name, current)) {
+    for_each_candidate(Args{words.data(), word_count}, [&](std::string_view name) {
+      if (!detail::starts_with(name, current)) {
         return;
       }
       if (column != 0u && column + width + 2u > kListColumnLimit) {
         out.write("\r\n");
         column = 0u;
       }
-      out.write(node.name);
-      out.write_repeated(' ', width + 2u - node.name.size());
+      out.write(name);
+      out.write_repeated(' ', width + 2u - name.size());
       column += width + 2u;
     });
     out.write("\r\n");

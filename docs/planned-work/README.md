@@ -25,7 +25,6 @@ document where the work is described. For what is already built see
 | A network client for OTA updates (the OTA library is driven over USB serial by the `Ota` demo) | [../slot-table.md](../slot-table.md) (Notes) | not started |
 | Boot security limits: no anti-rollback version check, slots installed before signing was required stay bootable, signature verification time not measured on hardware | [../slot-table.md](../slot-table.md) | known limits |
 | Measure the current drawn in each low-power mode (`demo/low_power` itself is verified on a board; needs a meter) | [../parity-roadmap.md](../parity-roadmap.md) (Phase 1.4) | not started |
-| Shell argument completion (only command and subcommand names complete today) | [../shell.md](../shell.md) | not started |
 
 ## Background, not a plan
 
