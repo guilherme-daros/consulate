@@ -490,8 +490,8 @@ TEST(ShellInteractiveTest, TabCompletesSubcommands) {
   EXPECT_EQ(sh.editor().line(), "i2c probe ");
 }
 
-TEST(ShellInteractiveTest, TabWithNoMatchOrInsideArgumentsRingsTheBell) {
-  auto commands = shell::TupleRegistry{shell::Command{"led", "", "<on|off>", 1, 1, [] {}}};
+TEST(ShellInteractiveTest, TabWithNoMatchOrAFreeFormArgumentRingsTheBell) {
+  auto commands = shell::TupleRegistry{shell::Command{"led", "", "<pin>", 1, 1, [] {}}};
   auto sh = shell::Shell{commands};
   auto session = Session{sh};
 
@@ -512,6 +512,73 @@ TEST(ShellInteractiveTest, TabCompletesAtTheCursorNotJustAtTheEnd) {
   }
   session.type("\t");
   EXPECT_EQ(sh.editor().line(), "reboot  tail");
+}
+
+TEST(ShellCompletionTest, CompletesArgumentsFromTheUsageChoices) {
+  auto commands = shell::TupleRegistry{shell::Command{"led", "", "<on|off|toggle>", 1, 1, [] {}},
+                                       shell::Command{"gpio", "", "<pin> [in|out] [<n>|all]", 1, 3, [] {}},
+                                       shell::Group{"sys", "", shell::Command{"clock", "", "<get|set>", 1, 1, [] {}}}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+  const auto completes = [&](std::string_view typed) {
+    session.type("\x15");
+    session.type(typed);
+    session.type("\t");
+    return std::string{sh.editor().line()};
+  };
+
+  EXPECT_EQ(completes("led t"), "led toggle ");
+  session.terminal().clear();
+  EXPECT_EQ(completes("led "), "led ") << "the three choices share nothing, so they are listed";
+  EXPECT_TRUE(session.terminal().contains("toggle"));
+  EXPECT_EQ(completes("led o"), "led o");
+  EXPECT_EQ(completes("led of"), "led off ");
+  EXPECT_EQ(completes("led on "), "led on ") << "there is no second argument";
+  EXPECT_EQ(completes("gpio 3 o"), "gpio 3 out ");
+  EXPECT_EQ(completes("gpio "), "gpio ") << "<pin> has no choices";
+  EXPECT_EQ(completes("gpio 3 in "), "gpio 3 in all ") << "the placeholder <n> is not offered";
+  EXPECT_EQ(completes("sys clock g"), "sys clock get ");
+}
+
+TEST(ShellCompletionTest, UsageChoicesStopAtTheFirstLine) {
+  auto offered = std::string{};
+  const auto collect = [&](std::string_view choice) { offered.append(choice).append(","); };
+
+  shell::detail::for_each_usage_choice("<addr>\r\n  a|b", 1u, collect);
+  shell::detail::for_each_usage_choice("[args...]", 0u, collect);
+  shell::detail::for_each_usage_choice("[command [a|b]]", 0u, collect);
+  shell::detail::for_each_usage_choice("", 0u, collect);
+  EXPECT_EQ(offered, "");
+
+  shell::detail::for_each_usage_choice("[<up|down>]", 0u, collect);
+  EXPECT_EQ(offered, "up,down,");
+}
+
+TEST(ShellCompletionTest, BuiltInsCompleteCommandAndVariableNames) {
+  auto commands = shell::TupleRegistry{shell::Group{"i2c", "", shell::Command{"probe", "", "", 0, 0, [] {}}}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+  session.line("set speed 100");
+  const auto completes = [&](std::string_view typed) {
+    session.type("\x15");
+    session.type(typed);
+    session.type("\t");
+    return std::string{sh.editor().line()};
+  };
+
+  EXPECT_EQ(completes("help i"), "help i2c ");
+  EXPECT_EQ(completes("help i2c p"), "help i2c probe ");
+  EXPECT_EQ(completes("unset sp"), "unset speed ");
+  EXPECT_EQ(completes("printenv "), "printenv speed ");
+  EXPECT_EQ(completes("set speed "), "set speed ") << "the value is free text";
+}
+
+TEST(ShellCompletionTest, ARegistryCommandReplacingABuiltInUsesItsOwnUsage) {
+  auto commands = shell::TupleRegistry{shell::Command{"unset", "", "<all|one>", 1, 1, [] {}}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+  session.type("unset a\t");
+  EXPECT_EQ(sh.editor().line(), "unset all ");
 }
 
 // ---- Polling
