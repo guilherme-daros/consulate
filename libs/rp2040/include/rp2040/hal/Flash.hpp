@@ -16,10 +16,10 @@
 
 // Safe SRAM-resident RP2040 QSPI Flash erase & program HAL (zero pico-sdk).
 //
-// All code that executes while XIP is disabled lives in `.time_critical.flash`
-// (copied to SRAM by Startup.cpp) and runs with interrupts masked via
-// ScopedIrqDisable. Before exiting XIP, the 256-byte boot2 at 0x10000000 is
-// snapshotted into SRAM and invoked afterward to restore Quad Continuous XIP.
+// All code that executes while XIP is disabled lives in `.time_critical.flash.<function>` (copied to SRAM by
+// Startup.cpp) and runs with interrupts masked via ScopedIrqDisable. Each function needs a section of its own, see
+// tests/scripts/test_ram_sections.py. Before exiting XIP, the 256-byte boot2 at 0x10000000 is snapshotted into SRAM and
+// invoked afterward to restore Quad Continuous XIP.
 
 namespace rp2040::hal {
 
@@ -52,7 +52,7 @@ struct SavedQspiState {
 inline std::uint32_t g_boot2_copy[64]{};
 inline bool g_boot2_cached = false;
 
-[[gnu::noinline, gnu::section(".time_critical.flash")]] inline void cache_boot2() noexcept {
+[[gnu::noinline, gnu::section(".time_critical.flash.cache_boot2")]] inline void cache_boot2() noexcept {
   if (g_boot2_cached) {
     return;
   }
@@ -64,7 +64,8 @@ inline bool g_boot2_cached = false;
   g_boot2_cached = true;
 }
 
-[[gnu::noinline, gnu::section(".time_critical.flash")]] inline void save_qspi_state(SavedQspiState& state) noexcept {
+[[gnu::noinline, gnu::section(".time_critical.flash.save_qspi_state")]] inline void save_qspi_state(
+    SavedQspiState& state) noexcept {
   const auto* pads = reinterpret_cast<const volatile std::uint32_t*>(regs::svd::kPadsQspiBase + 0x04u);
   for (std::size_t i = 0u; i < 6u; ++i) {
     state.pads[i] = pads[i];
@@ -72,7 +73,7 @@ inline bool g_boot2_cached = false;
   state.xip_ctrl = *reinterpret_cast<const volatile std::uint32_t*>(regs::svd::kXipCtrlBase);
 }
 
-[[gnu::noinline, gnu::section(".time_critical.flash")]] inline void restore_qspi_state(
+[[gnu::noinline, gnu::section(".time_critical.flash.restore_qspi_state")]] inline void restore_qspi_state(
     const SavedQspiState& state) noexcept {
   auto* pads = reinterpret_cast<volatile std::uint32_t*>(regs::svd::kPadsQspiBase + 0x04u);
   for (std::size_t i = 0u; i < 6u; ++i) {
@@ -81,14 +82,15 @@ inline bool g_boot2_cached = false;
   *reinterpret_cast<volatile std::uint32_t*>(regs::svd::kXipCtrlBase) = state.xip_ctrl;
 }
 
-[[gnu::noinline, gnu::section(".time_critical.flash")]] inline void reenter_xip_via_boot2() noexcept {
+[[gnu::noinline, gnu::section(".time_critical.flash.reenter_xip_via_boot2")]] inline void
+reenter_xip_via_boot2() noexcept {
   // Set Thumb bit (+1) and invoke our SRAM copy of boot2_w25q080, which returns to LR when LR != 0.
   auto fn = reinterpret_cast<void (*)()>(reinterpret_cast<std::uintptr_t>(g_boot2_copy) | 1u);
   fn();
 }
 
-[[gnu::noinline, gnu::section(".time_critical.flash")]] inline bool erase_in_sram(std::uint32_t offset,
-                                                                                  std::size_t count) noexcept {
+[[gnu::noinline, gnu::section(".time_critical.flash.erase_in_sram")]] inline bool erase_in_sram(
+    std::uint32_t offset, std::size_t count) noexcept {
   auto connect_fn = bootrom::lookup_func<bootrom::ConnectInternalFlashFn>(bootrom::kCodeConnectInternalFlash);
   auto exit_xip_fn = bootrom::lookup_func<bootrom::FlashExitXipFn>(bootrom::kCodeFlashExitXip);
   auto erase_fn = bootrom::lookup_func<bootrom::FlashRangeEraseFn>(bootrom::kCodeFlashRangeErase);
@@ -111,9 +113,8 @@ inline bool g_boot2_cached = false;
   return true;
 }
 
-[[gnu::noinline, gnu::section(".time_critical.flash")]] inline bool program_in_sram(std::uint32_t offset,
-                                                                                    const std::uint8_t* data,
-                                                                                    std::size_t count) noexcept {
+[[gnu::noinline, gnu::section(".time_critical.flash.program_in_sram")]] inline bool program_in_sram(
+    std::uint32_t offset, const std::uint8_t* data, std::size_t count) noexcept {
   auto connect_fn = bootrom::lookup_func<bootrom::ConnectInternalFlashFn>(bootrom::kCodeConnectInternalFlash);
   auto exit_xip_fn = bootrom::lookup_func<bootrom::FlashExitXipFn>(bootrom::kCodeFlashExitXip);
   auto program_fn = bootrom::lookup_func<bootrom::FlashRangeProgramFn>(bootrom::kCodeFlashRangeProgram);
@@ -139,7 +140,7 @@ inline bool g_boot2_cached = false;
 // Sends 0x4B, four dummy bytes and clocks in the flash chip's 64-bit ID over the SSI in serial mode, with chip select
 // held low by hand. Every byte sent brings one back; the last eight are the ID. Once XIP is off nothing may call
 // into flash, memcpy/memset included (the initialiser of `saved` may, but it runs before).
-[[gnu::noinline, gnu::section(".time_critical.flash")]] inline bool unique_id_in_sram(
+[[gnu::noinline, gnu::section(".time_critical.flash.unique_id_in_sram")]] inline bool unique_id_in_sram(
     volatile std::uint8_t* id) noexcept {
   auto connect_fn = bootrom::lookup_func<bootrom::ConnectInternalFlashFn>(bootrom::kCodeConnectInternalFlash);
   auto exit_xip_fn = bootrom::lookup_func<bootrom::FlashExitXipFn>(bootrom::kCodeFlashExitXip);
