@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <span>
 
+#include "rp2040/hal/Flash.hpp"
+#include "rp2040/usb/SerialNumber.hpp"
 #include "rp2040/usb/UsbIds.hpp"
 
 extern "C" {
@@ -40,6 +42,16 @@ inline constexpr std::uint8_t kEpCdcIn = 0x82u;
 inline constexpr std::uint8_t kStrCdc = 4u;
 inline constexpr const char* kManufacturerName = "Consulate";
 inline constexpr const char* kCdcInterfaceName = "Consulate CDC-ACM";
+
+// The flash chip's unique ID; all zeroes if the boot ROM routines cannot be found.
+[[nodiscard]] inline auto read_serial_number() noexcept -> SerialNumber {
+  const auto id = rp2040::hal::Flash{}.read_unique_id().value_or(rp2040::hal::FlashUniqueId{});
+  return format_serial_number(id);
+}
+
+// Every composition's serial number, so a host can tell boards apart. Read by a global constructor, before main():
+// reading the ID stops XIP, which is only safe while core 1 is not yet running from flash.
+inline const SerialNumber g_serial_number = read_serial_number();
 
 // A composite device (interface association descriptors) with one configuration; strings 1, 2 and 3 are the
 // manufacturer, product and serial number.

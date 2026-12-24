@@ -20,6 +20,10 @@ The product ID is a class bitmask under `0x1000`: CDC `0x01`, MSC `0x02`, HID `0
 bootloader role (TinyUSB uses `0x10` for its vendor class; a vendor-class product here would take `0x20`). A new combination gets its ID by adding the bits (CDC + HID + MIDI would be `0x100D`). TinyUSB's examples
 use the same idea under `0x4000`; `0x1000` keeps the two apart.
 
+Serial number: every bare-metal composition reports the flash chip's 64-bit unique ID as 16 hex digits, so two boards
+can be told apart. It is read once at startup (`libs/rp2040/usb/UsbDescriptorCommon.hpp`) and is all zeroes if the
+read fails. The pico-sdk builds use pico-sdk's own serial number.
+
 Where the numbers live:
 
 - `libs/rp2040/usb/include/rp2040/usb/UsbIds.hpp` for the firmware (with a `static_assert` of the table above).
