@@ -34,7 +34,7 @@ These blocks are entirely on-chip and only require register/HAL code against our
   divider masks interrupts around each use instead of saving and restoring the hardware state.
 
 ### 1.3 System Info, Flash RUID, TRNG & Double-Tap BOOTSEL (`hal/System.hpp`, `hal/Flash.hpp`) — implemented, validated on hardware
-> **Status:** `hal::System`, `Flash::read_unique_id()`, the double-tap functions and `demo/system/` are in, and verified on a Pico. The UART bootloader checks for a double tap too (flash a current one), verified with the slot app. The marker is in SRAM (`__double_tap_slot`), not `WATCHDOG.SCRATCH` as planned below, which a RUN-pin reset clears, and the reset cause is read with `System::reset_cause()`. The bare-metal USB devices report the unique ID as their serial number (host-tested only). Still open: `.binary_info`.
+> **Status:** `hal::System`, `Flash::read_unique_id()`, the double-tap functions and `demo/system/` are in, and verified on a Pico. The UART bootloader checks for a double tap too (flash a current one), verified with the slot app. The marker is in SRAM (`__double_tap_slot`), not `WATCHDOG.SCRATCH` as planned below, which a RUN-pin reset clears, and the reset cause is read with `System::reset_cause()`. The bare-metal USB devices report the unique ID as their serial number (verified on a Pico, bootloader and app). Still open: `.binary_info`.
 - **Covers:** `system/unique_board_id`, `system/rand`, `system/boot_info`, `system/hello_double_tap`, `binary_info`
 - **Implementation:**
   - Extend `hal::Flash` with SRAM-resident `read_unique_id()` (QSPI `0x4B` command + 4 dummy bytes → 64-bit Winbond RUID) so USB serial descriptors can even expose each board's true hardware serial number.
