@@ -51,5 +51,9 @@ jobs:
             libstdc++-arm-none-eabi-newlib \
             ninja-build
 
+      # Skipped in the host tests, which have no ARM compiler.
+      - name: Check the bad-value trap
+        run: python3 tests/scripts/test_bad_value_trap.py
+
       - name: Build standalone bare-metal demos
         run: ./scripts/build --baremetal
