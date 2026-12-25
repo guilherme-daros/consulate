@@ -14,7 +14,6 @@ BOOTLOADER_STAYED_HINT = (
     "the new image may not have been accepted or has nothing to boot: check `scripts/slot status`\n"
     "GP14 held low, or another program that opened the bootloader's port, also keeps it there"
 )
-NO_PORT_ERROR = ToolError("the app attached, but its serial port did not appear in WSL", "check `dmesg | tail` in WSL")
 
 
 def launch_monitor(tty: str, baud: int) -> None:
@@ -51,6 +50,10 @@ def missing_app_error(on_socket: list[wsl_usb.UsbDevice]) -> ToolError:
     return ToolError("the app's USB serial port did not show up on Windows", "does the new app have USB serial?")
 
 
+def no_port_error() -> ToolError:
+    return ToolError("the app attached, but its serial port did not appear in WSL", "check `dmesg | tail` in WSL")
+
+
 def attach_app(busid: str | None, port_path: str | None, deadline: float, no_uac: bool, step) -> str:
     """Attaches the app that the board on `busid` starts to WSL (Windows sees it as a new device) and returns its port.
 
@@ -80,7 +83,7 @@ def attach_app(busid: str | None, port_path: str | None, deadline: float, no_uac
                 wsl_usb.check_access(ports[0])
                 return ports[0]
             if now >= deadline:
-                raise NO_PORT_ERROR
+                raise no_port_error()
             time.sleep(0.2)
             continue
         attached_since = None
@@ -99,7 +102,7 @@ def attach_app(busid: str | None, port_path: str | None, deadline: float, no_uac
         if time.monotonic() >= deadline:
             if tty and wsl_usb.is_bootloader_port(tty):
                 raise ToolError(f"{tty} is still the bootloader (cafe:1011), not the app", BOOTLOADER_STAYED_HINT)
-            raise NO_PORT_ERROR
+            raise no_port_error()
         time.sleep(0.2)
 
 

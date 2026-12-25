@@ -470,8 +470,74 @@ class FlashHandsOver(unittest.TestCase):
             link.symlink_to(node)
             self.assertEqual(self.flash("--monitor", port=str(link), attach=False).args, (str(node),))
 
+    def test_flashed_through_an_adapter_the_boards_own_port_is_looked_for(self):
+        call = self.flash("--monitor", own_port=False)
+        self.assertEqual((call.args, call.kwargs["busid"], call.kwargs["uart"]), ((None,), "2-2", False))
+        self.assertEqual(self.flash("--monitor-uart", own_port=False).args, ("/dev/ttyACM0",))
+        self.assertEqual(self.flash("--monitor", own_port=False, attach=False).args, ("/dev/ttyACM0",))
+
     def test_no_monitor_unless_asked(self):
         self.assertIsNone(self.flash())
+
+
+class AttachDevice(unittest.TestCase):
+    """attach_device, which every --attach uses, with usbipd and the ports in WSL replaced by fakes."""
+
+    def attach(self, before, after=None, attached=False, serial=SERIAL):
+        """`before` and `after` the attach: port -> (USB ID, serial number)."""
+        now = [0.0]
+        ports = [dict(before)]
+
+        def usbipd(command):
+            ports[0] = dict(after)
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        def attributes(path, names):
+            usb_id, port_serial = ports[0].get(path, (None, None))
+            return usb_id and ((port_serial,) if names == ("serial",) else usb_id)
+
+        fakes = (
+            (wsl_usb.time, "monotonic", lambda: now[0]),
+            (wsl_usb.time, "sleep", lambda seconds: now.__setitem__(0, now[0] + seconds)),
+            (os.path, "exists", lambda path: path in ports[0]),
+            (wsl_usb, "run_usbipd", usbipd),
+            (wsl_usb, "serial_ports", lambda: set(ports[0])),
+            (wsl_usb, "port_attributes", attributes),
+            (wsl_usb, "wait_for_access", lambda path: True),
+            (ui.log, "quiet", True),
+        )
+        patchers = [mock.patch.object(*fake) for fake in fakes]
+        for patcher in patchers:
+            patcher.start()
+        try:
+            tty = wsl_usb.attach_device("usbipd", wsl_usb.UsbDevice("2-2", *APP_ID, "", True, attached, serial))
+        finally:
+            for patcher in reversed(patchers):
+                patcher.stop()
+        return tty, now[0]
+
+    MINE, TWIN = (APP_ID, SERIAL), (APP_ID, OTHER_SERIAL)
+
+    def test_an_attached_board_is_found_at_once_next_to_its_twin(self):
+        self.assertEqual(self.attach({PORT: self.TWIN, OTHER_PORT: self.MINE}, attached=True), (OTHER_PORT, 0.0))
+
+    def test_an_unrelated_port_that_appears_as_well_is_not_taken(self):
+        adapter = (("10c4", "ea60"), "1")
+        self.assertEqual(self.attach({}, {PORT: adapter, OTHER_PORT: self.MINE})[0], OTHER_PORT)
+
+    def test_a_port_that_came_back_under_its_old_name_is_found_by_serial_number(self):
+        self.assertEqual(self.attach({PORT: self.MINE}, {PORT: self.MINE})[0], PORT)
+
+    def test_the_port_of_another_board_is_not_taken_when_none_appears(self):
+        for serial in (SERIAL, ""):
+            with self.subTest(serial=serial):
+                self.assertIsNone(self.attach({PORT: self.TWIN}, {PORT: self.TWIN}, serial=serial)[0])
+
+    def test_twins_without_a_serial_number_are_not_guessed_between(self):
+        with self.assertRaises(ui.ToolError) as caught:
+            self.attach({PORT: self.TWIN, OTHER_PORT: self.MINE}, attached=True, serial="")
+        self.assertIn(f"{PORT}, {OTHER_PORT}", caught.exception.hint)
+        self.assertEqual(self.attach({PORT: self.MINE}, attached=True, serial=""), (PORT, 0.0))
 
 
 class PortKinds(unittest.TestCase):
@@ -491,9 +557,10 @@ class PortKinds(unittest.TestCase):
         self.assertEqual([d.serial for d in devices], [SERIAL, "", ""])  # one with "&" is made up by Windows
 
     def test_a_port_belongs_to_a_device_by_id_and_serial(self):
-        def belongs(serial, port_id=APP_ID, port_serial=SERIAL):
+        def belongs(serial, port_id=APP_ID, port_serial=SERIAL, exists=True):
             values = {("idVendor", "idProduct"): port_id, ("serial",): port_serial and (port_serial,)}
-            with mock.patch.object(wsl_usb, "port_attributes", lambda path, names: values[names]):
+            there = mock.patch.object(os.path, "exists", lambda path: exists)
+            with there, mock.patch.object(wsl_usb, "port_attributes", lambda path, names: values[names]):
                 return wsl_usb.is_port_of(PORT, wsl_usb.UsbDevice("2-2", *APP_ID, "", True, True, serial))
 
         self.assertTrue(belongs(SERIAL))
@@ -501,6 +568,12 @@ class PortKinds(unittest.TestCase):
         self.assertFalse(belongs(SERIAL, port_id=BOOTLOADER_ID))
         self.assertTrue(belongs(""))  # Windows does not say
         self.assertTrue(belongs(SERIAL, port_serial=None))  # nor does the device
+        self.assertFalse(belongs(SERIAL, port_serial=None, exists=False))  # it just went away
+        self.assertTrue(belongs("my_board", port_serial="my board"))
+
+    def test_a_serial_number_that_tells_nothing_apart_is_none(self):
+        for serial, usable in (("E661 AC", "e661_ac"), ("0" * 16, ""), ("6&2f0ab3c&0&2", ""), ("", "")):
+            self.assertEqual(wsl_usb.usable_serial(serial), usable)
 
     def test_a_port_that_goes_away_during_the_check_is_not_the_app(self):
         there = iter([True, False])
