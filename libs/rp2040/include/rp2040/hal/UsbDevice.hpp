@@ -242,6 +242,7 @@ class UsbDeviceController {
   void set_address() noexcept { start_transfer(0x80u, nullptr, 0u); }
 
   void apply_device_address(std::uint8_t dev_addr) noexcept {
+    // Masked: it comes from the host, and a bad packet must not trap.
     usb_.addr_endp.write(UsbRegs::AddrEndp::Address::value(dev_addr & 0x7fu));
   }
 

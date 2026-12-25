@@ -26,6 +26,8 @@ inline constexpr unsigned kPioSmCount = 4u;
 // Which FIFO gets both 4-word FIFOs.
 enum class PioFifoJoin : std::uint8_t { None, TxOnly, RxOnly };
 
+// Pins and wrap addresses are 0..31, `out_count` 0..32, `set_count` and `sideset_count` 0..5. A value too large for its
+// register field traps (mmio/Trap.hpp); one that fits but is out of range, such as a `set_count` of 6, is not checked.
 struct PioSmConfig {
   std::uint16_t clkdiv_int = 1u;
   std::uint8_t clkdiv_frac = 0u;

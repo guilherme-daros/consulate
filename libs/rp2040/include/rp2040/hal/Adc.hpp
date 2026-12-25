@@ -47,10 +47,10 @@ struct AdcClockDivider {
 
 // The four-entry sample FIFO, which DMA reads in free-running capture.
 struct AdcFifoConfig {
-  bool shift_8bit = false;  // drop to 8 bits, for byte-wide DMA
-  bool dreq = true;         // raise DmaDreq::Adc while the FIFO holds `threshold` samples
-  std::uint8_t threshold = 1u;
-  bool err_bit = false;  // flag a failed conversion in bit 15 of the sample
+  bool shift_8bit = false;      // drop to 8 bits, for byte-wide DMA
+  bool dreq = true;             // raise DmaDreq::Adc while the FIFO holds `threshold` samples
+  std::uint8_t threshold = 1u;  // 0..15
+  bool err_bit = false;         // flag a failed conversion in bit 15 of the sample
 };
 
 // RP2040 12-bit SAR ADC driver (channels 0..3 on GP26..GP29 + channel 4 temp sensor).
@@ -140,7 +140,7 @@ class Adc {
     // Writing the whole register also clears the sticky UNDER and OVER flags.
     regs_.fcs.write_raw(Fcs::En::value(true).shifted() | Fcs::Shift::value(cfg.shift_8bit).shifted() |
                         Fcs::Err::value(cfg.err_bit).shifted() | Fcs::DreqEn::value(cfg.dreq).shifted() |
-                        Fcs::Thresh::value(cfg.threshold & 0xfu).shifted() | Fcs::Under::value(true).shifted() |
+                        Fcs::Thresh::value(cfg.threshold).shifted() | Fcs::Under::value(true).shifted() |
                         Fcs::Over::value(true).shifted());
     return *this;
   }
@@ -178,9 +178,9 @@ class Adc {
   }
 
   // Bit n enables input n; in free-running mode the ADC then takes them in turn, starting from the selected one. 0
-  // turns round robin off.
+  // turns round robin off. There are five inputs, so a mask above 0x1f traps.
   Adc& set_round_robin(std::uint8_t input_mask) noexcept {
-    regs_.cs.modify(Regs::Cs::Rrobin::value(input_mask & 0x1fu));
+    regs_.cs.modify(Regs::Cs::Rrobin::value(input_mask));
     return *this;
   }
 

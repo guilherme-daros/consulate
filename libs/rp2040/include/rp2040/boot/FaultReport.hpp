@@ -55,14 +55,23 @@ extern "C" FaultSlot __fault_slot;
 struct BadValue {
   std::uint32_t address = 0u;  // of the register; 0 for BadValueOp::Shifted
   mmio::BadValueOp op = mmio::BadValueOp::Shifted;
+  unsigned low_bit = 0u;  // the field is bits high_bit:low_bit
+  unsigned high_bit = 0u;
   std::uint32_t value = 0u;
 };
 
 [[nodiscard]] constexpr std::optional<BadValue> bad_value(const FaultReport& report) noexcept {
-  if (report.r0 != mmio::kBadValueTag || report.r2 < 1u || report.r2 > 3u) {
+  const auto op = report.r2 & 0xffu;
+  const auto offset = (report.r2 >> 8u) & 0xffu;
+  const auto width = (report.r2 >> 16u) & 0xffu;
+  if (report.r0 != mmio::kBadValueTag || op < 1u || op > 3u || width == 0u || offset + width > 32u) {
     return std::nullopt;
   }
-  return BadValue{report.r1, static_cast<mmio::BadValueOp>(report.r2), report.r3};
+  return BadValue{.address = report.r1,
+                  .op = static_cast<mmio::BadValueOp>(op),
+                  .low_bit = offset,
+                  .high_bit = offset + width - 1u,
+                  .value = report.r3};
 }
 
 [[nodiscard]] constexpr const char* name(mmio::BadValueOp op) noexcept {

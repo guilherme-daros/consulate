@@ -70,18 +70,26 @@ TEST(FaultReportTest, SerializesAsLittleEndianWordsInDocumentedOrder) {
   EXPECT_EQ(bytes[35], 0x20u);  // sp, high byte
 }
 
+// What `frac 16` in the shell demo records: PWM slice 7's divider fraction, 4 bits.
 TEST(FaultReportTest, DecodesAValueThatDidNotFitItsField) {
-  const auto report = FaultReport{.r0 = mmio::kBadValueTag, .r1 = 0x40050098u, .r2 = 2u, .r3 = 16u};
+  const auto report = FaultReport{.r0 = mmio::kBadValueTag,
+                                  .r1 = 0x40050090u,
+                                  .r2 = mmio::pack_bad_value(mmio::BadValueOp::Write, 0u, 4u),
+                                  .r3 = 16u};
+  EXPECT_EQ(report.r2, 0x00040001u);  // scripts/internal/bootproto.py decodes the same layout
   const auto bad = bad_value(report);
   ASSERT_TRUE(bad.has_value());
-  EXPECT_EQ(bad->address, 0x40050098u);
-  EXPECT_STREQ(name(bad->op), "modify");
+  EXPECT_EQ(bad->address, 0x40050090u);
+  EXPECT_STREQ(name(bad->op), "write");
+  EXPECT_EQ(bad->low_bit, 0u);
+  EXPECT_EQ(bad->high_bit, 3u);
   EXPECT_EQ(bad->value, 16u);
 }
 
 TEST(FaultReportTest, OtherFaultsAreNotBadValues) {
   EXPECT_FALSE(bad_value(kSample).has_value());
-  EXPECT_FALSE(bad_value(FaultReport{.r0 = mmio::kBadValueTag, .r2 = 4u}).has_value());
+  EXPECT_FALSE(bad_value(FaultReport{.r0 = mmio::kBadValueTag, .r2 = 0x00040004u}).has_value());  // no such operation
+  EXPECT_FALSE(bad_value(FaultReport{.r0 = mmio::kBadValueTag, .r2 = 0x00000001u}).has_value());  // no field
 }
 
 }  // namespace

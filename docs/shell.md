@@ -9,6 +9,7 @@ pico> help
 Commands:
   led      - control the on-board LED
   temp     - read the die temperature
+  frac     - set a 4-bit field; 16 or more faults on purpose
   md       - memory display (32-bit words)
   ...
 pico> set who "my board"
@@ -61,6 +62,13 @@ The next image to run reports it:
 To find the line, run `arm-none-eabi-addr2line -f -e <image>.elf <pc>`; the other registers show which one held the bad
 address. The M0+ has no fault-address register. A fault inside the handler, or a stack too broken to push the frame,
 locks the core up without running it, and a hang is not a fault (that needs a watchdog).
+
+A number too large for its register field also ends here: `mmio` stops the CPU instead of cutting the value off, and
+leaves the details in `r0`-`r3` (`mmio/Trap.hpp`). The shell and `scripts/flash` then add a line such as
+`value 16 does not fit bits 3:0 of register 0x40050090 (write)`, which is what the demo's `frac 16` command gives. For
+these, look up `lr` as well as `pc`: `pc` may be in the register's own `write()` or `modify()`, with the caller in `lr`.
+Values combined by hand with `shifted()` do not know their register, so only the bits are named. An image without
+`FAULT_REPORT` just hangs.
 
 ## Putting a shell together
 

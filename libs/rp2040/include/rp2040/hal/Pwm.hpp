@@ -80,6 +80,7 @@ class PwmSlice {
     return static_cast<std::uint16_t>(slice().top.template read<typename SliceRegs::Top::Value>());
   }
 
+  // `div_frac` is in 1/16ths, 0..15; more traps.
   PwmSlice& set_clkdiv(std::uint8_t div_int, std::uint8_t div_frac = 0u) noexcept {
     slice().div.write(SliceRegs::Div::Int_::value(div_int), SliceRegs::Div::Frac::value(div_frac));
     return *this;

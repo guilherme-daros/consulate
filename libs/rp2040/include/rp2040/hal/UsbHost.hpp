@@ -445,6 +445,7 @@ class UsbHostController {
     epx_.sending_setup = true;
     dpram_.epx_buf_ctrl = 0u;
 
+    // Masked, here and in the transfers: these follow what the device sent, and a bad packet must not trap.
     usb_.addr_endp.write(UsbRegs::AddrEndp::Address::value(dev_addr & 0x7fu), UsbRegs::AddrEndp::Endpoint::value(0u));
 
     // RP2040 Datasheet §4.1.2.5.1: write SIE_CTRL metadata first, wait >= 12 cycles, then assert START_TRANS.

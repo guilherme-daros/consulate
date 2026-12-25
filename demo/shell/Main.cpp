@@ -172,8 +172,13 @@ constexpr shell::Node reset_node{"reset", "reboot the chip", "", 0, 0, &shell::i
 static void print_fault(const rp2040::boot::FaultReport& fault) {
   io::println("*** HardFault; the board was rebooted");
   if (const auto bad = rp2040::boot::bad_value(fault); bad.has_value()) {
-    io::println("    value {} does not fit its field: {} of register 0x{:08x}", bad->value, rp2040::boot::name(bad->op),
-                bad->address);
+    if (bad->op == mmio::BadValueOp::Shifted) {
+      io::println("    value {} does not fit bits {}:{} (shifted(): register unknown)", bad->value, bad->high_bit,
+                  bad->low_bit);
+    } else {
+      io::println("    value {} does not fit bits {}:{} of register 0x{:08x} ({})", bad->value, bad->high_bit,
+                  bad->low_bit, bad->address, rp2040::boot::name(bad->op));
+    }
   }
   io::println("    pc=0x{:08x} lr=0x{:08x} sp=0x{:08x} xpsr=0x{:08x}", fault.pc, fault.lr, fault.sp, fault.xpsr);
   io::println("    r0=0x{:08x} r1=0x{:08x} r2=0x{:08x} r3=0x{:08x} r12=0x{:08x}", fault.r0, fault.r1, fault.r2,
