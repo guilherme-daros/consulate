@@ -96,7 +96,8 @@ class GpioPin {
   static constexpr unsigned kIrqWord = PinNum / 8u;
   static constexpr unsigned kIrqShift = (PinNum % 8u) * 4u;
 
-  GpioPin() noexcept
+  // Always inline, so that a claim is reported at the code that made the pin.
+  [[gnu::always_inline]] GpioPin() noexcept
     requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : io_(regs::svd::io_bank0()), pads_(regs::svd::pads_bank0()), sio_(regs::svd::sio()) {}
 

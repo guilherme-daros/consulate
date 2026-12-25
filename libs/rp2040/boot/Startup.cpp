@@ -3,8 +3,10 @@
 
 #include "rp2040/hal/Clocks.hpp"
 #include "rp2040/hal/Resets.hpp"
+#include "rp2040/hal/SpinLock.hpp"
 #include "rp2040/regs/svd/Nvic.hpp"
 #include "rp2040/regs/svd/Scb.hpp"
+#include "rp2040/regs/svd/Sio.hpp"
 #include "rp2040/regs/types/Nvic.hpp"
 #include "rp2040/regs/types/Resets.hpp"
 
@@ -170,12 +172,17 @@ extern "C" [[noreturn]] void Reset_Handler() noexcept {
       .unreset_block_blocking<rp2040::hal::ResetBlock::IoBank0, rp2040::hal::ResetBlock::PadsBank0,
                               rp2040::hal::ResetBlock::Timer, rp2040::hal::ResetBlock::Pwm>();
 
-  // 6. Run global C++ constructors
+  // 6. Free the spinlocks: a reset of the core alone, as a debugger may do, leaves them as they were
+  for (auto lock = 0u; lock < rp2040::hal::kSpinLockCount; ++lock) {
+    (&rp2040::regs::svd::sio().spinlock0 + lock)->write_raw(1u);
+  }
+
+  // 7. Run global C++ constructors
   for (InitFn* ctor = __init_array_start; ctor < __init_array_end; ++ctor) {
     (*ctor)();
   }
 
-  // 7. Enter application main()
+  // 8. Enter application main()
   (void)rp2040_app_main();
 
   while (true) {

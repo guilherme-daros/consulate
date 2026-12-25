@@ -181,8 +181,8 @@ static void print_fault(const rp2040::boot::FaultReport& fault) {
                   bad->low_bit, bad->address, rp2040::boot::name(bad->op));
     }
   }
-  if (const auto pin = rp2040::boot::pin_claimed_twice(fault); pin.has_value()) {
-    io::println("    GP{} was claimed while it already had an owner (the claim is just before lr)", *pin);
+  if (const auto conflict = rp2040::boot::pin_claimed_twice(fault); conflict.has_value()) {
+    io::println("    GP{} was claimed at 0x{:08x} while it already had an owner", conflict->pin, conflict->claimed_at);
   }
   io::println("    pc=0x{:08x} lr=0x{:08x} sp=0x{:08x} xpsr=0x{:08x}", fault.pc, fault.lr, fault.sp, fault.xpsr);
   io::println("    r0=0x{:08x} r1=0x{:08x} r2=0x{:08x} r3=0x{:08x} r12=0x{:08x}", fault.r0, fault.r1, fault.r2,

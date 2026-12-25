@@ -9,8 +9,8 @@
 
 // Each GPIO has one owner at a time, checked at run time: a GpioPin claims its GPIO when it is made and gives it back
 // when it is destroyed, so everything built on GpioPin (the Native* ports, I2s, PwmOutput, OnboardLed) does too.
-// Claiming a GPIO that is taken is a programming error and stops the CPU; the fault report names the GPIO and, in lr,
-// who asked (boot/FaultReport.hpp).
+// Claiming a GPIO that is taken is a programming error and stops the CPU; the fault report names the GPIO and where it
+// was claimed the second time (boot/FaultReport.hpp).
 //
 //   auto uart = board::pico::Uart0{};             // owns GP0 and GP1
 //   auto pin = hal::GpioPin<0>{};                 // stops here
@@ -23,7 +23,8 @@
 
 namespace rp2040::hal {
 
-// Makes a pin, or something with pins, that uses a GPIO which another object owns.
+// Makes a GpioPin, a Led or a PwmOutput on a GPIO that another object owns. The ports have no such constructor; the
+// Native* ones can be given their registers and unowned pins.
 struct Unowned {
   explicit Unowned() = default;
 };
@@ -51,24 +52,26 @@ struct PinClaimPolicy {
   static constexpr bool kEnabled = false;
 };
 
-// The one chip. The lock is the one pico-sdk uses for its own claims, which are as short.
+// The one chip.
 template <>
 struct PinClaimPolicy<rp2040::HwAtomicOps> {
   static constexpr bool kEnabled = true;
-  static constexpr unsigned kLockId = 11u;  // PICO_SPINLOCK_ID_HARDWARE_CLAIM
 
-  // Not inline, so that lr is in the code that asked for the pin.
+  // Not inline, so that the return address is in the code that made the pin, or in the constructor of the port that has
+  // it. Read first: the calls below overwrite lr. Less 3, for the Thumb bit and to be inside the call, not after it.
   [[gnu::noinline]] static void claim(unsigned pin) noexcept {
-    const auto lock = SpinLock<kLockId>{};
+    const auto claimed_at =
+        static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(__builtin_return_address(0))) - 3u;
+    const auto lock = SpinLock<kPinClaimLockId>{};
     auto guard = SpinLockGuard{lock};
     const auto free = claims.try_claim(pin);
     guard.release();
     if (!free) {
-      rp2040::stop_with<kPinClaimedTag>(pin, 0u, 0u);
+      rp2040::stop_with<kPinClaimedTag>(pin, claimed_at, 0u);
     }
   }
   [[gnu::noinline]] static void release(unsigned pin) noexcept {
-    const auto lock = SpinLock<kLockId>{};
+    const auto lock = SpinLock<kPinClaimLockId>{};
     const auto guard = SpinLockGuard{lock};
     claims.release(pin);
   }
@@ -92,7 +95,7 @@ class PinClaim {
 template <unsigned Pin, typename AtomicOps>
 class PinClaim<Pin, AtomicOps, true> {
  public:
-  PinClaim() noexcept : owned_(true) { PinClaimPolicy<AtomicOps>::claim(Pin); }
+  [[gnu::always_inline]] PinClaim() noexcept : owned_(true) { PinClaimPolicy<AtomicOps>::claim(Pin); }
   constexpr explicit PinClaim(Unowned) noexcept : owned_(false) {}
 
   PinClaim(PinClaim&& other) noexcept : owned_(std::exchange(other.owned_, false)) {}

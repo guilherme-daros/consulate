@@ -25,6 +25,10 @@ namespace rp2040::hal {
 
 inline constexpr unsigned kSpinLockCount = 32u;
 
+// Held while the set of owned GPIOs changes (PinClaims.hpp). pico-sdk uses the same one for its own claims
+// (PICO_SPINLOCK_ID_HARDWARE_CLAIM), which are as short.
+inline constexpr unsigned kPinClaimLockId = 11u;
+
 template <unsigned LockId, typename AtomicOps = rp2040::HwAtomicOps>
 class SpinLock {
   static_assert(LockId < kSpinLockCount, "RP2040 only provides 32 hardware spinlocks (0..31)");

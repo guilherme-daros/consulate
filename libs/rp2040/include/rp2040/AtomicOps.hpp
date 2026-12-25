@@ -11,7 +11,8 @@ namespace rp2040 {
 // r0 of the fault HwAtomicOps::bad_value() makes; boot/FaultReport.hpp looks for it.
 inline constexpr std::uint32_t kBadValueTag = 0xbadf1e1du;
 
-// r0 of the fault made when a GPIO that has an owner is claimed again (hal/PinClaims.hpp); r1 is the GPIO.
+// r0 of the fault made when a GPIO that has an owner is claimed again (hal/PinClaims.hpp); r1 is the GPIO
+// and r2 the address it was claimed at.
 inline constexpr std::uint32_t kPinClaimedTag = 0xbad91091u;
 
 // Stops the CPU with these in r0..r3, so whatever records the HardFault frame (boot/FaultReport.hpp does) keeps them

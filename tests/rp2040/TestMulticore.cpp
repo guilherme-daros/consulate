@@ -215,6 +215,13 @@ TEST_F(MulticoreFixture, ResetCore1PulsesProc1AndPreservesOtherBits) {
   EXPECT_FALSE(psm.frce_off.read<SimPsmRegs::FrceOff::Proc1>());
 }
 
+// Core 1 may have been stopped while it claimed a pin; its other locks are the program's business.
+TEST_F(MulticoreFixture, ResetCore1FreesThePinClaimLock) {
+  mmio::simulate_hw_state(sio.spinlock_st, (1u << rp2040::hal::kPinClaimLockId) | 1u);
+  mc.reset_core1();
+  EXPECT_EQ(sio.spinlock_st.read(), 1u);
+}
+
 TEST_F(MulticoreFixture, LaunchRejectsNullEntry) {
   ScriptedCore1 core1;
   const auto result = mc.launch_core1(nullptr, stack, 0u, core1);
