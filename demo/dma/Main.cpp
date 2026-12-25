@@ -37,7 +37,7 @@ constexpr auto kTimeoutUs = std::uint32_t{100'000u};
 
 using Data = rp2040::hal::DmaChannel<0>;
 using Control = rp2040::hal::DmaChannel<1>;
-using Sniffer = rp2040::hal::DmaSniffer<mmio::Rp2040AtomicOps>;
+using Sniffer = rp2040::hal::DmaSniffer<rp2040::HwAtomicOps>;
 
 unsigned g_failures = 0u;
 volatile std::uint32_t g_irqs = 0u;

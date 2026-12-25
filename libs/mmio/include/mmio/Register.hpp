@@ -5,25 +5,24 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
-#include "mmio/Trap.hpp"
+#include "mmio/Ops.hpp"
 
 namespace mmio {
 
 template <typename RegT>
 void simulate_hw_state(RegT& reg, typename RegT::StorageType raw_val) noexcept;
 
-// Zero-overhead MMIO Register: standard-layout, volatile, access-checked.
-template <typename DerivedT, typename AccessPolicy, typename AtomicOps = Rp2040AtomicOps,
-          typename StorageT = std::uint32_t>
+// Zero-overhead MMIO Register: standard-layout, volatile, access-checked. AtomicOps is how the chip reaches it
+// (Ops.hpp).
+template <typename DerivedT, typename AccessPolicy, typename AtomicOps, typename StorageT = std::uint32_t>
 class Register {
-  // The RP2040's bus is 32 bits wide: a wider register would take two accesses, which can see (or leave) half an
-  // update.
-  static_assert(sizeof(StorageT) <= sizeof(std::uint32_t), "A register is at most 32 bits: wider takes two accesses");
+  static_assert(RegisterOps<AtomicOps, StorageT>, "AtomicOps does not provide what mmio/Ops.hpp asks for");
+  static_assert(sizeof(StorageT) <= AtomicOps::kMaxAccessBytes, "A register wider than the bus takes two accesses");
 
  public:
   using StorageType = StorageT;
   using AccessType = AccessPolicy;
+  using OpsType = AtomicOps;
 
   Register() = default;
   Register(const Register&) = delete;
@@ -72,7 +71,7 @@ class Register {
     AtomicOps::raw_write(&raw_, value);
   }
 
-  // Atomic masked update via RP2040 XOR alias (hw_write_masked)
+  // Masked update: other fields keep their value
   template <typename... FieldValues>
   void modify(FieldValues... fields) noexcept
     requires access::Modifiable<AccessPolicy>
@@ -92,7 +91,7 @@ class Register {
     AtomicOps::write_masked(&raw_, values, mask);
   }
 
-  // Atomic single-store SET (+0x2000 alias) for 1-bit FlagFields
+  // Atomic SET for 1-bit FlagFields
   template <typename... Fields>
   void set() noexcept
     requires access::Modifiable<AccessPolicy>
@@ -109,7 +108,7 @@ class Register {
     AtomicOps::atomic_set(&raw_, mask);
   }
 
-  // Atomic single-store CLEAR (+0x3000 alias) for any field(s)
+  // Atomic CLEAR for any field(s)
   template <typename... Fields>
   void clear() noexcept
     requires access::Modifiable<AccessPolicy>
@@ -124,7 +123,7 @@ class Register {
     AtomicOps::atomic_clr(&raw_, mask);
   }
 
-  // Atomic single-store XOR/TOGGLE (+0x1000 alias) for 1-bit FlagFields
+  // Atomic XOR/TOGGLE for 1-bit FlagFields
   template <typename... Fields>
   void toggle() noexcept
     requires access::Modifiable<AccessPolicy>
@@ -140,7 +139,7 @@ class Register {
     AtomicOps::atomic_xor(&raw_, mask);
   }
 
-  // Write-1-to-Clear (single store, no read; e.g. UARTICR)
+  // Write-1-to-Clear (single store, no read)
   template <typename... Fields>
   void clear_flags() noexcept
     requires access::WriteOneToClear<AccessPolicy>
@@ -156,7 +155,7 @@ class Register {
     AtomicOps::raw_write(&raw_, mask);
   }
 
-  // Runtime-mask atomic alias ops (useful for packed registers like IO_BANK0 INTE/INTF/INTR)
+  // The same with a mask computed at run time (useful for registers that pack many instances)
   void set_mask(StorageType mask) noexcept
     requires access::Modifiable<AccessPolicy>
   {
@@ -187,8 +186,8 @@ class Register {
     using FieldType = typename FieldValue::FieldType;
     if constexpr (!std::is_same_v<typename FieldType::ValueType, bool>) {  // a flag always fits
       if (field.raw_value > FieldType::raw_mask) {
-        trap_bad_value(reinterpret_cast<std::uintptr_t>(&raw_), pack_bad_value(op, FieldType::offset, FieldType::width),
-                       static_cast<std::uint32_t>(field.raw_value));
+        AtomicOps::bad_value(reinterpret_cast<std::uintptr_t>(&raw_), op, FieldType::offset, FieldType::width,
+                             static_cast<std::uint32_t>(field.raw_value));
       }
     }
   }

@@ -6,10 +6,10 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: IO_QSPI
@@ -220,7 +220,7 @@ enum class IoQspiGpioQspiSd3CtrlIrqover : std::uint32_t {
   High = 0x3u,
 };
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct IoQspi {
   struct GpioQspiSclkStatus : mmio::Register<GpioQspiSclkStatus, mmio::access::RO, AtomicOps> {
     using Outfromperi = mmio::FlagField<GpioQspiSclkStatus, 8>;
@@ -610,11 +610,11 @@ struct IoQspi {
 };
 
 inline constexpr std::uintptr_t kIoQspiBase = 0x40018000u;
-inline IoQspi<mmio::Rp2040AtomicOps>& ioqspi() noexcept {
-  return addr::mmio_at<IoQspi<mmio::Rp2040AtomicOps>, kIoQspiBase>();
+inline IoQspi<rp2040::HwAtomicOps>& ioqspi() noexcept {
+  return addr::mmio_at<IoQspi<rp2040::HwAtomicOps>, kIoQspiBase>();
 }
 
-using HwIoQspi = IoQspi<mmio::Rp2040AtomicOps>;
+using HwIoQspi = IoQspi<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwIoQspi>);
 static_assert(sizeof(HwIoQspi) == 0x0058);
 static_assert(offsetof(HwIoQspi, gpio_qspi_sclk_status) == 0x0000);

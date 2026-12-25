@@ -2,15 +2,15 @@
 
 #include <cstdint>
 
-#include "mmio/AtomicOps.hpp"
 #include "mmio/ExpectTrap.hpp"
+#include "mmio/Ops.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/hal/Adc.hpp"
 #include "rp2040/hal/Dma.hpp"
 
 namespace {
 
-using SimOps = mmio::SimulatedRp2040AtomicOps;
+using SimOps = mmio::MemoryOps;
 using SimDma = rp2040::regs::svd::Dma<SimOps>;
 using SimAdc = rp2040::regs::svd::Adc<SimOps>;
 

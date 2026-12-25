@@ -4,7 +4,7 @@
 #include <cstdint>
 
 #include "drivers/Led.hpp"
-#include "mmio/AtomicOps.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/I2s.hpp"
 #include "rp2040/hal/NativeI2c.hpp"
@@ -49,7 +49,7 @@ inline constexpr unsigned kDefaultI2sDoutPin = 20u;
 inline constexpr unsigned kDefaultI2sDinPin = 21u;
 inline constexpr unsigned kDefaultI2sMclkPin = 22u;
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 using OnboardLed = drivers::Led<hal::GpioPin<kLedPin, AtomicOps>, drivers::LedPolarity::ActiveHigh>;
 
 using Uart0 = hal::NativeUart<0, kDefaultUart0TxPin, kDefaultUart0RxPin>;

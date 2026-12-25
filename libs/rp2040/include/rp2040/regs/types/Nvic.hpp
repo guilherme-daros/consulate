@@ -4,7 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
-#include "mmio/AtomicOps.hpp"
+#include "mmio/Ops.hpp"
+#include "rp2040/AtomicOps.hpp"
 
 // Interrupt numbers, vector table layout and the NVIC mask helpers. PPB has no APB atomic aliases.
 
@@ -54,7 +55,7 @@ template <typename Derived, typename AtomicOps>
 struct NvicMaskOps {
   // Write-1-to-set / write-1-to-clear helpers with faithful simulation on host.
   void set_enable_mask(std::uint32_t mask) noexcept {
-    if constexpr (std::is_same_v<AtomicOps, mmio::SimulatedRp2040AtomicOps>) {
+    if constexpr (std::is_same_v<AtomicOps, mmio::MemoryOps>) {
       const std::uint32_t next = self().iser.read() | mask;
       self().iser.write_raw(next);
       self().icer.write_raw(next);
@@ -64,7 +65,7 @@ struct NvicMaskOps {
   }
 
   void clear_enable_mask(std::uint32_t mask) noexcept {
-    if constexpr (std::is_same_v<AtomicOps, mmio::SimulatedRp2040AtomicOps>) {
+    if constexpr (std::is_same_v<AtomicOps, mmio::MemoryOps>) {
       const std::uint32_t next = self().iser.read() & ~mask;
       self().iser.write_raw(next);
       self().icer.write_raw(next);
@@ -74,7 +75,7 @@ struct NvicMaskOps {
   }
 
   void set_pending_mask(std::uint32_t mask) noexcept {
-    if constexpr (std::is_same_v<AtomicOps, mmio::SimulatedRp2040AtomicOps>) {
+    if constexpr (std::is_same_v<AtomicOps, mmio::MemoryOps>) {
       const std::uint32_t next = self().ispr.read() | mask;
       self().ispr.write_raw(next);
       self().icpr.write_raw(next);
@@ -84,7 +85,7 @@ struct NvicMaskOps {
   }
 
   void clear_pending_mask(std::uint32_t mask) noexcept {
-    if constexpr (std::is_same_v<AtomicOps, mmio::SimulatedRp2040AtomicOps>) {
+    if constexpr (std::is_same_v<AtomicOps, mmio::MemoryOps>) {
       const std::uint32_t next = self().ispr.read() & ~mask;
       self().ispr.write_raw(next);
       self().icpr.write_raw(next);

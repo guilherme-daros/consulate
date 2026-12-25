@@ -6,10 +6,10 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/regs/types/Sio.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
@@ -17,7 +17,7 @@
 
 namespace rp2040::regs::svd {
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Sio : rp2040::regs::SioGpioOps<Sio<AtomicOps>, AtomicOps> {
   struct Cpuid : mmio::Register<Cpuid, mmio::access::RO, AtomicOps> {
     using CpuidField = mmio::Field<Cpuid, 0, 32>;
@@ -441,11 +441,11 @@ struct Sio : rp2040::regs::SioGpioOps<Sio<AtomicOps>, AtomicOps> {
 };
 
 inline constexpr std::uintptr_t kSioBase = 0xd0000000u;
-inline Sio<mmio::Rp2040AtomicOps>& sio() noexcept {
-  return addr::mmio_at<Sio<mmio::Rp2040AtomicOps>, kSioBase>();
+inline Sio<rp2040::HwAtomicOps>& sio() noexcept {
+  return addr::mmio_at<Sio<rp2040::HwAtomicOps>, kSioBase>();
 }
 
-using HwSio = Sio<mmio::Rp2040AtomicOps>;
+using HwSio = Sio<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwSio>);
 static_assert(sizeof(HwSio) == 0x0180);
 static_assert(offsetof(HwSio, cpuid) == 0x0000);

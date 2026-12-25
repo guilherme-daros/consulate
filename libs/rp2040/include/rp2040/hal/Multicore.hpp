@@ -11,7 +11,7 @@
 #include <span>
 #include <type_traits>
 
-#include "mmio/AtomicOps.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/regs/svd/Nvic.hpp"
 #include "rp2040/regs/svd/Psm.hpp"
@@ -34,7 +34,7 @@
 //   - `SIO` lives on the single-cycle IO bus (0xd0000000), never an APB atomic alias target; FIFO registers stay on
 //     `mmio::access::{Fifo, WO, RO}`. Only `PSM` (APB) uses set/clear aliases.
 //   - Everything is zero-heap and works under `-nostdlib -fno-exceptions`; host tests drive it via
-//     `SimulatedRp2040AtomicOps` and a scripted fake FIFO.
+//     `mmio::MemoryOps` and a scripted fake FIFO.
 
 namespace rp2040::hal {
 
@@ -84,14 +84,14 @@ concept CoreFifo = requires(FifoT& fifo, std::uint32_t word) {
 }  // namespace detail
 
 // Core-to-core mailbox FIFO. Same API on both cores: push goes to the other core, pop reads this core's mailbox.
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 class SioFifo {
  public:
   using SioRegs = regs::svd::Sio<AtomicOps>;
   using Status = typename SioRegs::FifoSt;
 
   constexpr SioFifo() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : sio_(regs::svd::sio()) {}
 
   constexpr explicit SioFifo(SioRegs& sio_regs) noexcept : sio_(sio_regs) {}
@@ -214,7 +214,7 @@ struct alignas(8) Core1Stack {
   constexpr operator std::span<std::uint32_t>() noexcept { return words; }
 };
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 class Multicore {
  public:
   using SioRegs = regs::svd::Sio<AtomicOps>;
@@ -223,7 +223,7 @@ class Multicore {
   using NvicRegs = regs::svd::Nvic<AtomicOps>;
 
   constexpr Multicore() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : sio_(regs::svd::sio()), psm_(regs::svd::psm()), scb_(regs::svd::scb()), nvic_(regs::svd::nvic()) {}
 
   constexpr Multicore(SioRegs& sio, PsmRegs& psm, ScbRegs& scb, NvicRegs& nvic) noexcept

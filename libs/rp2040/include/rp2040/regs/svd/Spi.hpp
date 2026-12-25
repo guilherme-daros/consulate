@@ -6,17 +6,17 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: SPI0
 
 namespace rp2040::regs::svd {
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Spi {
   struct Sspcr0 : mmio::Register<Sspcr0, mmio::access::RW, AtomicOps> {
     using Dss = mmio::Field<Sspcr0, 0, 4>;
@@ -122,16 +122,16 @@ inline constexpr std::uintptr_t kSpi0Base = 0x4003c000u;
 inline constexpr std::uintptr_t kSpi1Base = 0x40040000u;
 
 template <unsigned Index>
-inline Spi<mmio::Rp2040AtomicOps>& spi() noexcept {
+inline Spi<rp2040::HwAtomicOps>& spi() noexcept {
   static_assert(Index < 2u, "Invalid Spi instance index");
   if constexpr (Index == 0u) {
-    return addr::mmio_at<Spi<mmio::Rp2040AtomicOps>, kSpi0Base>();
+    return addr::mmio_at<Spi<rp2040::HwAtomicOps>, kSpi0Base>();
   } else if constexpr (Index == 1u) {
-    return addr::mmio_at<Spi<mmio::Rp2040AtomicOps>, kSpi1Base>();
+    return addr::mmio_at<Spi<rp2040::HwAtomicOps>, kSpi1Base>();
   }
 }
 
-using HwSpi = Spi<mmio::Rp2040AtomicOps>;
+using HwSpi = Spi<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwSpi>);
 static_assert(sizeof(HwSpi) == 0x1000);
 static_assert(offsetof(HwSpi, sspcr0) == 0x0000);

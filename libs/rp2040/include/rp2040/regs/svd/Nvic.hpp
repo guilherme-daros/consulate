@@ -6,10 +6,10 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/regs/types/Nvic.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
@@ -17,7 +17,7 @@
 
 namespace rp2040::regs::svd {
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Nvic : rp2040::regs::NvicMaskOps<Nvic<AtomicOps>, AtomicOps> {
   struct Iser : mmio::Register<Iser, mmio::access::Fifo, AtomicOps> {
     using Setena = mmio::Field<Iser, 0, 32>;
@@ -45,11 +45,11 @@ struct Nvic : rp2040::regs::NvicMaskOps<Nvic<AtomicOps>, AtomicOps> {
 };
 
 inline constexpr std::uintptr_t kNvicBase = 0xe000e100u;
-inline Nvic<mmio::Rp2040AtomicOps>& nvic() noexcept {
-  return addr::mmio_at<Nvic<mmio::Rp2040AtomicOps>, kNvicBase>();
+inline Nvic<rp2040::HwAtomicOps>& nvic() noexcept {
+  return addr::mmio_at<Nvic<rp2040::HwAtomicOps>, kNvicBase>();
 }
 
-using HwNvic = Nvic<mmio::Rp2040AtomicOps>;
+using HwNvic = Nvic<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwNvic>);
 static_assert(sizeof(HwNvic) == 0x0320);
 static_assert(offsetof(HwNvic, iser) == 0x0000);

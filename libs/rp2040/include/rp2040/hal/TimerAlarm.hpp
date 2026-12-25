@@ -3,7 +3,7 @@
 
 #include <cstdint>
 
-#include "mmio/AtomicOps.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/hal/Timer.hpp"
 
@@ -20,7 +20,7 @@ namespace rp2040::hal {
 //   - clamps a distant target to kMaxArmDelayUs (the queue re-arms when the early alarm fires), and
 //   - forces the interrupt through INTF when the target is already behind the counter, or slips behind it while the
 //     alarm register is being written. Without that, the alarm would wait ~71 minutes for the counter to wrap.
-template <unsigned AlarmNum, typename AtomicOps = mmio::Rp2040AtomicOps>
+template <unsigned AlarmNum, typename AtomicOps = rp2040::HwAtomicOps>
 class TimerAlarm {
  public:
   using TimerType = Timer<AtomicOps>;

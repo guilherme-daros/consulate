@@ -15,7 +15,7 @@
 //   EventFlags<Bits> an accumulating bit set: which of several events happened. set(bits) from anywhere,
 //                    `Bits got = co_await flags.wait(mask);`.
 //
-// Both are single-core primitives: every operation runs under an IrqLock (PRIMASK), so an ISR may call signal() /
+// Both are single-core primitives: every operation runs under an IrqLock, so an ISR may call signal() /
 // set() while a task is anywhere inside the awaiter. Waiters are served in the order they started waiting. T and Bits
 // are copied inside the critical section, so they must be small and trivially copyable.
 

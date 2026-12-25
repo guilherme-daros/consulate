@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <type_traits>
 
-#include "mmio/AtomicOps.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/regs/svd/Psm.hpp"
 #include "rp2040/regs/svd/Watchdog.hpp"
 
@@ -38,14 +38,14 @@ enum class WatchdogReason : std::uint8_t {
   TimerAndForce = 3u,
 };
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 class Watchdog {
  public:
   using Regs = regs::svd::Watchdog<AtomicOps>;
   using PsmRegs = regs::svd::Psm<AtomicOps>;
 
   constexpr Watchdog() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : regs_(regs::svd::watchdog()), psm_(regs::svd::psm()) {}
 
   constexpr Watchdog(Regs& regs, PsmRegs& psm) noexcept : regs_(regs), psm_(psm) {}

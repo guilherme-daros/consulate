@@ -1,7 +1,7 @@
 #ifndef CONSULATE_TESTS_SUPPORT_SIMULATEDBOARD_HPP
 #define CONSULATE_TESTS_SUPPORT_SIMULATEDBOARD_HPP
 
-#include "mmio/AtomicOps.hpp"
+#include "mmio/Ops.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/NativeI2c.hpp"
 #include "rp2040/hal/NativeSpi.hpp"
@@ -21,7 +21,7 @@ namespace pico = rp2040::board::pico;
 // uses `board.uart0()` where firmware writes `rp2040::board::pico::Uart0{}`. Not movable: the peripherals point into
 // it.
 struct SimulatedBoard {
-  using Ops = mmio::SimulatedRp2040AtomicOps;
+  using Ops = mmio::MemoryOps;
   using Uart0 = rp2040::hal::NativeUart<0, pico::kDefaultUart0TxPin, pico::kDefaultUart0RxPin, Ops, SimulatedPlatform>;
   using I2c0 = rp2040::hal::NativeI2c<0, pico::kDefaultI2c0SdaPin, pico::kDefaultI2c0SclPin, Ops>;
   using Spi0 =

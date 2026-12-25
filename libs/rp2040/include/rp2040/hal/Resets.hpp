@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <type_traits>
 
-#include "mmio/AtomicOps.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/regs/svd/Resets.hpp"
 #include "rp2040/regs/types/Resets.hpp"
 
@@ -17,7 +17,7 @@ using ResetBlock = regs::ResetBlock;
 
 // ResetBlock is written by hand: check every number against the generated register.
 namespace detail {
-using ResetBits = regs::svd::Resets<mmio::Rp2040AtomicOps>::Reset;
+using ResetBits = regs::svd::Resets<rp2040::HwAtomicOps>::Reset;
 }  // namespace detail
 static_assert(regs::reset_bit(ResetBlock::Adc) == detail::ResetBits::Adc::shifted_mask);
 static_assert(regs::reset_bit(ResetBlock::BusCtrl) == detail::ResetBits::Busctrl::shifted_mask);
@@ -53,11 +53,11 @@ struct NoOpResetWait {
 
 }  // namespace detail
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 class Resets {
  public:
   constexpr Resets() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : regs_(regs::svd::resets()) {}
 
   constexpr explicit Resets(regs::svd::Resets<AtomicOps>& regs) noexcept : regs_(regs) {}

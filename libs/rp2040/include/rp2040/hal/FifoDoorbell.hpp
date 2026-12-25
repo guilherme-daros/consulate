@@ -92,7 +92,7 @@ class FifoDoorbell {
 };
 
 // The doorbell over the real SIO mailbox.
-using SioDoorbell = FifoDoorbell<SioFifo<mmio::Rp2040AtomicOps>>;
+using SioDoorbell = FifoDoorbell<SioFifo<rp2040::HwAtomicOps>>;
 
 }  // namespace rp2040::hal
 

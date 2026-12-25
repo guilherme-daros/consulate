@@ -9,7 +9,7 @@
 #include <type_traits>
 
 #include "drivers/Concepts.hpp"
-#include "mmio/AtomicOps.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/PioProgram.hpp"
 #include "rp2040/regs/svd/Dma.hpp"
@@ -27,7 +27,7 @@ inline constexpr unsigned kPioSmCount = 4u;
 enum class PioFifoJoin : std::uint8_t { None, TxOnly, RxOnly };
 
 // Pins and wrap addresses are 0..31, `out_count` 0..32, `set_count` and `sideset_count` 0..5. A value too large for its
-// register field traps (mmio/Trap.hpp); one that fits but is out of range, such as a `set_count` of 6, is not checked.
+// register field traps (rp2040/AtomicOps.hpp); one that fits but is out of range, such as a `set_count` of 6, is not checked.
 struct PioSmConfig {
   std::uint16_t clkdiv_int = 1u;
   std::uint8_t clkdiv_frac = 0u;
@@ -79,7 +79,7 @@ struct PioClockDivider {
   return {.integer = static_cast<std::uint16_t>(q8 >> 8u), .frac = static_cast<std::uint8_t>(q8 & 0xffu)};
 }
 
-template <unsigned Index, typename AtomicOps = mmio::Rp2040AtomicOps>
+template <unsigned Index, typename AtomicOps = rp2040::HwAtomicOps>
 class PioBlock {
   static_assert(Index < 2u, "RP2040 only has PIO0 and PIO1");
 
@@ -87,7 +87,7 @@ class PioBlock {
   using Regs = regs::svd::Pio<AtomicOps>;
 
   constexpr PioBlock() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : regs_(regs::svd::pio<Index>()) {}
 
   constexpr explicit PioBlock(Regs& regs) noexcept : regs_(regs) {}
@@ -124,7 +124,7 @@ namespace pio_detail {
 }  // namespace pio_detail
 
 // Move-only RAII PIO state machine handle (Sm 0..3).
-template <unsigned Index, unsigned Sm, typename AtomicOps = mmio::Rp2040AtomicOps>
+template <unsigned Index, unsigned Sm, typename AtomicOps = rp2040::HwAtomicOps>
 class PioStateMachine {
   static_assert(Index < 2u, "RP2040 only has PIO0 and PIO1");
   static_assert(Sm < kPioSmCount, "Each RP2040 PIO block has 4 state machines (0..3)");
@@ -134,7 +134,7 @@ class PioStateMachine {
   static constexpr std::uint32_t kSmBit = std::uint32_t{1} << Sm;
 
   constexpr PioStateMachine() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : regs_(&regs::svd::pio<Index>()) {}
 
   constexpr explicit PioStateMachine(Regs& regs) noexcept : regs_(&regs) {}

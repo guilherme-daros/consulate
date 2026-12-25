@@ -11,7 +11,7 @@
 #include <type_traits>
 
 #include "drivers/Concepts.hpp"
-#include "mmio/AtomicOps.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/hal/Dma.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/Nvic.hpp"
@@ -120,7 +120,7 @@ template <std::size_t N>
 // DoutPin is data to the codec, DinPin data from it. BCLK is BclkPin and LRCLK the pin after it. Uses DMA channels
 // FirstDma..FirstDma+3 (the first two transmit, the other two receive).
 template <unsigned PioIndex, unsigned Sm, unsigned DoutPin, unsigned DinPin, unsigned BclkPin, unsigned FirstDma = 0u,
-          typename AtomicOps = mmio::Rp2040AtomicOps>
+          typename AtomicOps = rp2040::HwAtomicOps>
 class I2s {
   static_assert(BclkPin + 1u < regs::kNumBank0Gpios && DoutPin < regs::kNumBank0Gpios && DinPin < regs::kNumBank0Gpios,
                 "I2S pins must be GPIO 0..29, with room for LRCLK after BCLK");
@@ -139,7 +139,7 @@ class I2s {
   static constexpr auto kPins = std::array{DoutPin, DinPin, BclkPin, BclkPin + 1u};
 
   I2s() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
   = default;
 
   I2s(typename Block::Regs& pio, regs::svd::Dma<AtomicOps>& dma, regs::svd::IoBank0<AtomicOps>& io,
@@ -407,7 +407,7 @@ class I2s {
 // Optional MCLK at 256 times the sample rate on its own state machine. Use the same config as the I2s. The divider is
 // usually fractional, so this clock jitters by one system clock: codecs that make their own master clock from BCLK
 // (PCM5102 and the like) sound better without it.
-template <unsigned PioIndex, unsigned Sm, unsigned Pin, typename AtomicOps = mmio::Rp2040AtomicOps>
+template <unsigned PioIndex, unsigned Sm, unsigned Pin, typename AtomicOps = rp2040::HwAtomicOps>
 class I2sMasterClock {
  public:
   static constexpr auto kPins = std::array{Pin};  // for PinPlan.hpp
@@ -416,7 +416,7 @@ class I2sMasterClock {
   using StateMachine = PioStateMachine<PioIndex, Sm, AtomicOps>;
 
   I2sMasterClock() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
   = default;
 
   I2sMasterClock(typename Block::Regs& pio, regs::svd::IoBank0<AtomicOps>& io, regs::svd::PadsBank0<AtomicOps>& pads,

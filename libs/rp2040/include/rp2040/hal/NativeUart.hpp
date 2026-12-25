@@ -7,7 +7,7 @@
 #include <type_traits>
 #include <utility>
 
-#include "mmio/AtomicOps.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/PinMap.hpp"
 #include "rp2040/hal/Clocks.hpp"
 #include "rp2040/hal/Gpio.hpp"
@@ -57,7 +57,7 @@ struct UartPlatformHolder {
 };
 }  // namespace detail
 
-template <unsigned Instance, unsigned TxPin, unsigned RxPin, typename AtomicOps = mmio::Rp2040AtomicOps,
+template <unsigned Instance, unsigned TxPin, unsigned RxPin, typename AtomicOps = rp2040::HwAtomicOps,
           typename Platform = UartPlatform<Instance>>
 class NativeUart : private detail::UartPlatformHolder<Platform>, public Uart<AtomicOps, Platform> {
   static_assert(pinmap::is_uart_tx(TxPin, Instance),
@@ -72,7 +72,7 @@ class NativeUart : private detail::UartPlatformHolder<Platform>, public Uart<Ato
 
   // The real block on real hardware.
   NativeUart() noexcept
-    requires(std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps> && std::default_initializable<Platform>)
+    requires(std::is_same_v<AtomicOps, rp2040::HwAtomicOps> && std::default_initializable<Platform>)
       : NativeUart(regs::svd::uart<Instance>(), Platform{}, GpioPin<TxPin, AtomicOps>{}, GpioPin<RxPin, AtomicOps>{}) {}
 
   // Any registers, platform and pins: how the host tests bring a simulated board's UART up.

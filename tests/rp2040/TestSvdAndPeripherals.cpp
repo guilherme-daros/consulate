@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <utility>
 
-#include "mmio/AtomicOps.hpp"
+#include "mmio/Ops.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/hal/Dma.hpp"
 #include "rp2040/hal/I2c.hpp"
@@ -16,7 +16,7 @@
 
 namespace {
 
-using SimOps = mmio::SimulatedRp2040AtomicOps;
+using SimOps = mmio::MemoryOps;
 
 // Test-only raw inspector for Write-Only simulated registers (keeps WO read() forbidden in normal code).
 template <typename RegT>

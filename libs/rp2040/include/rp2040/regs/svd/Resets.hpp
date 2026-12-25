@@ -6,17 +6,17 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: RESETS
 
 namespace rp2040::regs::svd {
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Resets {
   struct Reset : mmio::Register<Reset, mmio::access::RW, AtomicOps> {
     using Adc = mmio::FlagField<Reset, 0>;
@@ -106,11 +106,11 @@ struct Resets {
 };
 
 inline constexpr std::uintptr_t kResetsBase = 0x4000c000u;
-inline Resets<mmio::Rp2040AtomicOps>& resets() noexcept {
-  return addr::mmio_at<Resets<mmio::Rp2040AtomicOps>, kResetsBase>();
+inline Resets<rp2040::HwAtomicOps>& resets() noexcept {
+  return addr::mmio_at<Resets<rp2040::HwAtomicOps>, kResetsBase>();
 }
 
-using HwResets = Resets<mmio::Rp2040AtomicOps>;
+using HwResets = Resets<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwResets>);
 static_assert(sizeof(HwResets) == 0x000c);
 static_assert(offsetof(HwResets, reset) == 0x0000);

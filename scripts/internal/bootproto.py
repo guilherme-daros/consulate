@@ -145,7 +145,7 @@ def sync_ping(port: PosixSerial, wait: bool, timeout_s: float, step=None) -> tup
 
 
 FAULT_REGISTERS = ("r0", "r1", "r2", "r3", "r12", "lr", "pc", "xpsr", "sp")
-BAD_VALUE_TAG = 0xBADF1E1D  # mmio/Trap.hpp
+BAD_VALUE_TAG = 0xBADF1E1D  # rp2040/AtomicOps.hpp
 BAD_VALUE_OPS = {1: "write", 2: "modify", 3: "shifted"}
 
 

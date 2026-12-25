@@ -1,8 +1,8 @@
 #include <cstdint>
 #include <cstdio>
 
-#include "mmio/AtomicOps.hpp"
 #include "pico/stdlib.h"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Clocks.hpp"
 #include "rp2040/hal/PinPlan.hpp"
@@ -27,7 +27,7 @@ struct NativeUart0Platform {
 static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::board::pico::Uart0>());
 
 int main() {
-  using Uart = rp2040::hal::Uart<mmio::Rp2040AtomicOps, NativeUart0Platform>;
+  using Uart = rp2040::hal::Uart<rp2040::HwAtomicOps, NativeUart0Platform>;
 
   // USB CDC serial console (TinyUSB via pico_enable_stdio_usb)
   stdio_init_all();

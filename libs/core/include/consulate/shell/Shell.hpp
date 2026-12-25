@@ -20,8 +20,8 @@
 // U-Boot-style interactive shell for a serial console: line editing, history, tab completion, quoting, environment
 // variables, nested commands and generated help. Zero heap, no exceptions, no printf.
 //
-//   struct consulate::io::DefaultSource { using type = rp2040::usb::UsbSerial; };
-//   struct consulate::io::DefaultSink { using type = rp2040::usb::UsbSerial; };
+//   struct consulate::io::DefaultSource { using type = MySerial; };
+//   struct consulate::io::DefaultSink { using type = MySerial; };
 //
 //   auto commands = shell::TupleRegistry{shell::Command{"led", "control the LED", "<on|off>", 1, 1, led_handler}};
 //   auto section = shell::SectionRegistry{};              // optional: `constexpr` nodes in the consulate_cmds section

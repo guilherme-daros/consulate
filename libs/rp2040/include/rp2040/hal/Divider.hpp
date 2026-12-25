@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <type_traits>
 
-#include "mmio/AtomicOps.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/regs/svd/Sio.hpp"
 
@@ -34,13 +34,13 @@ struct NoWait {
 };
 }  // namespace divider_detail
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 class Divider {
  public:
   using SioRegs = regs::svd::Sio<AtomicOps>;
 
   Divider() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : sio_(regs::svd::sio()) {}
   explicit Divider(SioRegs& sio) noexcept : sio_(sio) {}
 

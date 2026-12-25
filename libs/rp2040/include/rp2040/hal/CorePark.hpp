@@ -6,7 +6,7 @@
 #include <optional>
 #include <type_traits>
 
-#include "mmio/AtomicOps.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/hal/Multicore.hpp"
 #include "rp2040/regs/svd/Nvic.hpp"
 #include "rp2040/regs/svd/Ppb.hpp"
@@ -55,7 +55,7 @@ struct DropWord {
 };
 }  // namespace core_park_detail
 
-template <typename Fifo = SioFifo<mmio::Rp2040AtomicOps>, typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename Fifo = SioFifo<rp2040::HwAtomicOps>, typename AtomicOps = rp2040::HwAtomicOps>
 class CorePark {
  public:
   using ScbRegs = regs::svd::Scb<AtomicOps>;
@@ -68,7 +68,7 @@ class CorePark {
   }
 
   CorePark() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : CorePark(Fifo{}, regs::svd::scb()) {}
   CorePark(Fifo fifo, ScbRegs& scb) noexcept : fifo_(fifo), scb_(scb) {}
 

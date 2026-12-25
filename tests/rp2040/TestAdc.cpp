@@ -2,13 +2,14 @@
 
 #include <cstdint>
 
-#include "mmio/AtomicOps.hpp"
+#include "mmio/Ops.hpp"
 #include "mmio/Register.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/hal/Adc.hpp"
 
 namespace {
 
-using SimOps = mmio::SimulatedRp2040AtomicOps;
+using SimOps = mmio::MemoryOps;
 using SimAdcRegs = rp2040::regs::svd::Adc<SimOps>;
 using SimIo = rp2040::regs::svd::IoBank0<SimOps>;
 using SimPads = rp2040::regs::svd::PadsBank0<SimOps>;
@@ -53,7 +54,7 @@ TEST(Rp2040AdcTest, InitAnalogPinDisablesDigitalInputAndPulls) {
 }
 
 TEST(Rp2040AdcTest, MillivoltAndTemperatureConversionsMatchDatasheet) {
-  using HwAdc = rp2040::hal::Adc<mmio::Rp2040AtomicOps>;
+  using HwAdc = rp2040::hal::Adc<rp2040::HwAtomicOps>;
   // Half-scale (2048/4096) at 3300 mV -> 1650 mV
   static_assert(HwAdc::raw_to_millivolts(2048u, 3300u) == 1650u);
   // 0.706 V -> raw ~= 876.3 -> ~27.0 C (270 tenths of °C)

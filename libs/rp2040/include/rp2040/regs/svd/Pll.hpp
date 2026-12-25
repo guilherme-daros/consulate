@@ -6,17 +6,17 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: PLL_SYS
 
 namespace rp2040::regs::svd {
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Pll {
   struct Cs : mmio::Register<Cs, mmio::access::RW, AtomicOps> {
     using Refdiv = mmio::Field<Cs, 0, 6>;
@@ -46,14 +46,14 @@ struct Pll {
 inline constexpr std::uintptr_t kPll0Base = 0x40028000u;
 inline constexpr std::uintptr_t kPll1Base = 0x4002c000u;
 
-inline Pll<mmio::Rp2040AtomicOps>& pll_sys() noexcept {
-  return addr::mmio_at<Pll<mmio::Rp2040AtomicOps>, kPll0Base>();
+inline Pll<rp2040::HwAtomicOps>& pll_sys() noexcept {
+  return addr::mmio_at<Pll<rp2040::HwAtomicOps>, kPll0Base>();
 }
-inline Pll<mmio::Rp2040AtomicOps>& pll_usb() noexcept {
-  return addr::mmio_at<Pll<mmio::Rp2040AtomicOps>, kPll1Base>();
+inline Pll<rp2040::HwAtomicOps>& pll_usb() noexcept {
+  return addr::mmio_at<Pll<rp2040::HwAtomicOps>, kPll1Base>();
 }
 
-using HwPll = Pll<mmio::Rp2040AtomicOps>;
+using HwPll = Pll<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwPll>);
 static_assert(sizeof(HwPll) == 0x0010);
 static_assert(offsetof(HwPll, cs) == 0x0000);

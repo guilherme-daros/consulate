@@ -4,7 +4,8 @@
 #include <cstdint>
 #include <type_traits>
 
-#include "mmio/AtomicOps.hpp"
+#include "mmio/Ops.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/regs/svd/Dma.hpp"
 
 // Move-only RAII RP2040 DMA channel driver built on SVD-generated regs::svd::Dma.
@@ -46,7 +47,7 @@ struct DmaConfig {
   bool sniff = false;  // let DmaSniffer see this channel's data
 };
 
-template <unsigned Channel, typename AtomicOps = mmio::Rp2040AtomicOps>
+template <unsigned Channel, typename AtomicOps = rp2040::HwAtomicOps>
 class DmaChannel {
   static_assert(Channel < kDmaChannelCount, "RP2040 only provides 12 DMA channels (0..11)");
 
@@ -56,7 +57,7 @@ class DmaChannel {
   static constexpr std::uint32_t kMask = std::uint32_t{1} << Channel;
 
   constexpr DmaChannel() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : regs_(&regs::svd::dma()) {}
 
   constexpr explicit DmaChannel(Regs& regs) noexcept : regs_(&regs) {}
@@ -138,7 +139,7 @@ class DmaChannel {
 
   void abort() noexcept {
     regs_->chan_abort.clear_flags_mask(kMask);
-    if constexpr (!std::is_same_v<AtomicOps, mmio::SimulatedRp2040AtomicOps>) {
+    if constexpr (!std::is_same_v<AtomicOps, mmio::MemoryOps>) {
       // CHAN_ABORT can clear while a transfer is still in flight (RP2040-E13), so wait for BUSY as well.
       while ((regs_->chan_abort.read() & kMask) != 0u || is_busy()) {
       }
@@ -234,14 +235,14 @@ class DmaChannel {
 
 // The DMA's one checksum unit: it watches the data of a single channel (whose DmaConfig has `sniff` set) and
 // accumulates into SNIFF_DATA as the transfer runs.
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 class DmaSniffer {
  public:
   using Regs = regs::svd::Dma<AtomicOps>;
   using Ctrl = typename Regs::SniffCtrl;
 
   constexpr DmaSniffer() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : regs_(regs::svd::dma()) {}
 
   constexpr explicit DmaSniffer(Regs& regs) noexcept : regs_(regs) {}

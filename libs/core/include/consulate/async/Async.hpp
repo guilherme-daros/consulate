@@ -3,53 +3,58 @@
 
 #include <array>
 #include <atomic>
+#include <concepts>
 #include <coroutine>
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
 #include <utility>
 
-// Zero-heap-allocation C++23 coroutine runtime & waker-driven WFI executor.
+#include "consulate/port/Cpu.hpp"
+
+// Zero-heap-allocation C++23 coroutine runtime & waker-driven executor.
 //
-// Designed for bare-metal ARM Cortex-M0+ (-nostdlib -fno-exceptions):
+// Designed for bare metal (-nostdlib -fno-exceptions):
 //   - Coroutine frames are allocated out of a fixed-size static slot pool
 //     (StaticFramePool<SlotBytes, MaxSlots, PoolId>) - never calls malloc or global new.
 //     `PoolId` (any structural NTTP, e.g. an enum) keeps pools of otherwise identical shape apart, so two executors
 //     (e.g. one per core) never share allocation state. Use Runtime<...> to keep Task and Executor in sync.
 //   - Event driven: every task owns a TaskHeader (embedded in its coroutine promise). A suspended task is only polled
 //     after something *woke* it: Signal::notify() (callable from an ISR), a Waker, or yield(). Tasks nobody woke are
-//     not touched, and when no task is ready the executor sleeps (WFI) instead of spinning.
-//   - Cortex-M0+ (ARMv6-M) has no atomic read-modify-write instructions, so the run queue and waiter lists are guarded
-//     by a PRIMASK critical section (IrqLock) rather than std::atomic RMW (which would need libatomic).
+//     not touched, and when no task is ready the executor sleeps (your idle hook) instead of spinning.
+//   - Small cores have no atomic read-modify-write instructions, so the run queue and waiter lists are guarded by
+//     masking interrupts (IrqLock) rather than std::atomic RMW (which would need libatomic).
 //   - One executor per core. Waking a task from another *core* is not supported here (route it through an interrupt
 //     into a local Signal); waking from an ISR on the same core is.
 
 namespace consulate::async {
 
-// RAII PRIMASK critical section; nests safely (restores the previous PRIMASK, not "enabled").
+// What the runtime needs from the CPU. The chip library provides `consulate::port::Cpu` in a header at
+// `consulate/port/Cpu.hpp`, somewhere on the include path; without one this header does not compile, rather than run
+// with no protection from interrupts.
+template <typename T>
+concept CpuPort = std::is_trivially_copyable_v<typename T::IrqState> && requires(typename T::IrqState state) {
+  // Mask every interrupt that may wake a task, and return what restore_irqs() needs to undo it.
+  { T::mask_irqs() } noexcept -> std::same_as<typename T::IrqState>;
+  // Back to the state mask_irqs() found, which may be masked already.
+  { T::restore_irqs(state) } noexcept;
+  // Stop for good: an exception escaped a task. Must not return.
+  { T::halt() } noexcept;
+};
+
+static_assert(CpuPort<port::Cpu>);
+
+// RAII critical section against interrupts on this core; nests safely (restores the previous state, not "enabled").
 class IrqLock {
  public:
-  IrqLock() noexcept {
-#if defined(__arm__) || defined(__thumb__)
-    asm volatile("mrs %0, primask\n\tcpsid i" : "=r"(saved_)::"memory");
-#else
-    std::atomic_signal_fence(std::memory_order_seq_cst);
-#endif
-  }
-
-  ~IrqLock() noexcept {
-#if defined(__arm__) || defined(__thumb__)
-    asm volatile("msr primask, %0" ::"r"(saved_) : "memory");
-#else
-    std::atomic_signal_fence(std::memory_order_seq_cst);
-#endif
-  }
+  IrqLock() noexcept : saved_(port::Cpu::mask_irqs()) {}
+  ~IrqLock() noexcept { port::Cpu::restore_irqs(saved_); }
 
   IrqLock(const IrqLock&) = delete;
   IrqLock& operator=(const IrqLock&) = delete;
 
  private:
-  [[maybe_unused]] std::uint32_t saved_ = 0u;
+  port::Cpu::IrqState saved_;
 };
 
 // Pool memory is touched from thread context only (coroutine creation/destruction), never from an ISR.
@@ -455,13 +460,7 @@ class StaticTask {
     std::suspend_always final_suspend() const noexcept { return {}; }
     void return_void() const noexcept {}
 
-    void unhandled_exception() const noexcept {
-#if defined(__arm__) || defined(__thumb__)
-      while (true) {
-        asm volatile("bkpt #0");
-      }
-#endif
-    }
+    void unhandled_exception() const noexcept { port::Cpu::halt(); }
 
     static void* operator new(std::size_t n) noexcept { return Pool::allocate(n); }
     static void operator delete(void* ptr, std::size_t) noexcept { Pool::deallocate(ptr); }
@@ -586,9 +585,9 @@ class Executor {
     run_until_complete([] {});
   }
 
-  // `on_idle` runs only when no task is ready, with interrupts masked (PRIMASK), so a wake can never slip between
-  // the check and the sleep. On Cortex-M it should be `asm volatile("wfi")`: WFI still wakes on a pending interrupt
-  // while PRIMASK is set, and the interrupt is taken right after the lock is released.
+  // `on_idle` runs only when no task is ready, with interrupts masked, so a wake can never slip between
+  // the check and the sleep. It should sleep until an interrupt is pending, and must wake for one even though they are
+  // masked; the interrupt is then taken right after the lock is released.
   template <typename IdleFn>
   [[noreturn]] void run_forever(IdleFn&& on_idle) noexcept {
     while (true) {

@@ -21,7 +21,7 @@
 //     accumulate as drift.
 //   - No bursts: if the loop stalled for more than one period, the deadline resynchronizes to `now + period`
 //     instead of firing on every pass until it catches up.
-//   - Uses no division, so it stays cheap on Cortex-M0+ (no 64-bit software divide).
+//   - Uses no division, so it stays cheap on small cores (no 64-bit software divide).
 
 namespace consulate::time {
 

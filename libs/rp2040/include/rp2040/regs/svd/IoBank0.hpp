@@ -6,10 +6,10 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/regs/types/IoBank0.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
@@ -17,7 +17,7 @@
 
 namespace rp2040::regs::svd {
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct IoBank0 : rp2040::regs::IoIrqCtrlAccess<IoBank0<AtomicOps>, AtomicOps> {
   struct PinRegs {
     struct Status : mmio::Register<Status, mmio::access::RO, AtomicOps> {
@@ -59,11 +59,11 @@ struct IoBank0 : rp2040::regs::IoIrqCtrlAccess<IoBank0<AtomicOps>, AtomicOps> {
 };
 
 inline constexpr std::uintptr_t kIoBank0Base = 0x40014000u;
-inline IoBank0<mmio::Rp2040AtomicOps>& io_bank0() noexcept {
-  return addr::mmio_at<IoBank0<mmio::Rp2040AtomicOps>, kIoBank0Base>();
+inline IoBank0<rp2040::HwAtomicOps>& io_bank0() noexcept {
+  return addr::mmio_at<IoBank0<rp2040::HwAtomicOps>, kIoBank0Base>();
 }
 
-using HwIoBank0 = IoBank0<mmio::Rp2040AtomicOps>;
+using HwIoBank0 = IoBank0<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwIoBank0>);
 static_assert(sizeof(HwIoBank0) == 0x0190);
 static_assert(offsetof(HwIoBank0, io) == 0x0000);

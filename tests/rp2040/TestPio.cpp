@@ -3,13 +3,13 @@
 #include <array>
 #include <cstdint>
 
-#include "mmio/AtomicOps.hpp"
 #include "mmio/ExpectTrap.hpp"
+#include "mmio/Ops.hpp"
 #include "rp2040/hal/Pio.hpp"
 
 namespace {
 
-using SimOps = mmio::SimulatedRp2040AtomicOps;
+using SimOps = mmio::MemoryOps;
 using SimPio = rp2040::regs::svd::Pio<SimOps>;
 
 template <typename Reg>

@@ -6,10 +6,10 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/regs/types/Clocks.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
@@ -17,7 +17,7 @@
 
 namespace rp2040::regs::svd {
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Clocks : rp2040::regs::ClockSliceAccess<Clocks<AtomicOps>, AtomicOps> {
   struct ClockSlice {
     struct Ctrl : mmio::Register<Ctrl, mmio::access::RW, AtomicOps> {
@@ -280,11 +280,11 @@ struct Clocks : rp2040::regs::ClockSliceAccess<Clocks<AtomicOps>, AtomicOps> {
 };
 
 inline constexpr std::uintptr_t kClocksBase = 0x40008000u;
-inline Clocks<mmio::Rp2040AtomicOps>& clocks() noexcept {
-  return addr::mmio_at<Clocks<mmio::Rp2040AtomicOps>, kClocksBase>();
+inline Clocks<rp2040::HwAtomicOps>& clocks() noexcept {
+  return addr::mmio_at<Clocks<rp2040::HwAtomicOps>, kClocksBase>();
 }
 
-using HwClocks = Clocks<mmio::Rp2040AtomicOps>;
+using HwClocks = Clocks<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwClocks>);
 static_assert(sizeof(HwClocks) == 0x00c8);
 static_assert(offsetof(HwClocks, clk) == 0x0000);

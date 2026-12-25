@@ -7,7 +7,7 @@
 #include <type_traits>
 #include <utility>
 
-#include "mmio/AtomicOps.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/PinMap.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/I2c.hpp"
@@ -25,7 +25,7 @@
 
 namespace rp2040::hal {
 
-template <unsigned Index, unsigned SdaPin, unsigned SclPin, typename AtomicOps = mmio::Rp2040AtomicOps>
+template <unsigned Index, unsigned SdaPin, unsigned SclPin, typename AtomicOps = rp2040::HwAtomicOps>
 class NativeI2c : public I2c<Index, AtomicOps> {
   static_assert(pinmap::is_i2c_sda(SdaPin, Index),
                 "SdaPin is not an SDA pin of this I2C block (I2C0: GP0/4/8/..., I2C1: GP2/6/10/...)");
@@ -38,7 +38,7 @@ class NativeI2c : public I2c<Index, AtomicOps> {
   static constexpr auto kPins = std::array{SdaPin, SclPin};  // for PinPlan.hpp
 
   NativeI2c() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : Base(), sda_(), scl_() {}
 
   NativeI2c(typename Base::Regs& regs, GpioPin<SdaPin, AtomicOps> sda, GpioPin<SclPin, AtomicOps> scl) noexcept

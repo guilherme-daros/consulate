@@ -7,7 +7,7 @@
 #include <type_traits>
 
 #include "drivers/Concepts.hpp"
-#include "mmio/AtomicOps.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/PinMap.hpp"
 #include "rp2040/regs/svd/IoBank0.hpp"
 #include "rp2040/regs/svd/PadsBank0.hpp"
@@ -78,7 +78,7 @@ struct PinStatus {
 
 // Compile-time checked RP2040 Bank 0 GPIO pin driver (GPIO 0..29).
 // Satisfies drivers::OutputPin and drivers::InputPin.
-template <unsigned PinNum, typename AtomicOps = mmio::Rp2040AtomicOps>
+template <unsigned PinNum, typename AtomicOps = rp2040::HwAtomicOps>
 class GpioPin {
   static_assert(PinNum < regs::kNumBank0Gpios, "RP2040 Bank 0 only supports GPIO pins 0..29!");
 
@@ -95,7 +95,7 @@ class GpioPin {
   static constexpr unsigned kIrqShift = (PinNum % 8u) * 4u;
 
   GpioPin() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : io_(regs::svd::io_bank0()), pads_(regs::svd::pads_bank0()), sio_(regs::svd::sio()) {}
 
   GpioPin(IoRegs& io, PadsRegs& pads, SioRegs& sio_regs) noexcept : io_(io), pads_(pads), sio_(sio_regs) {}
@@ -356,7 +356,7 @@ class GpioPin {
 
 // Bank-wide / multi-pin atomic GPIO controller (mirrors pico-sdk *_masked APIs,
 // bank voltage selection, and core-aware GPIO IRQ dispatching).
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 class GpioPort {
  public:
   using IoRegs = regs::svd::IoBank0<AtomicOps>;
@@ -364,7 +364,7 @@ class GpioPort {
   using SioRegs = regs::svd::Sio<AtomicOps>;
 
   GpioPort() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : io_(regs::svd::io_bank0()), pads_(regs::svd::pads_bank0()), sio_(regs::svd::sio()) {}
 
   GpioPort(IoRegs& io, PadsRegs& pads, SioRegs& sio_regs) noexcept : io_(io), pads_(pads), sio_(sio_regs) {}

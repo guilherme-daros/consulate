@@ -33,7 +33,7 @@
 //     only "j" registered, 'J' also runs it (Caps Lock is harmless), while registering both "j" and "J" gives two
 //     distinct commands. Every other key matches exactly.
 //   - The help line is generated from the table, so it can never drift from the real key bindings.
-//   - Works with any byte source exposing `std::optional<std::uint8_t> read_byte()` (e.g. rp2040::usb::UsbSerial).
+//   - Works with any byte source exposing `std::optional<std::uint8_t> read_byte()`.
 
 namespace consulate::io {
 
@@ -94,7 +94,7 @@ concept ByteSource = requires(Source& source) {
 
 // Compile-time default input, mirroring `consulate::io::DefaultSink`. Define it once per firmware image:
 //
-//   struct consulate::io::DefaultSource { using type = rp2040::usb::UsbSerial; };
+//   struct consulate::io::DefaultSource { using type = MySerial; };
 //
 // The target must provide a static `std::optional<std::uint8_t> read_byte()`. It is used by the argument-less
 // `CommandTable::poll()` overloads. Like DefaultSink, `DefaultSource` may also derive from / be the target itself.

@@ -6,17 +6,17 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: PIO0 (Programmable IO block)
 
 namespace rp2040::regs::svd {
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Pio {
   struct Ctrl : mmio::Register<Ctrl, mmio::access::RW, AtomicOps> {
     using SmEnable = mmio::Field<Ctrl, 0, 4>;
@@ -539,16 +539,16 @@ inline constexpr std::uintptr_t kPio0Base = 0x50200000u;
 inline constexpr std::uintptr_t kPio1Base = 0x50300000u;
 
 template <unsigned Index>
-inline Pio<mmio::Rp2040AtomicOps>& pio() noexcept {
+inline Pio<rp2040::HwAtomicOps>& pio() noexcept {
   static_assert(Index < 2u, "Invalid Pio instance index");
   if constexpr (Index == 0u) {
-    return addr::mmio_at<Pio<mmio::Rp2040AtomicOps>, kPio0Base>();
+    return addr::mmio_at<Pio<rp2040::HwAtomicOps>, kPio0Base>();
   } else if constexpr (Index == 1u) {
-    return addr::mmio_at<Pio<mmio::Rp2040AtomicOps>, kPio1Base>();
+    return addr::mmio_at<Pio<rp2040::HwAtomicOps>, kPio1Base>();
   }
 }
 
-using HwPio = Pio<mmio::Rp2040AtomicOps>;
+using HwPio = Pio<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwPio>);
 static_assert(sizeof(HwPio) == 0x0144);
 static_assert(offsetof(HwPio, ctrl) == 0x0000);

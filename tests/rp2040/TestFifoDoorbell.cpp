@@ -176,7 +176,7 @@ TEST(Rp2040FifoDoorbellTest, BothCoresCanWaitAndRingEachOther) {
 
 namespace {
 
-using SimOps = mmio::SimulatedRp2040AtomicOps;
+using SimOps = mmio::MemoryOps;
 using Park = rp2040::hal::CorePark<FakeFifo, SimOps>;
 constexpr std::uint32_t kDeep = 1u << 2;  // SCB.SCR.SLEEPDEEP
 

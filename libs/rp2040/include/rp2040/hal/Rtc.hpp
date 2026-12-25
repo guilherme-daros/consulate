@@ -6,7 +6,7 @@
 #include <optional>
 #include <type_traits>
 
-#include "mmio/AtomicOps.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/regs/svd/Rtc.hpp"
 #include "rp2040/regs/types/Resets.hpp"
@@ -93,14 +93,14 @@ struct NoOpRtcWait {
 
 }  // namespace rtc_detail
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 class Rtc {
  public:
   using Regs = regs::svd::Rtc<AtomicOps>;
   using ResetsRegs = regs::svd::Resets<AtomicOps>;
 
   constexpr Rtc() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : regs_(regs::svd::rtc()), resets_(regs::svd::resets()) {}
 
   constexpr Rtc(Regs& regs, ResetsRegs& resets) noexcept : regs_(regs), resets_(resets) {}

@@ -6,17 +6,17 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: VREG_AND_CHIP_RESET (control and status for on-chip voltage regulator and chip level reset subsystem)
 
 namespace rp2040::regs::svd {
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct VregAndChipReset {
   struct Vreg : mmio::Register<Vreg, mmio::access::RW, AtomicOps> {
     using En = mmio::FlagField<Vreg, 0>;
@@ -41,11 +41,11 @@ struct VregAndChipReset {
 };
 
 inline constexpr std::uintptr_t kVregAndChipResetBase = 0x40064000u;
-inline VregAndChipReset<mmio::Rp2040AtomicOps>& vregandchipreset() noexcept {
-  return addr::mmio_at<VregAndChipReset<mmio::Rp2040AtomicOps>, kVregAndChipResetBase>();
+inline VregAndChipReset<rp2040::HwAtomicOps>& vregandchipreset() noexcept {
+  return addr::mmio_at<VregAndChipReset<rp2040::HwAtomicOps>, kVregAndChipResetBase>();
 }
 
-using HwVregAndChipReset = VregAndChipReset<mmio::Rp2040AtomicOps>;
+using HwVregAndChipReset = VregAndChipReset<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwVregAndChipReset>);
 static_assert(sizeof(HwVregAndChipReset) == 0x000c);
 static_assert(offsetof(HwVregAndChipReset, vreg) == 0x0000);

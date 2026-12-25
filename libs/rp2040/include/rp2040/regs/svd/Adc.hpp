@@ -6,10 +6,10 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/regs/types/Adc.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
@@ -17,7 +17,7 @@
 
 namespace rp2040::regs::svd {
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Adc {
   struct Cs : mmio::Register<Cs, mmio::access::RW, AtomicOps> {
     using En = mmio::FlagField<Cs, 0>;
@@ -78,11 +78,11 @@ struct Adc {
 };
 
 inline constexpr std::uintptr_t kAdcBase = 0x4004c000u;
-inline Adc<mmio::Rp2040AtomicOps>& adc() noexcept {
-  return addr::mmio_at<Adc<mmio::Rp2040AtomicOps>, kAdcBase>();
+inline Adc<rp2040::HwAtomicOps>& adc() noexcept {
+  return addr::mmio_at<Adc<rp2040::HwAtomicOps>, kAdcBase>();
 }
 
-using HwAdc = Adc<mmio::Rp2040AtomicOps>;
+using HwAdc = Adc<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwAdc>);
 static_assert(sizeof(HwAdc) == 0x0024);
 static_assert(offsetof(HwAdc, cs) == 0x0000);

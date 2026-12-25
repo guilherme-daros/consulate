@@ -3,7 +3,7 @@
 #include <chrono>
 #include <cstdint>
 
-#include "mmio/AtomicOps.hpp"
+#include "mmio/Ops.hpp"
 #include "rp2040/hal/Rtc.hpp"
 #include "rp2040/hal/Watchdog.hpp"
 #include "rp2040/regs/types/Resets.hpp"
@@ -11,7 +11,7 @@
 namespace {
 
 using namespace std::chrono_literals;
-using SimOps = mmio::SimulatedRp2040AtomicOps;
+using SimOps = mmio::MemoryOps;
 using SimWatchdogRegs = rp2040::regs::svd::Watchdog<SimOps>;
 using SimPsmRegs = rp2040::regs::svd::Psm<SimOps>;
 using SimRtcRegs = rp2040::regs::svd::Rtc<SimOps>;

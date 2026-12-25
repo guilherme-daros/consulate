@@ -7,8 +7,8 @@
 #include <type_traits>
 
 #include "drivers/Concepts.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/regs/svd/Timer.hpp"
 
 namespace rp2040::hal {
@@ -20,13 +20,13 @@ struct NoOpWait {
 }  // namespace detail
 
 // RP2040 1 us Hardware Timer driver with std::chrono support.
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 class Timer {
  public:
   using Regs = regs::svd::Timer<AtomicOps>;
 
   Timer() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : regs_(regs::svd::timer()) {}
 
   explicit Timer(Regs& regs) noexcept : regs_(regs) {}
@@ -178,7 +178,7 @@ class Timer {
   Regs& regs_;
 };
 
-static_assert(drivers::DelayTimer<Timer<mmio::Rp2040AtomicOps>>);
+static_assert(drivers::DelayTimer<Timer<rp2040::HwAtomicOps>>);
 
 // std::chrono TrivialClock backed directly by RP2040's 1 us hardware timer.
 struct SteadyClock {
@@ -189,7 +189,7 @@ struct SteadyClock {
   static constexpr bool is_steady = true;
 
   static time_point now() noexcept {
-    const Timer<mmio::Rp2040AtomicOps> t;
+    const Timer<rp2040::HwAtomicOps> t;
     return time_point{duration{static_cast<rep>(t.now_us())}};
   }
 };

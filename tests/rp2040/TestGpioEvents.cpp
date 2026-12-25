@@ -4,14 +4,14 @@
 #include <vector>
 
 #include "consulate/async/Async.hpp"
-#include "mmio/AtomicOps.hpp"
+#include "mmio/Ops.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/GpioEvents.hpp"
 
 namespace {
 
-using SimOps = mmio::SimulatedRp2040AtomicOps;
+using SimOps = mmio::MemoryOps;
 using SimIo = rp2040::regs::svd::IoBank0<SimOps>;
 using SimPads = rp2040::regs::svd::PadsBank0<SimOps>;
 using SimSio = rp2040::regs::svd::Sio<SimOps>;

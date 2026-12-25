@@ -6,17 +6,17 @@
 #include <cstring>
 #include <vector>
 
-#include "mmio/AtomicOps.hpp"
+#include "mmio/Ops.hpp"
 #include "rp2040/hal/UsbHost.hpp"
 #include "rp2040/regs/types/Resets.hpp"
 #include "rp2040/usb/HidProtocol.hpp"
 
 namespace {
 
-using HostUsbRegs = rp2040::regs::svd::Usb<mmio::SimulatedRp2040AtomicOps>;
-using HostResetsRegs = rp2040::regs::svd::Resets<mmio::SimulatedRp2040AtomicOps>;
-using HostSysinfoRegs = rp2040::regs::svd::Sysinfo<mmio::SimulatedRp2040AtomicOps>;
-using HostController = rp2040::hal::UsbHostController<mmio::SimulatedRp2040AtomicOps>;
+using HostUsbRegs = rp2040::regs::svd::Usb<mmio::MemoryOps>;
+using HostResetsRegs = rp2040::regs::svd::Resets<mmio::MemoryOps>;
+using HostSysinfoRegs = rp2040::regs::svd::Sysinfo<mmio::MemoryOps>;
+using HostController = rp2040::hal::UsbHostController<mmio::MemoryOps>;
 
 // Helper to write to read-only simulated registers (INTS, CHIP_ID, RESET_DONE, SOF_RD, SIE_STATUS) in host tests.
 template <typename RegT>

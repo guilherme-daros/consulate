@@ -7,7 +7,7 @@
 
 namespace {
 
-using SimOps = mmio::SimulatedRp2040AtomicOps;
+using SimOps = mmio::MemoryOps;
 using Sio = rp2040::regs::svd::Sio<SimOps>;
 constexpr std::uint32_t kReady = 1u;
 

@@ -1,43 +1,78 @@
-#include "mmio/AtomicOps.hpp"
-#include "rp2040/regs/svd/Uart.hpp"
+#include <cstddef>
+#include <cstdint>
+
+#include "mmio/Access.hpp"
+#include "mmio/Field.hpp"
+#include "mmio/Ops.hpp"
+#include "mmio/Register.hpp"
 
 // Negative compilation test harness invoked by CTest with -DTEST_FAIL_*.
+namespace {
+
+enum class Length : std::uint32_t { Seven = 2u, Eight = 3u };
+
+struct Config : mmio::Register<Config, mmio::access::RW, mmio::MemoryOps> {
+  using Len = mmio::EnumField<Config, 5, 2, Length>;
+};
+struct Control : mmio::Register<Control, mmio::access::RW, mmio::MemoryOps> {
+  using Enable = mmio::FlagField<Control, 0>;
+};
+struct Status : mmio::Register<Status, mmio::access::RO, mmio::MemoryOps> {
+  using Empty = mmio::FlagField<Status, 7>;
+};
+struct Data : mmio::Register<Data, mmio::access::Fifo, mmio::MemoryOps> {
+  using Byte = mmio::Field<Data, 0, 8>;
+};
+struct Clear : mmio::Register<Clear, mmio::access::W1C, mmio::MemoryOps> {
+  using Rx = mmio::FlagField<Clear, 4>;
+};
+
 #ifdef TEST_FAIL_WIDE_STORAGE
-struct Wide : mmio::Register<Wide, mmio::access::RW, mmio::SimulatedRp2040AtomicOps, std::uint64_t> {};
+struct Wide : mmio::Register<Wide, mmio::access::RW, mmio::MemoryOps, std::uint64_t> {};
 Wide g_wide;
 #endif
 #ifdef TEST_FAIL_WIDE_ENUM
 enum class WideEnum : std::uint64_t { One = 1u };
-struct Narrow : mmio::Register<Narrow, mmio::access::RW, mmio::SimulatedRp2040AtomicOps> {
+struct Narrow : mmio::Register<Narrow, mmio::access::RW, mmio::MemoryOps> {
   using Mode = mmio::EnumField<Narrow, 0, 2, WideEnum>;
 };
 constexpr auto kWideEnumMask = Narrow::Mode::raw_mask;
 #endif
+#ifdef TEST_FAIL_INCOMPLETE_OPS
+struct NoOps {
+  static constexpr std::size_t kMaxAccessBytes = 4u;
+};
+struct Unreachable : mmio::Register<Unreachable, mmio::access::RW, NoOps> {};
+Unreachable g_unreachable;
+#endif
+
+}  // namespace
 
 void compile_fail_cases() {
-  using UartRegs = rp2040::regs::svd::Uart<mmio::SimulatedRp2040AtomicOps>;
-  UartRegs regs{};
+  [[maybe_unused]] Config config{};
+  [[maybe_unused]] Status status{};
+  [[maybe_unused]] Data data{};
+  [[maybe_unused]] Clear clear{};
 
 #ifdef TEST_FAIL_CROSS_REGISTER
-  regs.lcr_h.modify(UartRegs::Cr::Uarten::enable());
+  config.modify(Control::Enable::enable());
 #endif
 #ifdef TEST_FAIL_WRITE_RO
-  regs.fr.write(UartRegs::Fr::Txfe::enable());
+  status.write(Status::Empty::enable());
 #endif
 #ifdef TEST_FAIL_READ_W1C
-  (void)regs.icr.read();
+  (void)clear.read();
 #endif
 #ifdef TEST_FAIL_MODIFY_W1C
-  regs.icr.modify(UartRegs::Icr::Rxic::enable());
+  clear.modify(Clear::Rx::enable());
 #endif
 #ifdef TEST_FAIL_MODIFY_FIFO
-  regs.dr.modify(UartRegs::Dr::Data::value('B'));
+  data.modify(Data::Byte::value('B'));
 #endif
 #ifdef TEST_FAIL_OVERLAPPING_FIELDS
-  regs.lcr_h.modify(UartRegs::LcrH::Wlen::value(rp2040::regs::WordLength::Bits8),
-                    UartRegs::LcrH::Wlen::value(rp2040::regs::WordLength::Bits7));
+  config.modify(Config::Len::value(Length::Eight), Config::Len::value(Length::Seven));
 #endif
 #ifdef TEST_FAIL_SET_MULTIBIT
-  regs.lcr_h.set<UartRegs::LcrH::Wlen>();
+  config.set<Config::Len>();
 #endif
 }

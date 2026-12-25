@@ -4,7 +4,7 @@
 #include <utility>
 #include <vector>
 
-#include "mmio/AtomicOps.hpp"
+#include "mmio/Ops.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/PinMap.hpp"
 #include "rp2040/board/Pico.hpp"
@@ -12,7 +12,7 @@
 
 namespace {
 
-using SimOps = mmio::SimulatedRp2040AtomicOps;
+using SimOps = mmio::MemoryOps;
 using SimIo = rp2040::regs::svd::IoBank0<SimOps>;
 using SimPads = rp2040::regs::svd::PadsBank0<SimOps>;
 using SimSio = rp2040::regs::svd::Sio<SimOps>;

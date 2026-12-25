@@ -34,9 +34,9 @@
 //     a misaligned section whose size happens to be a multiple of `sizeof(Node)` is not detected).
 //   - `used` stops the compiler discarding the object, which nothing refers to and which has internal linkage. It does
 //     NOT make the linker keep the section: under `--gc-sections` that is done by `KEEP(*(consulate_cmds))` in the
-//     RP2040 linker scripts, and on a host by GNU ld's default of keeping a section that a `__start_` symbol refers
+//     firmware's linker script, and on a host by GNU ld's default of keeping a section that a `__start_` symbol refers
 //     to. A host link with `-Wl,-z,start-stop-gc` (and probably lld) would drop the section and leave the registry
-//     empty; `gnu::retain` fixes that where the compiler supports it, but arm-none-eabi-gcc 14 does not, so it is
+//     empty; `gnu::retain` fixes that where the compiler supports it, but some bare-metal toolchains lack it, so it is
 //     not part of the recipe.
 // Declare every node `constexpr`. On firmware that places them in read-only flash; a position-independent host
 // executable may still put the section in a writable segment because the nodes contain relocated pointers, which is
@@ -44,8 +44,8 @@
 // `min_args <= max_args` is not checked.
 //
 // The registry reads the `__start_consulate_cmds` / `__stop_consulate_cmds` symbols. GNU ld and lld define them
-// automatically for a section whose name is a valid C identifier; bare-metal linker scripts must provide them (see
-// `libs/rp2040/boot/rp2040_app.ld`). When no command was declared the symbols are absent, and the registry is empty.
+// automatically for a section whose name is a valid C identifier; bare-metal linker scripts must provide them. When no
+// command was declared the symbols are absent, and the registry is empty.
 //
 // Section order is link order, so do not rely on the order commands are listed in.
 

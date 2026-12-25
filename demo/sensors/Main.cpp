@@ -53,7 +53,7 @@ constexpr auto kTransferTimeoutUs = std::uint64_t{20'000u};
 // A slave that was cut off mid-byte can keep SDA low until it sees enough clocks to finish that byte. Nine SCL pulses
 // (the I2C bus-clear procedure) let it go; SCL is driven open-drain style (low, or released to the pull-up).
 void clear_stuck_bus(auto& sda, auto& scl) noexcept {
-  const auto timer = rp2040::hal::Timer<mmio::Rp2040AtomicOps>{};
+  const auto timer = rp2040::hal::Timer<rp2040::HwAtomicOps>{};
   sda.init_input(rp2040::hal::Pull::Up);
   scl.init_input(rp2040::hal::Pull::Up);
   timer.busy_wait_us(10u);
@@ -78,7 +78,7 @@ void reset_i2c0(rp2040::board::pico::I2c0& i2c0) noexcept {
 // Keeps USB CDC polling alive during transfers and recovers I2C0 on Timeout.
 class BoundedI2c0Bus {
  public:
-  BoundedI2c0Bus(rp2040::board::pico::I2c0& i2c0, const rp2040::hal::Timer<mmio::Rp2040AtomicOps>& timer,
+  BoundedI2c0Bus(rp2040::board::pico::I2c0& i2c0, const rp2040::hal::Timer<rp2040::HwAtomicOps>& timer,
                  rp2040::usb::UsbSerial& usb) noexcept
       : i2c0_(i2c0), timer_(timer), usb_(usb) {}
 
@@ -124,7 +124,7 @@ class BoundedI2c0Bus {
 
  private:
   rp2040::board::pico::I2c0& i2c0_;
-  const rp2040::hal::Timer<mmio::Rp2040AtomicOps>& timer_;
+  const rp2040::hal::Timer<rp2040::HwAtomicOps>& timer_;
   rp2040::usb::UsbSerial& usb_;
 };
 

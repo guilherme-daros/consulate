@@ -2,7 +2,7 @@
 """Generate consulate::mmio C++23 register map headers from a CMSIS-SVD file (e.g. RP2040.svd).
 
 Features:
-  - Emits standard-layout `template <typename AtomicOps = mmio::Rp2040AtomicOps>` register structs
+  - Emits standard-layout `template <typename AtomicOps = rp2040::HwAtomicOps>` register structs
     with exact gap padding, `sizeof`, and `offsetof` `static_assert` verification.
   - Infers `mmio::access::{RO, WO, RW, Fifo, W1C, RW1C}` from SVD field access,
     `modifiedWriteValues="oneToClear"`, `readAction="modify"`, and non-APB bus addresses
@@ -558,7 +558,7 @@ def has_field(items: list[Item], path: list[str]) -> bool:
 
 def emit_header(struct_name: str, base_periph: SvdPeripheral, instances: list[SvdPeripheral], spec: dict) -> str:
     guard = f"CONSULATE_RP2040_REGS_SVD_{struct_name.upper()}_HPP"
-    includes = ["mmio/Access.hpp", "mmio/AtomicOps.hpp", "mmio/Field.hpp", "mmio/Register.hpp",
+    includes = ["mmio/Access.hpp", "rp2040/AtomicOps.hpp", "mmio/Field.hpp", "mmio/Register.hpp",
                 "rp2040/AddressMap.hpp", *spec.get("includes", [])]
     check_spec(struct_name, spec)
     bad_modes = sorted(set(spec.get("access", {}).values()) - ACCESS_MODES)
@@ -613,7 +613,7 @@ def emit_header(struct_name: str, base_periph: SvdPeripheral, instances: list[Sv
         "namespace rp2040::regs::svd {",
         "",
         *emitter.enum_decls,
-        "template <typename AtomicOps = mmio::Rp2040AtomicOps>",
+        "template <typename AtomicOps = rp2040::HwAtomicOps>",
     ]
     mixin = spec.get("mixin")
     base = f" : {mixin}<{struct_name}<AtomicOps>, AtomicOps>" if mixin else ""
@@ -625,8 +625,8 @@ def emit_header(struct_name: str, base_periph: SvdPeripheral, instances: list[Sv
     fn_name = spec.get("accessor", to_snake(struct_name))
     if len(instances) == 1:
         lines.append(f"inline constexpr std::uintptr_t k{struct_name}Base = 0x{instances[0].base_address:08x}u;")
-        lines.append(f"inline {struct_name}<mmio::Rp2040AtomicOps>& {fn_name}() noexcept {{")
-        lines.append(f"  return addr::mmio_at<{struct_name}<mmio::Rp2040AtomicOps>, k{struct_name}Base>();")
+        lines.append(f"inline {struct_name}<rp2040::HwAtomicOps>& {fn_name}() noexcept {{")
+        lines.append(f"  return addr::mmio_at<{struct_name}<rp2040::HwAtomicOps>, k{struct_name}Base>();")
         lines.append("}")
     else:
         for idx, inst in enumerate(instances):
@@ -634,24 +634,24 @@ def emit_header(struct_name: str, base_periph: SvdPeripheral, instances: list[Sv
         lines.append("")
         if "accessors" in spec:
             for idx, accessor in enumerate(spec["accessors"]):
-                lines.append(f"inline {struct_name}<mmio::Rp2040AtomicOps>& {accessor}() noexcept {{")
-                lines.append(f"  return addr::mmio_at<{struct_name}<mmio::Rp2040AtomicOps>, k{struct_name}{idx}Base>();")
+                lines.append(f"inline {struct_name}<rp2040::HwAtomicOps>& {accessor}() noexcept {{")
+                lines.append(f"  return addr::mmio_at<{struct_name}<rp2040::HwAtomicOps>, k{struct_name}{idx}Base>();")
                 lines.append("}")
         else:
             lines.append("template <unsigned Index>")
-            lines.append(f"inline {struct_name}<mmio::Rp2040AtomicOps>& {fn_name}() noexcept {{")
+            lines.append(f"inline {struct_name}<rp2040::HwAtomicOps>& {fn_name}() noexcept {{")
             lines.append(f'  static_assert(Index < {len(instances)}u, "Invalid {struct_name} instance index");')
             for idx in range(len(instances)):
                 keyword = "if constexpr" if idx == 0 else "} else if constexpr"
                 lines.append(f"  {keyword} (Index == {idx}u) {{")
                 lines.append(
-                    f"    return addr::mmio_at<{struct_name}<mmio::Rp2040AtomicOps>, k{struct_name}{idx}Base>();")
+                    f"    return addr::mmio_at<{struct_name}<rp2040::HwAtomicOps>, k{struct_name}{idx}Base>();")
             lines.append("  }")
             lines.append("}")
 
     total = max(i.offset + i.size for i in items)
     lines.append("")
-    lines.append(f"using {hw} = {struct_name}<mmio::Rp2040AtomicOps>;")
+    lines.append(f"using {hw} = {struct_name}<rp2040::HwAtomicOps>;")
     lines.append(f"static_assert(std::is_standard_layout_v<{hw}>);")
     lines.append(f"static_assert(sizeof({hw}) == 0x{total:04x});")
     lines.extend(member_asserts(hw, items))

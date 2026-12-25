@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <type_traits>
 
-#include "mmio/AtomicOps.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/hal/Clocks.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/Rtc.hpp"
@@ -46,8 +46,8 @@ struct SleepClocks {
 };
 
 namespace low_power_detail {
-using SleepEn0 = regs::svd::Clocks<mmio::Rp2040AtomicOps>::SleepEn0;
-using SleepEn1 = regs::svd::Clocks<mmio::Rp2040AtomicOps>::SleepEn1;
+using SleepEn0 = regs::svd::Clocks<rp2040::HwAtomicOps>::SleepEn0;
+using SleepEn1 = regs::svd::Clocks<rp2040::HwAtomicOps>::SleepEn1;
 }  // namespace low_power_detail
 
 // RTC alarm interrupt. The RTC needs only its own clock to raise it.
@@ -93,7 +93,7 @@ inline void restore_interrupts([[maybe_unused]] std::uint32_t primask) noexcept 
 
 }  // namespace low_power_detail
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 class LowPower {
  public:
   using ClocksRegs = regs::svd::Clocks<AtomicOps>;
@@ -104,7 +104,7 @@ class LowPower {
   using ScbRegs = regs::svd::Scb<AtomicOps>;
 
   LowPower() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : LowPower(regs::svd::clocks(), regs::svd::xosc(), regs::svd::pll_sys(), regs::svd::pll_usb(),
                  regs::svd::watchdog(), regs::svd::resets(), regs::svd::scb()) {}
 

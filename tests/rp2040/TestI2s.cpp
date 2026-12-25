@@ -3,13 +3,13 @@
 #include <array>
 #include <cstdint>
 
-#include "mmio/AtomicOps.hpp"
+#include "mmio/Ops.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/hal/I2s.hpp"
 
 namespace {
 
-using SimOps = mmio::SimulatedRp2040AtomicOps;
+using SimOps = mmio::MemoryOps;
 using rp2040::hal::I2sDirection;
 using Audio = rp2040::hal::I2s<0, 0, 20, 21, 2, 4, SimOps>;
 

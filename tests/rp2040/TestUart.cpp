@@ -4,7 +4,7 @@
 #include <functional>
 #include <type_traits>
 
-#include "mmio/AtomicOps.hpp"
+#include "mmio/Ops.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/hal/NativeUart.hpp"
 #include "rp2040/hal/Uart.hpp"
@@ -14,8 +14,8 @@
 
 namespace {
 
-using UartRegs = rp2040::regs::svd::Uart<mmio::SimulatedRp2040AtomicOps>;
-using Uart = rp2040::hal::Uart<mmio::SimulatedRp2040AtomicOps, test_support::SimulatedPlatform>;
+using UartRegs = rp2040::regs::svd::Uart<mmio::MemoryOps>;
+using Uart = rp2040::hal::Uart<mmio::MemoryOps, test_support::SimulatedPlatform>;
 
 }  // namespace
 
@@ -111,7 +111,7 @@ TEST(Rp2040UartDriverTest, BlockingTxAndRxFrameErrorDecoding) {
 
 namespace {
 
-using SimOps = mmio::SimulatedRp2040AtomicOps;
+using SimOps = mmio::MemoryOps;
 
 struct Uart1Platform : test_support::SimulatedPlatform {
   static constexpr unsigned kInstance = 1u;

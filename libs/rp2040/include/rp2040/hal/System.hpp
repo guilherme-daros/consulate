@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <type_traits>
 
-#include "mmio/AtomicOps.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/regs/svd/Rosc.hpp"
 #include "rp2040/regs/svd/Sysinfo.hpp"
 #include "rp2040/regs/svd/VregAndChipReset.hpp"
@@ -29,7 +29,7 @@ struct ChipResetCause {
   bool psm_restart;  // restarted through the debug port
 };
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 class System {
  public:
   using SysinfoRegs = regs::svd::Sysinfo<AtomicOps>;
@@ -42,7 +42,7 @@ class System {
   static constexpr unsigned kSampleSpacingLoops = 32u;
 
   constexpr System() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : sysinfo_(regs::svd::sysinfo()), reset_(regs::svd::vregandchipreset()), rosc_(regs::svd::rosc()) {}
 
   constexpr System(SysinfoRegs& sysinfo, ResetRegs& reset, RoscRegs& rosc) noexcept

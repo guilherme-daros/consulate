@@ -3,13 +3,13 @@
 #include <array>
 #include <cstdint>
 
-#include "mmio/AtomicOps.hpp"
+#include "mmio/Ops.hpp"
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/regs/svd/Nvic.hpp"
 
 namespace {
 
-using SimOps = mmio::SimulatedRp2040AtomicOps;
+using SimOps = mmio::MemoryOps;
 using SimNvicRegs = rp2040::regs::svd::Nvic<SimOps>;
 
 int g_handler_calls = 0;
