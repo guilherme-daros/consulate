@@ -11,8 +11,8 @@
 //   static_assert(rp2040::hal::pins_are_exclusive<board::pico::Uart0, board::pico::I2c0, hal::GpioPin<14>>());
 //
 // Anything with a constexpr list of GPIO numbers called kPins can be listed: the Native* ports, I2s, I2sMasterClock,
-// PwmOutput, and GpioPin for a plain pin. Only what is listed is checked, so a GpioPin made elsewhere goes unnoticed,
-// and nothing but GPIOs is compared (two PwmOutputs may still share a PWM slice and channel).
+// PwmOutput, and GpioPin for a plain pin. Only what is listed is checked; a GpioPin made elsewhere is caught at run
+// time (PinClaims.hpp). Nothing but GPIOs is compared (two PwmOutputs may still share a PWM slice and channel).
 //
 // - List a pin once, even if the program uses it in two ways at different times (GPIO, then PWM).
 // - A type that derives from a port and drives more pins must declare its own kPins; it inherits the port's otherwise.

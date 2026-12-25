@@ -1,9 +1,21 @@
 # Pin ownership: no two ports on one pin
 
-Status: **option A implemented** (`rp2040/hal/PinPlan.hpp`), as `static_assert(rp2040::hal::pins_are_exclusive<...>())`
-rather than the alias sketched below: a `using` alias instantiates nothing, so it would check nothing. The board checks
-its own defaults with it, and the demos that use several pins list them. Option B (claim) is not started; the rest of
-this page is the outline as written.
+Status: **implemented**, in two checks that work together. Not run on a board yet.
+
+- **At compile time, for what is listed** (option A below): `static_assert(rp2040::hal::pins_are_exclusive<...>())` in
+  `rp2040/hal/PinPlan.hpp`. It is a function rather than the alias sketched below, as a `using` alias instantiates
+  nothing and so would check nothing. The board checks its own defaults with it, and the demos that use several pins
+  list them.
+- **At run time, for every pin** (`rp2040/hal/PinClaims.hpp`): a `GpioPin` claims its GPIO when it is made and gives it
+  back when it is destroyed. A second owner stops the CPU, and the next boot says which GPIO it was. This was chosen
+  over option B: it catches a stray `GpioPin<N>` just the same, in any file and on either core, without turning `main`
+  into a chain of `Pins` values. The price is that a conflict shows when the code runs instead of when it is built.
+
+How the open questions at the end turned out: a pin is free again once its owner is destroyed; there is no type-level
+set; GPIOs used outside `GpioPin` (`GpioPort` masks, the boot ROM) are not claimed. An interrupt handler or the other core
+uses a pin it does not own with `hal::kUnowned`, for example `GpioPin<14>{hal::kUnowned}`.
+
+The rest of this page is the outline as written.
 
 ## Where things stood (before option A)
 

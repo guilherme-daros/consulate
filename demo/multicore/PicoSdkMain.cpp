@@ -30,7 +30,7 @@ spin_lock_t* g_stats_lock = nullptr;
 
 [[noreturn]] void core1_main() {
   rp2040::hal::Timer timer;
-  rp2040::board::pico::OnboardLed led;
+  rp2040::board::pico::OnboardLed led{rp2040::hal::kUnowned};  // Core 0 owns it
 
   auto blink_period_us = std::uint64_t{500'000u};
   auto next_toggle_us = timer.now_us() + blink_period_us;

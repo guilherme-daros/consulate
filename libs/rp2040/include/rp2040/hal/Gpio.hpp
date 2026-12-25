@@ -9,6 +9,7 @@
 #include "drivers/Concepts.hpp"
 #include "rp2040/AtomicOps.hpp"
 #include "rp2040/PinMap.hpp"
+#include "rp2040/hal/PinClaims.hpp"
 #include "rp2040/regs/svd/IoBank0.hpp"
 #include "rp2040/regs/svd/PadsBank0.hpp"
 #include "rp2040/regs/svd/Sio.hpp"
@@ -78,6 +79,7 @@ struct PinStatus {
 
 // Compile-time checked RP2040 Bank 0 GPIO pin driver (GPIO 0..29).
 // Satisfies drivers::OutputPin and drivers::InputPin.
+// Owns its GPIO: making a second one stops the CPU, unless it is made with kUnowned (PinClaims.hpp).
 template <unsigned PinNum, typename AtomicOps = rp2040::HwAtomicOps>
 class GpioPin {
   static_assert(PinNum < regs::kNumBank0Gpios, "RP2040 Bank 0 only supports GPIO pins 0..29!");
@@ -98,7 +100,14 @@ class GpioPin {
     requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : io_(regs::svd::io_bank0()), pads_(regs::svd::pads_bank0()), sio_(regs::svd::sio()) {}
 
+  explicit GpioPin(Unowned unowned) noexcept
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
+      : GpioPin(unowned, regs::svd::io_bank0(), regs::svd::pads_bank0(), regs::svd::sio()) {}
+
   GpioPin(IoRegs& io, PadsRegs& pads, SioRegs& sio_regs) noexcept : io_(io), pads_(pads), sio_(sio_regs) {}
+
+  GpioPin(Unowned unowned, IoRegs& io, PadsRegs& pads, SioRegs& sio_regs) noexcept
+      : claim_(unowned), io_(io), pads_(pads), sio_(sio_regs) {}
 
   GpioPin(const GpioPin&) = delete;
   GpioPin(GpioPin&&) noexcept = default;  // lets a driver own its pins
@@ -349,6 +358,7 @@ class GpioPin {
     }
   }
 
+  [[no_unique_address]] PinClaim<PinNum, AtomicOps> claim_{};
   IoRegs& io_;
   PadsRegs& pads_;
   SioRegs& sio_;

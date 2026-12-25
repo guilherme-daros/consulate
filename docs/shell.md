@@ -10,6 +10,7 @@ Commands:
   led      - control the on-board LED
   temp     - read the die temperature
   frac     - set a 4-bit field; 16 or more faults on purpose
+  pins     - list the GPIOs that have an owner; `twice` faults on purpose
   md       - memory display (32-bit words)
   ...
 pico> set who "my board"
@@ -69,6 +70,9 @@ leaves the details in `r0`-`r3` (`rp2040/AtomicOps.hpp`). The shell and `scripts
 these, look up `lr` as well as `pc`: `pc` may be in the register's own `write()` or `modify()`, with the caller in `lr`.
 Values combined by hand with `shifted()` do not know their register, so only the bits are named. An image without
 `FAULT_REPORT` just hangs.
+
+The same goes for a GPIO that is claimed while it has an owner (`rp2040/hal/PinClaims.hpp`): the line is
+`GP25 was claimed while it already had an owner`, and `lr` is in the code that made the second pin. `pins twice` gives it.
 
 ## Putting a shell together
 

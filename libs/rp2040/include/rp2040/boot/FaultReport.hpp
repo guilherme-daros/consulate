@@ -75,6 +75,15 @@ struct BadValue {
                   .value = report.r3};
 }
 
+// The GPIO that was claimed while it had an owner, if that is what the fault was (hal/PinClaims.hpp). The code that
+// claimed it is in lr.
+[[nodiscard]] constexpr std::optional<unsigned> pin_claimed_twice(const FaultReport& report) noexcept {
+  if (report.r0 != rp2040::kPinClaimedTag || report.r1 >= 30u) {
+    return std::nullopt;
+  }
+  return report.r1;
+}
+
 [[nodiscard]] constexpr const char* name(mmio::BadValueOp op) noexcept {
   switch (op) {
     case mmio::BadValueOp::Write:

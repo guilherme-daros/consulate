@@ -10,7 +10,7 @@ document where the work is described. For what is already built see
 |------|---------|--------|
 | Check on a board that each USB composition still enumerates after the descriptors were made to share code (CDC, bootloader, HID, MSC/MIDI) | [usb-descriptor-cleanup.md](usb-descriptor-cleanup.md) | implemented, not run on a board |
 | Guitar effect pedal: mono effects (distortion, tremolo, delay, chorus) on the Pico, first with the built-in ADC and PWM, then an I2S codec | [guitar-pedal.md](guitar-pedal.md) | planned |
-| Make a pin used twice impossible to write: Embassy-style pin ownership (option B). Option A, the listed-ports check `pins_are_exclusive`, is in | [pin-ownership.md](pin-ownership.md) | option A implemented, B not started |
+| Check on a board that a pin used twice is reported: `pins twice` in the shell demo. Every pin has one owner, checked at run time (`PinClaims.hpp`) and, for listed ports, at compile time (`PinPlan.hpp`) | [pin-ownership.md](pin-ownership.md) | implemented, not run on a board |
 
 ## Described in other documents
 

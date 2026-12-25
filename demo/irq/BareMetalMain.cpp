@@ -31,12 +31,12 @@ sync::RingBuffer<rp2040::hal::GpioIrqEvent, 16> g_irq_events;
 
 void on_io_bank0_irq() {
   rp2040::hal::GpioPort port;
-  rp2040::board::pico::OnboardLed led;
+  rp2040::board::pico::OnboardLed led{rp2040::hal::kUnowned};  // main() owns the pins
 
   port.dispatch_irqs([&](rp2040::hal::GpioIrqEvent ev) {
     // Clear any software-forced bit on kButtonPin so forced IRQs fire once cleanly.
     if (ev.pin == kButtonPin) {
-      rp2040::hal::GpioPin<kButtonPin> btn;
+      rp2040::hal::GpioPin<kButtonPin> btn{rp2040::hal::kUnowned};
       btn.force_irq(ev.events, false);
     }
 

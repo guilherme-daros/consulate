@@ -143,6 +143,11 @@ class PwmOutput {
     requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : pin_(), slice_() {}
 
+  // On a GPIO that another object owns, such as the LED's.
+  explicit PwmOutput(Unowned unowned) noexcept
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
+      : pin_(unowned), slice_() {}
+
   PwmOutput(typename Pin::IoRegs& io, typename Pin::PadsRegs& pads, typename Pin::SioRegs& sio_regs,
             typename Slice::Regs& pwm_regs) noexcept
       : pin_(io, pads, sio_regs), slice_(pwm_regs) {}

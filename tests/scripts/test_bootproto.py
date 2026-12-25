@@ -14,7 +14,7 @@ import bootproto
 
 class BadValue(unittest.TestCase):
     def describe(self, r0=bootproto.BAD_VALUE_TAG, r1=0x40050090, r2=0x00040001, r3=16):
-        return bootproto.describe_bad_value({"r0": r0, "r1": r1, "r2": r2, "r3": r3})
+        return bootproto.describe_stop({"r0": r0, "r1": r1, "r2": r2, "r3": r3})
 
     def test_names_the_register_field_and_operation(self):
         self.assertEqual(self.describe(), "value 16 does not fit bits 3:0 of register 0x40050090 (write)")
@@ -26,6 +26,12 @@ class BadValue(unittest.TestCase):
         self.assertEqual(
             self.describe(r1=0, r2=0x00040003), "value 16 does not fit bits 3:0 (shifted(): register unknown)"
         )
+
+    def test_a_gpio_claimed_twice(self):
+        self.assertEqual(
+            self.describe(r0=bootproto.PIN_CLAIMED_TAG, r1=25), "GP25 was claimed while it already had an owner"
+        )
+        self.assertIsNone(self.describe(r0=bootproto.PIN_CLAIMED_TAG, r1=30))
 
     def test_other_faults_are_left_alone(self):
         self.assertIsNone(self.describe(r0=0))
