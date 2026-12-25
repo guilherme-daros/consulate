@@ -206,7 +206,6 @@ def flash_serial(args: argparse.Namespace, port_path: str | None, path: Path, st
             attach=args.attach,
             no_uac=args.no_uac,
             uart=args.monitor_uart,
-            settle=monitor.BOOT_WINDOW_S if kind == "ota" else 0.0,
         )
 
 

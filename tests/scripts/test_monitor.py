@@ -20,6 +20,8 @@ import monitor as monitor_module  # noqa: E402
 import ui  # noqa: E402
 import wsl_usb  # noqa: E402
 
+APP = wsl_usb.UsbDevice("2-2", "cafe", "1001", "USB Serial Device", True, False)
+
 
 class Monitor(unittest.TestCase):
     def setUp(self):
@@ -76,7 +78,7 @@ class AfterReset(unittest.TestCase):
         self.attaches = []
         for target, name, value in (
             (wsl_usb, "find_usbipd", lambda: "usbipd"),
-            (wsl_usb, "wait_for_device", lambda *args, **kwargs: object()),
+            (wsl_usb, "wait_for_device", lambda *args, **kwargs: APP),
             (monitor_module, "launch_monitor", lambda tty, baud: self.launched.append((tty, baud))),
         ):
             patcher = mock.patch.object(target, name, value)
@@ -143,7 +145,7 @@ class AfterReset(unittest.TestCase):
 
         def wait(*args, **kwargs):
             calls.append(kwargs)
-            return object()
+            return APP
 
         patcher = mock.patch.object(wsl_usb, "wait_for_device", wait)
         patcher.start()
@@ -151,6 +153,14 @@ class AfterReset(unittest.TestCase):
         self.attach_with(lambda usbipd, dev, allow_uac=True: "/dev/ttyACM0")
         monitor_module.monitor_after_reset("/nonexistent/ttyACM0", baud=9600, timeout=30, attach=True)
         self.assertTrue(calls and calls[0].get("skip_bootloader"), calls)
+
+    def test_the_old_app_still_listed_after_the_reset_is_not_attached(self):
+        old = wsl_usb.UsbDevice("2-2", "cafe", "1001", "USB Serial Device", True, True)
+        listed = iter([old, old, APP])
+        self.attach_with(lambda usbipd, dev, allow_uac=True: self.attaches.append(dev) or "/dev/ttyACM0")
+        with mock.patch.object(wsl_usb, "wait_for_device", lambda *args, **kwargs: next(listed)):
+            monitor_module.monitor_after_reset("/nonexistent/ttyACM0", baud=9600, timeout=30, attach=True)
+        self.assertEqual(self.attaches, [APP])
 
     def test_without_uart_it_waits_for_the_port_to_go_and_come_back(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -176,6 +186,61 @@ class AfterReset(unittest.TestCase):
             port.write_text("")
             monitor_module.monitor_after_reset(str(port), baud=115200, timeout=5, uart=True)
             self.assertEqual(self.launched, [(str(port), 115200)])
+
+    def test_without_attach_the_bootloader_port_is_passed_over(self):
+        ids = iter([("cafe", "1011"), ("cafe", "1011"), ("cafe", "1001")])
+        with tempfile.NamedTemporaryFile() as port:
+            with mock.patch.object(wsl_usb, "port_usb_id", lambda path: next(ids)):
+                with mock.patch.object(wsl_usb, "wait_until_gone", lambda path, timeout_s: None):
+                    monitor_module.monitor_after_reset(port.name, baud=115200, timeout=5)
+            self.assertEqual(self.launched, [(port.name, 115200)])
+        self.assertIsNone(next(ids, None))  # it looked until the ID changed
+
+    def test_without_attach_a_bootloader_that_stays_is_named(self):
+        with tempfile.NamedTemporaryFile() as port:
+            with mock.patch.object(wsl_usb, "port_usb_id", lambda path: ("cafe", "1011")):
+                with mock.patch.object(wsl_usb, "wait_until_gone", lambda path, timeout_s: None):
+                    with self.assertRaises(ui.ToolError) as caught:
+                        monitor_module.monitor_after_reset(port.name, baud=115200, timeout=0.0)
+        self.assertIn("still the bootloader (cafe:1011)", str(caught.exception))
+        self.assertIn("slot status", caught.exception.hint)
+        self.assertEqual(self.launched, [])
+
+    def test_uart_waits_for_the_reset_only_on_the_boards_own_port(self):
+        for usb_id, waits in ((("cafe", "1001"), 1), (("10c4", "ea60"), 0), (None, 0)):
+            gone = []
+            with self.subTest(usb_id=usb_id), tempfile.NamedTemporaryFile() as port:
+                with mock.patch.object(wsl_usb, "port_usb_id", lambda path: usb_id):
+                    with mock.patch.object(wsl_usb, "wait_until_gone", lambda path, timeout_s: gone.append(path)):
+                        monitor_module.monitor_after_reset(port.name, baud=115200, timeout=5, uart=True)
+                self.assertEqual(len(gone), waits)
+
+
+class PortUsbId(unittest.TestCase):
+    """port_usb_id on a copy of the sysfs layout."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.usb = self.root / "devices" / "usb1" / "1-1"
+        self.usb.mkdir(parents=True)
+        (self.usb / "idVendor").write_text("cafe\n")
+        (self.usb / "idProduct").write_text("1011\n")
+
+    def port(self, name, device):
+        device.mkdir(parents=True, exist_ok=True)
+        (self.root / "tty" / name).mkdir(parents=True)
+        (self.root / "tty" / name / "device").symlink_to(device)
+        return wsl_usb.port_usb_id(f"/dev/{name}", str(self.root / "tty"))
+
+    def test_acm_and_usb_ports(self):
+        self.assertEqual(self.port("ttyACM90", self.usb / "1-1:1.0"), ("cafe", "1011"))
+        self.assertEqual(self.port("ttyUSB90", self.usb / "1-1:1.0" / "ttyUSB90"), ("cafe", "1011"))
+
+    def test_other_ports_have_no_id(self):
+        self.assertIsNone(self.port("ttyS90", self.root / "devices" / "platform" / "serial8250"))
+        self.assertIsNone(wsl_usb.port_usb_id("/dev/ttyACM91", str(self.root / "tty")))
 
 
 if __name__ == "__main__":

@@ -339,9 +339,32 @@ def wait_until_gone(path: str, timeout_s: float) -> None:
         time.sleep(0.1)
 
 
-def wait_until_present(path: str, timeout_s: float) -> bool:
+def port_usb_id(path: str, sys_tty: str = "/sys/class/tty") -> tuple[str, str] | None:
+    """The (vendor, product) ID of the USB device behind a serial port, from sysfs; None if it is not one or is gone."""
+    device = os.path.realpath(os.path.join(sys_tty, os.path.basename(os.path.realpath(path)), "device"))
+    for _ in range(4):  # the port hangs off an interface (ttyACM) or one level further down (ttyUSB)
+        try:
+            with open(os.path.join(device, "idVendor")) as vendor, open(os.path.join(device, "idProduct")) as product:
+                return vendor.read().strip().lower(), product.read().strip().lower()
+        except OSError:
+            device = os.path.dirname(device)
+    return None
+
+
+def is_bootloader_port(path: str) -> bool:
+    return port_usb_id(path) == (CONSULATE_VID, CONSULATE_BOOTLOADER_PID)
+
+
+def is_board_port(path: str) -> bool:
+    """The Pico's own USB port, as opposed to a USB-serial adapter wired to its UART."""
+    vid, pid = port_usb_id(path) or ("", "")
+    return vid == RPI_VID or (vid == CONSULATE_VID and pid in CONSULATE_PRODUCTS)
+
+
+def wait_until_present(path: str, timeout_s: float, skip_bootloader: bool = False) -> bool:
+    """Waits for a device node. With `skip_bootloader` the bootloader's port does not count, as in select_device()."""
     deadline = time.monotonic() + timeout_s
-    while not os.path.exists(path):
+    while not os.path.exists(path) or (skip_bootloader and is_bootloader_port(path)):
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.1)
