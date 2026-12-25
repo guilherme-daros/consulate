@@ -36,9 +36,11 @@ What the scripts do with them:
 - `scripts/attach-serial` (and `--attach` in `flash`, `monitor` and `slot`) picks a Consulate product (`cafe` with a PID from the table) or a `2e8a` device that is not the
   BOOTSEL drive, Consulate first. Other `cafe` devices are ignored. `2e8a` stays recognised because the pico-sdk builds of the demos (`2e8a:000a`) and the ROM
   bootloader (`2e8a:0003`) use it.
-- After a flash or an OTA update, `flash --monitor` waits for a port that is not `cafe:1011`, so it never grabs the
-  bootloader during its boot window, and opens the app as soon as it shows up. With `--attach` the ID comes from Windows,
-  otherwise from Linux (`/sys/class/tty`). If only the bootloader is there after the timeout, the error says so.
+- After a flash or an OTA update, `flash --monitor` waits for a port that is not `cafe:1011`, so it never opens the
+  bootloader's port during its boot window (that would keep the board there). With `--attach` it follows the USB socket
+  the board was flashed on, so another board or a Debug Probe is not taken for it, and it only opens a port whose ID in
+  WSL (`/sys/class/tty`) agrees with what Windows listed. If only the bootloader is there after the timeout, the error
+  says so. `--monitor-uart` leaves a USB-serial adapter alone and opens it at once.
 - `attach-serial --list` names the Consulate products, for example `[Consulate bootloader]`, and `--vidpid cafe:1011`
   selects one.
 

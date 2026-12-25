@@ -15,6 +15,7 @@ confirmed at once through the bootloader; --trial and --no-trial override that.
 """
 
 import argparse
+import os
 import sys
 import time
 from pathlib import Path
@@ -65,7 +66,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-m", "--monitor", action="store_true",
                         help="After the new app starts, wait for its USB serial port (re-attaching it with --attach) and open a monitor.")
     parser.add_argument("--monitor-uart", action="store_true",
-                        help="Like --monitor, but watch the port used for flashing (an app that logs on UART0 through a USB-serial adapter).")
+                        help="Like --monitor, but watch the port used for flashing (an app that logs on UART0 through a USB-serial adapter). The same as --monitor on the board's own USB port.")
     parser.add_argument("--slot", choices=("a", "b"), type=str.lower,
                         help="Bootloader: with a .rpimg, install into this slot; with a .bin, check that it belongs there. Default: the slot "
                              "that is not running (.rpimg), or the one the image is linked for (.bin).")
@@ -139,11 +140,17 @@ def flash_serial(args: argparse.Namespace, port_path: str | None, path: Path, st
         else ""
     )
 
+    busid = None
     if args.attach:
-        _, tty = wsl_usb.attach_pico(args, "is the board running its bootloader or OtaApp? reset it, or pass --wait to give it time")
+        busid, tty = wsl_usb.attach_pico(args, "is the board running its bootloader or OtaApp? reset it, or pass --wait to give it time")
         port_path = port_path or tty
     if not port_path:
         raise ToolError("no serial port to use", "give one (e.g. /dev/ttyACM0), or pass --attach")
+
+    # For the monitor, looked up while the board is still there. A /dev/serial/by-id link names the product, so the
+    # bootloader's never comes back as the app's; the board's own port is no UART adapter, whatever the option says.
+    monitor_port = os.path.realpath(port_path)
+    monitor_uart = args.monitor_uart and not wsl_usb.is_board_port(port_path)
 
     log.heading("flash", path.name)
     if parsed is not None and "ota" in ways:
@@ -200,12 +207,13 @@ def flash_serial(args: argparse.Namespace, port_path: str | None, path: Path, st
 
     if (args.monitor or args.monitor_uart) and boots:
         monitor.monitor_after_reset(
-            port_path,
+            monitor_port,
             baud=args.baud,
             timeout=args.timeout,
             attach=args.attach,
+            busid=busid,
             no_uac=args.no_uac,
-            uart=args.monitor_uart,
+            uart=monitor_uart,
         )
 
 

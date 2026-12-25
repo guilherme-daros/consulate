@@ -30,6 +30,7 @@ CONSULATE_BOOTLOADER_PID = "1011"
 # Raspberry Pi USB Vendor ID: the pico-sdk builds of the demos use it (2e8a:000a), and so does the BOOTSEL ROM.
 RPI_VID = "2e8a"
 BOOTSEL_PIDS = {"0003", "000f"}  # RP2040 / RP2350 BOOTSEL (mass storage: never a serial port)
+DEBUG_PROBE_PIDS = {"0004", "000c"}  # picoprobe / Debug Probe: a USB-serial adapter, not the board being flashed
 
 
 def run_usbipd(command: list[str]) -> subprocess.CompletedProcess:
@@ -194,10 +195,11 @@ def select_device(
     skip_bootloader: bool = False,
 ) -> UsbDevice | None:
     """Picks the device to attach: `busid` or `vidpid` when given, else the best serial candidate. With
-    `skip_bootloader` the Consulate bootloader is not a candidate: used after a flash, when the app is wanted."""
+    `skip_bootloader` neither bootloader (Consulate's or the BOOTSEL ROM) is a candidate, not even by `busid`: used after
+    a flash, when the app is wanted."""
     if busid:
         for d in devices:
-            if d.busid == busid:
+            if d.busid == busid and not (skip_bootloader and (d.is_consulate_bootloader or d.is_bootsel)):
                 return d
         return None
 
@@ -279,6 +281,14 @@ def wait_for_access(path: str, timeout_s: float = 2.0) -> bool:
     return True
 
 
+def check_access(tty: str) -> None:
+    if not wait_for_access(tty):
+        log.warn(
+            f"the current user cannot read and write {tty}",
+            f"quick fix: sudo chmod a+rw {tty}\npermanent: sudo usermod -aG dialout $USER (then restart WSL)".replace("\n", "\n        "),
+        )
+
+
 def wait_for_device(
     usbipd: str,
     busid: str | None,
@@ -324,11 +334,7 @@ def attach_device(usbipd: str, dev: UsbDevice, allow_uac: bool = True, tty_timeo
             return None
         already = " (was already attached)" if dev.attached else ""
         step.ok(f"{log.value(dev.busid)} -> {log.value(tty)} " + log.dim(f"({dev.description}){already}"), took=not dev.attached)
-    if not wait_for_access(tty):
-        log.warn(
-            f"the current user cannot read and write {tty}",
-            f"quick fix: sudo chmod a+rw {tty}\npermanent: sudo usermod -aG dialout $USER (then restart WSL)".replace("\n", "\n        "),
-        )
+    check_access(tty)
     return tty
 
 
@@ -341,14 +347,17 @@ def wait_until_gone(path: str, timeout_s: float) -> None:
 
 def port_usb_id(path: str, sys_tty: str = "/sys/class/tty") -> tuple[str, str] | None:
     """The (vendor, product) ID of the USB device behind a serial port, from sysfs; None if it is not one or is gone."""
-    device = os.path.realpath(os.path.join(sys_tty, os.path.basename(os.path.realpath(path)), "device"))
-    for _ in range(4):  # the port hangs off an interface (ttyACM) or one level further down (ttyUSB)
-        try:
-            with open(os.path.join(device, "idVendor")) as vendor, open(os.path.join(device, "idProduct")) as product:
-                return vendor.read().strip().lower(), product.read().strip().lower()
-        except OSError:
-            device = os.path.dirname(device)
-    return None
+    node = os.path.realpath(os.path.join(sys_tty, os.path.basename(os.path.realpath(path)), "device"))
+    # The port hangs off an interface ("1-1:1.0"; ttyUSB one level further down) of the device ("1-1").
+    while not re.fullmatch(r"\d+-\d+(\.\d+)*", os.path.basename(node)):
+        if node == os.path.dirname(node):
+            return None
+        node = os.path.dirname(node)
+    try:
+        with open(os.path.join(node, "idVendor")) as vendor, open(os.path.join(node, "idProduct")) as product:
+            return vendor.read().strip().lower(), product.read().strip().lower()
+    except OSError:
+        return None
 
 
 def is_bootloader_port(path: str) -> bool:
@@ -356,15 +365,20 @@ def is_bootloader_port(path: str) -> bool:
 
 
 def is_board_port(path: str) -> bool:
-    """The Pico's own USB port, as opposed to a USB-serial adapter wired to its UART."""
+    """The Pico's own USB port, as opposed to a USB-serial adapter (a Debug Probe is one) wired to its UART."""
     vid, pid = port_usb_id(path) or ("", "")
-    return vid == RPI_VID or (vid == CONSULATE_VID and pid in CONSULATE_PRODUCTS)
+    return (vid == RPI_VID and pid not in DEBUG_PROBE_PIDS) or (vid == CONSULATE_VID and pid in CONSULATE_PRODUCTS)
+
+
+def is_app_port(path: str) -> bool:
+    """The port is there and is not the bootloader's. The second look is for one that went away while its ID was read."""
+    return os.path.exists(path) and not is_bootloader_port(path) and os.path.exists(path)
 
 
 def wait_until_present(path: str, timeout_s: float, skip_bootloader: bool = False) -> bool:
     """Waits for a device node. With `skip_bootloader` the bootloader's port does not count, as in select_device()."""
     deadline = time.monotonic() + timeout_s
-    while not os.path.exists(path) or (skip_bootloader and is_bootloader_port(path)):
+    while not (is_app_port(path) if skip_bootloader else os.path.exists(path)):
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.1)
@@ -384,8 +398,8 @@ def add_link_arguments(parser) -> None:
 
 
 def attach_pico(args, missing_hint: str) -> tuple[str, str]:
-    """--attach: finds the Pico on Windows (waiting for it with --wait), attaches it to WSL and returns (usbipd path, the
-    /dev/tty node)."""
+    """--attach: finds the Pico on Windows (waiting for it with --wait), attaches it to WSL and returns (its bus ID, the
+    /dev/tty node). The bus ID stays the same while the board is in the same USB socket, whatever it runs."""
     usbipd = find_usbipd()
     dev = wait_for_device(usbipd, None, None, args.timeout if args.wait else 0.0)
     if dev is None:
@@ -394,4 +408,4 @@ def attach_pico(args, missing_hint: str) -> tuple[str, str]:
     tty = attach_device(usbipd, dev, allow_uac=not args.no_uac)
     if not tty:
         raise ToolError("the Pico attached, but no serial device node appeared", "check `dmesg | tail` and `lsusb` in WSL")
-    return usbipd, tty
+    return dev.busid, tty
