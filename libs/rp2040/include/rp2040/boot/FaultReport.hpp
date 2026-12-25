@@ -7,6 +7,8 @@
 #include <optional>
 #include <span>
 
+#include "mmio/Trap.hpp"
+
 // Remembers the CPU state of a HardFault across the watchdog reset that recovers from it.
 //
 // The fault handler (`FaultHandler.cpp`, opt-in per image) calls `record_fault()` and reboots; whoever runs next (the
@@ -48,6 +50,32 @@ static_assert(sizeof(FaultReport) == kFaultReportBytes);
 
 // Provided by the linker scripts (rp2040.ld, rp2040_app.ld): a fixed 64-byte block that is neither .data nor .bss.
 extern "C" FaultSlot __fault_slot;
+
+// A fault made by mmio because a value did not fit its bitfield (mmio/Trap.hpp).
+struct BadValue {
+  std::uint32_t address = 0u;  // of the register; 0 for BadValueOp::Shifted
+  mmio::BadValueOp op = mmio::BadValueOp::Shifted;
+  std::uint32_t value = 0u;
+};
+
+[[nodiscard]] constexpr std::optional<BadValue> bad_value(const FaultReport& report) noexcept {
+  if (report.r0 != mmio::kBadValueTag || report.r2 < 1u || report.r2 > 3u) {
+    return std::nullopt;
+  }
+  return BadValue{report.r1, static_cast<mmio::BadValueOp>(report.r2), report.r3};
+}
+
+[[nodiscard]] constexpr const char* name(mmio::BadValueOp op) noexcept {
+  switch (op) {
+    case mmio::BadValueOp::Write:
+      return "write";
+    case mmio::BadValueOp::Modify:
+      return "modify";
+    case mmio::BadValueOp::Shifted:
+      return "shifted";
+  }
+  return "?";
+}
 
 namespace detail {
 

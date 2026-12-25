@@ -42,7 +42,7 @@ struct PioSmConfig {
   bool shift_in_right = true;
   bool autopull = false;
   bool autopush = false;
-  std::uint8_t pull_thresh = 0u;
+  std::uint8_t pull_thresh = 0u;  // bits, 1..32; 0 also means 32, which is how the hardware writes it
   std::uint8_t push_thresh = 0u;
   bool sideset_optional = false;  // the top side-set bit enables side-set per instruction; counted in sideset_count
   bool sideset_pindirs = false;
@@ -116,6 +116,11 @@ class PioBlock {
   Regs& regs_;
 };
 
+namespace pio_detail {
+// SHIFTCTRL thresholds are 5-bit counts in which 32 is written as 0.
+[[nodiscard]] constexpr std::uint32_t shift_count(std::uint8_t bits) noexcept { return bits == 32u ? 0u : bits; }
+}  // namespace pio_detail
+
 // Move-only RAII PIO state machine handle (Sm 0..3).
 template <unsigned Index, unsigned Sm, typename AtomicOps = mmio::Rp2040AtomicOps>
 class PioStateMachine {
@@ -166,13 +171,14 @@ class PioStateMachine {
     sm_reg(1u)->write_raw(exec_val);
 
     using Shift = typename Regs::Sm0Shiftctrl;
-    const std::uint32_t shift_val =
-        Shift::Autopush::value(cfg.autopush).shifted() | Shift::Autopull::value(cfg.autopull).shifted() |
-        Shift::InShiftdir::value(cfg.shift_in_right).shifted() |
-        Shift::OutShiftdir::value(cfg.shift_out_right).shifted() | Shift::PushThresh::value(cfg.push_thresh).shifted() |
-        Shift::PullThresh::value(cfg.pull_thresh).shifted() |
-        Shift::FjoinTx::value(cfg.fifo_join == PioFifoJoin::TxOnly).shifted() |
-        Shift::FjoinRx::value(cfg.fifo_join == PioFifoJoin::RxOnly).shifted();
+    const std::uint32_t shift_val = Shift::Autopush::value(cfg.autopush).shifted() |
+                                    Shift::Autopull::value(cfg.autopull).shifted() |
+                                    Shift::InShiftdir::value(cfg.shift_in_right).shifted() |
+                                    Shift::OutShiftdir::value(cfg.shift_out_right).shifted() |
+                                    Shift::PushThresh::value(pio_detail::shift_count(cfg.push_thresh)).shifted() |
+                                    Shift::PullThresh::value(pio_detail::shift_count(cfg.pull_thresh)).shifted() |
+                                    Shift::FjoinTx::value(cfg.fifo_join == PioFifoJoin::TxOnly).shifted() |
+                                    Shift::FjoinRx::value(cfg.fifo_join == PioFifoJoin::RxOnly).shifted();
     sm_reg(2u)->write_raw(shift_val);
     clear_fifos();
 

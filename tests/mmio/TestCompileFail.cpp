@@ -2,6 +2,11 @@
 #include "rp2040/regs/svd/Uart.hpp"
 
 // Negative compilation test harness invoked by CTest with -DTEST_FAIL_*.
+#ifdef TEST_FAIL_WIDE_STORAGE
+struct Wide : mmio::Register<Wide, mmio::access::RW, mmio::SimulatedRp2040AtomicOps, std::uint64_t> {};
+Wide g_wide;
+#endif
+
 void compile_fail_cases() {
   using UartRegs = rp2040::regs::svd::Uart<mmio::SimulatedRp2040AtomicOps>;
   UartRegs regs{};

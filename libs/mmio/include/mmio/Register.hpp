@@ -6,6 +6,7 @@
 
 #include "mmio/Access.hpp"
 #include "mmio/AtomicOps.hpp"
+#include "mmio/Trap.hpp"
 
 namespace mmio {
 
@@ -16,6 +17,10 @@ void simulate_hw_state(RegT& reg, typename RegT::StorageType raw_val) noexcept;
 template <typename DerivedT, typename AccessPolicy, typename AtomicOps = Rp2040AtomicOps,
           typename StorageT = std::uint32_t>
 class Register {
+  // The RP2040's bus is 32 bits wide: a wider register would take two accesses, which can see (or leave) half an
+  // update.
+  static_assert(sizeof(StorageT) <= sizeof(std::uint32_t), "A register is at most 32 bits: wider takes two accesses");
+
  public:
   using StorageType = StorageT;
   using AccessType = AccessPolicy;
@@ -59,6 +64,7 @@ class Register {
     static_assert(!detail::has_overlapping_masks<StorageType>(FieldValues::FieldType::shifted_mask...),
                   "Error: Duplicate or overlapping bitfields in write()!");
 
+    (check_fits(fields, BadValueOp::Write), ...);
     StorageType value = 0;
     ((value |= static_cast<StorageType>((fields.raw_value << FieldValues::FieldType::offset) &
                                         FieldValues::FieldType::shifted_mask)),
@@ -78,6 +84,7 @@ class Register {
                   "Error: Duplicate or overlapping bitfields in modify()!");
 
     constexpr StorageType mask = (FieldValues::FieldType::shifted_mask | ...);
+    (check_fits(fields, BadValueOp::Modify), ...);
     StorageType values = 0;
     ((values |= static_cast<StorageType>((fields.raw_value << FieldValues::FieldType::offset) &
                                          FieldValues::FieldType::shifted_mask)),
@@ -175,6 +182,13 @@ class Register {
   }
 
  private:
+  template <typename FieldValue>
+  void check_fits(const FieldValue& field, BadValueOp op) const noexcept {
+    if (field.raw_value > FieldValue::FieldType::raw_mask) {
+      trap_bad_value(reinterpret_cast<std::uintptr_t>(&raw_), op, static_cast<std::uint32_t>(field.raw_value));
+    }
+  }
+
   template <typename RegT>
   friend void simulate_hw_state(RegT& reg, typename RegT::StorageType raw_val) noexcept;
 

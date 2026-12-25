@@ -106,6 +106,7 @@ add_compile_fail_test(ModifyFifo        mmio/TestCompileFail.cpp TEST_FAIL_MODIF
 add_compile_fail_test(CrossRegister     mmio/TestCompileFail.cpp TEST_FAIL_CROSS_REGISTER     "Attempted to modify a field belonging to a different register")
 add_compile_fail_test(OverlappingFields mmio/TestCompileFail.cpp TEST_FAIL_OVERLAPPING_FIELDS "Duplicate or overlapping bitfields in modify")
 add_compile_fail_test(SetMultiBit       mmio/TestCompileFail.cpp TEST_FAIL_SET_MULTIBIT       "set\\(\\) only accepts 1-bit FlagFields")
+add_compile_fail_test(WideStorage       mmio/TestCompileFail.cpp TEST_FAIL_WIDE_STORAGE       "A register is at most 32 bits")
 
 add_compile_fail_test(SharedPin rp2040/TestPinPlanCompileFail.cpp TEST_FAIL_PIN_SHARED "PinConflictCheck<1u?>")
 add_compile_fail_test(PinOutOfRange rp2040/TestPinPlanCompileFail.cpp TEST_FAIL_PIN_OUT_OF_RANGE "pin_number_above_gpio29")
