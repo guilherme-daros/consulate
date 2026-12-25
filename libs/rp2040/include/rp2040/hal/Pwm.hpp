@@ -19,7 +19,7 @@ using regs::PwmDivMode;
 struct PwmConfig {
   std::uint16_t wrap = 0xffffu;
   std::uint8_t div_int = 1u;
-  std::uint8_t div_frac = 0u;  // 0..15 (1/16ths)
+  std::uint8_t div_frac = 0u;  // 0..15 (1/16ths), more traps
   bool phase_correct = false;
   bool invert_a = false;
   bool invert_b = false;

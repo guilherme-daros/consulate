@@ -35,13 +35,13 @@ struct DmaConfig {
   bool incr_read = true;
   bool incr_write = true;
   DmaDreq dreq = DmaDreq::Permanent;
-  unsigned chain_to = 0u;  // Set equal to channel index to disable chaining
+  unsigned chain_to = 0u;  // 0..11, 16 and above traps. Set equal to channel index to disable chaining
   bool high_priority = false;
   bool irq_quiet = false;
   bool byte_swap = false;
   // Address ring: when not 0, one of the two addresses wraps on a 2^ring_bits byte boundary, so the buffer there must
   // be that size and aligned to it. `ring_write` picks the write address, otherwise the read address wraps.
-  unsigned ring_bits = 0u;  // 0..15
+  unsigned ring_bits = 0u;  // 0..15, more traps
   bool ring_write = false;
   bool sniff = false;  // let DmaSniffer see this channel's data
 };
@@ -246,8 +246,8 @@ class DmaSniffer {
 
   constexpr explicit DmaSniffer(Regs& regs) noexcept : regs_(regs) {}
 
-  // Watches `channel`, starting from `seed`. `reverse_out` and `invert_out` change what result() reads, not what is
-  // accumulated.
+  // Watches `channel` (0..11, 16 and above traps), starting from `seed`. `reverse_out` and `invert_out` change what
+  // result() reads, not what is accumulated.
   void enable(unsigned channel, DmaSniffMode mode, std::uint32_t seed, bool reverse_out = false,
               bool invert_out = false) noexcept {
     regs_.sniff_data.write_raw(seed);

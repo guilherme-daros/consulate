@@ -1,9 +1,9 @@
 #include <gtest/gtest.h>
 
-#include <csignal>
 #include <cstdint>
 #include <type_traits>
 
+#include "ExpectTrap.hpp"
 #include "mmio/Access.hpp"
 #include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
@@ -128,11 +128,10 @@ TEST(MmioRegisterTest, AcceptsTheWidestValueOfAField) {
 
 TEST(MmioRegisterDeathTest, TrapsOnAValueThatDoesNotFitItsField) {
   RwReg reg{};
-  const auto trapped = testing::KilledBySignal(SIGILL);
-  EXPECT_EXIT(reg.write(RwReg::Count::value(0x10u)), trapped, "");
-  EXPECT_EXIT(reg.modify(RwReg::Count::value(0x10u)), trapped, "");
-  EXPECT_EXIT(reg.modify(RwReg::En::enable(), RwReg::OpMode::value(static_cast<Mode>(4u))), trapped, "");
-  EXPECT_EXIT((void)RwReg::Count::value(0x10u).shifted(), trapped, "");
+  EXPECT_TRAP(reg.write(RwReg::Count::value(0x10u)));
+  EXPECT_TRAP(reg.modify(RwReg::Count::value(0x10u)));
+  EXPECT_TRAP(reg.modify(RwReg::En::enable(), RwReg::OpMode::value(static_cast<Mode>(4u))));
+  EXPECT_TRAP((void)RwReg::Count::value(0x10u).shifted());
 }
 
 TEST(MmioRegisterTest, ReadOnlyAndW1cBehavior) {

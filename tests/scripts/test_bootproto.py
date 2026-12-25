@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """scripts/internal/bootproto: what the host says about a fault the bootloader reports."""
 
+import struct
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "internal"))
 
@@ -21,12 +23,34 @@ class BadValue(unittest.TestCase):
         )
 
     def test_shifted_has_no_register(self):
-        self.assertEqual(self.describe(r1=0, r2=0x00040003), "value 16 does not fit bits 3:0 (shifted(): register unknown)")
+        self.assertEqual(
+            self.describe(r1=0, r2=0x00040003), "value 16 does not fit bits 3:0 (shifted(): register unknown)"
+        )
 
     def test_other_faults_are_left_alone(self):
         self.assertIsNone(self.describe(r0=0))
         self.assertIsNone(self.describe(r2=0x00040004))
         self.assertIsNone(self.describe(r2=0x00000001))
+
+
+class Report(unittest.TestCase):
+    def lines(self, **changed):
+        regs = dict.fromkeys(bootproto.FAULT_REGISTERS, 0) | {"pc": 0x10010100, "lr": 0x10010201} | changed
+        payload = struct.pack("<9I", *(regs[name] for name in bootproto.FAULT_REGISTERS))
+        with mock.patch.object(bootproto, "send_command", return_value=(0, payload)):
+            with mock.patch.object(bootproto.log, "warn") as warn:
+                bootproto.report_last_fault(None, 0x10010000)
+        return warn.call_args.kwargs["lines"]
+
+    def test_a_bad_value_comes_first_and_the_hint_covers_the_caller(self):
+        lines = self.lines(r0=bootproto.BAD_VALUE_TAG, r1=0x40050090, r2=0x00040001, r3=16)
+        self.assertEqual(lines[0], "value 16 does not fit bits 3:0 of register 0x40050090 (write)")
+        self.assertTrue(lines[-1].endswith("<app>.elf 0x10010100 0x10010201"), lines[-1])
+
+    def test_other_faults_only_have_the_registers(self):
+        lines = self.lines()
+        self.assertTrue(lines[0].startswith("pc=0x10010100"), lines[0])
+        self.assertTrue(lines[-1].endswith("<app>.elf 0x10010100"), lines[-1])
 
 
 if __name__ == "__main__":
