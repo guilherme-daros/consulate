@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "consulate/async/Async.hpp"
+#include "support/ExpectTrap.hpp"
 
 using namespace consulate;
 
@@ -516,11 +517,9 @@ TEST(CoreAsyncDeathTest, AnExceptionLeavingATaskHalts) {
     throw 1;
     co_return;
   };
-  EXPECT_DEATH(
-      {
-        Exec exec;
-        (void)exec.spawn(throws());
-        (void)exec.poll_once();
-      },
-      "");
+  EXPECT_TRAP({
+    Exec exec;
+    (void)exec.spawn(throws());
+    (void)exec.poll_once();
+  });
 }

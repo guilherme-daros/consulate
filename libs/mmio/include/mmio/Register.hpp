@@ -188,6 +188,7 @@ class Register {
       if (field.raw_value > FieldType::raw_mask) {
         AtomicOps::bad_value(reinterpret_cast<std::uintptr_t>(&raw_), op, FieldType::offset, FieldType::width,
                              static_cast<std::uint32_t>(field.raw_value));
+        __builtin_trap();  // in case bad_value() returns
       }
     }
   }

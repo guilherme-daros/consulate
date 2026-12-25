@@ -8,10 +8,10 @@ A freestanding, zero-overhead C++23 bare-metal embedded framework — typed MMIO
 
 | Library | CMake Target | Description |
 | --- | --- | --- |
-| `mmio` | `consulate::mmio` | Access policies & concepts (`RO`, `WO`, `RW`, `Fifo`, `W1C`, `RW1C`), RP2040 atomic alias backends, `Field` / `EnumField` / `FlagField`, CRTP `Register` |
+| `mmio` | `consulate::mmio` | Access policies & concepts (`RO`, `WO`, `RW`, `Fifo`, `W1C`, `RW1C`), `RegisterOps` concept and the plain-memory `MemoryOps`, `Field` / `EnumField` / `FlagField`, CRTP `Register` |
 | `core` | `consulate::core` | Freestanding `consulate::io` (`consteval` `print`/`println`/`Format`), `consulate::sync` (lock-free SPSC `RingBuffer`), and `consulate::async` (zero-heap C++23 coroutines) |
 | `drivers` | `consulate::drivers` | Chip-agnostic HAL concepts (`OutputPin`, `InputPin`, `DelayTimer`, `PwmChannel`, `SpiBus`, `I2cBus`) and portable device drivers (`Led`, `Bme280`, `Ina219`, `Mpu6050`, `Ssd1306`, `Max7219`, `Lcd1602`) |
-| `rp2040` | `consulate::rp2040` | RP2040 `AddressMap`, `PinMap`, SVD-generated silicon register maps (`regs/svd/`), peripheral HAL (`hal/`), standalone boot/USB runtime, and Pico board bindings (`board/Pico.hpp`) |
+| `rp2040` | `consulate::rp2040` | RP2040 `HwAtomicOps` (atomic register aliases), CPU port for `consulate::async`, `AddressMap`, `PinMap`, SVD-generated silicon register maps (`regs/svd/`), peripheral HAL (`hal/`), standalone boot/USB runtime, and Pico board bindings (`board/Pico.hpp`) |
 | Everything | `consulate::all` | Umbrella interface target linking all libraries |
 
 ## Project Layout
@@ -55,6 +55,7 @@ consulate/
 │   ├── core/include/consulate/ # io/{Format,Commands}.hpp, shell/*.hpp, sync/RingBuffer.hpp, async/Async.hpp
 │   ├── drivers/include/drivers/ # Concepts, Led, Bme280, Ina219, Mpu6050, Ssd1306, Max7219, Lcd1602
 │   └── rp2040/
+│       ├── include/consulate/port/ # Cpu.hpp: interrupt masking and halt for consulate::async
 │       ├── include/rp2040/
 │       │   ├── AddressMap.hpp, AtomicOps.hpp, PinMap.hpp
 │       │   ├── regs/          # svd/: generated register maps; types/: what their values mean

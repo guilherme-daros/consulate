@@ -2,11 +2,11 @@
 
 #include <cstdint>
 
-#include "mmio/ExpectTrap.hpp"
 #include "mmio/Ops.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/hal/Adc.hpp"
 #include "rp2040/hal/Dma.hpp"
+#include "support/ExpectTrap.hpp"
 
 namespace {
 
