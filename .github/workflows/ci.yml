@@ -28,7 +28,7 @@ jobs:
       # The register headers are generated from this file; the test checks they are up to date.
       - name: Fetch RP2040.svd (pico-sdk 2.3.1)
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/RP2040.svd" \
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/RP2040.svd" \
             https://raw.githubusercontent.com/raspberrypi/pico-sdk/2.3.1/src/rp2040/hardware_regs/RP2040.svd
           echo "1c72330127ae097c8c9a3661b509fcb9a94826d76a5c0d7e259eb605ddd7b0a6  $RUNNER_TEMP/RP2040.svd" | sha256sum -c
           echo "RP2040_SVD=$RUNNER_TEMP/RP2040.svd" >> "$GITHUB_ENV"
