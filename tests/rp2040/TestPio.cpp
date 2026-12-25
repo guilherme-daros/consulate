@@ -3,9 +3,9 @@
 #include <array>
 #include <cstdint>
 
-#include "mmio/ExpectTrap.hpp"
 #include "mmio/Ops.hpp"
 #include "rp2040/hal/Pio.hpp"
+#include "support/ExpectTrap.hpp"
 
 namespace {
 

@@ -16,8 +16,8 @@
 // board lists, and its usage text lists them:
 //
 //   constexpr auto kMemory = shell::MemoryMap{
-//       shell::MemoryRegion{"ram", 0x2000'0000u, 0x2004'1fffu},
-//       shell::MemoryRegion{"flash", 0x1000'0000u, 0x101f'ffffu},
+//       shell::MemoryRegion{"ram", 0x1000u, 0x4fffu},
+//       shell::MemoryRegion{"flash", 0x8000u, 0xffffu},
 //   };
 //
 //   [[gnu::used, gnu::section("consulate_cmds"), gnu::aligned(alignof(shell::Node))]]

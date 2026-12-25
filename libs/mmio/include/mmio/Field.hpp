@@ -33,6 +33,7 @@ struct Field {
     [[nodiscard]] constexpr StorageType shifted() const noexcept {
       if (raw_value > raw_mask) {
         RegT::OpsType::bad_value(0u, BadValueOp::Shifted, BitOffset, BitWidth, static_cast<std::uint32_t>(raw_value));
+        __builtin_trap();  // in case bad_value() returns
       }
       return static_cast<StorageType>(raw_value << BitOffset);
     }
@@ -72,6 +73,7 @@ struct EnumField {
     [[nodiscard]] constexpr StorageType shifted() const noexcept {
       if (raw_value > raw_mask) {
         RegT::OpsType::bad_value(0u, BadValueOp::Shifted, BitOffset, BitWidth, static_cast<std::uint32_t>(raw_value));
+        __builtin_trap();  // in case bad_value() returns
       }
       return static_cast<StorageType>(raw_value << BitOffset);
     }

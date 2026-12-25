@@ -460,7 +460,10 @@ class StaticTask {
     std::suspend_always final_suspend() const noexcept { return {}; }
     void return_void() const noexcept {}
 
-    void unhandled_exception() const noexcept { port::Cpu::halt(); }
+    void unhandled_exception() const noexcept {
+      port::Cpu::halt();
+      __builtin_trap();  // in case halt() returns
+    }
 
     static void* operator new(std::size_t n) noexcept { return Pool::allocate(n); }
     static void operator delete(void* ptr, std::size_t) noexcept { Pool::deallocate(ptr); }

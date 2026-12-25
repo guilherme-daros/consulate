@@ -22,10 +22,18 @@ HOST_PORT = ROOT / "tests" / "support" / "host_port"
 LIBRARIES = {"mmio": "mmio/", "core": "consulate/", "drivers": "drivers/"}
 
 INCLUDE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]', re.MULTILINE)
+# Case-sensitive parts are words with an everyday meaning: arm a timer, a rule of thumb.
 CHIP = re.compile(
-    r"rp2\d{3}|raspberry|\bpicos?\b|pico-?sdk|tinyusb|cortex|armv\d|arm-none|(?-i:\bARM\b)|risc-?v|primask|basepri|\bnvic\b|\bsio\b|"
-    r"\bapb\b|\bxip\b|\bwfi\b|\bwfe\b|\bcpsid\b|\bldrex\b|\bstrex\b|\bbkpt\b|\budf\b|\b__asm(__)?\b|\basm\b|"
-    r"__arm__|__thumb\w*__|__ARM_\w+|__riscv\w*|__xtensa__",
+    # Chips, boards and their SDKs.
+    r"rp2\d{3}|raspberry|\bpicos?\b|\bpico[_-]\w+|\bhw_\w+|tinyusb|stm32|esp32|\bnrf5\d|atmega|\bavr\b|"
+    # CPU architectures.
+    r"cortex|armv\d|\barm-|(?-i:\bARM\b|\bThumb\b)|\bM\d+\+|risc-?v|xtensa|"
+    r"__arm\w*|__thumb\w*|__riscv\w*|__avr\w*|"
+    # Core registers, exceptions and instructions.
+    r"primask|basepri|\bnvic\b|\bvtor\b|systick|hard-?fault|"
+    r"\b(wfi|wfe|sev|cpsi[de]|ldrex|strex|bkpt|udf|dmb|dsb|isb|mrs|msr)\b|\b__asm(__)?\b|\basm\b|"
+    # Buses, peripherals and pins.
+    r"\bsio\b|\bapb\b|\bxip\b|\bpl0\d\d\b|(?-i:\bGP(IO)?\d+\b|\bUART[A-Z]+\b|\b[A-Z0-9]+_INT[RSEF]\b)",
     re.IGNORECASE,
 )
 
@@ -109,9 +117,17 @@ class LibraryBoundaries(unittest.TestCase):
         self.assertFalse((ROOT / "libs" / "core" / "include" / PORT).exists())
 
     def test_the_checks_can_fail(self):
-        for text in ('asm volatile("nop");', "#if defined(__arm__)", "// the RP2040's bus", "Cortex-M0+", "on ARM", "a Pico"):
+        for text in (
+            'asm volatile("nop");', "#if defined(__arm__)", "__ARMEL__", "__ARM_ARCH", "__AVR__", "// the RP2040's bus",
+            "Cortex-M0+", "an M0+ core", "on ARM", "Thumb code", "arm-none-eabi-gcc", "a Pico", "pico_stdlib", "pico-sdk",
+            "#ifdef PICO_ON_DEVICE", "hw_write_masked", "STM32F4", "esp32", "nRF52840", "SysTick", "HardFault", "VTOR",
+            "dmb", "cpsie i", "PL011", "UARTICR", "TIMER_INTR", "GP25", "GPIO0",
+        ):
             self.assertTrue(CHIP.search(text), text)
-        for text in ("hw.arm(target_us);", "alarm", "charm", "typical", "disarm", "picosecond", "harmless", "wasm"):
+        for text in (
+            "hw.arm(target_us);", "// Arm the alarm", "a rule of thumb", "alarm", "charm", "typical", "disarm",
+            "picosecond", "harmless", "a UART", "GPIO", "SHOW_INTERNAL",
+        ):
             self.assertFalse(CHIP.search(text), text)
         self.assertEqual(bad_includes("mmio", '#include "rp2040/AtomicOps.hpp"\n'), ["rp2040/AtomicOps.hpp"])
         self.assertEqual(bad_includes("drivers", '#include "mmio/Ops.hpp"\n'), ["mmio/Ops.hpp"])

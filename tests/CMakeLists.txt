@@ -10,6 +10,7 @@ FetchContent_MakeAvailable(googletest)
 include(GoogleTest)
 
 add_executable(consulate-mmio-tests mmio/TestMmio.cpp)
+target_include_directories(consulate-mmio-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(consulate-mmio-tests PRIVATE consulate::mmio gtest_main)
 target_compile_options(consulate-mmio-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-mmio-tests)
@@ -35,7 +36,8 @@ add_executable(consulate-core-tests
   core/TestEdgeDetector.cpp
 )
 # core gets its CPU port from the chip library; on its own it uses the host one.
-target_include_directories(consulate-core-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support/host_port")
+target_include_directories(consulate-core-tests PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/support/host_port")
 target_link_libraries(consulate-core-tests PRIVATE consulate::core gtest_main)
 target_compile_options(consulate-core-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-core-tests)
@@ -161,6 +163,7 @@ if(Python3_FOUND)
   add_test(NAME scripts.pioasm COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_pioasm.py")
   add_test(NAME scripts.svd2mmio COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_svd2mmio.py")
   add_test(NAME scripts.ram_sections COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_ram_sections.py")
+  add_test(NAME scripts.bad_value_trap COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_bad_value_trap.py")
   add_test(NAME scripts.library_boundaries COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_library_boundaries.py")
   set_tests_properties(scripts.library_boundaries PROPERTIES ENVIRONMENT "CXX=${CMAKE_CXX_COMPILER}")
   add_test(NAME scripts.ui COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_ui.py")

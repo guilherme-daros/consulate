@@ -3,11 +3,11 @@
 #include <cstdint>
 #include <type_traits>
 
-#include "ExpectTrap.hpp"
 #include "mmio/Access.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Ops.hpp"
 #include "mmio/Register.hpp"
+#include "support/ExpectTrap.hpp"
 
 namespace {
 

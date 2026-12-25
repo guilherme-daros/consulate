@@ -68,9 +68,11 @@ struct HwAtomicOps {
                                                                 [[maybe_unused]] unsigned width,
                                                                 [[maybe_unused]] std::uint32_t value) noexcept {
 #if defined(__arm__) || defined(__thumb__)
+    // Computed first: a call between the register variables below may overwrite them in an unoptimised build.
+    const auto op_and_field = pack_bad_value(op, offset, width);
     register auto r0 asm("r0") = kBadValueTag;
     register auto r1 asm("r1") = static_cast<std::uint32_t>(address);
-    register auto r2 asm("r2") = pack_bad_value(op, offset, width);
+    register auto r2 asm("r2") = op_and_field;
     register auto r3 asm("r3") = value;
     asm volatile("udf #0" : : "r"(r0), "r"(r1), "r"(r2), "r"(r3) : "memory");
     __builtin_unreachable();
