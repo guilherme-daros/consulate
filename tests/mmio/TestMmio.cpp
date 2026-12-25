@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <csignal>
 #include <cstdint>
 #include <type_traits>
 
@@ -127,11 +128,11 @@ TEST(MmioRegisterTest, AcceptsTheWidestValueOfAField) {
 
 TEST(MmioRegisterDeathTest, TrapsOnAValueThatDoesNotFitItsField) {
   RwReg reg{};
-  EXPECT_DEATH(reg.write(RwReg::Count::value(0x10u)), "");
-  EXPECT_DEATH(reg.modify(RwReg::Count::value(0x10u)), "");
-  EXPECT_DEATH(reg.modify(RwReg::En::enable(), RwReg::OpMode::value(static_cast<Mode>(4u))), "");
-  EXPECT_DEATH((void)RwReg::Count::value(0x10u).shifted(), "");
-  EXPECT_EQ(reg.read(), 0u);
+  const auto trapped = testing::KilledBySignal(SIGILL);
+  EXPECT_EXIT(reg.write(RwReg::Count::value(0x10u)), trapped, "");
+  EXPECT_EXIT(reg.modify(RwReg::Count::value(0x10u)), trapped, "");
+  EXPECT_EXIT(reg.modify(RwReg::En::enable(), RwReg::OpMode::value(static_cast<Mode>(4u))), trapped, "");
+  EXPECT_EXIT((void)RwReg::Count::value(0x10u).shifted(), trapped, "");
 }
 
 TEST(MmioRegisterTest, ReadOnlyAndW1cBehavior) {

@@ -160,6 +160,8 @@ class Clocks {
 
   // --- XOSC ---
 
+  // The startup delay (about 1 ms times `delay_multiplier`) is a 14-bit count of 256 crystal cycles: at 12 MHz a
+  // multiplier above 348 traps.
   template <typename WaitFn = detail::NoOpClockWait>
   void start_xosc(std::uint32_t xosc_hz = kDefaultXoscHz, std::uint32_t delay_multiplier = 1u,
                   WaitFn&& on_wait = {}) const noexcept {
@@ -256,6 +258,7 @@ class Clocks {
 
   // --- Watchdog 1 MHz Tick (clocks RP2040 TIMER and WATCHDOG) ---
 
+  // `cycles` of the reference clock per microsecond: 1..511, more traps.
   template <typename WaitFn = detail::NoOpClockWait>
   void start_watchdog_tick(std::uint32_t cycles, WaitFn&& on_wait = {}) const noexcept {
     using Tick = typename WatchdogRegs::Tick;

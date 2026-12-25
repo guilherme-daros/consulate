@@ -51,7 +51,7 @@ consulate/
 │   ├── pioasm                 # .pio file -> C++ header (cmake/pioasm.cmake runs it)
 │   └── internal/              # libraries (ui, bootproto, slots, wsl_usb, ...) and toolchain & codegen helpers
 ├── libs/
-│   ├── mmio/include/mmio/     # Access.hpp, AtomicOps.hpp, Field.hpp, Register.hpp
+│   ├── mmio/include/mmio/     # Access.hpp, AtomicOps.hpp, Field.hpp, Register.hpp, Trap.hpp
 │   ├── core/include/consulate/ # io/{Format,Commands}.hpp, shell/*.hpp, sync/RingBuffer.hpp, async/Async.hpp
 │   ├── drivers/include/drivers/ # Concepts, Led, Bme280, Ina219, Mpu6050, Ssd1306, Max7219, Lcd1602
 │   └── rp2040/

@@ -31,7 +31,8 @@ struct Field {
     constexpr explicit Value(StorageType val) noexcept : raw_value(val) {}
     [[nodiscard]] constexpr StorageType shifted() const noexcept {
       if (raw_value > raw_mask) {
-        trap_bad_value(0u, BadValueOp::Shifted, static_cast<std::uint32_t>(raw_value));
+        trap_bad_value(0u, pack_bad_value(BadValueOp::Shifted, BitOffset, BitWidth),
+                       static_cast<std::uint32_t>(raw_value));
       }
       return static_cast<StorageType>(raw_value << BitOffset);
     }
@@ -53,6 +54,7 @@ struct EnumField {
   using EnumType = EnumT;
 
   static_assert(std::is_enum_v<EnumType>, "EnumT must be an enum or enum class");
+  static_assert(sizeof(EnumType) <= sizeof(StorageType), "EnumT is wider than the register: its value would be cut");
   static_assert(BitWidth > 0 && BitOffset + BitWidth <= sizeof(StorageType) * 8,
                 "EnumField exceeds register storage width!");
 
@@ -69,7 +71,8 @@ struct EnumField {
         : raw_value(static_cast<StorageType>(static_cast<std::underlying_type_t<EnumType>>(e))) {}
     [[nodiscard]] constexpr StorageType shifted() const noexcept {
       if (raw_value > raw_mask) {
-        trap_bad_value(0u, BadValueOp::Shifted, static_cast<std::uint32_t>(raw_value));
+        trap_bad_value(0u, pack_bad_value(BadValueOp::Shifted, BitOffset, BitWidth),
+                       static_cast<std::uint32_t>(raw_value));
       }
       return static_cast<StorageType>(raw_value << BitOffset);
     }

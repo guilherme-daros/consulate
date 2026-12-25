@@ -147,6 +147,21 @@ def sync_ping(port: PosixSerial, wait: bool, timeout_s: float, step=None) -> tup
 FAULT_REGISTERS = ("r0", "r1", "r2", "r3", "r12", "lr", "pc", "xpsr", "sp")
 
 
+BAD_VALUE_TAG = 0xBADF1E1D  # mmio/Trap.hpp
+BAD_VALUE_OPS = {1: "write", 2: "modify", 3: "shifted"}
+
+
+def describe_bad_value(regs: dict[str, int]) -> str | None:
+    """What was wrong, if the fault is a value that did not fit its bitfield (as rp2040/boot/FaultReport.hpp says)."""
+    op, offset, width = regs["r2"] & 0xFF, regs["r2"] >> 8 & 0xFF, regs["r2"] >> 16 & 0xFF
+    if regs["r0"] != BAD_VALUE_TAG or op not in BAD_VALUE_OPS or width == 0 or offset + width > 32:
+        return None
+    field = f"value {regs['r3']} does not fit bits {offset + width - 1}:{offset}"
+    if BAD_VALUE_OPS[op] == "shifted":
+        return f"{field} (shifted(): register unknown)"
+    return f"{field} of register 0x{regs['r1']:08x} ({BAD_VALUE_OPS[op]})"
+
+
 def report_last_fault(port: PosixSerial, app_base: int) -> None:
     """Prints the HardFault the previous app ended in, if the bootloader has one (older bootloaders do not know the
     command and are ignored)."""
@@ -166,6 +181,7 @@ def report_last_fault(port: PosixSerial, app_base: int) -> None:
     log.warn(
         f"Fault      {who} ended in a HardFault (the board was rebooted)",
         lines=[
+            *filter(None, [describe_bad_value(regs)]),
             f"pc=0x{regs['pc']:08x} lr=0x{regs['lr']:08x} sp=0x{regs['sp']:08x} xpsr=0x{regs['xpsr']:08x}",
             " ".join(f"{name}=0x{regs[name]:08x}" for name in ("r0", "r1", "r2", "r3", "r12")),
             f"find the line: arm-none-eabi-addr2line -f -e <{image}>.elf 0x{regs['pc']:08x}",

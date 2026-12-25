@@ -41,7 +41,7 @@ struct DmaConfig {
   bool byte_swap = false;
   // Address ring: when not 0, one of the two addresses wraps on a 2^ring_bits byte boundary, so the buffer there must
   // be that size and aligned to it. `ring_write` picks the write address, otherwise the read address wraps.
-  unsigned ring_bits = 0u;
+  unsigned ring_bits = 0u;  // 0..15
   bool ring_write = false;
   bool sniff = false;  // let DmaSniffer see this channel's data
 };
@@ -213,11 +213,11 @@ class DmaChannel {
     v |= Ctrl::DataSize::value(cfg.data_size).shifted();
     v |= Ctrl::IncrRead::value(cfg.incr_read).shifted();
     v |= Ctrl::IncrWrite::value(cfg.incr_write).shifted();
-    v |= Ctrl::ChainTo::value(cfg.chain_to & 0xfu).shifted();
+    v |= Ctrl::ChainTo::value(cfg.chain_to).shifted();
     v |= Ctrl::TreqSel::value(cfg.dreq).shifted();
     v |= Ctrl::IrqQuiet::value(cfg.irq_quiet).shifted();
     v |= Ctrl::Bswap::value(cfg.byte_swap).shifted();
-    v |= Ctrl::RingSize::value(static_cast<regs::svd::DmaCh0CtrlTrigRingSize>(cfg.ring_bits & 0xfu)).shifted();
+    v |= Ctrl::RingSize::value(static_cast<regs::svd::DmaCh0CtrlTrigRingSize>(cfg.ring_bits)).shifted();
     v |= Ctrl::RingSel::value(cfg.ring_write).shifted();
     v |= Ctrl::SniffEn::value(cfg.sniff).shifted();
     return v;
@@ -251,7 +251,7 @@ class DmaSniffer {
   void enable(unsigned channel, DmaSniffMode mode, std::uint32_t seed, bool reverse_out = false,
               bool invert_out = false) noexcept {
     regs_.sniff_data.write_raw(seed);
-    regs_.sniff_ctrl.write_raw(Ctrl::En::value(true).shifted() | Ctrl::Dmach::value(channel & 0xfu).shifted() |
+    regs_.sniff_ctrl.write_raw(Ctrl::En::value(true).shifted() | Ctrl::Dmach::value(channel).shifted() |
                                Ctrl::Calc::value(mode).shifted() | Ctrl::OutRev::value(reverse_out).shifted() |
                                Ctrl::OutInv::value(invert_out).shifted());
   }

@@ -184,8 +184,12 @@ class Register {
  private:
   template <typename FieldValue>
   void check_fits(const FieldValue& field, BadValueOp op) const noexcept {
-    if (field.raw_value > FieldValue::FieldType::raw_mask) {
-      trap_bad_value(reinterpret_cast<std::uintptr_t>(&raw_), op, static_cast<std::uint32_t>(field.raw_value));
+    using FieldType = typename FieldValue::FieldType;
+    if constexpr (!std::is_same_v<typename FieldType::ValueType, bool>) {  // a flag always fits
+      if (field.raw_value > FieldType::raw_mask) {
+        trap_bad_value(reinterpret_cast<std::uintptr_t>(&raw_), pack_bad_value(op, FieldType::offset, FieldType::width),
+                       static_cast<std::uint32_t>(field.raw_value));
+      }
     }
   }
 

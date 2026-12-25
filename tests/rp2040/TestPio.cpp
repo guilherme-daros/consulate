@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <csignal>
 #include <cstdint>
 
 #include "mmio/AtomicOps.hpp"
@@ -69,6 +70,20 @@ TEST(Rp2040PioTest, ConfigureWritesExecShiftAndPinControl) {
   EXPECT_NE(raw(regs.sm1_shiftctrl) & (1u << 30u), 0u);  // FJOIN_TX
   EXPECT_EQ(raw(regs.sm1_shiftctrl) & (1u << 31u), 0u);  // FJOIN_RX restored after clearing the FIFOs
   EXPECT_EQ(raw(regs.sm1_pinctrl), (3u << 10u) | (2u << 29u));
+}
+
+// The hardware writes a threshold of 32 bits as 0.
+TEST(Rp2040PioTest, ShiftThresholdsOfUpTo32Bits) {
+  using Shift = SimPio::Sm1Shiftctrl;
+  SimPio regs{};
+  auto sm = rp2040::hal::PioStateMachine<0, 1, SimOps>{regs};
+  sm.configure({.pull_thresh = 32u, .push_thresh = 24u});
+  EXPECT_EQ(regs.sm1_shiftctrl.read<Shift::PullThresh>(), 0u);
+  EXPECT_EQ(regs.sm1_shiftctrl.read<Shift::PushThresh>(), 24u);
+  sm.configure({.pull_thresh = 31u, .push_thresh = 32u});
+  EXPECT_EQ(regs.sm1_shiftctrl.read<Shift::PullThresh>(), 31u);
+  EXPECT_EQ(regs.sm1_shiftctrl.read<Shift::PushThresh>(), 0u);
+  EXPECT_EXIT(sm.configure({.pull_thresh = 33u}), testing::KilledBySignal(SIGILL), "");
 }
 
 TEST(Rp2040PioTest, SettingPindirsRunsSetInstructionsAndRestoresPinControl) {
