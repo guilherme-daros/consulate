@@ -46,6 +46,22 @@ class PinClaims {
   std::uint32_t claimed_{0u};
 };
 
+namespace detail {
+
+// Lets go of the lock before it stops, so that the other core can still make pins.
+template <typename AtomicOps>
+[[gnu::always_inline]] inline void claim_or_stop(PinClaims& claims, const SpinLock<kPinClaimLockId, AtomicOps>& lock,
+                                                 unsigned pin, std::uint32_t claimed_at) noexcept {
+  auto guard = SpinLockGuard{lock};
+  const auto free = claims.try_claim(pin);
+  guard.release();
+  if (!free) {
+    rp2040::stop_with<kPinClaimedTag>(pin, claimed_at, 0u);
+  }
+}
+
+}  // namespace detail
+
 // Where the pins of an AtomicOps are claimed. Not at all for simulated registers, where every board has its own GP0.
 template <typename AtomicOps>
 struct PinClaimPolicy {
@@ -62,13 +78,7 @@ struct PinClaimPolicy<rp2040::HwAtomicOps> {
   [[gnu::noinline]] static void claim(unsigned pin) noexcept {
     const auto claimed_at =
         static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(__builtin_return_address(0))) - 3u;
-    const auto lock = SpinLock<kPinClaimLockId>{};
-    auto guard = SpinLockGuard{lock};
-    const auto free = claims.try_claim(pin);
-    guard.release();
-    if (!free) {
-      rp2040::stop_with<kPinClaimedTag>(pin, claimed_at, 0u);
-    }
+    detail::claim_or_stop(claims, SpinLock<kPinClaimLockId>{}, pin, claimed_at);
   }
   [[gnu::noinline]] static void release(unsigned pin) noexcept {
     const auto lock = SpinLock<kPinClaimLockId>{};

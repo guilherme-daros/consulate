@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The traps (a bad value, a GPIO claimed twice) must still have their tag in r0, and have set r1..r3, when they stop the CPU.
+"""The traps (a bad value, a GPIO claimed twice) must have their tag in r0, and have set r1..r3, when they stop the CPU.
 
 The registers are asm variables, which a function call in between may overwrite; only an unoptimised build shows it. So
 this compiles each for the RP2040 at several levels and looks at the code before the `udf`. For the GPIO it also follows
@@ -43,36 +43,53 @@ def assembly(source: str, level: str) -> str:
     return result.stdout
 
 
-def at_the_trap(lines: list[str]) -> dict[str, str]:
+# Instructions that compute something new, with the register it goes to first.
+COMPUTES = r"(movs?|adds?|subs?|ands|orrs|eors|bics|mvns|lsls|lsrs|asrs|negs|rsbs|muls|[su]xt[bh]|ldrs?[bh]|mrs)$"
+
+
+def at_the_trap(lines: list[str]) -> dict:
     """What each register holds at the `udf` of a function that was entered with "pin" in r0 and "caller" in lr. Values
-    are followed through moves, the stack and small additions; whatever else writes a register makes it unknown."""
-    state, frames = {"r0": "pin", "lr": "caller", "sp": 0}, {}
+    are followed through moves, the stack and small additions. What is computed otherwise is None, and so is a value
+    that depends on the path taken. An instruction it does not know is an error. Stores through a pointer that does not
+    come from sp are taken to miss the stack."""
+    state, jumps, labels = {"r0": "pin", "lr": "caller", "sp": 0}, {}, {}
     for line in lines:
         if label := re.match(r"(\.L\w+):", line):
-            if state is None and label[1] in frames:
-                state = dict(frames[label[1]])
+            arriving = jumps.get(label[1], []) + ([state] if state is not None else [])
+            if arriving:
+                state = {
+                    key: value for key, value in arriving[0].items() if all(s.get(key) == value for s in arriving)
+                }
+                labels[label[1]] = dict(state)
             continue
         if state is None or not (code := re.match(r"\s+([a-z]\w*)\s*(.*)", line)):
             continue
         op, args = code[1], [arg.strip() for arg in re.split(r",\s*(?![^\[{]*[\]}])", code[2].split("@")[0])]
+        slot = re.match(r"\[(\w+)(?:, #(\d+))?\]", args[1]) if op.startswith(("str", "ldr")) else None
+        base = state.get(slot[1]) if slot else None
+        address = base + int(slot[2] or 0) if isinstance(base, int) else None
         if op == "udf":
             return state
-        if branch := re.match(r"b(?!l|x|ic|kpt)\w*$", op):
-            frames[args[0]] = dict(state)
-            state = None if branch[0] == "b" else state
-        elif op in ("bl", "blx"):
+        if re.match(r"b(eq|ne|cs|cc|hi|ls|ge|lt|gt|le|mi|pl)?$", op):
+            jumps.setdefault(args[0], []).append(dict(state))
+            if any(state.get(key) != value for key, value in labels.get(args[0], {}).items()):
+                raise AssertionError(f"a loop changes a value that is followed: {line}")
+            state = None if op == "b" else state
+        elif op == "bl":
             state = {key: value for key, value in state.items() if key not in ("r0", "r1", "r2", "r3", "ip", "lr")}
-        elif op == "bx" or op == "pop":
+        elif op == "bx" or (op == "pop" and "pc" in expand(args[0])):
             state = None  # returns
         elif op == "push":
             state["sp"] -= 4 * len(expand(args[0]))
             state |= {state["sp"] + 4 * index: state.get(name) for index, name in enumerate(expand(args[0]))}
-        elif op in ("str", "ldr") and (slot := re.match(r"\[(sp|r7)(?:, #(\d+))?\]", args[1])) and isinstance(
-            state.get(slot[1]), int
-        ):
-            address = state[slot[1]] + int(slot[2] or 0)
-            target, source = (address, args[0]) if op == "str" else (args[0], address)
-            state[target] = state.get(source)
+        elif op == "str":
+            if address is not None:
+                state[address] = state.get(args[0])
+        elif op in ("strb", "strh"):
+            if address is not None:
+                state[address & ~3] = None
+        elif op == "ldr":
+            state[args[0]] = state.get(address) if address is not None else None
         elif op in ("mov", "movs") and not args[1].startswith("#"):
             state[args[0]] = state.get(args[1])
         elif op in ("add", "adds", "sub", "subs") and args[-1].startswith("#"):
@@ -82,8 +99,10 @@ def at_the_trap(lines: list[str]) -> dict[str, str]:
             elif isinstance(value, int):
                 value += amount
             state[args[0]] = value
-        elif not op.startswith(("str", "cmp", "cmn", "tst", "cps", "dmb", "nop", "msr")):
+        elif re.match(COMPUTES, op):
             state[args[0]] = None
+        elif op not in ("cmp", "cmn", "tst", "cpsid", "cpsie", "dmb", "nop", "msr"):
+            raise AssertionError(f"unknown instruction: {line}")
     raise AssertionError("no udf")
 
 
