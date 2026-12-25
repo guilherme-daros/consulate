@@ -161,7 +161,9 @@ class AttachSerial(unittest.TestCase):
         self.assertIs(wsl_usb.select_device([boot, app], None, None), boot)
         self.assertIs(wsl_usb.select_device([boot, app], None, None, skip_bootloader=True), app)
         self.assertIsNone(wsl_usb.select_device([boot], None, None, skip_bootloader=True))
-        self.assertIs(wsl_usb.select_device([boot, app], "1-1", None, skip_bootloader=True), boot)
+        self.assertIs(wsl_usb.select_device([boot, app], "1-1", None), boot)
+        self.assertIsNone(wsl_usb.select_device([boot, app], "1-1", None, skip_bootloader=True))
+        self.assertIs(wsl_usb.select_device([boot, app], "1-2", None, skip_bootloader=True), app)
         self.assertIs(wsl_usb.select_device([boot, app], None, "cafe:1011", skip_bootloader=True), boot)
 
     def test_a_failed_attach_names_the_cause_and_hides_the_chatter(self):
