@@ -94,7 +94,10 @@ TEST(FaultReportTest, OtherFaultsAreNotBadValues) {
 
 // What `pins twice` in the shell demo records.
 TEST(FaultReportTest, NamesAGpioThatWasClaimedTwice) {
-  EXPECT_EQ(pin_claimed_twice(FaultReport{.r0 = rp2040::kPinClaimedTag, .r1 = 25u}), 25u);
+  const auto conflict = pin_claimed_twice(FaultReport{.r0 = rp2040::kPinClaimedTag, .r1 = 25u, .r2 = 0x10003278u});
+  ASSERT_TRUE(conflict.has_value());
+  EXPECT_EQ(conflict->pin, 25u);
+  EXPECT_EQ(conflict->claimed_at, 0x10003278u);
   EXPECT_FALSE(pin_claimed_twice(FaultReport{.r0 = rp2040::kPinClaimedTag, .r1 = 30u}).has_value());
   EXPECT_FALSE(pin_claimed_twice(FaultReport{.r0 = rp2040::kBadValueTag, .r1 = 25u}).has_value());
   EXPECT_FALSE(bad_value(FaultReport{.r0 = rp2040::kPinClaimedTag, .r1 = 25u, .r2 = 0x00040001u}).has_value());

@@ -13,6 +13,7 @@
 
 #include "rp2040/AtomicOps.hpp"
 #include "rp2040/hal/Nvic.hpp"
+#include "rp2040/hal/SpinLock.hpp"
 #include "rp2040/regs/svd/Nvic.hpp"
 #include "rp2040/regs/svd/Psm.hpp"
 #include "rp2040/regs/svd/Scb.hpp"
@@ -239,11 +240,14 @@ class Multicore {
 
   // Hard-resets Core 1 via PSM.FRCE_OFF and releases it into the Bootrom wait loop. The read-back after the set
   // confirms the reset reached the PSM and fences posted APB writes. Core 1 then drains its mailbox and pushes a 0.
+  // Call from Core 0. A spinlock that Core 1 held stays locked, except the one for pin claims, which is freed here:
+  // this core cannot be holding it, as it is only held with interrupts off.
   void reset_core1() const noexcept {
     psm_.frce_off.set_mask(kPsmProc1Mask);
     while ((psm_.frce_off.read() & kPsmProc1Mask) == 0u) {
       detail::relax();
     }
+    SpinLock<kPinClaimLockId, AtomicOps>{sio_}.unlock();
     psm_.frce_off.clear_mask(kPsmProc1Mask);
   }
 

@@ -29,7 +29,8 @@ class BadValue(unittest.TestCase):
 
     def test_a_gpio_claimed_twice(self):
         self.assertEqual(
-            self.describe(r0=bootproto.PIN_CLAIMED_TAG, r1=25), "GP25 was claimed while it already had an owner"
+            self.describe(r0=bootproto.PIN_CLAIMED_TAG, r1=25, r2=0x10003278),
+            "GP25 was claimed at 0x10003278 while it already had an owner",
         )
         self.assertIsNone(self.describe(r0=bootproto.PIN_CLAIMED_TAG, r1=30))
 
@@ -52,6 +53,11 @@ class Report(unittest.TestCase):
         lines = self.lines(r0=bootproto.BAD_VALUE_TAG, r1=0x40050090, r2=0x00040001, r3=16)
         self.assertEqual(lines[0], "value 16 does not fit bits 3:0 of register 0x40050090 (write)")
         self.assertTrue(lines[-1].endswith("<app>.elf 0x10010100 0x10010201"), lines[-1])
+
+    def test_a_gpio_claimed_twice_points_at_the_second_claim(self):
+        lines = self.lines(r0=bootproto.PIN_CLAIMED_TAG, r1=25, r2=0x10013278)
+        self.assertEqual(lines[0], "GP25 was claimed at 0x10013278 while it already had an owner")
+        self.assertTrue(lines[-1].endswith("<app>.elf 0x10013278"), lines[-1])
 
     def test_other_faults_only_have_the_registers(self):
         lines = self.lines()

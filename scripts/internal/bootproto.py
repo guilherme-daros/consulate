@@ -154,7 +154,7 @@ def describe_stop(regs: dict[str, int]) -> str | None:
     """What was wrong, if the firmware stopped itself: a value that did not fit its bitfield, or a GPIO claimed twice (as
     rp2040/boot/FaultReport.hpp says)."""
     if regs["r0"] == PIN_CLAIMED_TAG and regs["r1"] < 30:
-        return f"GP{regs['r1']} was claimed while it already had an owner"
+        return f"GP{regs['r1']} was claimed at 0x{regs['r2']:08x} while it already had an owner"
     op, offset, width = regs["r2"] & 0xFF, regs["r2"] >> 8 & 0xFF, regs["r2"] >> 16 & 0xFF
     if regs["r0"] != BAD_VALUE_TAG or op not in BAD_VALUE_OPS or width == 0 or offset + width > 32:
         return None
@@ -181,8 +181,12 @@ def report_last_fault(port: PosixSerial, app_base: int) -> None:
     who = "the bootloader itself" if bootloader else "the previous application"
     image = "bootloader" if bootloader else "app"
     reason = describe_stop(regs)
-    # These are caught in a function of ours, with the code to look at in lr.
-    addresses = f"0x{regs['pc']:08x}" + (f" 0x{regs['lr']:08x}" if reason else "")
+    if regs["r0"] == PIN_CLAIMED_TAG and reason:
+        addresses = f"0x{regs['r2']:08x}"
+    elif reason:  # may be caught in the register's own write() or modify(), with the caller in lr
+        addresses = f"0x{regs['pc']:08x} 0x{regs['lr']:08x}"
+    else:
+        addresses = f"0x{regs['pc']:08x}"
     log.warn(
         f"Fault      {who} ended in a HardFault (the board was rebooted)",
         lines=[
