@@ -66,7 +66,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-m", "--monitor", action="store_true",
                         help="After the new app starts, wait for its USB serial port (re-attaching it with --attach) and open a monitor.")
     parser.add_argument("--monitor-uart", action="store_true",
-                        help="Like --monitor, but watch the port used for flashing (an app that logs on UART0 through a USB-serial adapter). The same as --monitor on the board's own USB port.")
+                        help="Like --monitor, but watch the port used for flashing (an app that logs on UART0 through "
+                        "a USB-serial adapter). On the board's own USB port it is the same as --monitor.")
     parser.add_argument("--slot", choices=("a", "b"), type=str.lower,
                         help="Bootloader: with a .rpimg, install into this slot; with a .bin, check that it belongs there. Default: the slot "
                              "that is not running (.rpimg), or the one the image is linked for (.bin).")
@@ -142,7 +143,9 @@ def flash_serial(args: argparse.Namespace, port_path: str | None, path: Path, st
 
     busid = None
     if args.attach:
-        busid, tty = wsl_usb.attach_pico(args, "is the board running its bootloader or OtaApp? reset it, or pass --wait to give it time")
+        busid, tty = wsl_usb.attach_pico(
+            args, "is the board running its bootloader or OtaApp? reset it, or pass --wait to give it time"
+        )
         port_path = port_path or tty
     if not port_path:
         raise ToolError("no serial port to use", "give one (e.g. /dev/ttyACM0), or pass --attach")

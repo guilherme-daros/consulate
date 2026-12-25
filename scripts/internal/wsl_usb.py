@@ -57,6 +57,7 @@ class UsbDevice:
     description: str
     shared: bool
     attached: bool
+    serial: str = ""  # when Windows names the device by it (usbipd >= 4)
 
     @property
     def vidpid(self) -> str:
@@ -129,6 +130,7 @@ def parse_usbipd_state(usbipd: str) -> list[UsbDevice] | None:
         m = re.search(r"VID_([0-9A-Fa-f]{4})&PID_([0-9A-Fa-f]{4})", instance_id)
         vid = m.group(1).lower() if m else "0000"
         pid = m.group(2).lower() if m else "0000"
+        serial = instance_id.rpartition("\\")[2]  # Windows makes up one with "&" in it for a device that has none
         devices.append(
             UsbDevice(
                 busid=str(busid),
@@ -137,6 +139,7 @@ def parse_usbipd_state(usbipd: str) -> list[UsbDevice] | None:
                 description=str(entry.get("Description") or ""),
                 shared=bool(entry.get("PersistedGuid")),
                 attached=bool(entry.get("ClientIPAddress")),
+                serial="" if "&" in serial else serial.lower(),
             )
         )
     return devices
@@ -195,11 +198,13 @@ def select_device(
     skip_bootloader: bool = False,
 ) -> UsbDevice | None:
     """Picks the device to attach: `busid` or `vidpid` when given, else the best serial candidate. With
-    `skip_bootloader` neither bootloader (Consulate's or the BOOTSEL ROM) is a candidate, not even by `busid`: used after
-    a flash, when the app is wanted."""
+    `skip_bootloader` neither bootloader (Consulate's or the BOOTSEL ROM) is a candidate, not even by `busid`, nor is a
+    device that Windows has not identified (0000, listed briefly while it enumerates): used after a flash, when the app
+    is wanted."""
     if busid:
         for d in devices:
-            if d.busid == busid and not (skip_bootloader and (d.is_consulate_bootloader or d.is_bootsel)):
+            not_the_app = d.is_consulate_bootloader or d.is_bootsel or d.vid == "0000"
+            if d.busid == busid and not (skip_bootloader and not_the_app):
                 return d
         return None
 
@@ -257,17 +262,24 @@ def bind_device(usbipd: str, busid: str, allow_uac: bool, step=None) -> None:
         )
 
 
-def wait_for_tty(before: set[str], timeout_s: float) -> str | None:
+def serial_ports() -> set[str]:
+    return set(glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyUSB*"))
+
+
+def ports_of(dev: UsbDevice) -> list[str]:
+    """The serial ports in WSL that belong to `dev`: the same USB ID and, when both sides know it, serial number."""
+    return sorted(port for port in serial_ports() if is_port_of(port, dev))
+
+
+def wait_for_tty(before: set[str], dev: UsbDevice, timeout_s: float) -> str | None:
+    """The port that `dev` got in WSL. One that was there `before` only counts, at the end, if it is the device's."""
     deadline = time.monotonic() + timeout_s
     while True:
-        current = set(glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyUSB*"))
-        added = sorted(current - before)
+        added = sorted(serial_ports() - before)
         if added:
-            return added[0]
+            return next((port for port in added if is_port_of(port, dev)), added[0])
         if time.monotonic() >= deadline:
-            # If already attached previously, return an existing ttyACM device if present.
-            existing = sorted(glob.glob("/dev/ttyACM*"))
-            return existing[0] if existing else None
+            return next(iter(ports_of(dev)), None)
         time.sleep(0.2)
 
 
@@ -316,7 +328,8 @@ def attach_device(usbipd: str, dev: UsbDevice, allow_uac: bool = True, tty_timeo
         if not dev.shared:
             bind_device(usbipd, dev.busid, allow_uac=allow_uac, step=step)
 
-        before_ttys = set(glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyUSB*"))
+        before_ttys = serial_ports()
+        already_there = ports_of(dev) if dev.attached else []
 
         if not dev.attached:
             step.update(f"attaching {dev.busid}")
@@ -327,7 +340,7 @@ def attach_device(usbipd: str, dev: UsbDevice, allow_uac: bool = True, tty_timeo
                     "the device may have re-enumerated (the Pico restarting); try again",
                 )
 
-        tty = wait_for_tty(before_ttys, timeout_s=tty_timeout_s)
+        tty = already_there[0] if already_there else wait_for_tty(before_ttys, dev, tty_timeout_s)
         if not tty:
             step.fail("attached, but no /dev/ttyACM* or /dev/ttyUSB* node appeared")
             log.warn("check `dmesg | tail -n 20` and `lsusb` in WSL")
@@ -338,26 +351,46 @@ def attach_device(usbipd: str, dev: UsbDevice, allow_uac: bool = True, tty_timeo
     return tty
 
 
-def wait_until_gone(path: str, timeout_s: float) -> None:
+def wait_until_gone(path: str, timeout_s: float) -> bool:
     """Waits for a device node to disappear (the Pico resetting into the new app takes its serial port with it)."""
     deadline = time.monotonic() + timeout_s
-    while os.path.exists(path) and time.monotonic() < deadline:
+    while os.path.exists(path):
+        if time.monotonic() >= deadline:
+            return False
         time.sleep(0.1)
+    return True
 
 
-def port_usb_id(path: str, sys_tty: str = "/sys/class/tty") -> tuple[str, str] | None:
-    """The (vendor, product) ID of the USB device behind a serial port, from sysfs; None if it is not one or is gone."""
+def port_attributes(path: str, names: tuple[str, ...], sys_tty: str = "/sys/class/tty") -> tuple[str, ...] | None:
+    """Attributes of the USB device behind a serial port, from sysfs; None if it is not one, or it is gone."""
     node = os.path.realpath(os.path.join(sys_tty, os.path.basename(os.path.realpath(path)), "device"))
     # The port hangs off an interface ("1-1:1.0"; ttyUSB one level further down) of the device ("1-1").
     while not re.fullmatch(r"\d+-\d+(\.\d+)*", os.path.basename(node)):
         if node == os.path.dirname(node):
             return None
         node = os.path.dirname(node)
+    values = []
     try:
-        with open(os.path.join(node, "idVendor")) as vendor, open(os.path.join(node, "idProduct")) as product:
-            return vendor.read().strip().lower(), product.read().strip().lower()
+        for name in names:
+            with open(os.path.join(node, name)) as attribute:
+                values.append(attribute.read().strip().lower())
     except OSError:
         return None
+    return tuple(values)
+
+
+def port_usb_id(path: str) -> tuple[str, ...] | None:
+    return port_attributes(path, ("idVendor", "idProduct"))
+
+
+def port_serial(path: str) -> str:
+    return (port_attributes(path, ("serial",)) or ("",))[0]
+
+
+def is_port_of(path: str, dev: UsbDevice) -> bool:
+    if port_usb_id(path) != (dev.vid, dev.pid):
+        return False
+    return not dev.serial or port_serial(path) in ("", dev.serial)
 
 
 def is_bootloader_port(path: str) -> bool:
