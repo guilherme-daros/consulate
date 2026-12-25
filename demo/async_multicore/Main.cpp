@@ -201,14 +201,18 @@ Runtime0::Task console_task() {
 Runtime0::Task link_task() {
   auto& usb = rp2040::usb::usb_stream();
   auto connected = usb.backend().connected();
+  auto greeted = false;  // The port may close and reopen while we settle (stty, then tio): one banner is enough.
   while (true) {
     if (connected) {
       g_ignore_input_until_us = g_sleeper0.now_us() + std::chrono::microseconds{kSettleTime}.count();
       co_await g_sleeper0.sleep_for(kSettleTime);
-      if (usb.backend().connected()) {
+      if (usb.backend().connected() && !greeted) {
         print_banner();
         g_commands.print_help();
+        greeted = true;
       }
+    } else {
+      greeted = false;
     }
     connected = co_await usb.connection_changed();
   }

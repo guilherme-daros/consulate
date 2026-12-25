@@ -37,7 +37,7 @@ constexpr unsigned kButtonPin = 14u;  // GP14 (pull-up; short to GND to press)
 // back at us. Ignore input for this long after a connect, and print the banner only once it is over.
 constexpr auto kSettleTime = 300ms;
 
-// Coroutine frames here are 52..96 bytes (read from the allocate() calls in the ELF), so 128-byte slots fit with
+// Coroutine frames here are 52..104 bytes (read from the allocate() calls in the ELF), so 128-byte slots fit with
 // headroom.
 using Runtime = async::Runtime<6, 128>;
 
@@ -93,13 +93,17 @@ Runtime::Task console_task() {
 Runtime::Task link_task() {
   auto& usb = rp2040::usb::usb_stream();
   auto connected = usb.backend().connected();
+  auto greeted = false;  // The port may close and reopen while we settle (stty, then tio): one banner is enough.
   while (true) {
     if (connected) {
       g_ignore_input_until_us = g_sleeper.now_us() + std::chrono::microseconds{kSettleTime}.count();
       co_await g_sleeper.sleep_for(kSettleTime);
-      if (usb.backend().connected()) {
+      if (usb.backend().connected() && !greeted) {
         print_banner();
+        greeted = true;
       }
+    } else {
+      greeted = false;
     }
     connected = co_await usb.connection_changed();
   }
