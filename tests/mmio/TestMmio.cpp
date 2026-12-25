@@ -117,11 +117,21 @@ TEST(MmioRegisterTest, WriteModifyAndAtomicAliases) {
   EXPECT_TRUE(reg.read<RwReg::En>());
 }
 
-TEST(MmioRegisterTest, TruncatesOutOfRangeFieldValuesToMask) {
+TEST(MmioRegisterTest, AcceptsTheWidestValueOfAField) {
   RwReg reg{};
-  reg.write(RwReg::Count::value(0xFFu));  // 4-bit field -> masked to 0xF
-  EXPECT_EQ(reg.read<RwReg::Count>(), 0xFu);
+  reg.write(RwReg::Count::value(0xFu));
   EXPECT_EQ(reg.read(), 0x000000F0u);
+  reg.write(RwReg::Full::value(0xFFFFFFFFu));
+  EXPECT_EQ(reg.read(), 0xFFFFFFFFu);
+}
+
+TEST(MmioRegisterDeathTest, TrapsOnAValueThatDoesNotFitItsField) {
+  RwReg reg{};
+  EXPECT_DEATH(reg.write(RwReg::Count::value(0x10u)), "");
+  EXPECT_DEATH(reg.modify(RwReg::Count::value(0x10u)), "");
+  EXPECT_DEATH(reg.modify(RwReg::En::enable(), RwReg::OpMode::value(static_cast<Mode>(4u))), "");
+  EXPECT_DEATH((void)RwReg::Count::value(0x10u).shifted(), "");
+  EXPECT_EQ(reg.read(), 0u);
 }
 
 TEST(MmioRegisterTest, ReadOnlyAndW1cBehavior) {

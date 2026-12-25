@@ -4,6 +4,7 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
+#include "mmio/Trap.hpp"
 
 namespace mmio {
 
@@ -26,8 +27,12 @@ struct Field {
     using FieldType = Field;
     StorageType raw_value;
 
-    constexpr explicit Value(StorageType val) noexcept : raw_value(static_cast<StorageType>(val & raw_mask)) {}
+    // Kept whole: a value wider than the field traps where it is used.
+    constexpr explicit Value(StorageType val) noexcept : raw_value(val) {}
     [[nodiscard]] constexpr StorageType shifted() const noexcept {
+      if (raw_value > raw_mask) {
+        trap_bad_value(0u, BadValueOp::Shifted, static_cast<std::uint32_t>(raw_value));
+      }
       return static_cast<StorageType>(raw_value << BitOffset);
     }
   };
@@ -61,8 +66,11 @@ struct EnumField {
     StorageType raw_value;
 
     constexpr explicit Value(EnumType e) noexcept
-        : raw_value(static_cast<StorageType>(static_cast<std::underlying_type_t<EnumType>>(e) & raw_mask)) {}
+        : raw_value(static_cast<StorageType>(static_cast<std::underlying_type_t<EnumType>>(e))) {}
     [[nodiscard]] constexpr StorageType shifted() const noexcept {
+      if (raw_value > raw_mask) {
+        trap_bad_value(0u, BadValueOp::Shifted, static_cast<std::uint32_t>(raw_value));
+      }
       return static_cast<StorageType>(raw_value << BitOffset);
     }
   };

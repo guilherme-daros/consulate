@@ -70,4 +70,18 @@ TEST(FaultReportTest, SerializesAsLittleEndianWordsInDocumentedOrder) {
   EXPECT_EQ(bytes[35], 0x20u);  // sp, high byte
 }
 
+TEST(FaultReportTest, DecodesAValueThatDidNotFitItsField) {
+  const auto report = FaultReport{.r0 = mmio::kBadValueTag, .r1 = 0x40050098u, .r2 = 2u, .r3 = 16u};
+  const auto bad = bad_value(report);
+  ASSERT_TRUE(bad.has_value());
+  EXPECT_EQ(bad->address, 0x40050098u);
+  EXPECT_STREQ(name(bad->op), "modify");
+  EXPECT_EQ(bad->value, 16u);
+}
+
+TEST(FaultReportTest, OtherFaultsAreNotBadValues) {
+  EXPECT_FALSE(bad_value(kSample).has_value());
+  EXPECT_FALSE(bad_value(FaultReport{.r0 = mmio::kBadValueTag, .r2 = 4u}).has_value());
+}
+
 }  // namespace

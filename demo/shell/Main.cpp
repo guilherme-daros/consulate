@@ -12,6 +12,7 @@
 #include "rp2040/boot/AppSlot.hpp"
 #include "rp2040/boot/FaultReport.hpp"
 #include "rp2040/hal/Adc.hpp"
+#include "rp2040/hal/Pwm.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Watchdog.hpp"
@@ -170,6 +171,10 @@ constexpr shell::Node reset_node{"reset", "reboot the chip", "", 0, 0, &shell::i
 // to see which register held the bad address.
 static void print_fault(const rp2040::boot::FaultReport& fault) {
   io::println("*** HardFault; the board was rebooted");
+  if (const auto bad = rp2040::boot::bad_value(fault); bad.has_value()) {
+    io::println("    value {} does not fit its field: {} of register 0x{:08x}", bad->value, rp2040::boot::name(bad->op),
+                bad->address);
+  }
   io::println("    pc=0x{:08x} lr=0x{:08x} sp=0x{:08x} xpsr=0x{:08x}", fault.pc, fault.lr, fault.sp, fault.xpsr);
   io::println("    r0=0x{:08x} r1=0x{:08x} r2=0x{:08x} r3=0x{:08x} r12=0x{:08x}", fault.r0, fault.r1, fault.r2,
               fault.r3, fault.r12);
@@ -213,6 +218,18 @@ int main() {
                      [&](shell::Args, io::OutputStream out) {
                        const auto raw = adc.read_input(rp2040::hal::AdcInput::TempSensor);
                        io::print(out, "temp={:.2f} C (raw={})\r\n", io::Fixed<1>{adc.raw_to_temp_c_x10(raw)}, raw);
+                     }},
+      // To see the fault report: a PWM divider fraction is 4 bits, so 16 and up trap (on slice 7, which drives
+      // nothing).
+      shell::Command{"frac", "set a 4-bit field; 16 or more faults on purpose", "<0..255>", 1, 1,
+                     [](shell::Args args, io::OutputStream out) {
+                       const auto value = shell::parse_integer<std::uint8_t>(args[0]);
+                       if (!value.has_value()) {
+                         return shell::kUsage;
+                       }
+                       rp2040::hal::PwmSlice<7>{}.set_clkdiv(1u, *value);
+                       io::print(out, "frac={}\r\n", *value);
+                       return shell::kOk;
                      }},
   };
   auto section = shell::SectionRegistry{};
