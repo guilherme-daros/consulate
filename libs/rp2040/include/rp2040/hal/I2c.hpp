@@ -10,7 +10,8 @@
 #include <type_traits>
 
 #include "drivers/Concepts.hpp"
-#include "mmio/AtomicOps.hpp"
+#include "mmio/Ops.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/PinMap.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/regs/svd/I2c.hpp"
@@ -66,7 +67,7 @@ struct I2cSlaveRxByte {
   };
 }
 
-template <unsigned Index, typename AtomicOps = mmio::Rp2040AtomicOps>
+template <unsigned Index, typename AtomicOps = rp2040::HwAtomicOps>
 class I2c {
   static_assert(Index < 2u, "RP2040 only has I2C0 and I2C1");
 
@@ -74,7 +75,7 @@ class I2c {
   using Regs = regs::svd::I2c<AtomicOps>;
 
   constexpr I2c() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : regs_(regs::svd::i2c<Index>()) {}
 
   constexpr explicit I2c(Regs& regs) noexcept : regs_(regs) {}
@@ -206,7 +207,7 @@ class I2c {
   [[nodiscard]] I2cSlaveRxByte slave_read_byte() noexcept {
     using Cmd = typename Regs::IcDataCmd;
     const auto raw = regs_.ic_data_cmd.read();
-    if constexpr (std::is_same_v<AtomicOps, mmio::SimulatedRp2040AtomicOps>) {
+    if constexpr (std::is_same_v<AtomicOps, mmio::MemoryOps>) {
       using Status = typename Regs::IcStatus;
       mmio::simulate_hw_state(regs_.ic_status, regs_.ic_status.read() & ~Status::Rfne::shifted_mask);
     }
@@ -225,7 +226,7 @@ class I2c {
 
   void clear_rd_req() noexcept {
     (void)regs_.ic_clr_rd_req.read();
-    if constexpr (std::is_same_v<AtomicOps, mmio::SimulatedRp2040AtomicOps>) {
+    if constexpr (std::is_same_v<AtomicOps, mmio::MemoryOps>) {
       using Intr = typename Regs::IcIntrStat;
       mmio::simulate_hw_state(regs_.ic_intr_stat, regs_.ic_intr_stat.read() & ~Intr::RRdReq::shifted_mask);
     }
@@ -233,7 +234,7 @@ class I2c {
 
   void clear_tx_abrt() noexcept {
     (void)regs_.ic_clr_tx_abrt.read();
-    if constexpr (std::is_same_v<AtomicOps, mmio::SimulatedRp2040AtomicOps>) {
+    if constexpr (std::is_same_v<AtomicOps, mmio::MemoryOps>) {
       using Intr = typename Regs::IcIntrStat;
       mmio::simulate_hw_state(regs_.ic_intr_stat, regs_.ic_intr_stat.read() & ~Intr::RTxAbrt::shifted_mask);
       mmio::simulate_hw_state(regs_.ic_tx_abrt_source, 0u);
@@ -242,7 +243,7 @@ class I2c {
 
   void clear_stop_det() noexcept {
     (void)regs_.ic_clr_stop_det.read();
-    if constexpr (std::is_same_v<AtomicOps, mmio::SimulatedRp2040AtomicOps>) {
+    if constexpr (std::is_same_v<AtomicOps, mmio::MemoryOps>) {
       using Intr = typename Regs::IcIntrStat;
       mmio::simulate_hw_state(regs_.ic_intr_stat, regs_.ic_intr_stat.read() & ~Intr::RStopDet::shifted_mask);
     }
@@ -250,7 +251,7 @@ class I2c {
 
   void clear_restart_det() noexcept {
     (void)regs_.ic_clr_restart_det.read();
-    if constexpr (std::is_same_v<AtomicOps, mmio::SimulatedRp2040AtomicOps>) {
+    if constexpr (std::is_same_v<AtomicOps, mmio::MemoryOps>) {
       using Intr = typename Regs::IcIntrStat;
       mmio::simulate_hw_state(regs_.ic_intr_stat, regs_.ic_intr_stat.read() & ~Intr::RRestartDet::shifted_mask);
     }
@@ -259,7 +260,7 @@ class I2c {
   void clear_all_intr() noexcept {
     (void)regs_.ic_clr_intr.read();
     (void)regs_.ic_clr_restart_det.read();
-    if constexpr (std::is_same_v<AtomicOps, mmio::SimulatedRp2040AtomicOps>) {
+    if constexpr (std::is_same_v<AtomicOps, mmio::MemoryOps>) {
       mmio::simulate_hw_state(regs_.ic_intr_stat, 0u);
       mmio::simulate_hw_state(regs_.ic_tx_abrt_source, 0u);
     }

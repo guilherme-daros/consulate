@@ -10,7 +10,8 @@
 #include <type_traits>
 
 #include "drivers/Concepts.hpp"
-#include "mmio/AtomicOps.hpp"
+#include "mmio/Ops.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/PinMap.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/regs/svd/Spi.hpp"
@@ -90,7 +91,7 @@ struct SpiDividers {
   };
 }
 
-template <unsigned Index, typename AtomicOps = mmio::Rp2040AtomicOps>
+template <unsigned Index, typename AtomicOps = rp2040::HwAtomicOps>
 class Spi {
   static_assert(Index < 2u, "RP2040 only has SPI0 and SPI1");
 
@@ -98,7 +99,7 @@ class Spi {
   using Regs = regs::svd::Spi<AtomicOps>;
 
   constexpr Spi() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : regs_(regs::svd::spi<Index>()) {}
 
   constexpr explicit Spi(Regs& regs) noexcept : regs_(regs) {}
@@ -216,7 +217,7 @@ class Spi {
       return std::nullopt;
     }
     const auto byte = static_cast<std::uint8_t>(regs_.sspdr.read() & 0xffu);
-    if constexpr (std::is_same_v<AtomicOps, mmio::SimulatedRp2040AtomicOps>) {
+    if constexpr (std::is_same_v<AtomicOps, mmio::MemoryOps>) {
       using Sr = typename Regs::Sspsr;
       mmio::simulate_hw_state(regs_.sspsr, regs_.sspsr.read() & ~Sr::Rne::shifted_mask);
     }
@@ -249,7 +250,7 @@ class Spi {
     constexpr auto kClearableMask = std::uint32_t{0x03u};
     const auto bits = mask & kClearableMask;
     regs_.sspicr.clear_flags_mask(bits);
-    if constexpr (std::is_same_v<AtomicOps, mmio::SimulatedRp2040AtomicOps>) {
+    if constexpr (std::is_same_v<AtomicOps, mmio::MemoryOps>) {
       mmio::simulate_hw_state(regs_.sspmis, regs_.sspmis.read() & ~bits);
       mmio::simulate_hw_state(regs_.sspris, regs_.sspris.read() & ~bits);
     }

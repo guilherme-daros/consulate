@@ -11,7 +11,7 @@ inline bool trapped(int status) {
   return WIFSIGNALED(status) && (WTERMSIG(status) == SIGILL || WTERMSIG(status) == SIGTRAP);
 }
 
-// The statement stops on a value that does not fit its field (mmio/Trap.hpp).
+// The statement stops on a value that does not fit its field (mmio/Ops.hpp).
 #define EXPECT_TRAP(statement) EXPECT_EXIT(statement, trapped, "")
 
 #endif

@@ -4,6 +4,8 @@ RP2040 silicon register maps, peripheral HAL drivers, and Raspberry Pi Pico boar
 
 ## Layout
 
+- `rp2040/AtomicOps.hpp` (`rp2040`) — `HwAtomicOps`, the `mmio` ops of the real chip: the `+0x1000`/`+0x2000`/`+0x3000` atomic aliases, the 32-bit bus limit, and the trap for a value too wide for its bitfield (`udf` with the register address, field, operation and value in `r0..r3`; `rp2040::boot::bad_value()` reads them back from a fault report; an image without a fault handler, `FAULT_REPORT`, just hangs). Host tests use `mmio::MemoryOps` instead.
+- `consulate/port/Cpu.hpp` (`consulate::port`) — the CPU port `consulate::async` asks for: `PRIMASK` masking and `bkpt`. It has this path because that is where core looks for it.
 - `rp2040/AddressMap.hpp` (`rp2040::addr`) — `mmio_at<RegBlock, Base>()`, which binds a register struct to its address.
 - `rp2040/PinMap.hpp` (`rp2040::pinmap`) — `constexpr` RP2040 GPIO 0..29 peripheral mux validation (UART, I2C, SPI, PWM, ADC).
 - `rp2040/regs/svd/` (`rp2040::regs::svd`) — The only register maps: generated from `RP2040.svd` by `scripts/internal/svd2mmio`, covering all 36 RP2040 blocks. Do not edit them; change `scripts/internal/svd2mmio_overrides.toml` (register arrays, enum types, helpers, SVD corrections) and regenerate.

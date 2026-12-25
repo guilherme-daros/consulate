@@ -6,17 +6,17 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: XIP_CTRL (QSPI flash execute-in-place block)
 
 namespace rp2040::regs::svd {
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct XipCtrl {
   struct Ctrl : mmio::Register<Ctrl, mmio::access::RW, AtomicOps> {
     using En = mmio::FlagField<Ctrl, 0>;
@@ -58,11 +58,11 @@ struct XipCtrl {
 };
 
 inline constexpr std::uintptr_t kXipCtrlBase = 0x14000000u;
-inline XipCtrl<mmio::Rp2040AtomicOps>& xipctrl() noexcept {
-  return addr::mmio_at<XipCtrl<mmio::Rp2040AtomicOps>, kXipCtrlBase>();
+inline XipCtrl<rp2040::HwAtomicOps>& xipctrl() noexcept {
+  return addr::mmio_at<XipCtrl<rp2040::HwAtomicOps>, kXipCtrlBase>();
 }
 
-using HwXipCtrl = XipCtrl<mmio::Rp2040AtomicOps>;
+using HwXipCtrl = XipCtrl<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwXipCtrl>);
 static_assert(sizeof(HwXipCtrl) == 0x0020);
 static_assert(offsetof(HwXipCtrl, ctrl) == 0x0000);

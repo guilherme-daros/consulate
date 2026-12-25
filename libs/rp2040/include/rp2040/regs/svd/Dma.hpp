@@ -6,10 +6,10 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: DMA (DMA with separate read and write masters)
@@ -721,7 +721,7 @@ enum class DmaSniffCtrlCalc : std::uint32_t {
   Sum = 0xfu,
 };
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Dma {
   struct Ch0ReadAddr : mmio::Register<Ch0ReadAddr, mmio::access::RW, AtomicOps> {
     using Ch0ReadAddrField = mmio::Field<Ch0ReadAddr, 0, 32>;
@@ -1865,11 +1865,11 @@ struct Dma {
 };
 
 inline constexpr std::uintptr_t kDmaBase = 0x50000000u;
-inline Dma<mmio::Rp2040AtomicOps>& dma() noexcept {
-  return addr::mmio_at<Dma<mmio::Rp2040AtomicOps>, kDmaBase>();
+inline Dma<rp2040::HwAtomicOps>& dma() noexcept {
+  return addr::mmio_at<Dma<rp2040::HwAtomicOps>, kDmaBase>();
 }
 
-using HwDma = Dma<mmio::Rp2040AtomicOps>;
+using HwDma = Dma<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwDma>);
 static_assert(sizeof(HwDma) == 0x0ac8);
 static_assert(offsetof(HwDma, ch0_read_addr) == 0x0000);

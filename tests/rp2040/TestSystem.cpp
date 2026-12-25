@@ -2,12 +2,12 @@
 
 #include <cstdint>
 
-#include "mmio/AtomicOps.hpp"
+#include "mmio/Ops.hpp"
 #include "rp2040/hal/System.hpp"
 
 namespace {
 
-using SimOps = mmio::SimulatedRp2040AtomicOps;
+using SimOps = mmio::MemoryOps;
 using System = rp2040::hal::System<SimOps>;
 
 template <typename RegT>

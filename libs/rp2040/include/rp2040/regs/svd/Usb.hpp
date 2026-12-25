@@ -6,17 +6,17 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: USB (USB FS/LS controller device registers)
 
 namespace rp2040::regs::svd {
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Usb {
   struct AddrEndp : mmio::Register<AddrEndp, mmio::access::RW, AtomicOps> {
     using Address = mmio::Field<AddrEndp, 0, 7>;
@@ -538,11 +538,11 @@ struct Usb {
 };
 
 inline constexpr std::uintptr_t kUsbBase = 0x50110000u;
-inline Usb<mmio::Rp2040AtomicOps>& usb() noexcept {
-  return addr::mmio_at<Usb<mmio::Rp2040AtomicOps>, kUsbBase>();
+inline Usb<rp2040::HwAtomicOps>& usb() noexcept {
+  return addr::mmio_at<Usb<rp2040::HwAtomicOps>, kUsbBase>();
 }
 
-using HwUsb = Usb<mmio::Rp2040AtomicOps>;
+using HwUsb = Usb<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwUsb>);
 static_assert(sizeof(HwUsb) == 0x009c);
 static_assert(offsetof(HwUsb, addr_endp) == 0x0000);

@@ -6,10 +6,10 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/regs/types/Pwm.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
@@ -17,7 +17,7 @@
 
 namespace rp2040::regs::svd {
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Pwm {
   struct Slice {
     struct Csr : mmio::Register<Csr, mmio::access::RW, AtomicOps> {
@@ -110,11 +110,11 @@ struct Pwm {
 };
 
 inline constexpr std::uintptr_t kPwmBase = 0x40050000u;
-inline Pwm<mmio::Rp2040AtomicOps>& pwm() noexcept {
-  return addr::mmio_at<Pwm<mmio::Rp2040AtomicOps>, kPwmBase>();
+inline Pwm<rp2040::HwAtomicOps>& pwm() noexcept {
+  return addr::mmio_at<Pwm<rp2040::HwAtomicOps>, kPwmBase>();
 }
 
-using HwPwm = Pwm<mmio::Rp2040AtomicOps>;
+using HwPwm = Pwm<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwPwm>);
 static_assert(sizeof(HwPwm) == 0x00b4);
 static_assert(offsetof(HwPwm, slice) == 0x0000);

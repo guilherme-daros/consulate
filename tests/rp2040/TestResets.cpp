@@ -2,14 +2,14 @@
 
 #include <cstdint>
 
-#include "mmio/AtomicOps.hpp"
+#include "mmio/Ops.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/regs/types/Resets.hpp"
 
 namespace {
 
-using SimOps = mmio::SimulatedRp2040AtomicOps;
+using SimOps = mmio::MemoryOps;
 using SimResetsRegs = rp2040::regs::svd::Resets<SimOps>;
 
 }  // namespace

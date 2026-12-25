@@ -6,17 +6,17 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: SYSINFO
 
 namespace rp2040::regs::svd {
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Sysinfo {
   struct ChipId : mmio::Register<ChipId, mmio::access::RO, AtomicOps> {
     using Manufacturer = mmio::Field<ChipId, 0, 12>;
@@ -38,11 +38,11 @@ struct Sysinfo {
 };
 
 inline constexpr std::uintptr_t kSysinfoBase = 0x40000000u;
-inline Sysinfo<mmio::Rp2040AtomicOps>& sysinfo() noexcept {
-  return addr::mmio_at<Sysinfo<mmio::Rp2040AtomicOps>, kSysinfoBase>();
+inline Sysinfo<rp2040::HwAtomicOps>& sysinfo() noexcept {
+  return addr::mmio_at<Sysinfo<rp2040::HwAtomicOps>, kSysinfoBase>();
 }
 
-using HwSysinfo = Sysinfo<mmio::Rp2040AtomicOps>;
+using HwSysinfo = Sysinfo<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwSysinfo>);
 static_assert(sizeof(HwSysinfo) == 0x0044);
 static_assert(offsetof(HwSysinfo, chip_id) == 0x0000);

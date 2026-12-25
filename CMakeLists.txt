@@ -36,6 +36,8 @@ add_library(boost::sml ALIAS boost-sml)
 
 # --- Header-only libraries ---
 
+# mmio, core and drivers know no chip (tests/scripts/test_library_boundaries.py checks); rp2040 builds on them.
+
 # consulate::mmio
 add_library(consulate-mmio INTERFACE)
 target_include_directories(consulate-mmio INTERFACE
@@ -70,7 +72,8 @@ target_include_directories(consulate-rp2040 INTERFACE
   $<INSTALL_INTERFACE:include>
 )
 target_compile_features(consulate-rp2040 INTERFACE cxx_std_23)
-# core is a dependency: the async GPIO/USB glue builds on consulate::async (EventFlags, ByteStream).
+# core is a dependency: the async GPIO/USB glue builds on consulate::async (EventFlags, ByteStream), and this library
+# provides the CPU port it needs (consulate/port/Cpu.hpp).
 target_link_libraries(consulate-rp2040 INTERFACE consulate::mmio consulate::core consulate::drivers boost::sml)
 add_library(consulate::rp2040 ALIAS consulate-rp2040)
 

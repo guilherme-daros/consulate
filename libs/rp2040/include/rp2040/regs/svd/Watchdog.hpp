@@ -6,17 +6,17 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: WATCHDOG
 
 namespace rp2040::regs::svd {
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Watchdog {
   struct Ctrl : mmio::Register<Ctrl, mmio::access::RW, AtomicOps> {
     using Time = mmio::Field<Ctrl, 0, 24>;
@@ -49,11 +49,11 @@ struct Watchdog {
 };
 
 inline constexpr std::uintptr_t kWatchdogBase = 0x40058000u;
-inline Watchdog<mmio::Rp2040AtomicOps>& watchdog() noexcept {
-  return addr::mmio_at<Watchdog<mmio::Rp2040AtomicOps>, kWatchdogBase>();
+inline Watchdog<rp2040::HwAtomicOps>& watchdog() noexcept {
+  return addr::mmio_at<Watchdog<rp2040::HwAtomicOps>, kWatchdogBase>();
 }
 
-using HwWatchdog = Watchdog<mmio::Rp2040AtomicOps>;
+using HwWatchdog = Watchdog<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwWatchdog>);
 static_assert(sizeof(HwWatchdog) == 0x0030);
 static_assert(offsetof(HwWatchdog, ctrl) == 0x0000);

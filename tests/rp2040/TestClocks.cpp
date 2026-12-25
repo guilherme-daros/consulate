@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "mmio/AtomicOps.hpp"
+#include "mmio/Ops.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/hal/Clocks.hpp"
 #include "rp2040/hal/LowPower.hpp"
@@ -12,7 +12,7 @@
 
 namespace {
 
-using SimOps = mmio::SimulatedRp2040AtomicOps;
+using SimOps = mmio::MemoryOps;
 using SimClocksRegs = rp2040::regs::svd::Clocks<SimOps>;
 using SimXoscRegs = rp2040::regs::svd::Xosc<SimOps>;
 using SimPllRegs = rp2040::regs::svd::Pll<SimOps>;

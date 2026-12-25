@@ -3,7 +3,7 @@
 This plan outlines the concrete phases to close every remaining RP2040 and Raspberry Pi Pico W gap tracked in [pico-examples-comparison.md](pico-examples-comparison.md), keeping Consulate's core guarantees intact:
 
 - **Zero `pico-sdk` dependency** in the standalone bare-metal build (`-DDEMO_BACKEND=baremetal`, `-std=c++23 -nostdlib -fno-exceptions -Wall -Wextra -Wpedantic -Werror`).
-- **Host testability first**: every new HAL is parameterized on `AtomicOps` (default `mmio::Rp2040AtomicOps`) and ships with GoogleTest unit tests under `tests/`.
+- **Host testability first**: every new HAL is parameterized on `AtomicOps` (default `rp2040::HwAtomicOps`) and ships with GoogleTest unit tests under `tests/`.
 - **Clean C++23 ergonomics**: `std::expected`, `std::span`, `std::optional`, `std::chrono`, move-only RAII guards, CTAD (no empty `<>`), and zero heap allocation in core HALs.
 - **Side-by-side comparison**: new demos live under `demo/<name>/` and emit both `*DemoBareMetal.uf2` (+ `*App.rpimg` for the UART/USB bootloader) and `*DemoPicoSdk.uf2` where practical.
 

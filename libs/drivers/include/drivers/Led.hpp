@@ -9,7 +9,7 @@
 namespace drivers {
 
 enum class LedPolarity {
-  ActiveHigh,  // Logical ON drives pin HIGH (e.g. Raspberry Pi Pico GP25)
+  ActiveHigh,  // Logical ON drives pin HIGH
   ActiveLow,   // Logical ON drives pin LOW (common for external sinking LEDs)
 };
 

@@ -7,7 +7,8 @@
 #include <optional>
 #include <span>
 
-#include "mmio/Trap.hpp"
+#include "mmio/Ops.hpp"
+#include "rp2040/AtomicOps.hpp"
 
 // Remembers the CPU state of a HardFault across the watchdog reset that recovers from it.
 //
@@ -51,7 +52,7 @@ static_assert(sizeof(FaultReport) == kFaultReportBytes);
 // Provided by the linker scripts (rp2040.ld, rp2040_app.ld): a fixed 64-byte block that is neither .data nor .bss.
 extern "C" FaultSlot __fault_slot;
 
-// A fault made by mmio because a value did not fit its bitfield (mmio/Trap.hpp).
+// A fault made by mmio because a value did not fit its bitfield (rp2040/AtomicOps.hpp).
 struct BadValue {
   std::uint32_t address = 0u;  // of the register; 0 for BadValueOp::Shifted
   mmio::BadValueOp op = mmio::BadValueOp::Shifted;
@@ -64,7 +65,7 @@ struct BadValue {
   const auto op = report.r2 & 0xffu;
   const auto offset = (report.r2 >> 8u) & 0xffu;
   const auto width = (report.r2 >> 16u) & 0xffu;
-  if (report.r0 != mmio::kBadValueTag || op < 1u || op > 3u || width == 0u || offset + width > 32u) {
+  if (report.r0 != rp2040::kBadValueTag || op < 1u || op > 3u || width == 0u || offset + width > 32u) {
     return std::nullopt;
   }
   return BadValue{.address = report.r1,

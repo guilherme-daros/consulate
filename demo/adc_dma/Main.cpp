@@ -35,7 +35,7 @@ namespace {
 constexpr auto kSettleUs = std::uint64_t{500'000u};
 
 using Dma = rp2040::hal::DmaChannel<0>;
-using HwAdc = rp2040::hal::Adc<mmio::Rp2040AtomicOps>;
+using HwAdc = rp2040::hal::Adc<rp2040::HwAtomicOps>;
 using rp2040::hal::AdcInput;
 
 unsigned g_failures = 0u;

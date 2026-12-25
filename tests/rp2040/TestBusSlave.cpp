@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <vector>
 
-#include "mmio/AtomicOps.hpp"
+#include "mmio/Ops.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/I2c.hpp"
@@ -16,7 +16,7 @@
 
 namespace {
 
-using SimOps = mmio::SimulatedRp2040AtomicOps;
+using SimOps = mmio::MemoryOps;
 
 // Custom AtomicOps harness for I2c master transactions: records every write to IC_DATA_CMD,
 // returns scripted RX bytes on IC_DATA_CMD reads, and optionally injects per-target NACKs.
@@ -36,7 +36,7 @@ struct ScriptedI2cBus {
 
 ScriptedI2cBus* g_bus = nullptr;
 
-struct RecordingI2cOps {
+struct RecordingI2cOps : mmio::MemoryOps {
   template <typename T>
   static T raw_read(const volatile T* addr) noexcept {
     const auto p = reinterpret_cast<std::uintptr_t>(addr);

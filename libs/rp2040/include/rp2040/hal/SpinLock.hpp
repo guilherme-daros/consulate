@@ -6,7 +6,8 @@
 #include <type_traits>
 #include <utility>
 
-#include "mmio/AtomicOps.hpp"
+#include "mmio/Ops.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/regs/svd/Sio.hpp"
 
@@ -24,7 +25,7 @@ namespace rp2040::hal {
 
 inline constexpr unsigned kSpinLockCount = 32u;
 
-template <unsigned LockId, typename AtomicOps = mmio::Rp2040AtomicOps>
+template <unsigned LockId, typename AtomicOps = rp2040::HwAtomicOps>
 class SpinLock {
   static_assert(LockId < kSpinLockCount, "RP2040 only provides 32 hardware spinlocks (0..31)");
 
@@ -34,13 +35,13 @@ class SpinLock {
   static constexpr std::uint32_t kMask = std::uint32_t{1} << LockId;
 
   constexpr SpinLock() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : sio_(regs::svd::sio()) {}
 
   constexpr explicit SpinLock(SioRegs& sio_regs) noexcept : sio_(sio_regs) {}
 
   [[nodiscard]] bool try_lock() const noexcept {
-    if constexpr (std::is_same_v<AtomicOps, mmio::SimulatedRp2040AtomicOps>) {
+    if constexpr (std::is_same_v<AtomicOps, mmio::MemoryOps>) {
       const std::uint32_t st = sio_.spinlock_st.read();
       if ((st & kMask) != 0u) {
         return false;
@@ -71,7 +72,7 @@ class SpinLock {
 
   void unlock() const noexcept {
     detail::data_memory_barrier();
-    if constexpr (std::is_same_v<AtomicOps, mmio::SimulatedRp2040AtomicOps>) {
+    if constexpr (std::is_same_v<AtomicOps, mmio::MemoryOps>) {
       mmio::simulate_hw_state(sio_.spinlock_st, sio_.spinlock_st.read() & ~kMask);
     } else {
       lock_reg_ptr()->write_raw(1u);
@@ -90,7 +91,7 @@ class SpinLock {
 };
 
 // Move-only RAII guard: disables core-local IRQs (PRIMASK) and claims the hardware spinlock.
-template <unsigned LockId, typename AtomicOps = mmio::Rp2040AtomicOps>
+template <unsigned LockId, typename AtomicOps = rp2040::HwAtomicOps>
 class SpinLockGuard {
  public:
   explicit SpinLockGuard(const SpinLock<LockId, AtomicOps>& lock) noexcept : lock_(&lock) { lock_->lock_blocking(); }

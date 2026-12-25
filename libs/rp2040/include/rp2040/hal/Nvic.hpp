@@ -7,7 +7,7 @@
 #include <span>
 #include <type_traits>
 
-#include "mmio/AtomicOps.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/regs/svd/Nvic.hpp"
 #include "rp2040/regs/svd/Scb.hpp"
 #include "rp2040/regs/types/Nvic.hpp"
@@ -46,11 +46,11 @@ inline void data_memory_barrier() noexcept {
 
 }  // namespace detail
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 class Nvic {
  public:
   constexpr Nvic() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : nvic_(regs::svd::nvic()), scb_(&regs::svd::scb()), vtable_override_(nullptr) {}
 
   constexpr explicit Nvic(regs::svd::Nvic<AtomicOps>& nvic_regs, IrqHandler* vtable = nullptr) noexcept
@@ -219,7 +219,7 @@ class Nvic {
 
  private:
   [[nodiscard]] IrqHandler* vtable_ptr() const noexcept {
-    if constexpr (std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>) {
+    if constexpr (std::is_same_v<AtomicOps, rp2040::HwAtomicOps>) {
       if (vtable_override_ != nullptr) {
         return vtable_override_;
       }

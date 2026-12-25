@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <type_traits>
 
-#include "mmio/AtomicOps.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/regs/svd/Sio.hpp"
 
 // RP2040 SIO interpolators (datasheet 2.3.1.6). Each core has two, INTERP0 and INTERP1, with two lanes each.
@@ -52,7 +52,7 @@ struct InterpState {
   std::uint32_t accum0, accum1, base0, base1, base2, ctrl0, ctrl1;
 };
 
-template <unsigned Index, typename AtomicOps = mmio::Rp2040AtomicOps>
+template <unsigned Index, typename AtomicOps = rp2040::HwAtomicOps>
 class Interp {
   static_assert(Index < 2u, "each core has two interpolators");
 
@@ -60,7 +60,7 @@ class Interp {
   using SioRegs = regs::svd::Sio<AtomicOps>;
 
   Interp() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : sio_(regs::svd::sio()) {}
   explicit Interp(SioRegs& sio) noexcept : sio_(sio) {}
 

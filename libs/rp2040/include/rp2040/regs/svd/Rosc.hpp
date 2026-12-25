@@ -6,10 +6,10 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: ROSC
@@ -45,7 +45,7 @@ enum class RoscDivDiv : std::uint32_t {
   Pass = 0xaa0u,
 };
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Rosc {
   struct Ctrl : mmio::Register<Ctrl, mmio::access::RW, AtomicOps> {
     using FreqRange = mmio::EnumField<Ctrl, 0, 12, RoscCtrlFreqRange>;
@@ -102,11 +102,11 @@ struct Rosc {
 };
 
 inline constexpr std::uintptr_t kRoscBase = 0x40060000u;
-inline Rosc<mmio::Rp2040AtomicOps>& rosc() noexcept {
-  return addr::mmio_at<Rosc<mmio::Rp2040AtomicOps>, kRoscBase>();
+inline Rosc<rp2040::HwAtomicOps>& rosc() noexcept {
+  return addr::mmio_at<Rosc<rp2040::HwAtomicOps>, kRoscBase>();
 }
 
-using HwRosc = Rosc<mmio::Rp2040AtomicOps>;
+using HwRosc = Rosc<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwRosc>);
 static_assert(sizeof(HwRosc) == 0x0024);
 static_assert(offsetof(HwRosc, ctrl) == 0x0000);

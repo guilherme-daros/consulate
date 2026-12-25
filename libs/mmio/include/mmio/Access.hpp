@@ -37,7 +37,7 @@ constexpr bool has_overlapping_masks(Masks... masks) noexcept {
 
 namespace access {
 
-// Read-only status/flag register (e.g. UARTFR, UARTRIS, UARTMIS)
+// Read-only status/flag register (e.g. FIFO flags)
 struct RO {
   static constexpr bool can_read = true;
   static constexpr bool can_write = false;
@@ -53,7 +53,7 @@ struct WO {
   static constexpr bool can_w1c = false;
 };
 
-// Read-write register supporting full writes & atomic alias ops (e.g. UARTCR)
+// Read-write register supporting full writes & atomic bit updates (e.g. a control register)
 struct RW {
   static constexpr bool can_read = true;
   static constexpr bool can_write = true;
@@ -61,9 +61,9 @@ struct RW {
   static constexpr bool can_w1c = false;
 };
 
-// Read/write register with hardware side effects on read/write (e.g. UARTDR
-// FIFO push/pop, UARTRSR error-clear): read() and write() are valid, but
-// read-modify-write / atomic alias operations are forbidden.
+// Read/write register with hardware side effects on read/write (e.g. a data
+// register that pushes/pops a FIFO): read() and write() are valid, but
+// read-modify-write / atomic bit updates are forbidden.
 struct Fifo {
   static constexpr bool can_read = true;
   static constexpr bool can_write = true;
@@ -71,7 +71,7 @@ struct Fifo {
   static constexpr bool can_w1c = false;
 };
 
-// Write-1-to-Clear register (e.g. UARTICR): writing 1 clears the flag, writing
+// Write-1-to-Clear register (e.g. interrupt clear): writing 1 clears the flag, writing
 // 0 has no effect. Read and RMW are disallowed so unrelated flags are never
 // accidentally cleared.
 struct W1C {
@@ -81,7 +81,7 @@ struct W1C {
   static constexpr bool can_w1c = true;
 };
 
-// Readable Write-1-to-Clear register (e.g. TIMER_INTR): reading inspects raw
+// Readable Write-1-to-Clear register (e.g. interrupt status): reading inspects raw
 // interrupt flags, writing 1 clears them; RMW is disallowed so unrelated flags
 // are never accidentally cleared.
 struct RW1C {

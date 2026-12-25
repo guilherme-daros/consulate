@@ -6,10 +6,10 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: PADS_QSPI
@@ -58,7 +58,7 @@ enum class PadsQspiGpioQspiSsDrive : std::uint32_t {
   V12ma = 0x3u,
 };
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct PadsQspi {
   struct VoltageSelect : mmio::Register<VoltageSelect, mmio::access::RW, AtomicOps> {
     using VoltageSelectField = mmio::FlagField<VoltageSelect, 0>;
@@ -128,11 +128,11 @@ struct PadsQspi {
 };
 
 inline constexpr std::uintptr_t kPadsQspiBase = 0x40020000u;
-inline PadsQspi<mmio::Rp2040AtomicOps>& padsqspi() noexcept {
-  return addr::mmio_at<PadsQspi<mmio::Rp2040AtomicOps>, kPadsQspiBase>();
+inline PadsQspi<rp2040::HwAtomicOps>& padsqspi() noexcept {
+  return addr::mmio_at<PadsQspi<rp2040::HwAtomicOps>, kPadsQspiBase>();
 }
 
-using HwPadsQspi = PadsQspi<mmio::Rp2040AtomicOps>;
+using HwPadsQspi = PadsQspi<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwPadsQspi>);
 static_assert(sizeof(HwPadsQspi) == 0x001c);
 static_assert(offsetof(HwPadsQspi, voltage_select) == 0x0000);

@@ -34,6 +34,8 @@ add_executable(consulate-core-tests
   core/TestPeriodic.cpp
   core/TestEdgeDetector.cpp
 )
+# core gets its CPU port from the chip library; on its own it uses the host one.
+target_include_directories(consulate-core-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support/host_port")
 target_link_libraries(consulate-core-tests PRIVATE consulate::core gtest_main)
 target_compile_options(consulate-core-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-core-tests)
@@ -84,15 +86,20 @@ gtest_discover_tests(consulate-rp2040-tests)
 
 # --- Compile-fail tests verifying requires constraints and static_asserts ---
 function(add_compile_fail_test NAME SOURCE DEFINE EXPECTED_REGEX)
+  # A test of a chip-independent library sees that library only.
+  if(SOURCE MATCHES "^(mmio|core|drivers)/")
+    set(LIBS ${CMAKE_MATCH_1})
+  else()
+    set(LIBS mmio core drivers rp2040)
+  endif()
+  list(TRANSFORM LIBS REPLACE "(.+)" "-I${PROJECT_SOURCE_DIR}/libs/\\1/include" OUTPUT_VARIABLE INCLUDES)
+  list(JOIN INCLUDES "|" INCLUDES)
   add_test(
     NAME "compile_fail.${NAME}"
     COMMAND ${CMAKE_COMMAND}
       "-DCOMPILER=${CMAKE_CXX_COMPILER}"
       "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE}"
-      "-DINCLUDE_MMIO=${CMAKE_SOURCE_DIR}/libs/mmio/include"
-      "-DINCLUDE_RP2040=${CMAKE_SOURCE_DIR}/libs/rp2040/include"
-      "-DINCLUDE_CORE=${CMAKE_SOURCE_DIR}/libs/core/include"
-      "-DINCLUDE_DRIVERS=${CMAKE_SOURCE_DIR}/libs/drivers/include"
+      "-DINCLUDES=${INCLUDES}"
       "-DDEFINE=${DEFINE}"
       "-DEXPECTED_REGEX=${EXPECTED_REGEX}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ExpectCompileFail.cmake"
@@ -106,9 +113,11 @@ add_compile_fail_test(ModifyFifo        mmio/TestCompileFail.cpp TEST_FAIL_MODIF
 add_compile_fail_test(CrossRegister     mmio/TestCompileFail.cpp TEST_FAIL_CROSS_REGISTER     "Attempted to modify a field belonging to a different register")
 add_compile_fail_test(OverlappingFields mmio/TestCompileFail.cpp TEST_FAIL_OVERLAPPING_FIELDS "Duplicate or overlapping bitfields in modify")
 add_compile_fail_test(SetMultiBit       mmio/TestCompileFail.cpp TEST_FAIL_SET_MULTIBIT       "set\\(\\) only accepts 1-bit FlagFields")
-add_compile_fail_test(WideStorage       mmio/TestCompileFail.cpp TEST_FAIL_WIDE_STORAGE       "A register is at most 32 bits")
 add_compile_fail_test(WideEnum          mmio/TestCompileFail.cpp TEST_FAIL_WIDE_ENUM          "EnumT is wider than the register")
+add_compile_fail_test(WideStorage       mmio/TestCompileFail.cpp TEST_FAIL_WIDE_STORAGE       "wider than the bus")
+add_compile_fail_test(IncompleteOps     mmio/TestCompileFail.cpp TEST_FAIL_INCOMPLETE_OPS     "AtomicOps does not provide")
 
+add_compile_fail_test(Rp2040WideStorage rp2040/TestAtomicOpsCompileFail.cpp TEST_FAIL_RP2040_WIDE_STORAGE "wider than the bus")
 add_compile_fail_test(SharedPin rp2040/TestPinPlanCompileFail.cpp TEST_FAIL_PIN_SHARED "PinConflictCheck<1u?>")
 add_compile_fail_test(PinOutOfRange rp2040/TestPinPlanCompileFail.cpp TEST_FAIL_PIN_OUT_OF_RANGE "pin_number_above_gpio29")
 
@@ -152,6 +161,8 @@ if(Python3_FOUND)
   add_test(NAME scripts.pioasm COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_pioasm.py")
   add_test(NAME scripts.svd2mmio COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_svd2mmio.py")
   add_test(NAME scripts.ram_sections COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_ram_sections.py")
+  add_test(NAME scripts.library_boundaries COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_library_boundaries.py")
+  set_tests_properties(scripts.library_boundaries PROPERTIES ENVIRONMENT "CXX=${CMAKE_CXX_COMPILER}")
   add_test(NAME scripts.ui COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_ui.py")
   add_test(NAME scripts.bootproto COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_bootproto.py")
   add_test(NAME scripts.attach_serial COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_attach_serial.py")

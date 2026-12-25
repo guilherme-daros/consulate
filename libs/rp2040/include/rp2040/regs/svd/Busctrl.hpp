@@ -6,10 +6,10 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: BUSCTRL (Register block for busfabric control signals and performance counters)
@@ -108,7 +108,7 @@ enum class BusctrlPerfsel3Perfsel3 : std::uint32_t {
   Rom = 0x13u,
 };
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Busctrl {
   struct BusPriority : mmio::Register<BusPriority, mmio::access::RW, AtomicOps> {
     using Proc0 = mmio::FlagField<BusPriority, 0>;
@@ -157,11 +157,11 @@ struct Busctrl {
 };
 
 inline constexpr std::uintptr_t kBusctrlBase = 0x40030000u;
-inline Busctrl<mmio::Rp2040AtomicOps>& busctrl() noexcept {
-  return addr::mmio_at<Busctrl<mmio::Rp2040AtomicOps>, kBusctrlBase>();
+inline Busctrl<rp2040::HwAtomicOps>& busctrl() noexcept {
+  return addr::mmio_at<Busctrl<rp2040::HwAtomicOps>, kBusctrlBase>();
 }
 
-using HwBusctrl = Busctrl<mmio::Rp2040AtomicOps>;
+using HwBusctrl = Busctrl<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwBusctrl>);
 static_assert(sizeof(HwBusctrl) == 0x0028);
 static_assert(offsetof(HwBusctrl, bus_priority) == 0x0000);

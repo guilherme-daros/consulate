@@ -1,12 +1,11 @@
+string(REPLACE "|" ";" INCLUDES "${INCLUDES}")
+
 execute_process(
   COMMAND "${COMPILER}"
     -std=c++23
     -fsyntax-only
     "-D${DEFINE}"
-    "-I${INCLUDE_MMIO}"
-    "-I${INCLUDE_RP2040}"
-    "-I${INCLUDE_CORE}"
-    "-I${INCLUDE_DRIVERS}"
+    ${INCLUDES}
     "${SOURCE}"
   RESULT_VARIABLE rc
   OUTPUT_VARIABLE out

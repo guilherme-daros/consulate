@@ -6,10 +6,10 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: USB_DEVICE_DPRAM (DPRAM layout for USB device.)
@@ -450,7 +450,7 @@ enum class UsbDeviceDpramEp15OutBufferControlDoubleBufferIsoOffset : std::uint32
   V1024 = 0x3u,
 };
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct UsbDeviceDpram {
   struct SetupPacketLow : mmio::Register<SetupPacketLow, mmio::access::Fifo, AtomicOps> {
     using Bmrequesttype = mmio::Field<SetupPacketLow, 0, 8>;
@@ -1309,11 +1309,11 @@ struct UsbDeviceDpram {
 };
 
 inline constexpr std::uintptr_t kUsbDeviceDpramBase = 0x50100000u;
-inline UsbDeviceDpram<mmio::Rp2040AtomicOps>& usbdevicedpram() noexcept {
-  return addr::mmio_at<UsbDeviceDpram<mmio::Rp2040AtomicOps>, kUsbDeviceDpramBase>();
+inline UsbDeviceDpram<rp2040::HwAtomicOps>& usbdevicedpram() noexcept {
+  return addr::mmio_at<UsbDeviceDpram<rp2040::HwAtomicOps>, kUsbDeviceDpramBase>();
 }
 
-using HwUsbDeviceDpram = UsbDeviceDpram<mmio::Rp2040AtomicOps>;
+using HwUsbDeviceDpram = UsbDeviceDpram<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwUsbDeviceDpram>);
 static_assert(sizeof(HwUsbDeviceDpram) == 0x0100);
 static_assert(offsetof(HwUsbDeviceDpram, setup_packet_low) == 0x0000);

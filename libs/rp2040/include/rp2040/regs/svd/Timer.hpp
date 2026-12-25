@@ -6,10 +6,10 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/regs/types/Timer.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
@@ -17,7 +17,7 @@
 
 namespace rp2040::regs::svd {
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Timer {
   struct Timehw : mmio::Register<Timehw, mmio::access::WO, AtomicOps> {
     using Value = mmio::Field<Timehw, 0, 32>;
@@ -90,11 +90,11 @@ struct Timer {
 };
 
 inline constexpr std::uintptr_t kTimerBase = 0x40054000u;
-inline Timer<mmio::Rp2040AtomicOps>& timer() noexcept {
-  return addr::mmio_at<Timer<mmio::Rp2040AtomicOps>, kTimerBase>();
+inline Timer<rp2040::HwAtomicOps>& timer() noexcept {
+  return addr::mmio_at<Timer<rp2040::HwAtomicOps>, kTimerBase>();
 }
 
-using HwTimer = Timer<mmio::Rp2040AtomicOps>;
+using HwTimer = Timer<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwTimer>);
 static_assert(sizeof(HwTimer) == 0x0044);
 static_assert(offsetof(HwTimer, timehw) == 0x0000);

@@ -5,17 +5,17 @@
 #include <cstring>
 #include <vector>
 
-#include "mmio/AtomicOps.hpp"
+#include "mmio/Ops.hpp"
 #include "rp2040/hal/UsbDevice.hpp"
 #include "rp2040/regs/types/Resets.hpp"
 
 namespace {
 
-using HostUsbRegs = rp2040::regs::svd::Usb<mmio::SimulatedRp2040AtomicOps>;
-using HostResetsRegs = rp2040::regs::svd::Resets<mmio::SimulatedRp2040AtomicOps>;
-using HostTimerRegs = rp2040::regs::svd::Timer<mmio::SimulatedRp2040AtomicOps>;
-using HostSysinfoRegs = rp2040::regs::svd::Sysinfo<mmio::SimulatedRp2040AtomicOps>;
-using HostUsbController = rp2040::hal::UsbDeviceController<mmio::SimulatedRp2040AtomicOps>;
+using HostUsbRegs = rp2040::regs::svd::Usb<mmio::MemoryOps>;
+using HostResetsRegs = rp2040::regs::svd::Resets<mmio::MemoryOps>;
+using HostTimerRegs = rp2040::regs::svd::Timer<mmio::MemoryOps>;
+using HostSysinfoRegs = rp2040::regs::svd::Sysinfo<mmio::MemoryOps>;
+using HostUsbController = rp2040::hal::UsbDeviceController<mmio::MemoryOps>;
 
 // Helper to write to read-only simulated registers (INTS, CHIP_ID, RESET_DONE, TIMERAWL) in host tests.
 template <typename RegT>

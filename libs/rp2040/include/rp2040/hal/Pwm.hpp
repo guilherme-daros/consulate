@@ -6,7 +6,7 @@
 #include <type_traits>
 
 #include "drivers/Concepts.hpp"
-#include "mmio/AtomicOps.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/PinMap.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/regs/svd/Pwm.hpp"
@@ -28,7 +28,7 @@ struct PwmConfig {
 };
 
 // Compile-time checked RP2040 PWM Slice (0..7).
-template <unsigned SliceNum, typename AtomicOps = mmio::Rp2040AtomicOps>
+template <unsigned SliceNum, typename AtomicOps = rp2040::HwAtomicOps>
 class PwmSlice {
   static_assert(SliceNum < regs::kNumPwmSlices, "RP2040 only has PWM slices 0..7!");
 
@@ -40,7 +40,7 @@ class PwmSlice {
   static constexpr std::uint32_t kMask = std::uint32_t{1} << SliceNum;
 
   PwmSlice() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : regs_(regs::svd::pwm()) {}
 
   explicit PwmSlice(Regs& regs) noexcept : regs_(regs) {}
@@ -126,7 +126,7 @@ class PwmSlice {
 
 // Pin-bound PWM output: automatically deduces RP2040 PWM slice & A/B channel
 // from PinNum at compile time via rp2040::pinmap.
-template <unsigned PinNum, typename AtomicOps = mmio::Rp2040AtomicOps>
+template <unsigned PinNum, typename AtomicOps = rp2040::HwAtomicOps>
 class PwmOutput {
   static_assert(pinmap::is_valid_gpio(PinNum), "RP2040 Bank 0 only supports GPIO pins 0..29!");
 
@@ -140,7 +140,7 @@ class PwmOutput {
   using Slice = PwmSlice<kSlice, AtomicOps>;
 
   PwmOutput() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : pin_(), slice_() {}
 
   PwmOutput(typename Pin::IoRegs& io, typename Pin::PadsRegs& pads, typename Pin::SioRegs& sio_regs,

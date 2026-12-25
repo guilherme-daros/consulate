@@ -6,10 +6,10 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/regs/types/PadsBank0.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
@@ -31,7 +31,7 @@ enum class PadsBank0SwdDrive : std::uint32_t {
   V12ma = 0x3u,
 };
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct PadsBank0 {
   struct VoltageSelect : mmio::Register<VoltageSelect, mmio::access::RW, AtomicOps> {
     using Value = mmio::EnumField<VoltageSelect, 0, 1, rp2040::regs::PadVoltage>;
@@ -71,11 +71,11 @@ struct PadsBank0 {
 };
 
 inline constexpr std::uintptr_t kPadsBank0Base = 0x4001c000u;
-inline PadsBank0<mmio::Rp2040AtomicOps>& pads_bank0() noexcept {
-  return addr::mmio_at<PadsBank0<mmio::Rp2040AtomicOps>, kPadsBank0Base>();
+inline PadsBank0<rp2040::HwAtomicOps>& pads_bank0() noexcept {
+  return addr::mmio_at<PadsBank0<rp2040::HwAtomicOps>, kPadsBank0Base>();
 }
 
-using HwPadsBank0 = PadsBank0<mmio::Rp2040AtomicOps>;
+using HwPadsBank0 = PadsBank0<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwPadsBank0>);
 static_assert(sizeof(HwPadsBank0) == 0x0084);
 static_assert(offsetof(HwPadsBank0, voltage_select) == 0x0000);

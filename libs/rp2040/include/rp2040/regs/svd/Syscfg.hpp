@@ -6,17 +6,17 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: SYSCFG (Register block for various chip control signals)
 
 namespace rp2040::regs::svd {
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Syscfg {
   struct Proc0NmiMask : mmio::Register<Proc0NmiMask, mmio::access::RW, AtomicOps> {
     using Proc0NmiMaskField = mmio::Field<Proc0NmiMask, 0, 32>;
@@ -67,11 +67,11 @@ struct Syscfg {
 };
 
 inline constexpr std::uintptr_t kSyscfgBase = 0x40004000u;
-inline Syscfg<mmio::Rp2040AtomicOps>& syscfg() noexcept {
-  return addr::mmio_at<Syscfg<mmio::Rp2040AtomicOps>, kSyscfgBase>();
+inline Syscfg<rp2040::HwAtomicOps>& syscfg() noexcept {
+  return addr::mmio_at<Syscfg<rp2040::HwAtomicOps>, kSyscfgBase>();
 }
 
-using HwSyscfg = Syscfg<mmio::Rp2040AtomicOps>;
+using HwSyscfg = Syscfg<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwSyscfg>);
 static_assert(sizeof(HwSyscfg) == 0x001c);
 static_assert(offsetof(HwSyscfg, proc0_nmi_mask) == 0x0000);

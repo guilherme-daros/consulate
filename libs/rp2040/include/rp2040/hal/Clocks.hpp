@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <type_traits>
 
-#include "mmio/AtomicOps.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/regs/svd/Clocks.hpp"
 #include "rp2040/regs/svd/Pll.hpp"
@@ -131,7 +131,7 @@ struct NoOpClockWait {
 
 }  // namespace detail
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 class Clocks {
  public:
   using ClocksRegs = regs::svd::Clocks<AtomicOps>;
@@ -141,7 +141,7 @@ class Clocks {
   using ResetsRegs = regs::svd::Resets<AtomicOps>;
 
   constexpr Clocks() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : clocks_(regs::svd::clocks()),
         xosc_(regs::svd::xosc()),
         pll_sys_(regs::svd::pll_sys()),

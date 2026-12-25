@@ -6,17 +6,17 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: PSM
 
 namespace rp2040::regs::svd {
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Psm {
   struct FrceOn : mmio::Register<FrceOn, mmio::access::RW, AtomicOps> {
     using Rosc = mmio::FlagField<FrceOn, 0>;
@@ -102,11 +102,11 @@ struct Psm {
 };
 
 inline constexpr std::uintptr_t kPsmBase = 0x40010000u;
-inline Psm<mmio::Rp2040AtomicOps>& psm() noexcept {
-  return addr::mmio_at<Psm<mmio::Rp2040AtomicOps>, kPsmBase>();
+inline Psm<rp2040::HwAtomicOps>& psm() noexcept {
+  return addr::mmio_at<Psm<rp2040::HwAtomicOps>, kPsmBase>();
 }
 
-using HwPsm = Psm<mmio::Rp2040AtomicOps>;
+using HwPsm = Psm<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwPsm>);
 static_assert(sizeof(HwPsm) == 0x0010);
 static_assert(offsetof(HwPsm, frce_on) == 0x0000);

@@ -10,10 +10,10 @@
 
 // Lock-free Single-Producer / Single-Consumer (SPSC) fixed-capacity ring buffer.
 //
-// Designed for bare-metal ISR <-> main-loop communication (e.g. ARM Cortex-M0+):
+// Designed for bare-metal ISR <-> main-loop communication:
 //   - Zero heap allocation; storage is inline in a std::array<T, Capacity>.
-//   - Uses only atomic loads and stores (never fetch_add / CAS / LDREX), so it
-//     is natively lock-free on ARMv6-M (Cortex-M0+) without libatomic.
+//   - Uses only atomic loads and stores (never fetch_add / CAS), so it
+//     needs no libatomic on cores without atomic read-modify-write.
 //   - Power-of-two capacity with free-running monotonic indices allows all
 //     Capacity slots to be used (no wasted sentinel slot).
 

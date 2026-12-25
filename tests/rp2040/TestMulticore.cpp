@@ -5,14 +5,14 @@
 #include <functional>
 #include <vector>
 
-#include "mmio/AtomicOps.hpp"
+#include "mmio/Ops.hpp"
 #include "rp2040/hal/Multicore.hpp"
 #include "rp2040/regs/svd/Nvic.hpp"
 #include "rp2040/regs/svd/Scb.hpp"
 
 namespace {
 
-using SimOps = mmio::SimulatedRp2040AtomicOps;
+using SimOps = mmio::MemoryOps;
 using SimSioRegs = rp2040::regs::svd::Sio<SimOps>;
 using SimPsmRegs = rp2040::regs::svd::Psm<SimOps>;
 using SimScbRegs = rp2040::regs::svd::Scb<SimOps>;

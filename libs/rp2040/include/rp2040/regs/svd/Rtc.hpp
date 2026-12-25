@@ -6,17 +6,17 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: RTC (Register block to control RTC)
 
 namespace rp2040::regs::svd {
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Rtc {
   struct ClkdivM1 : mmio::Register<ClkdivM1, mmio::access::RW, AtomicOps> {
     using ClkdivM1Field = mmio::Field<ClkdivM1, 0, 16>;
@@ -97,11 +97,11 @@ struct Rtc {
 };
 
 inline constexpr std::uintptr_t kRtcBase = 0x4005c000u;
-inline Rtc<mmio::Rp2040AtomicOps>& rtc() noexcept {
-  return addr::mmio_at<Rtc<mmio::Rp2040AtomicOps>, kRtcBase>();
+inline Rtc<rp2040::HwAtomicOps>& rtc() noexcept {
+  return addr::mmio_at<Rtc<rp2040::HwAtomicOps>, kRtcBase>();
 }
 
-using HwRtc = Rtc<mmio::Rp2040AtomicOps>;
+using HwRtc = Rtc<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwRtc>);
 static_assert(sizeof(HwRtc) == 0x0030);
 static_assert(offsetof(HwRtc, clkdiv_m1) == 0x0000);

@@ -10,7 +10,7 @@
 
 // Chip-agnostic sleep support for async::Executor tasks.
 //
-//   auto alarm = rp2040::hal::TimerAlarm<0>{timer};   // hardware policy (see AlarmHw)
+//   auto alarm = HardwareAlarm{timer};   // the chip library's alarm (see AlarmHw)
 //   auto sleeper = async::TimerQueue{alarm};
 //   void on_timer0_irq() { alarm.acknowledge(); sleeper.on_alarm(); }
 //

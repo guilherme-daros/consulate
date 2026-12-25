@@ -6,10 +6,10 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/regs/types/Uart.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
@@ -17,7 +17,7 @@
 
 namespace rp2040::regs::svd {
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Uart {
   struct Dr : mmio::Register<Dr, mmio::access::Fifo, AtomicOps> {
     using Data = mmio::Field<Dr, 0, 8>;
@@ -194,16 +194,16 @@ inline constexpr std::uintptr_t kUart0Base = 0x40034000u;
 inline constexpr std::uintptr_t kUart1Base = 0x40038000u;
 
 template <unsigned Index>
-inline Uart<mmio::Rp2040AtomicOps>& uart() noexcept {
+inline Uart<rp2040::HwAtomicOps>& uart() noexcept {
   static_assert(Index < 2u, "Invalid Uart instance index");
   if constexpr (Index == 0u) {
-    return addr::mmio_at<Uart<mmio::Rp2040AtomicOps>, kUart0Base>();
+    return addr::mmio_at<Uart<rp2040::HwAtomicOps>, kUart0Base>();
   } else if constexpr (Index == 1u) {
-    return addr::mmio_at<Uart<mmio::Rp2040AtomicOps>, kUart1Base>();
+    return addr::mmio_at<Uart<rp2040::HwAtomicOps>, kUart1Base>();
   }
 }
 
-using HwUart = Uart<mmio::Rp2040AtomicOps>;
+using HwUart = Uart<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwUart>);
 static_assert(sizeof(HwUart) == 0x1000);
 static_assert(offsetof(HwUart, dr) == 0x0000);

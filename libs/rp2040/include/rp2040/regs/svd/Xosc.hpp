@@ -6,10 +6,10 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/regs/types/Xosc.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
@@ -24,7 +24,7 @@ enum class XoscStatusFreqRange : std::uint32_t {
   Reserved3 = 0x3u,
 };
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Xosc {
   struct Ctrl : mmio::Register<Ctrl, mmio::access::RW, AtomicOps> {
     using FreqRange = mmio::EnumField<Ctrl, 0, 12, rp2040::regs::XoscFreqRange>;
@@ -56,11 +56,11 @@ struct Xosc {
 };
 
 inline constexpr std::uintptr_t kXoscBase = 0x40024000u;
-inline Xosc<mmio::Rp2040AtomicOps>& xosc() noexcept {
-  return addr::mmio_at<Xosc<mmio::Rp2040AtomicOps>, kXoscBase>();
+inline Xosc<rp2040::HwAtomicOps>& xosc() noexcept {
+  return addr::mmio_at<Xosc<rp2040::HwAtomicOps>, kXoscBase>();
 }
 
-using HwXosc = Xosc<mmio::Rp2040AtomicOps>;
+using HwXosc = Xosc<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwXosc>);
 static_assert(sizeof(HwXosc) == 0x0020);
 static_assert(offsetof(HwXosc, ctrl) == 0x0000);

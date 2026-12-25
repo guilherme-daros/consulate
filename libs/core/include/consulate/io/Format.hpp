@@ -25,7 +25,7 @@
 namespace consulate::io {
 
 // Zero-soft-float fixed-point integer wrapper (e.g. Fixed<1>{245} -> "24.5").
-// Useful on Cortex-M0+ where hardware FPU is absent and soft-float adds Flash overhead.
+// Useful where there is no hardware FPU and soft-float adds Flash overhead.
 template <std::uint8_t Decimals>
 struct Fixed {
   static_assert(Decimals >= 1u && Decimals <= 9u, "Fixed<Decimals> supports 1..9 decimal places");
@@ -86,9 +86,9 @@ struct Formatter;
 // Forward declaration of the optional compile-time default sink.
 // Define once at the top of a translation unit to enable sink-less io::print / io::println:
 //
-//   struct consulate::io::DefaultSink { using type = rp2040::usb::UsbSerial; };
+//   struct consulate::io::DefaultSink { using type = MySerial; };
 //   // or:
-//   struct consulate::io::DefaultSink : rp2040::usb::UsbSerial {};
+//   struct consulate::io::DefaultSink : MySerial {};
 //   // or for a custom/stateful sink:
 //   struct consulate::io::DefaultSink {
 //     static constexpr std::string_view kLineEnding = "\r\n";

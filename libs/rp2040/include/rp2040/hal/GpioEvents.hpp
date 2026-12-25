@@ -5,7 +5,7 @@
 #include <cstdint>
 
 #include "consulate/async/Signals.hpp"
-#include "mmio/AtomicOps.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/regs/svd/IoBank0.hpp"
 #include "rp2040/regs/types/IoBank0.hpp"
@@ -30,7 +30,7 @@ namespace rp2040::hal {
 // is never lost between two awaits: it stays pending until a task claims it. Claimed bits are cleared, and each event
 // goes to exactly one waiter. Level events are acknowledged too, but they re-raise while the line stays asserted, so
 // prefer edges (or disable the level interrupt after the first hit).
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 class GpioEvents {
  public:
   using Port = GpioPort<AtomicOps>;

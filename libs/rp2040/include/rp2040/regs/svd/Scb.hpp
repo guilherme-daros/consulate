@@ -6,17 +6,17 @@
 #include <type_traits>
 
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
 // Peripheral: Scb (part of PPB)
 
 namespace rp2040::regs::svd {
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Scb {
   struct Cpuid : mmio::Register<Cpuid, mmio::access::RO, AtomicOps> {
     using Revision = mmio::Field<Cpuid, 0, 4>;
@@ -59,11 +59,11 @@ struct Scb {
 };
 
 inline constexpr std::uintptr_t kScbBase = 0xe000ed00u;
-inline Scb<mmio::Rp2040AtomicOps>& scb() noexcept {
-  return addr::mmio_at<Scb<mmio::Rp2040AtomicOps>, kScbBase>();
+inline Scb<rp2040::HwAtomicOps>& scb() noexcept {
+  return addr::mmio_at<Scb<rp2040::HwAtomicOps>, kScbBase>();
 }
 
-using HwScb = Scb<mmio::Rp2040AtomicOps>;
+using HwScb = Scb<rp2040::HwAtomicOps>;
 static_assert(std::is_standard_layout_v<HwScb>);
 static_assert(sizeof(HwScb) == 0x0014);
 static_assert(offsetof(HwScb, cpuid) == 0x0000);

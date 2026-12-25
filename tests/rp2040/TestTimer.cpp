@@ -4,7 +4,7 @@
 #include <cstdint>
 
 #include "consulate/async/TimerQueue.hpp"
-#include "mmio/AtomicOps.hpp"
+#include "mmio/Ops.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/TimerAlarm.hpp"
@@ -12,7 +12,7 @@
 namespace {
 
 using namespace std::chrono_literals;
-using SimOps = mmio::SimulatedRp2040AtomicOps;
+using SimOps = mmio::MemoryOps;
 using SimTimerRegs = rp2040::regs::svd::Timer<SimOps>;
 using SimTimer = rp2040::hal::Timer<SimOps>;
 

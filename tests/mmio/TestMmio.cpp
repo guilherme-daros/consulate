@@ -5,8 +5,8 @@
 
 #include "ExpectTrap.hpp"
 #include "mmio/Access.hpp"
-#include "mmio/AtomicOps.hpp"
 #include "mmio/Field.hpp"
+#include "mmio/Ops.hpp"
 #include "mmio/Register.hpp"
 
 namespace {
@@ -18,7 +18,7 @@ enum class Mode : std::uint32_t {
   Three = 3,
 };
 
-struct RwReg : mmio::Register<RwReg, mmio::access::RW, mmio::SimulatedRp2040AtomicOps> {
+struct RwReg : mmio::Register<RwReg, mmio::access::RW, mmio::MemoryOps> {
   using En = mmio::FlagField<RwReg, 0>;
   using Irq = mmio::FlagField<RwReg, 1>;
   using OpMode = mmio::EnumField<RwReg, 2, 2, Mode>;
@@ -26,19 +26,19 @@ struct RwReg : mmio::Register<RwReg, mmio::access::RW, mmio::SimulatedRp2040Atom
   using Full = mmio::Field<RwReg, 0, 32>;
 };
 
-struct RoReg : mmio::Register<RoReg, mmio::access::RO, mmio::SimulatedRp2040AtomicOps> {
+struct RoReg : mmio::Register<RoReg, mmio::access::RO, mmio::MemoryOps> {
   using Ready = mmio::FlagField<RoReg, 0>;
 };
 
-struct WoReg : mmio::Register<WoReg, mmio::access::WO, mmio::SimulatedRp2040AtomicOps> {
+struct WoReg : mmio::Register<WoReg, mmio::access::WO, mmio::MemoryOps> {
   using Cmd = mmio::Field<WoReg, 0, 8>;
 };
 
-struct FifoReg : mmio::Register<FifoReg, mmio::access::Fifo, mmio::SimulatedRp2040AtomicOps> {
+struct FifoReg : mmio::Register<FifoReg, mmio::access::Fifo, mmio::MemoryOps> {
   using Data = mmio::Field<FifoReg, 0, 8>;
 };
 
-struct W1cReg : mmio::Register<W1cReg, mmio::access::W1C, mmio::SimulatedRp2040AtomicOps> {
+struct W1cReg : mmio::Register<W1cReg, mmio::access::W1C, mmio::MemoryOps> {
   using Flag0 = mmio::FlagField<W1cReg, 0>;
   using Flag3 = mmio::FlagField<W1cReg, 3>;
 };

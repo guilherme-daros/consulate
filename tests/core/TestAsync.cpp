@@ -482,3 +482,45 @@ TEST(CoreAsyncTest, AChainAlsoFailsWhenTheExecutorIsFull) {
   EXPECT_FALSE(spawned);
   EXPECT_EQ(exec.active_tasks(), 4u) << "Runtime<4, ...> holds four tasks";
 }
+
+TEST(CoreAsyncTest, IrqLockMasksThroughThePortAndRestoresWhatItFound) {
+  ASSERT_EQ(port::Cpu::depth, 0);
+  {
+    const auto outer = async::IrqLock{};
+    EXPECT_EQ(port::Cpu::depth, 1);
+    {
+      const auto inner = async::IrqLock{};
+      EXPECT_EQ(port::Cpu::depth, 2);
+    }
+    EXPECT_EQ(port::Cpu::depth, 1) << "leaving the inner lock must not unmask interrupts";
+  }
+  EXPECT_EQ(port::Cpu::depth, 0);
+}
+
+TEST(CoreAsyncTest, TheIdleHookRunsWithInterruptsMasked) {
+  async::Signal sig;
+  Exec exec;
+  std::vector<int> log;
+  ASSERT_TRUE(exec.spawn(ordered_waiter(sig, log, 1)));
+  auto depth_when_idle = -1;
+  exec.run_until_complete([&] {
+    depth_when_idle = port::Cpu::depth;
+    sig.notify();
+  });
+  EXPECT_EQ(depth_when_idle, 1);
+  EXPECT_EQ(log, (std::vector<int>{1}));
+}
+
+TEST(CoreAsyncDeathTest, AnExceptionLeavingATaskHalts) {
+  const auto throws = []() -> Task {
+    throw 1;
+    co_return;
+  };
+  EXPECT_DEATH(
+      {
+        Exec exec;
+        (void)exec.spawn(throws());
+        (void)exec.poll_once();
+      },
+      "");
+}

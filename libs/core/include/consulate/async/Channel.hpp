@@ -17,7 +17,7 @@
 //   Task consumer() { while (true) { const Event e = co_await events.receive(); handle(e); } }
 //   Task producer() { co_await events.send(Event{...}); }     // suspends while the channel is full
 //
-// Every operation runs under an IrqLock (PRIMASK), so any number of tasks and ISRs may send and receive concurrently
+// Every operation runs under an IrqLock, so any number of tasks and ISRs may send and receive concurrently
 // on one core; it is not safe across cores. Delivery is exact hand-off, so a woken task never loses its item to a
 // third party:
 //   - send() into a channel with a waiting receiver gives the value straight to that receiver (the buffer stays empty);

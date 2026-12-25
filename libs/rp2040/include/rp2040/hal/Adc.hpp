@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <type_traits>
 
-#include "mmio/AtomicOps.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/PinMap.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/regs/svd/Adc.hpp"
@@ -54,13 +54,13 @@ struct AdcFifoConfig {
 };
 
 // RP2040 12-bit SAR ADC driver (channels 0..3 on GP26..GP29 + channel 4 temp sensor).
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 class Adc {
  public:
   using Regs = regs::svd::Adc<AtomicOps>;
 
   Adc() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : regs_(regs::svd::adc()) {}
 
   explicit Adc(Regs& regs) noexcept : regs_(regs) {}

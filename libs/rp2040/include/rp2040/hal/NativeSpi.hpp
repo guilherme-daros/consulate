@@ -7,7 +7,7 @@
 #include <type_traits>
 #include <utility>
 
-#include "mmio/AtomicOps.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/PinMap.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/Spi.hpp"
@@ -27,7 +27,7 @@
 
 namespace rp2040::hal {
 
-template <unsigned Index, unsigned SckPin, unsigned TxPin, unsigned RxPin, typename AtomicOps = mmio::Rp2040AtomicOps>
+template <unsigned Index, unsigned SckPin, unsigned TxPin, unsigned RxPin, typename AtomicOps = rp2040::HwAtomicOps>
 class NativeSpi : public Spi<Index, AtomicOps> {
   static_assert(pinmap::is_spi_sck(SckPin, Index),
                 "SckPin is not an SCK pad of this SPI block (SPI0: GP2/6/18/22, SPI1: GP10/14/26)");
@@ -42,7 +42,7 @@ class NativeSpi : public Spi<Index, AtomicOps> {
   static constexpr auto kPins = std::array{SckPin, TxPin, RxPin};  // for PinPlan.hpp
 
   NativeSpi() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : Base(), sck_(), tx_(), rx_() {}
 
   NativeSpi(typename Base::Regs& regs, GpioPin<SckPin, AtomicOps> sck, GpioPin<TxPin, AtomicOps> tx,
@@ -60,7 +60,7 @@ class NativeSpi : public Spi<Index, AtomicOps> {
 };
 
 template <unsigned Index, unsigned SckPin, unsigned TxPin, unsigned RxPin, unsigned CsnPin,
-          typename AtomicOps = mmio::Rp2040AtomicOps>
+          typename AtomicOps = rp2040::HwAtomicOps>
 class NativeSpiSlave : public Spi<Index, AtomicOps> {
   static_assert(pinmap::is_spi_sck(SckPin, Index),
                 "SckPin is not an SCK pad of this SPI block (SPI0: GP2/6/18/22, SPI1: GP10/14/26)");
@@ -77,7 +77,7 @@ class NativeSpiSlave : public Spi<Index, AtomicOps> {
   static constexpr auto kPins = std::array{SckPin, TxPin, RxPin, CsnPin};  // for PinPlan.hpp
 
   NativeSpiSlave() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : Base(), sck_(), tx_(), rx_(), csn_() {}
 
   NativeSpiSlave(typename Base::Regs& regs, GpioPin<SckPin, AtomicOps> sck, GpioPin<TxPin, AtomicOps> tx,

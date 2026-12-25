@@ -6,8 +6,8 @@
 #include <cstdint>
 #include <type_traits>
 
-#include "mmio/AtomicOps.hpp"
 #include "rp2040/AddressMap.hpp"
+#include "rp2040/AtomicOps.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/regs/svd/Sysinfo.hpp"
@@ -148,7 +148,7 @@ struct UsbEndpointState {
   std::uint8_t* user_buf = nullptr;
 };
 
-template <typename AtomicOps = mmio::Rp2040AtomicOps>
+template <typename AtomicOps = rp2040::HwAtomicOps>
 class UsbDeviceController {
  public:
   using UsbRegs = regs::svd::Usb<AtomicOps>;
@@ -157,7 +157,7 @@ class UsbDeviceController {
   using SysinfoRegs = regs::svd::Sysinfo<AtomicOps>;
 
   UsbDeviceController() noexcept
-    requires std::is_same_v<AtomicOps, mmio::Rp2040AtomicOps>
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
       : usb_(regs::svd::usb()),
         dpram_(usb_dpram()),
         resets_(regs::svd::resets()),
