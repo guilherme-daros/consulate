@@ -145,8 +145,6 @@ def sync_ping(port: PosixSerial, wait: bool, timeout_s: float, step=None) -> tup
 
 
 FAULT_REGISTERS = ("r0", "r1", "r2", "r3", "r12", "lr", "pc", "xpsr", "sp")
-
-
 BAD_VALUE_TAG = 0xBADF1E1D  # mmio/Trap.hpp
 BAD_VALUE_OPS = {1: "write", 2: "modify", 3: "shifted"}
 
@@ -178,12 +176,15 @@ def report_last_fault(port: PosixSerial, app_base: int) -> None:
     bootloader = regs["pc"] < app_base
     who = "the bootloader itself" if bootloader else "the previous application"
     image = "bootloader" if bootloader else "app"
+    bad_value = describe_bad_value(regs)
+    # A bad value may be caught in the register's own write() or modify(), with the caller in lr.
+    addresses = f"0x{regs['pc']:08x}" + (f" 0x{regs['lr']:08x}" if bad_value else "")
     log.warn(
         f"Fault      {who} ended in a HardFault (the board was rebooted)",
         lines=[
-            *filter(None, [describe_bad_value(regs)]),
+            *([bad_value] if bad_value else []),
             f"pc=0x{regs['pc']:08x} lr=0x{regs['lr']:08x} sp=0x{regs['sp']:08x} xpsr=0x{regs['xpsr']:08x}",
             " ".join(f"{name}=0x{regs[name]:08x}" for name in ("r0", "r1", "r2", "r3", "r12")),
-            f"find the line: arm-none-eabi-addr2line -f -e <{image}>.elf 0x{regs['pc']:08x}",
+            f"find the line: arm-none-eabi-addr2line -f -e <{image}>.elf {addresses}",
         ],
     )

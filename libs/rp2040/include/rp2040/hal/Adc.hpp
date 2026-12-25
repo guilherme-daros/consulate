@@ -49,7 +49,7 @@ struct AdcClockDivider {
 struct AdcFifoConfig {
   bool shift_8bit = false;      // drop to 8 bits, for byte-wide DMA
   bool dreq = true;             // raise DmaDreq::Adc while the FIFO holds `threshold` samples
-  std::uint8_t threshold = 1u;  // 0..15
+  std::uint8_t threshold = 1u;  // 1..4, as the FIFO holds four; above 15 traps
   bool err_bit = false;         // flag a failed conversion in bit 15 of the sample
 };
 

@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "mmio/AtomicOps.hpp"
+#include "mmio/ExpectTrap.hpp"
 #include "mmio/Register.hpp"
 #include "rp2040/hal/Adc.hpp"
 #include "rp2040/hal/Dma.hpp"
@@ -87,6 +88,27 @@ TEST(Rp2040DmaTest, SnifferPresetsProgramControlAndSeed) {
 
   sniffer.disable();
   EXPECT_EQ(regs.sniff_ctrl.read(), 0u);
+}
+
+TEST(Rp2040DmaDeathTest, SettingsTooLargeForTheirFieldTrap) {
+  using Dma = rp2040::hal::DmaChannel<2, SimOps>;
+  SimDma regs{};
+  auto dma = Dma{regs};
+  auto chain = Dma::default_config();
+  chain.chain_to = 16u;
+  EXPECT_TRAP(dma.configure(chain));
+  auto ring = Dma::default_config();
+  ring.ring_bits = 16u;
+  EXPECT_TRAP(dma.configure(ring));
+  auto sniffer = rp2040::hal::DmaSniffer<SimOps>{regs};
+  EXPECT_TRAP(sniffer.enable_crc32(16u));
+}
+
+TEST(Rp2040AdcDeathTest, SettingsTooLargeForTheirFieldTrap) {
+  SimAdc regs{};
+  auto adc = rp2040::hal::Adc<SimOps>{regs};
+  EXPECT_TRAP(adc.enable_fifo({.threshold = 16u}));
+  EXPECT_TRAP(adc.set_round_robin(0x20u));
 }
 
 TEST(Rp2040AdcTest, SampleRateDividers) {

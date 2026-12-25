@@ -1,10 +1,10 @@
 #include <gtest/gtest.h>
 
 #include <array>
-#include <csignal>
 #include <cstdint>
 
 #include "mmio/AtomicOps.hpp"
+#include "mmio/ExpectTrap.hpp"
 #include "rp2040/hal/Pio.hpp"
 
 namespace {
@@ -83,7 +83,7 @@ TEST(Rp2040PioTest, ShiftThresholdsOfUpTo32Bits) {
   sm.configure({.pull_thresh = 31u, .push_thresh = 32u});
   EXPECT_EQ(regs.sm1_shiftctrl.read<Shift::PullThresh>(), 31u);
   EXPECT_EQ(regs.sm1_shiftctrl.read<Shift::PushThresh>(), 0u);
-  EXPECT_EXIT(sm.configure({.pull_thresh = 33u}), testing::KilledBySignal(SIGILL), "");
+  EXPECT_TRAP(sm.configure({.pull_thresh = 33u}));
 }
 
 TEST(Rp2040PioTest, SettingPindirsRunsSetInstructionsAndRestoresPinControl) {

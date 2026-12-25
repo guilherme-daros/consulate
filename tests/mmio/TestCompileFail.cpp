@@ -6,6 +6,13 @@
 struct Wide : mmio::Register<Wide, mmio::access::RW, mmio::SimulatedRp2040AtomicOps, std::uint64_t> {};
 Wide g_wide;
 #endif
+#ifdef TEST_FAIL_WIDE_ENUM
+enum class WideEnum : std::uint64_t { One = 1u };
+struct Narrow : mmio::Register<Narrow, mmio::access::RW, mmio::SimulatedRp2040AtomicOps> {
+  using Mode = mmio::EnumField<Narrow, 0, 2, WideEnum>;
+};
+constexpr auto kWideEnumMask = Narrow::Mode::raw_mask;
+#endif
 
 void compile_fail_cases() {
   using UartRegs = rp2040::regs::svd::Uart<mmio::SimulatedRp2040AtomicOps>;
