@@ -49,6 +49,13 @@ def usbipd_complaint(res: subprocess.CompletedProcess) -> str:
     return "\n".join(errors or lines[-3:])
 
 
+def usable_serial(serial: str) -> str:
+    """A serial number in the form both sides can be compared in, or "" if it does not tell one device from another."""
+    serial = serial.strip().lower().replace(" ", "_")  # Windows writes "_" for a space
+    made_up = "&" in serial  # by Windows, for a device that has none
+    return "" if made_up or not serial.strip("0") else serial  # all zeroes: our firmware could not read the flash ID
+
+
 @dataclass
 class UsbDevice:
     busid: str
@@ -130,7 +137,6 @@ def parse_usbipd_state(usbipd: str) -> list[UsbDevice] | None:
         m = re.search(r"VID_([0-9A-Fa-f]{4})&PID_([0-9A-Fa-f]{4})", instance_id)
         vid = m.group(1).lower() if m else "0000"
         pid = m.group(2).lower() if m else "0000"
-        serial = instance_id.rpartition("\\")[2]  # Windows makes up one with "&" in it for a device that has none
         devices.append(
             UsbDevice(
                 busid=str(busid),
@@ -139,7 +145,7 @@ def parse_usbipd_state(usbipd: str) -> list[UsbDevice] | None:
                 description=str(entry.get("Description") or ""),
                 shared=bool(entry.get("PersistedGuid")),
                 attached=bool(entry.get("ClientIPAddress")),
-                serial="" if "&" in serial else serial.lower(),
+                serial=usable_serial(instance_id.rpartition("\\")[2]),
             )
         )
     return devices
@@ -272,14 +278,15 @@ def ports_of(dev: UsbDevice) -> list[str]:
 
 
 def wait_for_tty(before: set[str], dev: UsbDevice, timeout_s: float) -> str | None:
-    """The port that `dev` got in WSL. One that was there `before` only counts, at the end, if it is the device's."""
+    """The port that `dev` got in WSL. One that was there `before` only counts, at the end, if the serial number says it
+    is the device's."""
     deadline = time.monotonic() + timeout_s
     while True:
         added = sorted(serial_ports() - before)
         if added:
             return next((port for port in added if is_port_of(port, dev)), added[0])
         if time.monotonic() >= deadline:
-            return next(iter(ports_of(dev)), None)
+            return next(iter(ports_of(dev)), None) if dev.serial else None
         time.sleep(0.2)
 
 
@@ -330,6 +337,11 @@ def attach_device(usbipd: str, dev: UsbDevice, allow_uac: bool = True, tty_timeo
 
         before_ttys = serial_ports()
         already_there = ports_of(dev) if dev.attached else []
+        if len(already_there) > 1 and not dev.serial:
+            raise ToolError(
+                f"several boards like {dev.busid} are attached, and they have no serial number to tell them apart",
+                f"give the port instead of --attach: one of {', '.join(already_there)}",
+            )
 
         if not dev.attached:
             step.update(f"attaching {dev.busid}")
@@ -342,7 +354,8 @@ def attach_device(usbipd: str, dev: UsbDevice, allow_uac: bool = True, tty_timeo
 
         tty = already_there[0] if already_there else wait_for_tty(before_ttys, dev, tty_timeout_s)
         if not tty:
-            step.fail("attached, but no /dev/ttyACM* or /dev/ttyUSB* node appeared")
+            others = f" (there: {', '.join(sorted(serial_ports()))})" if serial_ports() else ""
+            step.fail(f"attached, but no serial port of {dev.busid} appeared{others}")
             log.warn("check `dmesg | tail -n 20` and `lsusb` in WSL")
             return None
         already = " (was already attached)" if dev.attached else ""
@@ -384,13 +397,14 @@ def port_usb_id(path: str) -> tuple[str, ...] | None:
 
 
 def port_serial(path: str) -> str:
-    return (port_attributes(path, ("serial",)) or ("",))[0]
+    return usable_serial((port_attributes(path, ("serial",)) or ("",))[0])
 
 
 def is_port_of(path: str, dev: UsbDevice) -> bool:
     if port_usb_id(path) != (dev.vid, dev.pid):
         return False
-    return not dev.serial or port_serial(path) in ("", dev.serial)
+    # The last look is for a port that went away while its serial number was read.
+    return (not dev.serial or port_serial(path) in ("", dev.serial)) and os.path.exists(path)
 
 
 def is_bootloader_port(path: str) -> bool:

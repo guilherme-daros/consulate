@@ -152,8 +152,11 @@ def flash_serial(args: argparse.Namespace, port_path: str | None, path: Path, st
 
     # For the monitor, looked up while the board is still there. A /dev/serial/by-id link names the product, so the
     # bootloader's never comes back as the app's; the board's own port is no UART adapter, whatever the option says.
+    own_port = wsl_usb.is_board_port(port_path)
+    monitor_uart = args.monitor_uart and not own_port
     monitor_port = os.path.realpath(port_path)
-    monitor_uart = args.monitor_uart and not wsl_usb.is_board_port(port_path)
+    if args.attach and not own_port and not monitor_uart:
+        monitor_port = None  # flashed through an adapter, to monitor the board's own port: the adapter's says nothing
 
     log.heading("flash", path.name)
     if parsed is not None and "ota" in ways:
