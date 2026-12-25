@@ -1,5 +1,8 @@
 """scripts/monitor with a fake tio: which tool it starts and with what, and what it says when it cannot."""
 
+import importlib.machinery
+import importlib.util
+import json
 import os
 import stat
 import subprocess
@@ -20,6 +23,7 @@ import monitor as monitor_module  # noqa: E402
 import ui  # noqa: E402
 import wsl_usb  # noqa: E402
 
+APP_ID, BOOTLOADER_ID = ("cafe", "1001"), ("cafe", "1011")
 APP = wsl_usb.UsbDevice("2-2", "cafe", "1001", "USB Serial Device", True, False)
 
 
@@ -79,7 +83,7 @@ class AfterReset(unittest.TestCase):
         for target, name, value in (
             (wsl_usb, "find_usbipd", lambda: "usbipd"),
             (wsl_usb, "wait_for_device", lambda *args, **kwargs: APP),
-            (wsl_usb, "port_usb_id", lambda path: None),  # whatever is really plugged in here is not part of the test
+            (wsl_usb, "port_attributes", self.attributes),
             (wsl_usb, "wait_for_access", lambda path: True),
             (monitor_module.os.path, "exists", self.exists),
             (monitor_module, "BOOT_WINDOW_S", 0.0),
@@ -99,6 +103,9 @@ class AfterReset(unittest.TestCase):
 
     def exists(self, path):
         return path == "/dev/ttyACM0" or self.real_exists(path)  # where the fake attach puts the app
+
+    def attributes(self, path, names):  # whatever is really plugged in here is not part of the test
+        return APP_ID if path == "/dev/ttyACM0" and names == ("idVendor", "idProduct") else None
 
     def attach_with(self, function):
         patcher = mock.patch.object(wsl_usb, "attach_device", function)
@@ -175,6 +182,7 @@ class AfterReset(unittest.TestCase):
                 real_wait(path, timeout_s)
                 seen.append(os.path.exists(path))  # it only returns once the node is really gone
                 port.write_text("")  # the app's port comes back, with no timing to starve on a loaded machine
+                return True
 
             with mock.patch.object(wsl_usb, "wait_until_gone", gone):
                 monitor_module.monitor_after_reset(str(port), baud=115200, timeout=5)
@@ -196,41 +204,46 @@ class AfterReset(unittest.TestCase):
             self.assertEqual(asked, [port.name])
 
 
-APP_ID, BOOTLOADER_ID = ("cafe", "1001"), ("cafe", "1011")
 PORT, OTHER_PORT = "/dev/ttyACM0", "/dev/ttyACM1"
+SERIAL, OTHER_SERIAL = "e661ac8863189923", "e661ac8863180000"
 
 
 class Board:
-    """A Pico that resets at 0.3 s, usbipd and WSL's device nodes, on a clock that only sleeping moves."""
+    """A Pico on bus ID 2-2 that resets at 0.3 s, usbipd and WSL's device nodes, on a clock that only sleeping moves."""
 
-    def __init__(self, phases, auto_attach=False, attached=True, others=(), late_listing=None):
+    def __init__(self, phases, auto_attach=False, others=(), late_listing=None, app_port=PORT, serial=SERIAL):
         self.now = 0.0
         self.phases = phases  # (start, USB ID or None while it is off the bus)
         self.auto_attach = auto_attach
-        self.attached_phase = 0 if attached else None  # which phase's device WSL has
-        self.others = list(others)
+        self.attached_phase = 0  # which phase's device WSL has
+        self.others = list(others)  # attached ones are on OTHER_PORT
         self.late_listing = late_listing  # until when Windows lists the first phase's device, and whether as attached
-        self.attached = []
+        self.app_port = app_port  # after the reset
+        self.serial = serial
+        self.commands = []
+        self.access = []
         self.opened = []
 
-    def phase(self, at=None):
-        at = self.now if at is None else at
-        return max(i for i, (start, _) in enumerate(self.phases) if start <= at)
+    def phase(self):
+        return max(i for i, (start, _) in enumerate(self.phases) if start <= self.now)
 
     def sleep(self, seconds):
         self.now += seconds
 
-    def usb_id(self, path):
-        if path == OTHER_PORT:
-            return APP_ID
-        return self.phases[self.phase()][1] if self.exists(path) else None
-
-    def exists(self, path):
-        if path == OTHER_PORT:
-            return True
+    def ports(self):
+        """Port -> (USB ID, serial number), as WSL has them now."""
+        ports = {OTHER_PORT: ((d.vid, d.pid), OTHER_SERIAL) for d in self.others if d.attached}
         start, usb_id = self.phases[self.phase()]
         auto = self.auto_attach and self.now >= start + 0.5
-        return path == PORT and usb_id is not None and (auto or self.attached_phase == self.phase())
+        if usb_id is not None and (auto or self.attached_phase == self.phase()):
+            ports[PORT if self.phase() == 0 else self.app_port] = (usb_id, self.serial or SERIAL)
+        return ports
+
+    def attributes(self, path, names):
+        if path not in self.ports():
+            return None
+        usb_id, serial = self.ports()[path]
+        return (serial,) if names == ("serial",) else usb_id
 
     def list_devices(self, usbipd):
         phase, attached = self.phase(), None
@@ -239,30 +252,31 @@ class Board:
         usb_id = self.phases[phase][1]
         if attached is None:
             attached = self.auto_attach or self.attached_phase == phase
-        mine = [wsl_usb.UsbDevice("2-2", *usb_id, "USB Serial Device", True, attached)] if usb_id else []
+        shared = usb_id != ("0000", "0002")
+        mine = [wsl_usb.UsbDevice("2-2", *usb_id, "USB Serial Device", shared, attached, self.serial)] if usb_id else []
         return self.others + mine
 
-    def attach_device(self, usbipd, dev, allow_uac=True):
-        self.attached.append((dev.busid, round(self.now, 1)))
+    def usbipd(self, command):
+        verb, busid = command[1], command[-1]
+        self.commands.append((verb, busid, round(self.now, 1)))
         self.now += 1.0
-        if dev.busid != "2-2":
-            return OTHER_PORT
-        if self.phases[self.phase()][1] is None:
-            raise ui.ToolError("usbipd could not attach 2-2", "try again")
-        self.attached_phase = self.phase()
-        return PORT
+        gone = busid == "2-2" and self.phases[self.phase()][1] is None
+        if verb == "attach" and busid == "2-2" and not gone:
+            self.attached_phase = self.phase()
+        return subprocess.CompletedProcess(command, 1 if gone else 0, "", "")
 
-    def monitor(self, attach=True, timeout=30.0, **options):
+    def monitor(self, attach=True, timeout=30.0, port=PORT, **options):
         fakes = (
             (monitor_module.time, "monotonic", lambda: self.now),
             (monitor_module.time, "sleep", self.sleep),
-            (os.path, "exists", self.exists),
+            (os.path, "exists", lambda path: path in self.ports()),
             (wsl_usb, "find_usbipd", lambda: "usbipd"),
             (wsl_usb, "list_devices", self.list_devices),
-            (wsl_usb, "attach_device", self.attach_device),
-            (wsl_usb, "port_usb_id", self.usb_id),
-            (wsl_usb, "wait_for_access", lambda path: True),
-            (monitor_module, "launch_monitor", lambda tty, baud: self.opened.append((tty, self.usb_id(tty)))),
+            (wsl_usb, "run_usbipd", self.usbipd),
+            (wsl_usb, "serial_ports", lambda: set(self.ports())),
+            (wsl_usb, "port_attributes", self.attributes),
+            (wsl_usb, "wait_for_access", lambda path: self.access.append(path) or True),
+            (monitor_module, "launch_monitor", lambda tty, baud: self.opened.append((tty, *self.ports()[tty]))),
             (ui.log, "quiet", True),
         )
         patchers = [mock.patch.object(*fake) for fake in fakes]
@@ -270,7 +284,9 @@ class Board:
             patcher.start()
         try:
             busid = "2-2" if attach else None
-            monitor_module.monitor_after_reset(PORT, baud=115200, timeout=timeout, attach=attach, busid=busid, **options)
+            monitor_module.monitor_after_reset(
+                port, baud=115200, timeout=timeout, attach=attach, busid=busid, **options
+            )
         finally:
             for patcher in reversed(patchers):
                 patcher.stop()
@@ -284,9 +300,11 @@ STUCK = [(0.0, APP_ID), (0.3, None), (0.8, BOOTLOADER_ID)]
 
 
 class AfterResetInTime(unittest.TestCase):
-    def assert_opens_the_app(self, board, by):
-        self.assertEqual(board.opened, [(PORT, APP_ID)])
+    def assert_opens_the_app(self, board, by, attaches=1):
+        self.assertEqual(board.opened, [(board.app_port, APP_ID, SERIAL)])
+        self.assertIn(board.app_port, board.access)
         self.assertLessEqual(board.now, by)
+        self.assertEqual([command[:2] for command in board.commands], [("attach", "2-2")] * attaches)
 
     def test_attach_opens_the_app_as_soon_as_it_is_there(self):
         for phases, by in ((OTA, 6.0), (FLASHED, 2.5)):
@@ -294,7 +312,6 @@ class AfterResetInTime(unittest.TestCase):
                 board = Board(phases)
                 board.monitor()
                 self.assert_opens_the_app(board, by)
-                self.assertEqual(len(board.attached), 1)
 
     def test_another_device_is_not_taken_for_the_board(self):
         for vid, pid, attached in (("cafe", "1001", False), ("cafe", "1001", True), ("2e8a", "000c", False)):
@@ -302,63 +319,159 @@ class AfterResetInTime(unittest.TestCase):
                 board = Board(OTA, others=[wsl_usb.UsbDevice("1-1", vid, pid, "USB Serial Device", True, attached)])
                 board.monitor()
                 self.assert_opens_the_app(board, 6.0)
-                self.assertEqual({busid for busid, _ in board.attached}, {"2-2"})
+
+    def test_an_identical_board_is_told_apart_without_serial_numbers(self):
+        twin = wsl_usb.UsbDevice("1-1", *APP_ID, "USB Serial Device", True, True)
+        board = Board(OTA, others=[twin], serial="", late_listing=(2.0, True))  # usbipd's older text list has none
+        board.monitor()
+        self.assert_opens_the_app(board, 6.0)
 
     def test_an_attach_that_lands_on_the_bootloader_is_not_opened(self):
         board = Board(OTA, late_listing=(1.0, False))  # the old app, listed as free: the attach then gets the bootloader
         board.monitor()
-        self.assert_opens_the_app(board, 7.0)
-        self.assertGreater(len(board.attached), 1)
+        self.assert_opens_the_app(board, 7.0, attaches=len(board.commands))
+        self.assertGreater(len(board.commands), 1)
 
     def test_the_old_app_still_listed_as_attached_is_waited_out(self):
         board = Board(OTA, late_listing=(2.0, True))
         board.monitor()
         self.assert_opens_the_app(board, 6.0)
-        self.assertEqual(len(board.attached), 1)
 
-    def test_a_device_attached_without_a_port_is_attached_again_after_a_while(self):
-        board = Board([(0.0, APP_ID), (0.3, None), (0.8, APP_ID)], late_listing=(60.0, True))
-        board.attached_phase = None
+    def test_a_device_that_windows_has_not_identified_is_left_alone(self):
+        board = Board([(0.0, APP_ID), (0.3, None), (0.8, ("0000", "0002")), (1.5, APP_ID)])
         board.monitor()
-        self.assert_opens_the_app(board, 7.0)
-        self.assertGreaterEqual(board.attached[0][1], monitor_module.ATTACHED_PORT_S)
+        self.assert_opens_the_app(board, 3.5)  # and no bind, which could ask for permission
 
     def test_auto_attach_needs_no_attach_of_ours(self):
         for phases, by in ((OTA, 5.5), (FLASHED, 2.0)):
-            with self.subTest(phases=phases):
-                board = Board(phases, auto_attach=True)
-                board.monitor()
-                self.assert_opens_the_app(board, by)
-                self.assertEqual(board.attached, [])
+            for port in (PORT, "/dev/ttyACM2"):
+                with self.subTest(phases=phases, port=port):
+                    board = Board(phases, auto_attach=True, app_port=port)
+                    board.monitor()
+                    self.assert_opens_the_app(board, by, attaches=0)
+
+    def test_a_renumbered_port_without_a_serial_number_is_used_after_a_while(self):
+        board = Board(FLASHED, auto_attach=True, app_port="/dev/ttyACM2", serial="")
+        board.monitor()
+        self.assert_opens_the_app(board, 6.5, attaches=0)
+        self.assertGreaterEqual(board.now, monitor_module.RENUMBERED_PORT_S)
+
+    def test_the_old_app_does_not_use_up_that_time(self):
+        # The old app is listed for 4 s and the new one needs 0.5 s: only together is that long enough to take the twin.
+        twin = wsl_usb.UsbDevice("1-1", *APP_ID, "USB Serial Device", True, True)
+        phases = [(0.0, APP_ID), (0.3, BOOTLOADER_ID), (5.0, APP_ID)]
+        board = Board(phases, auto_attach=True, others=[twin], serial="", late_listing=(4.0, True))
+        with mock.patch.object(monitor_module, "RENUMBERED_PORT_S", 4.2):
+            board.monitor()
+        self.assert_opens_the_app(board, 6.0, attaches=0)
+
+    def test_two_identical_boards_without_serial_numbers_are_not_guessed_at(self):
+        twin = wsl_usb.UsbDevice("1-1", *APP_ID, "USB Serial Device", True, True)
+        board = Board(FLASHED, auto_attach=True, others=[twin], serial="", app_port="/dev/ttyACM2")
+        with self.assertRaises(ui.ToolError):
+            board.monitor(timeout=20.0)
+        self.assertEqual(board.opened, [])
+
+    def test_a_device_attached_without_a_port_is_given_up_on(self):
+        board = Board([(0.0, APP_ID), (0.3, APP_ID)], late_listing=(999.0, True))
+        with self.assertRaises(ui.ToolError) as caught:
+            board.monitor(timeout=10.0)
+        self.assertIn("did not appear in WSL", str(caught.exception))
+        self.assertLess(board.now, 14.0)
 
     def test_without_attach_the_bootloader_port_is_passed_over(self):
         for phases, by in ((OTA, 5.5), (FLASHED, 2.0)):
             with self.subTest(phases=phases):
                 board = Board(phases, auto_attach=True)
                 board.monitor(attach=False)
-                self.assert_opens_the_app(board, by)
+                self.assert_opens_the_app(board, by, attaches=0)
 
     def test_the_boot_window_does_not_count_as_time_out(self):
         board = Board(OTA)
         board.monitor(timeout=2.0)
         self.assert_opens_the_app(board, 6.0)
 
-    def test_a_board_that_stays_in_the_bootloader_is_named(self):
-        for attach in (True, False):
-            with self.subTest(attach=attach):
-                board = Board(STUCK, auto_attach=True)
+    def test_a_board_that_stays_in_a_bootloader_is_named(self):
+        for attach, usb_id, message, hint in (
+            (True, BOOTLOADER_ID, "bootloader (cafe:1011) is still", "slot status"),
+            (False, BOOTLOADER_ID, "still the bootloader (cafe:1011)", "slot status"),
+            (True, ("2e8a", "0003"), "BOOTSEL mode", "without holding BOOTSEL"),
+        ):
+            with self.subTest(attach=attach, usb_id=usb_id):
+                board = Board([(0.0, APP_ID), (0.3, None), (0.8, usb_id)], auto_attach=True)
                 with self.assertRaises(ui.ToolError) as caught:
                     board.monitor(attach=attach, timeout=5.0)
-                self.assertIn("still", str(caught.exception))
-                self.assertIn("bootloader (cafe:1011)", str(caught.exception))
-                self.assertIn("slot status", caught.exception.hint)
+                self.assertIn(message, str(caught.exception))
+                self.assertIn(hint, caught.exception.hint)
                 self.assertEqual(board.opened, [])
                 self.assertLess(board.now, 10.0)
+
+    def test_another_boards_bootloader_is_not_blamed(self):
+        other = wsl_usb.UsbDevice("1-1", *BOOTLOADER_ID, "USB Serial Device", True, False)
+        with self.assertRaises(ui.ToolError) as caught:
+            Board([(0.0, APP_ID), (0.3, None)], others=[other]).monitor(timeout=5.0)
+        self.assertNotIn("bootloader", str(caught.exception))
 
     def test_a_uart_adapter_is_opened_at_once(self):
         board = Board([(0.0, ("10c4", "ea60"))])
         board.monitor(uart=True)
-        self.assertEqual((board.opened, board.now), ([(PORT, ("10c4", "ea60"))], 0.0))
+        self.assertEqual(([port for port, *_ in board.opened], board.now), ([PORT], 0.0))
+
+    def test_a_port_that_never_goes_away_is_pointed_out(self):
+        board = Board([(0.0, APP_ID)])
+        with mock.patch.object(ui.Phase, "warn", autospec=True) as warn:
+            board.monitor()
+        self.assertIn("did the board restart?", warn.call_args.args[1])
+
+
+class FlashHandsOver(unittest.TestCase):
+    """What scripts/flash tells the monitor, with the board, the attach and the install replaced by fakes."""
+
+    def flash(self, *options, own_port=True, port="/dev/ttyACM0", attach=True):
+        loader = importlib.machinery.SourceFileLoader("flash_script", str(ROOT / "scripts" / "flash"))
+        flash = importlib.util.module_from_spec(importlib.util.spec_from_loader("flash_script", loader))
+        with mock.patch.object(sys, "dont_write_bytecode", True):
+            loader.exec_module(flash)
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory) / "app.bin"
+            image.write_bytes(b"\x00" * 16)
+            args = flash.build_parser().parse_args([*(["--attach"] if attach else []), *options, str(image)])
+            fakes = (
+                (flash.wsl_usb, "attach_pico", lambda args, hint: ("2-2", port)),
+                (flash.wsl_usb, "is_board_port", lambda path: own_port),
+                (flash, "PosixSerial", mock.MagicMock()),
+                (flash.bootproto, "sync_ping", lambda *args: (1, 0x10010000, 1 << 20, 256, 4096)),
+                (flash.bootproto, "report_last_fault", lambda *args: None),
+                (flash, "read_table", lambda port: None),
+                (flash.bootflash, "install", lambda *args: ""),
+                (flash.log, "quiet", True),
+            )
+            patchers = [mock.patch.object(*fake) for fake in fakes]
+            for patcher in patchers:
+                patcher.start()
+                self.addCleanup(patcher.stop)
+            with mock.patch.object(flash.monitor, "monitor_after_reset") as monitor_after_reset:
+                flash.flash_serial(args, None if attach else port, image, 0.0)
+        return monitor_after_reset.call_args
+
+    def test_the_bus_id_the_board_was_flashed_on(self):
+        call = self.flash("--monitor")
+        self.assertEqual(call.args, ("/dev/ttyACM0",))
+        self.assertEqual((call.kwargs["attach"], call.kwargs["busid"], call.kwargs["uart"]), (True, "2-2", False))
+
+    def test_monitor_uart_is_only_for_an_adapter(self):
+        self.assertFalse(self.flash("--monitor-uart", own_port=True).kwargs["uart"])
+        self.assertTrue(self.flash("--monitor-uart", own_port=False).kwargs["uart"])
+
+    def test_a_link_is_resolved_before_the_reset(self):
+        with tempfile.TemporaryDirectory() as directory:
+            node, link = Path(directory).resolve() / "ttyACM0", Path(directory) / "usb-Consulate-if00"
+            node.write_text("")
+            link.symlink_to(node)
+            self.assertEqual(self.flash("--monitor", port=str(link), attach=False).args, (str(node),))
+
+    def test_no_monitor_unless_asked(self):
+        self.assertIsNone(self.flash())
 
 
 class PortKinds(unittest.TestCase):
@@ -370,6 +483,25 @@ class PortKinds(unittest.TestCase):
             with self.subTest(usb_id=usb_id), mock.patch.object(wsl_usb, "port_usb_id", lambda path: usb_id):
                 self.assertEqual(wsl_usb.is_board_port("/dev/ttyACM0"), own)
 
+    def test_the_serial_number_that_windows_lists(self):
+        ids = [r"USB\VID_CAFE&PID_1001\E661AC8863189923", r"USB\VID_2E8A&PID_000A\6&2f0ab3c&0&2", None]
+        state = json.dumps({"Devices": [{"BusId": f"1-{i}", "InstanceId": instance} for i, instance in enumerate(ids)]})
+        with mock.patch.object(subprocess, "run", lambda *args, **kwargs: mock.Mock(returncode=0, stdout=state)):
+            devices = wsl_usb.parse_usbipd_state("usbipd")
+        self.assertEqual([d.serial for d in devices], [SERIAL, "", ""])  # one with "&" is made up by Windows
+
+    def test_a_port_belongs_to_a_device_by_id_and_serial(self):
+        def belongs(serial, port_id=APP_ID, port_serial=SERIAL):
+            values = {("idVendor", "idProduct"): port_id, ("serial",): port_serial and (port_serial,)}
+            with mock.patch.object(wsl_usb, "port_attributes", lambda path, names: values[names]):
+                return wsl_usb.is_port_of(PORT, wsl_usb.UsbDevice("2-2", *APP_ID, "", True, True, serial))
+
+        self.assertTrue(belongs(SERIAL))
+        self.assertFalse(belongs(OTHER_SERIAL))
+        self.assertFalse(belongs(SERIAL, port_id=BOOTLOADER_ID))
+        self.assertTrue(belongs(""))  # Windows does not say
+        self.assertTrue(belongs(SERIAL, port_serial=None))  # nor does the device
+
     def test_a_port_that_goes_away_during_the_check_is_not_the_app(self):
         there = iter([True, False])
         with mock.patch.object(wsl_usb, "port_usb_id", lambda path: None):
@@ -378,7 +510,7 @@ class PortKinds(unittest.TestCase):
 
 
 class PortUsbId(unittest.TestCase):
-    """port_usb_id on a copy of the sysfs layout."""
+    """The USB device behind a port, on a copy of the sysfs layout."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -393,7 +525,10 @@ class PortUsbId(unittest.TestCase):
         device.mkdir(parents=True, exist_ok=True)
         (self.root / "tty" / name).mkdir(parents=True)
         (self.root / "tty" / name / "device").symlink_to(device)
-        return wsl_usb.port_usb_id(f"/dev/{name}", str(self.root / "tty"))
+        return self.usb_id(f"/dev/{name}")
+
+    def usb_id(self, path):
+        return wsl_usb.port_attributes(path, ("idVendor", "idProduct"), str(self.root / "tty"))
 
     def test_acm_and_usb_ports(self):
         self.assertEqual(self.port("ttyACM90", self.usb / "1-1:1.0"), ("cafe", "1011"))
@@ -404,7 +539,7 @@ class PortUsbId(unittest.TestCase):
         node, link = self.root / "ttyACM90", self.root / "usb-Consulate-if00"
         node.write_text("")
         link.symlink_to(node)
-        self.assertEqual(wsl_usb.port_usb_id(str(link), str(self.root / "tty")), ("cafe", "1011"))
+        self.assertEqual(self.usb_id(str(link)), ("cafe", "1011"))
 
     def test_a_device_that_is_going_away_is_not_taken_for_its_hub(self):
         hub = self.root / "devices" / "usb1" / "1-2"
@@ -415,7 +550,7 @@ class PortUsbId(unittest.TestCase):
 
     def test_other_ports_have_no_id(self):
         self.assertIsNone(self.port("ttyS90", self.root / "devices" / "platform" / "serial8250"))
-        self.assertIsNone(wsl_usb.port_usb_id("/dev/ttyACM91", str(self.root / "tty")))
+        self.assertIsNone(self.usb_id("/dev/ttyACM91"))
 
 
 if __name__ == "__main__":
