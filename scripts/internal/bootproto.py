@@ -146,11 +146,15 @@ def sync_ping(port: PosixSerial, wait: bool, timeout_s: float, step=None) -> tup
 
 FAULT_REGISTERS = ("r0", "r1", "r2", "r3", "r12", "lr", "pc", "xpsr", "sp")
 BAD_VALUE_TAG = 0xBADF1E1D  # rp2040/AtomicOps.hpp
+PIN_CLAIMED_TAG = 0xBAD91091
 BAD_VALUE_OPS = {1: "write", 2: "modify", 3: "shifted"}
 
 
-def describe_bad_value(regs: dict[str, int]) -> str | None:
-    """What was wrong, if the fault is a value that did not fit its bitfield (as rp2040/boot/FaultReport.hpp says)."""
+def describe_stop(regs: dict[str, int]) -> str | None:
+    """What was wrong, if the firmware stopped itself: a value that did not fit its bitfield, or a GPIO claimed twice (as
+    rp2040/boot/FaultReport.hpp says)."""
+    if regs["r0"] == PIN_CLAIMED_TAG and regs["r1"] < 30:
+        return f"GP{regs['r1']} was claimed while it already had an owner"
     op, offset, width = regs["r2"] & 0xFF, regs["r2"] >> 8 & 0xFF, regs["r2"] >> 16 & 0xFF
     if regs["r0"] != BAD_VALUE_TAG or op not in BAD_VALUE_OPS or width == 0 or offset + width > 32:
         return None
@@ -176,13 +180,13 @@ def report_last_fault(port: PosixSerial, app_base: int) -> None:
     bootloader = regs["pc"] < app_base
     who = "the bootloader itself" if bootloader else "the previous application"
     image = "bootloader" if bootloader else "app"
-    bad_value = describe_bad_value(regs)
-    # A bad value may be caught in the register's own write() or modify(), with the caller in lr.
-    addresses = f"0x{regs['pc']:08x}" + (f" 0x{regs['lr']:08x}" if bad_value else "")
+    reason = describe_stop(regs)
+    # These are caught in a function of ours, with the code to look at in lr.
+    addresses = f"0x{regs['pc']:08x}" + (f" 0x{regs['lr']:08x}" if reason else "")
     log.warn(
         f"Fault      {who} ended in a HardFault (the board was rebooted)",
         lines=[
-            *([bad_value] if bad_value else []),
+            *([reason] if reason else []),
             f"pc=0x{regs['pc']:08x} lr=0x{regs['lr']:08x} sp=0x{regs['sp']:08x} xpsr=0x{regs['xpsr']:08x}",
             " ".join(f"{name}=0x{regs[name]:08x}" for name in ("r0", "r1", "r2", "r3", "r12")),
             f"find the line: arm-none-eabi-addr2line -f -e <{image}>.elf {addresses}",

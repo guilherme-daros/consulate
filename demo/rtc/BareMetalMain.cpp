@@ -35,7 +35,7 @@ void on_rtc_irq() {
   if (const auto now = rtc.get_datetime()) {
     (void)g_alarm_events.try_push(*now);
   }
-  rp2040::board::pico::OnboardLed led;
+  rp2040::board::pico::OnboardLed led{rp2040::hal::kUnowned};  // main() owns it
   led.toggle();
 }
 

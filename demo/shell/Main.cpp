@@ -12,6 +12,7 @@
 #include "rp2040/boot/AppSlot.hpp"
 #include "rp2040/boot/FaultReport.hpp"
 #include "rp2040/hal/Adc.hpp"
+#include "rp2040/hal/PinClaims.hpp"
 #include "rp2040/hal/Pwm.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
@@ -180,6 +181,9 @@ static void print_fault(const rp2040::boot::FaultReport& fault) {
                   bad->low_bit, bad->address, rp2040::boot::name(bad->op));
     }
   }
+  if (const auto pin = rp2040::boot::pin_claimed_twice(fault); pin.has_value()) {
+    io::println("    GP{} was claimed while it already had an owner (the claim is just before lr)", *pin);
+  }
   io::println("    pc=0x{:08x} lr=0x{:08x} sp=0x{:08x} xpsr=0x{:08x}", fault.pc, fault.lr, fault.sp, fault.xpsr);
   io::println("    r0=0x{:08x} r1=0x{:08x} r2=0x{:08x} r3=0x{:08x} r12=0x{:08x}", fault.r0, fault.r1, fault.r2,
               fault.r3, fault.r12);
@@ -234,6 +238,23 @@ int main() {
                        }
                        rp2040::hal::PwmSlice<7>{}.set_clkdiv(1u, *value);
                        io::print(out, "frac={}\r\n", *value);
+                       return shell::kOk;
+                     }},
+      shell::Command{"pins", "list the GPIOs that have an owner; `twice` faults on purpose", "[twice]", 0, 1,
+                     [](shell::Args args, io::OutputStream out) {
+                       if (args.size() == 1u) {
+                         if (args[0] != "twice") {
+                           return shell::kUsage;
+                         }
+                         [[maybe_unused]] const auto second = rp2040::board::pico::OnboardLed{};  // main() has one
+                       }
+                       const auto claimed = rp2040::hal::claimed_pins();
+                       for (auto pin = 0u; pin < rp2040::regs::kNumBank0Gpios; ++pin) {
+                         if ((claimed >> pin & 1u) != 0u) {
+                           io::print(out, "GP{} ", pin);
+                         }
+                       }
+                       io::print(out, "\r\n");
                        return shell::kOk;
                      }},
   };

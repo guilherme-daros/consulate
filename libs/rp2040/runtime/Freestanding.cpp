@@ -7,6 +7,9 @@ extern "C" {
 
 void* __dso_handle = nullptr;
 
+// Where the compiler registers the destructor of a function's static object. Firmware never exits, so none ever runs.
+int atexit(void (*)()) { return 0; }
+
 void __cxa_pure_virtual() {
   while (true) {
     asm volatile("bkpt #0");

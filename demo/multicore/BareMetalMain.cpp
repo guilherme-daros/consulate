@@ -64,7 +64,7 @@ rp2040::hal::SpinLock<0> g_stats_lock;
   rp2040::hal::Timer timer;
   rp2040::hal::SioFifo fifo;
   rp2040::hal::Multicore multicore;
-  rp2040::board::pico::OnboardLed led;  // pin was configured by Core 0; Core 1 only toggles it
+  rp2040::board::pico::OnboardLed led{rp2040::hal::kUnowned};  // Core 0 owns and configured it; Core 1 only toggles it
 
   auto blink = time::Periodic{500ms, timer.now_us()};
   auto iterations = std::uint32_t{0u};

@@ -68,6 +68,7 @@ add_executable(consulate-rp2040-tests
   rp2040/TestSvdAndPeripherals.cpp
   rp2040/TestUsbDevice.cpp
   rp2040/TestUsbHost.cpp
+  rp2040/TestPinClaims.cpp
   rp2040/TestPinPlan.cpp
   rp2040/TestUsbClasses.cpp
   rp2040/TestUartBootloader.cpp

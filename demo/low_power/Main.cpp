@@ -175,7 +175,7 @@ int main() {
       multicore.reset_core1();
     }
 
-    auto blink = rp2040::hal::PwmOutput<rp2040::board::pico::kLedPin>{};
+    auto blink = rp2040::hal::PwmOutput<rp2040::board::pico::kLedPin>{rp2040::hal::kUnowned};  // `led` owns it
     blink.init({.wrap = kBlinkWrap, .div_int = 255u});
     blink.set_level(kBlinkWrap / 2u);
     rtc_nap(rp2040::hal::kWakeOnRtc);
@@ -212,7 +212,7 @@ int main() {
         rtc_nap(rp2040::hal::kWakeOnRtc);
         break;
       case Mode::ClockCheck: {
-        auto blink = rp2040::hal::PwmOutput<rp2040::board::pico::kLedPin>{};
+        auto blink = rp2040::hal::PwmOutput<rp2040::board::pico::kLedPin>{rp2040::hal::kUnowned};  // `led` owns it
         const auto start_blinking = [&] {
           blink.init({.wrap = kBlinkWrap, .div_int = 255u});
           blink.set_level(kBlinkWrap / 2u);
