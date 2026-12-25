@@ -72,7 +72,7 @@ Values combined by hand with `shifted()` do not know their register, so only the
 `FAULT_REPORT` just hangs.
 
 The same goes for a GPIO that is claimed while it has an owner (`rp2040/hal/PinClaims.hpp`): the line is
-`GP25 was claimed at 0x10003278 while it already had an owner`. Look up that address: it is in the code that made the
+`GP25 was claimed at 0x10003294 while it already had an owner`. Look up that address: it is in the code that made the
 second pin, or in the constructor of the port that has it. `pins twice` gives it.
 
 ## Putting a shell together

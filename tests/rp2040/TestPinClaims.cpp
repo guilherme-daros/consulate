@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <csignal>
+#include <cstdlib>
 #include <type_traits>
 #include <utility>
 
@@ -8,6 +10,7 @@
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/NativeI2c.hpp"
 #include "rp2040/hal/PinClaims.hpp"
+#include "rp2040/hal/SpinLock.hpp"
 #include "support/ExpectTrap.hpp"
 
 namespace {
@@ -16,16 +19,15 @@ namespace {
 struct ClaimingOps : mmio::MemoryOps {};
 constinit auto g_claims = rp2040::hal::PinClaims{};
 
+rp2040::regs::svd::Sio<mmio::MemoryOps> g_lock_sio{};
+using ClaimLock = rp2040::hal::SpinLock<rp2040::hal::kPinClaimLockId, mmio::MemoryOps>;
+
 }  // namespace
 
 template <>
 struct rp2040::hal::PinClaimPolicy<ClaimingOps> {
   static constexpr bool kEnabled = true;
-  static void claim(unsigned pin) noexcept {
-    if (!g_claims.try_claim(pin)) {
-      __builtin_trap();
-    }
-  }
+  static void claim(unsigned pin) noexcept { detail::claim_or_stop(g_claims, ClaimLock{g_lock_sio}, pin, 0u); }
   static void release(unsigned pin) noexcept { g_claims.release(pin); }
 };
 
@@ -113,6 +115,20 @@ TEST(PinClaimsDeathTest, ASecondOwnerStops) {
   Board board;
   const auto pin = Pin<3>{board.io, board.pads, board.sio};
   EXPECT_TRAP((Pin<3>{board.io, board.pads, board.sio}));
+}
+
+// The other core must still be able to make pins.
+TEST(PinClaimsDeathTest, TheLockIsFreeWhenItStops) {
+  Board board;
+  const auto pin = Pin<3>{board.io, board.pads, board.sio};
+  const auto claim_again = [&board] {
+    const auto exit_with_lock_state = [](int) { std::_Exit(ClaimLock{g_lock_sio}.is_locked() ? 1 : 0); };
+    std::signal(SIGILL, exit_with_lock_state);   // __builtin_trap() on x86
+    std::signal(SIGTRAP, exit_with_lock_state);  // and on Arm
+    (void)Pin<3>{board.io, board.pads, board.sio};
+    std::_Exit(2);  // did not stop
+  };
+  EXPECT_EXIT(claim_again(), testing::ExitedWithCode(0), "");
 }
 
 }  // namespace
