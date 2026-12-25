@@ -11,8 +11,8 @@ inline bool trapped(int status) {
   return WIFSIGNALED(status) && (WTERMSIG(status) == SIGILL || WTERMSIG(status) == SIGTRAP);
 }
 
-// The statement stops the program through __builtin_trap(): a value that does not fit its field (mmio/Ops.hpp), or the
-// host CPU port's halt().
+// The statement stops the program through __builtin_trap(), as a value that does not fit its field does
+// (mmio/Ops.hpp).
 #define EXPECT_TRAP(statement) EXPECT_EXIT(statement, trapped, "")
 
 #endif

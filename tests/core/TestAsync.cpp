@@ -517,9 +517,11 @@ TEST(CoreAsyncDeathTest, AnExceptionLeavingATaskHalts) {
     throw 1;
     co_return;
   };
-  EXPECT_TRAP({
-    Exec exec;
-    (void)exec.spawn(throws());
-    (void)exec.poll_once();
-  });
+  EXPECT_EXIT(
+      {
+        Exec exec;
+        (void)exec.spawn(throws());
+        (void)exec.poll_once();
+      },
+      trapped, "port::Cpu::halt");
 }

@@ -164,6 +164,8 @@ if(Python3_FOUND)
   add_test(NAME scripts.svd2mmio COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_svd2mmio.py")
   add_test(NAME scripts.ram_sections COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_ram_sections.py")
   add_test(NAME scripts.bad_value_trap COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_bad_value_trap.py")
+  # Needs the ARM compiler: show it as skipped, not passed, without one.
+  set_tests_properties(scripts.bad_value_trap PROPERTIES SKIP_REGULAR_EXPRESSION "skipped=")
   add_test(NAME scripts.library_boundaries COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_library_boundaries.py")
   set_tests_properties(scripts.library_boundaries PROPERTIES ENVIRONMENT "CXX=${CMAKE_CXX_COMPILER}")
   add_test(NAME scripts.ui COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_ui.py")

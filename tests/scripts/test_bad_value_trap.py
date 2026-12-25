@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""The bad-value trap must leave its details in r0..r3 at every optimisation level.
+"""The bad-value trap must still have its tag in r0, and have set r1..r3, when it stops the CPU.
 
 The registers are asm variables, which a function call in between may overwrite; only an unoptimised build shows it. So
-this compiles one oversized write for the RP2040 and checks nothing is called between loading r0 and the `udf`.
+this compiles one oversized write for the RP2040 at several levels and looks at the code before the `udf`. It does not
+check which value r1..r3 hold.
 """
 
 import pathlib
@@ -41,7 +42,15 @@ class BadValueTrap(unittest.TestCase):
                 loads = [index for index in range(traps[0]) if re.match(r"(ldr|movs?)\s+r0,", code[index])]
                 self.assertTrue(loads, "r0 is never loaded")
                 # The last write to r0 has to be the tag, which only fits in a literal.
-                self.assertRegex(code[loads[-1]], r"^ldr\s+r0, \.L")
+                label = re.match(r"ldr\s+r0, (\.L\d+)(?:\+(\d+))?$", code[loads[-1]])
+                self.assertTrue(label, code[loads[-1]])
+                words = re.findall(r"\.word\s+(\S+)", result.stdout.split(f"\n{label[1]}:", 1)[1])
+                self.assertEqual(int(words[int(label[2] or 0) // 4], 0) & 0xFFFFFFFF, 0xBADF1E1D)
+                for register in ("r1", "r2", "r3"):
+                    self.assertTrue(
+                        [line for line in code[:traps[0]] if re.match(rf"(ldr|movs?|adds?|lsls?)\s+{register},", line)],
+                        f"{register} is never written",
+                    )
                 between = code[loads[-1]:traps[0]]
                 self.assertEqual([line for line in between if re.match(r"blx?\s", line)], [])
 
