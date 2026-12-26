@@ -1,6 +1,6 @@
-#include <chrono>
 #include <cstdint>
 
+#include "consulate/time/Chrono.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Pwm.hpp"
 #include "rp2040/hal/Timer.hpp"

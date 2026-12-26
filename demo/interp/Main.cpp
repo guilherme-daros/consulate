@@ -5,13 +5,13 @@
 //   [i] interpolators: accumulate, shift and mask, sign extension, blend (INTERP0) and clamp (INTERP1)
 // Every line ends in ok or FAIL, and each command finishes with the number of failures.
 
-#include <chrono>
 #include <cstdint>
 #include <limits>
 
 #include "consulate/io/Commands.hpp"
 #include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
+#include "consulate/time/Chrono.hpp"
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Divider.hpp"

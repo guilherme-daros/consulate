@@ -17,6 +17,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PORT = "consulate/port/Cpu.hpp"
+# The one header that may name libstdc++'s internal chrono, or <chrono> itself (slow to compile since C++20).
+CHRONO = ROOT / "libs" / "core" / "include" / "consulate" / "time" / "Chrono.hpp"
+LIGHT_CHRONO = "bits/chrono.h"
 HOST_PORT = ROOT / "tests" / "support" / "host_port"
 # Library -> the include prefix that is its own.
 LIBRARIES = {"mmio": "mmio/", "core": "consulate/", "drivers": "drivers/"}
@@ -53,6 +56,7 @@ def bad_includes(library, text):
         if bracket == "<":
             # Standard C++ headers have neither a directory nor an extension.
             ok = re.fullmatch(r"[a-z_]+", name) is not None
+            ok = ok or (library == "core" and name == LIGHT_CHRONO)
         else:
             ok = name.startswith(LIBRARIES[library]) and (own / name).is_file()
             ok = ok or (library == "core" and name == PORT)
@@ -83,6 +87,15 @@ class LibraryBoundaries(unittest.TestCase):
             for path in files(library):
                 with self.subTest(path=str(path.relative_to(ROOT))):
                     self.assertEqual(bad_includes(library, path.read_text(encoding="utf-8")), [])
+
+    def test_only_one_header_includes_chrono(self):
+        found = [
+            str(path.relative_to(ROOT))
+            for path in sorted((ROOT / "libs").rglob("*.[hc]pp"))
+            if path != CHRONO
+            and {"chrono", LIGHT_CHRONO} & {name for _, name in INCLUDE.findall(path.read_text(encoding="utf-8"))}
+        ]
+        self.assertEqual(found, [], "include consulate/time/Chrono.hpp instead of <chrono>")
 
     def test_nothing_names_a_chip_or_a_cpu(self):
         found = [
