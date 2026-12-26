@@ -1,5 +1,4 @@
 #include <array>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -9,6 +8,7 @@
 #include "consulate/io/Commands.hpp"
 #include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
+#include "consulate/time/Chrono.hpp"
 #include "consulate/time/Periodic.hpp"
 #include "drivers/Bme280.hpp"
 #include "drivers/Concepts.hpp"

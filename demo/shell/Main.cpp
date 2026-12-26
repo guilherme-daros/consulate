@@ -1,4 +1,3 @@
-#include <chrono>
 #include <cstdint>
 #include <string_view>
 
@@ -7,6 +6,7 @@
 #include "consulate/shell/MemoryDump.hpp"
 #include "consulate/shell/Section.hpp"
 #include "consulate/shell/Shell.hpp"
+#include "consulate/time/Chrono.hpp"
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/boot/AppSlot.hpp"
