@@ -9,9 +9,7 @@ files spend their time on. The first found a cost that hardly shows in real file
 - `arm-none-eabi-g++` 14.2.1 with the flags of `cmake/toolchains/rp2040.cmake` and C++23, on WSL2 with 16 threads.
 - Times are CPU seconds (user + system) of the compiler, on an AMD Ryzen AI 7 350. Every number is the lowest of several
   runs, with nothing else running and one compiler at a time.
-- One file was compiled between the stages of the main runs to see that the CPU kept its speed: 3.71 s to 3.88 s. That is
-  worth checking on a laptop. The same benchmark on the same idle machine was three times slower the night before
-  (12.0 s instead of 3.8 s), with nearly the same ratios.
+- One file was compiled between the stages of the main runs to see that the CPU kept its speed: 3.71 s to 3.88 s.
 - Differences below about 5% are noise, and below about 10% at `-O0`.
 
 ## 1. Typed registers against bare pointers
