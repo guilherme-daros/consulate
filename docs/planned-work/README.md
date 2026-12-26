@@ -10,7 +10,6 @@ document where the work is described. For what is already built see
 |------|---------|--------|
 | Check on a board that each USB composition still enumerates after the descriptors were made to share code (CDC, bootloader, HID, MSC/MIDI) | [usb-descriptor-cleanup.md](usb-descriptor-cleanup.md) | implemented, not run on a board |
 | Guitar effect pedal: mono effects (distortion, tremolo, delay, chorus) on the Pico, first with the built-in ADC and PWM, then an I2S codec | [guitar-pedal.md](guitar-pedal.md) | planned |
-| Check on a board that a pin used twice is reported: `pins twice` in the shell demo. Every pin has one owner, checked at run time (`PinClaims.hpp`) and, for listed ports, at compile time (`PinPlan.hpp`) | [pin-ownership.md](pin-ownership.md) | implemented, not run on a board |
 
 ## Described in other documents
 
@@ -29,3 +28,5 @@ document where the work is described. For what is already built see
 
 - [../rp2350-notes.md](../rp2350-notes.md): working notes on a possible move to the RP2350. It says itself that it is
   not a plan; it lists what to keep cheap to change now.
+- [pin-ownership.md](pin-ownership.md): done and verified on a board. Kept for the designs that were considered and why
+  pins are claimed at run time.
