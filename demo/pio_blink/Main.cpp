@@ -2,13 +2,13 @@
 //   [1] 1 Hz   [t] 100 Hz   [k] 10 kHz (LED looks half lit)
 // Each command then counts rising edges for one second and ends in ok or FAIL.
 
-#include <chrono>
 #include <cstdint>
 
 #include "blink.pio.hpp"
 #include "consulate/io/Commands.hpp"
 #include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
+#include "consulate/time/Chrono.hpp"
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Gpio.hpp"

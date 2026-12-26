@@ -1,11 +1,11 @@
 #ifndef CONSULATE_RP2040_HAL_TIMER_HPP
 #define CONSULATE_RP2040_HAL_TIMER_HPP
 
-#include <chrono>
 #include <cstdint>
 #include <limits>
 #include <type_traits>
 
+#include "consulate/time/Chrono.hpp"
 #include "drivers/Concepts.hpp"
 #include "mmio/Field.hpp"
 #include "rp2040/AtomicOps.hpp"

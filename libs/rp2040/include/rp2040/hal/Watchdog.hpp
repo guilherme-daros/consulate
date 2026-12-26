@@ -1,10 +1,10 @@
 #ifndef CONSULATE_RP2040_HAL_WATCHDOG_HPP
 #define CONSULATE_RP2040_HAL_WATCHDOG_HPP
 
-#include <chrono>
 #include <cstdint>
 #include <type_traits>
 
+#include "consulate/time/Chrono.hpp"
 #include "rp2040/AtomicOps.hpp"
 #include "rp2040/regs/svd/Psm.hpp"
 #include "rp2040/regs/svd/Watchdog.hpp"

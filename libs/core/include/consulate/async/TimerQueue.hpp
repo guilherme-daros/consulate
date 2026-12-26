@@ -1,12 +1,12 @@
 #ifndef CONSULATE_ASYNC_TIMERQUEUE_HPP
 #define CONSULATE_ASYNC_TIMERQUEUE_HPP
 
-#include <chrono>
 #include <concepts>
 #include <coroutine>
 #include <cstdint>
 
 #include "consulate/async/Async.hpp"
+#include "consulate/time/Chrono.hpp"
 
 // Chip-agnostic sleep support for async::Executor tasks.
 //

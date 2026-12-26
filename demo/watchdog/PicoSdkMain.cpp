@@ -1,7 +1,7 @@
-#include <chrono>
 #include <cstdint>
 #include <cstdio>
 
+#include "consulate/time/Chrono.hpp"
 #include "pico/stdlib.h"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Timer.hpp"

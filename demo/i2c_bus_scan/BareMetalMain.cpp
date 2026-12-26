@@ -1,11 +1,11 @@
 #include <array>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 
 #include "consulate/io/Commands.hpp"
 #include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
+#include "consulate/time/Chrono.hpp"
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Gpio.hpp"

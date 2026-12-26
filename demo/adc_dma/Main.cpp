@@ -4,7 +4,6 @@
 //   [r] round robin: GP26 and the temperature sensor interleaved, 2 x 500 samples at 10 ksps total
 
 #include <array>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -12,6 +11,7 @@
 #include "consulate/io/Commands.hpp"
 #include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
+#include "consulate/time/Chrono.hpp"
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Adc.hpp"

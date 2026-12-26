@@ -1,8 +1,9 @@
 #ifndef CONSULATE_TIME_PERIODIC_HPP
 #define CONSULATE_TIME_PERIODIC_HPP
 
-#include <chrono>
 #include <cstdint>
+
+#include "consulate/time/Chrono.hpp"
 
 // Zero-heap, chip-agnostic "every N microseconds" helper for polling main loops.
 //
