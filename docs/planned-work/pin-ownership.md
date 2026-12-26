@@ -1,6 +1,8 @@
 # Pin ownership: no two ports on one pin
 
-Status: **implemented**, in two checks that work together. Not run on a board yet.
+Status: **implemented and verified on a Pico**, in two checks that work together. `pins twice` in the shell demo is
+reported on the next boot, and the demos that share a pin on purpose (`irq`, `rtc`, `multicore`, `low_power`) run without a
+conflict.
 
 - **At compile time, for what is listed** (option A below): `static_assert(rp2040::hal::pins_are_exclusive<...>())` in
   `rp2040/hal/PinPlan.hpp`. It is a function rather than the alias sketched below, as a `using` alias instantiates
