@@ -16,7 +16,16 @@ files spend their time on. The first found a cost that hardly shows in real file
 
 The same 4947 accesses to 1198 registers, on every RP2040 peripheral, written twice: with the typed registers, and with
 literal addresses, shifts and masks (no include, no type of its own). Both are generated from the register headers. The
-code is only compiled, never run. It lives in a separate repository, `consulate-compile-bench`, which is not published.
+code is only compiled, never run. `scripts/compile-bench` does all of it:
+
+```bash
+./scripts/compile-bench --runs 5 --jobs 1           # everything in one file
+./scripts/compile-bench --runs 5 --jobs 1 --split   # one file per peripheral
+./scripts/compile-bench --check                     # only: is the machine code the same at -O2?
+```
+
+CI runs the check, so a change to `libs/mmio` that costs something at run time does not go unnoticed. It does not
+measure times, which vary too much on shared machines.
 
 Everything in one file, lowest of 5 runs:
 

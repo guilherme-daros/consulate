@@ -173,8 +173,10 @@ if(Python3_FOUND)
   add_test(NAME scripts.binary_info COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_binary_info.py" InAnImage)
   # By itself: a skipped test in the same run would hide a failure.
   add_test(NAME scripts.binary_info_reader COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_binary_info.py" Reader)
+  add_test(NAME scripts.compile_bench COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_compile_bench.py" ZeroCost)
+  add_test(NAME scripts.compile_bench_generator COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_compile_bench.py" Generator)
   # These need the ARM compiler: show them as skipped, not passed, without one.
-  set_tests_properties(scripts.bad_value_trap scripts.binary_info PROPERTIES SKIP_REGULAR_EXPRESSION "skipped=")
+  set_tests_properties(scripts.bad_value_trap scripts.binary_info scripts.compile_bench PROPERTIES SKIP_REGULAR_EXPRESSION "skipped=")
   add_test(NAME scripts.library_boundaries COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_library_boundaries.py")
   set_tests_properties(scripts.library_boundaries PROPERTIES ENVIRONMENT "CXX=${CMAKE_CXX_COMPILER}")
   add_test(NAME scripts.ui COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_ui.py")

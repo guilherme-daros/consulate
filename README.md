@@ -49,6 +49,7 @@ consulate/
 │   ├── monitor                # serial monitor on a board's port
 │   ├── attach-serial          # WSL2: list / attach / detach the Pico with usbipd-win
 │   ├── rpimg                  # .rpimg images and keys: inspect, build, keygen
+│   ├── compile-bench          # what the typed registers cost to compile (docs/compile-times.md)
 │   ├── pioasm                 # .pio file -> C++ header (cmake/pioasm.cmake runs it)
 │   └── internal/              # libraries (ui, bootproto, slots, wsl_usb, ...) and toolchain & codegen helpers
 ├── libs/
