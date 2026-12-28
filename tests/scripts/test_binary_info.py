@@ -164,7 +164,9 @@ class Reader(unittest.TestCase):
             }
             for function, name in expected.items():
                 self.assertEqual(binary_info.pin_function(function, pin), name)
-        self.assertEqual(binary_info.pin_function(8, 21), "CLOCK GPOUT0")
+        clocks = [binary_info.pin_function(8, pin) for pin in range(20, 26)]
+        names = ("GPIN0", "GPOUT0", "GPIN1", "GPOUT1", "GPOUT2", "GPOUT3")
+        self.assertEqual(clocks, [f"CLOCK {name}" for name in names])
 
     def test_no_pin_is_named_after_an_empty_name(self):
         named = binary_info.TAG << 16 | binary_info.PINS_WITH_NAME
