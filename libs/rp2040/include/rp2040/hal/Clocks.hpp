@@ -129,7 +129,7 @@ struct NoOpClockWait {
   return (((xosc_hz / 1000u) + 128u) / 256u) * multiplier;
 }
 
-// About 5 cycles of clk_sys each.
+// 5 or 6 cycles of clk_sys each.
 inline void spin(std::uint32_t times) noexcept {
   for (auto i = std::uint32_t{0u}; i < times; ++i) {
 #if defined(__arm__) || defined(__thumb__)

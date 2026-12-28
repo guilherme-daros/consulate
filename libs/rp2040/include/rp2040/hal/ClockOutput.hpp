@@ -56,9 +56,11 @@ class ClockOutput {
   // fraction: the hardware divides by 1, or by 2 and more. A fraction makes some periods one source cycle longer than
   // others.
   //
-  // The source can only be changed once the generator has stopped, which it does at the end of an output period, so
-  // changing it stops the output and waits for a few of its old periods: seconds, if that was 1 Hz. `on_wait` is called
-  // once for each cycle of the old source.
+  // The source can only be changed once the generator has stopped, which it does at the end of an output period. So
+  // changing it stops the output and waits: at 125 MHz about 1 us times the old divider, or 50 us times it if the old
+  // source was clk_rtc or a pin. That is 12 s after 1 Hz from the crystal. `on_wait` is called once for each cycle of
+  // the old source. A divider set just before may not be in effect yet: let one old period pass first, or the output
+  // can glitch.
   template <typename WaitFn = detail::NoOpClockWait>
   ClockOutput& start(GpoutSrc src, std::uint32_t div_int = 1u, std::uint8_t div_frac = 0u,
                      WaitFn&& on_wait = {}) noexcept {
