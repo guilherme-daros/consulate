@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <type_traits>
 
 #include "drivers/Concepts.hpp"
@@ -102,6 +103,10 @@ class PwmSlice {
     return static_cast<std::uint16_t>(slice().cc.template read<typename SliceRegs::Cc::B>());
   }
 
+  std::uint16_t counter() const noexcept {
+    return static_cast<std::uint16_t>(slice().ctr.template read<typename SliceRegs::Ctr::Value>());
+  }
+
   PwmSlice& set_irq_enabled(bool enabled) noexcept {
     if (enabled) {
       regs_.inte.set_mask(kMask);
@@ -116,6 +121,8 @@ class PwmSlice {
     return *this;
   }
   bool is_irq_pending() const noexcept { return (regs_.ints.read() & kMask) != 0u; }
+  // The counter has wrapped since clear_irq(), whether or not that is enabled as an interrupt.
+  bool has_wrapped() const noexcept { return (regs_.intr.read() & kMask) != 0u; }
 
   SliceRegs& slice() noexcept { return regs_.slice[SliceNum]; }
   const SliceRegs& slice() const noexcept { return regs_.slice[SliceNum]; }
@@ -181,6 +188,107 @@ class PwmOutput {
 };
 
 static_assert(drivers::PwmChannel<PwmOutput<25>>);
+
+// Pin-bound PWM input: counts the edges on a pin, or how long it is high. Start it, wait for a time you know, and stop:
+//
+//   auto input = PwmInput<21>{};
+//   input.init().start_high_time(100u);
+//   timer.busy_wait_us(10'000u);
+//   const auto count = input.stop();  // then pwm_duty_permille(*count, 100u, 10'000u, sys_hz)
+//
+// Only the odd GPIOs (channel B) can be inputs. It takes the whole slice, so channel A of the same slice cannot be an
+// output meanwhile. The wait is the caller's, so an interrupt during it makes the measurement less exact.
+template <unsigned PinNum, typename AtomicOps = rp2040::HwAtomicOps>
+class PwmInput {
+  static_assert(pinmap::is_valid_gpio(PinNum), "RP2040 Bank 0 only supports GPIO pins 0..29!");
+  static_assert(pinmap::pwm_channel(PinNum) == PwmChannel::B, "PWM can only measure on channel B: the odd GPIOs");
+
+ public:
+  static constexpr unsigned kPin = PinNum;
+  static constexpr auto kPins = std::array{PinNum};        // for PinPlan.hpp
+  static constexpr auto kPinFunction = GpioFunction::Pwm;  // for BinaryInfo.hpp
+  static constexpr unsigned kSlice = pinmap::pwm_slice(PinNum);
+
+  using Pin = GpioPin<PinNum, AtomicOps>;
+  using Slice = PwmSlice<kSlice, AtomicOps>;
+
+  PwmInput() noexcept
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
+      : pin_(), slice_() {}
+
+  // On a GPIO that another object owns.
+  explicit PwmInput(Unowned unowned) noexcept
+    requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
+      : pin_(unowned), slice_() {}
+
+  PwmInput(typename Pin::IoRegs& io, typename Pin::PadsRegs& pads, typename Pin::SioRegs& sio_regs,
+           typename Slice::Regs& pwm_regs) noexcept
+      : pin_(io, pads, sio_regs), slice_(pwm_regs) {}
+
+  PwmInput(const PwmInput&) = delete;
+  PwmInput& operator=(const PwmInput&) = delete;
+
+  // Makes the slice an input before the pin is given to it, so that the pin is never driven.
+  PwmInput& init(Pull pull = Pull::None) noexcept {
+    slice_.configure({.div_mode = PwmDivMode::GatedHigh, .enable = false});
+    pin_.set_pulls(pull);
+    pin_.set_function(GpioFunction::Pwm);
+    return *this;
+  }
+
+  // Counts rising edges.
+  void start_rising_edges() noexcept { start(PwmDivMode::RisingEdge, 1u); }
+  void start_falling_edges() noexcept { start(PwmDivMode::FallingEdge, 1u); }
+
+  // Counts once for every `div` cycles of clk_sys that the pin is high. The counter has 16 bits: pwm_max_window_us()
+  // says how long a pin that is always high can be measured.
+  void start_high_time(std::uint8_t div) noexcept { start(PwmDivMode::GatedHigh, div); }
+
+  // The count, or nothing if it did not fit in 16 bits.
+  [[nodiscard]] std::optional<std::uint16_t> stop() noexcept {
+    slice_.set_enabled(false);
+    if (slice_.has_wrapped()) {
+      return std::nullopt;
+    }
+    return slice_.counter();
+  }
+
+  Slice& slice() noexcept { return slice_; }
+  Pin& pin() noexcept { return pin_; }
+
+ private:
+  void start(PwmDivMode mode, std::uint8_t div) noexcept {
+    slice_.configure({.div_int = div, .div_mode = mode, .enable = false});
+    slice_.clear_irq();
+    slice_.set_enabled(true);
+  }
+
+  Pin pin_;
+  Slice slice_;
+};
+
+// Edges counted in a window, as a frequency. 0 for an empty window.
+[[nodiscard]] constexpr std::uint32_t pwm_frequency_hz(std::uint32_t edges, std::uint32_t window_us) noexcept {
+  if (window_us == 0u) {
+    return 0u;
+  }
+  return static_cast<std::uint32_t>((std::uint64_t{edges} * 1'000'000u + window_us / 2u) / window_us);
+}
+
+// A start_high_time() count as the part of the window that the pin was high, in 1/1000ths.
+[[nodiscard]] constexpr std::uint32_t pwm_duty_permille(std::uint32_t count, std::uint8_t div, std::uint32_t window_us,
+                                                        std::uint32_t sys_hz) noexcept {
+  const auto window_cycles = std::uint64_t{window_us} * sys_hz / 1'000'000u;
+  if (window_cycles == 0u) {
+    return 0u;
+  }
+  return static_cast<std::uint32_t>((std::uint64_t{count} * div * 1000u + window_cycles / 2u) / window_cycles);
+}
+
+// The longest start_high_time(div) that cannot overflow.
+[[nodiscard]] constexpr std::uint32_t pwm_max_window_us(std::uint8_t div, std::uint32_t sys_hz) noexcept {
+  return sys_hz == 0u ? 0u : static_cast<std::uint32_t>(std::uint64_t{0xffffu} * div * 1'000'000u / sys_hz);
+}
 
 }  // namespace rp2040::hal
 

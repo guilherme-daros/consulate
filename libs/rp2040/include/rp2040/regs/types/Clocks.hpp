@@ -74,6 +74,21 @@ enum class ClkUsbAdcRtcAuxSrc : std::uint32_t {
   Gpin1 = 5u,
 };
 
+// Sources for the clock outputs, CLK_GPOUT0..3 (CTRL.AUXSRC [8:5])
+enum class GpoutSrc : std::uint32_t {
+  PllSys = 0u,
+  Gpin0 = 1u,
+  Gpin1 = 2u,
+  PllUsb = 3u,
+  Rosc = 4u,
+  Xosc = 5u,
+  ClkSys = 6u,
+  ClkUsb = 7u,
+  ClkAdc = 8u,
+  ClkRtc = 9u,
+  ClkRef = 10u,
+};
+
 // Frequency counter FC0_SRC selection codes
 enum class Fc0Src : std::uint32_t {
   Null = 0x00u,

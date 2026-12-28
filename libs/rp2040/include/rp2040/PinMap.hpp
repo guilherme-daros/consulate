@@ -61,6 +61,10 @@ constexpr bool is_spi_tx(unsigned pin, unsigned spi_idx) noexcept {
 constexpr bool is_adc_pin(unsigned pin) noexcept { return pin >= 26u && pin <= 29u; }
 constexpr unsigned adc_channel(unsigned pin) noexcept { return pin - 26u; }
 
+// Clocks (F8): outputs CLK_GPOUT0..3 on GPIO 21, 23, 24 and 25; inputs CLK_GPIN0 and 1 on GPIO 20 and 22
+constexpr bool is_clock_out_pin(unsigned pin) noexcept { return pin == 21u || (pin >= 23u && pin <= 25u); }
+constexpr unsigned clock_out_index(unsigned pin) noexcept { return pin == 21u ? 0u : pin - 22u; }
+
 }  // namespace rp2040::pinmap
 
 #endif

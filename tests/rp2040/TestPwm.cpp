@@ -90,3 +90,82 @@ TEST(Rp2040PwmTest, SliceSettersChain) {
   EXPECT_EQ(slice.level(rp2040::hal::PwmChannel::B), 750u);
   EXPECT_TRUE(slice.is_enabled());
 }
+
+namespace {
+
+struct InputBench {
+  SimIo io{};
+  SimPads pads{};
+  SimSio sio{};
+  SimPwmRegs pwm{};
+  rp2040::hal::PwmInput<21, SimOps> input{io, pads, sio, pwm};
+
+  auto& slice() noexcept { return pwm.slice[2]; }
+  void count(std::uint32_t value) noexcept { slice().ctr.write_raw(value); }
+};
+
+using Csr = SimPwmRegs::Slice::Csr;
+using Div = SimPwmRegs::Slice::Div;
+
+}  // namespace
+
+TEST(Rp2040PwmInputTest, InitMakesTheSliceAnInputButDoesNotStartIt) {
+  auto bench = InputBench{};
+  static_assert(decltype(bench.input)::kSlice == 2u);
+
+  bench.input.init(rp2040::hal::Pull::Up);
+
+  EXPECT_EQ(bench.input.pin().function(), rp2040::hal::GpioFunction::Pwm);
+  EXPECT_EQ(bench.input.pin().pull(), rp2040::hal::Pull::Up);
+  EXPECT_NE(bench.slice().csr.read<Csr::Divmode>(), rp2040::hal::PwmDivMode::FreeRunning);  // that would be an output
+  EXPECT_FALSE(bench.input.slice().is_enabled());
+}
+
+TEST(Rp2040PwmInputTest, StartCountsFromZeroInTheRightMode) {
+  auto bench = InputBench{};
+  bench.input.init();
+  bench.count(1234u);
+
+  bench.input.start_rising_edges();
+  EXPECT_EQ(bench.slice().ctr.read(), 0u);
+  EXPECT_EQ(bench.slice().csr.read<Csr::Divmode>(), rp2040::hal::PwmDivMode::RisingEdge);
+  EXPECT_EQ(bench.slice().div.read<Div::Int_>(), 1u);
+  EXPECT_EQ(bench.slice().top.read(), 0xffffu);
+  EXPECT_TRUE(bench.input.slice().is_enabled());
+  EXPECT_EQ(bench.pwm.intr.read(), 1u << 2);  // an old wrap is cleared
+
+  bench.input.start_falling_edges();
+  EXPECT_EQ(bench.slice().csr.read<Csr::Divmode>(), rp2040::hal::PwmDivMode::FallingEdge);
+
+  bench.input.start_high_time(100u);
+  EXPECT_EQ(bench.slice().csr.read<Csr::Divmode>(), rp2040::hal::PwmDivMode::GatedHigh);
+  EXPECT_EQ(bench.slice().div.read<Div::Int_>(), 100u);
+}
+
+TEST(Rp2040PwmInputTest, StopGivesTheCountUnlessItOverflowed) {
+  auto bench = InputBench{};
+  bench.input.init();
+  bench.input.start_rising_edges();
+  bench.count(1000u);
+  mmio::simulate_hw_state(bench.pwm.intr, 1u << 3);  // another slice's
+
+  EXPECT_EQ(bench.input.stop(), 1000u);
+  EXPECT_FALSE(bench.input.slice().is_enabled());
+
+  mmio::simulate_hw_state(bench.pwm.intr, 1u << 2);
+  EXPECT_EQ(bench.input.stop(), std::nullopt);
+}
+
+TEST(Rp2040PwmInputTest, FrequencyAndDutyFromCounts) {
+  using namespace rp2040::hal;
+  static_assert(pwm_frequency_hz(1000u, 20'000u) == 50'000u);
+  static_assert(pwm_frequency_hz(1u, 0u) == 0u);
+  static_assert(pwm_duty_permille(12'500u, 100u, 10'000u, 125'000'000u) == 1000u);
+  static_assert(pwm_duty_permille(3'125u, 100u, 10'000u, 125'000'000u) == 250u);
+  static_assert(pwm_duty_permille(0xffffu, 255u, 133'691u, 125'000'000u) == 1000u);  // needs 64 bits
+  static_assert(pwm_duty_permille(1u, 1u, 0u, 125'000'000u) == 0u);
+  static_assert(pwm_max_window_us(1u, 125'000'000u) == 524u);
+  static_assert(pwm_max_window_us(255u, 125'000'000u) == 133'691u);
+  static_assert(pwm_max_window_us(1u, 0u) == 0u);
+  SUCCEED();
+}
