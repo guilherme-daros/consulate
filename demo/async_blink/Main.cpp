@@ -3,6 +3,7 @@
 #include "consulate/async/Async.hpp"
 #include "consulate/async/TimerQueue.hpp"
 #include "consulate/time/Chrono.hpp"
+#include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/hal/Timer.hpp"
@@ -44,6 +45,12 @@ Runtime::Task blink_task() {
 }
 
 }  // namespace
+
+namespace info = rp2040::binary_info;
+
+[[gnu::used, gnu::section(".binary_info.keep.consulate")]]
+constexpr auto kInfo = info::entries<info::Description<"Blinks the LED from a coroutine that sleeps on a timer alarm">,
+                                     info::Pins<"LED", rp2040::board::pico::LedPin>>;
 
 int main() {
   auto nvic = rp2040::hal::Nvic{};

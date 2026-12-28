@@ -22,6 +22,15 @@ SECTIONS {
   /* 1. Cortex-M0+ vector table directly at the start of the slot (256-byte aligned for VTOR) */
   .vectors ORIGIN(FLASH) : ALIGN(256) {
     KEEP(*(.vectors))
+    /* Binary info header (rp2040/BinaryInfo.hpp): picotool looks for it in the first 256 bytes from here. Then a list
+     * of what is copied to RAM at start-up, which picotool would need to follow addresses there. It is empty: all the
+     * binary info stays in flash. */
+    LONG(0x7188ebf2)
+    LONG(__binary_info_start)
+    LONG(__binary_info_end)
+    LONG(ABSOLUTE(.) + 8)
+    LONG(0xe71aa390)
+    LONG(0) LONG(0) LONG(0)
   } > FLASH
   ASSERT(. >= ORIGIN(FLASH) + 0xC0, ".vectors must be present at the start of the app slot!")
 
@@ -30,6 +39,13 @@ SECTIONS {
     *(.text*)
     *(.rodata*)
     . = ALIGN(4);
+  } > FLASH
+
+  /* Addresses of the binary info entries */
+  .binary_info : ALIGN(4) {
+    __binary_info_start = .;
+    KEEP(*(.binary_info.keep.*))
+    __binary_info_end = .;
   } > FLASH
 
   /* Shell commands declared as `constexpr shell::Node` in this section (consulate/shell/Section.hpp): one node per
@@ -57,6 +73,9 @@ SECTIONS {
     _edata = .;
   } > RAM AT > FLASH
   _sidata = LOADADDR(.data);
+
+  /* End of what this image occupies in flash */
+  __flash_image_end = _sidata + SIZEOF(.data);
 
   /* 5. Zero-initialized data in SRAM */
   .bss (NOLOAD) : ALIGN(4) {

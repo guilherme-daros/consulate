@@ -4,6 +4,7 @@
 #include "hardware/sync.h"
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
+#include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Timer.hpp"
 
@@ -75,6 +76,12 @@ void on_fifo_irq() {
 }
 
 }  // namespace
+
+namespace info = rp2040::binary_info;
+
+[[gnu::used, gnu::section(".binary_info.keep.consulate")]]
+constexpr auto kInfo = info::entries<info::Description<"Work on both cores, with FIFO messages and a spinlock">,
+                                     info::Pins<"LED", rp2040::board::pico::LedPin>>;
 
 int main() {
   stdio_init_all();

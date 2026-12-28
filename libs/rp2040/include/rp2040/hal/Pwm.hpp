@@ -132,7 +132,8 @@ class PwmOutput {
 
  public:
   static constexpr unsigned kPin = PinNum;
-  static constexpr auto kPins = std::array{PinNum};  // for PinPlan.hpp
+  static constexpr auto kPins = std::array{PinNum};        // for PinPlan.hpp
+  static constexpr auto kPinFunction = GpioFunction::Pwm;  // for BinaryInfo.hpp
   static constexpr unsigned kSlice = pinmap::pwm_slice(PinNum);
   static constexpr PwmChannel kChannel = pinmap::pwm_channel(PinNum);
 

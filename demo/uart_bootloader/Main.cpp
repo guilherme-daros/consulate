@@ -4,6 +4,7 @@
 #include <optional>
 #include <span>
 
+#include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/boot/UartBootProtocol.hpp"
 #include "rp2040/hal/Flash.hpp"
@@ -249,6 +250,15 @@ struct BootloaderStateMachine {
 static_assert(
     rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, BootUart, rp2040::hal::GpioPin<kForceBootPin>,
                                     rp2040::hal::GpioPin<kSlotSelectPin>>());
+
+namespace info = rp2040::binary_info;
+
+[[gnu::used, gnu::section(".binary_info.keep.consulate")]]
+constexpr auto kInfo =
+    info::entries<info::Description<"Installs and boots applications in two flash slots, over USB or UART">,
+                  info::Pins<"LED", rp2040::board::pico::LedPin>, info::Port<BootUart>,
+                  info::Pins<"GND: stay in the bootloader", rp2040::hal::GpioPin<kForceBootPin>>,
+                  info::Pins<"GND: boot the other slot", rp2040::hal::GpioPin<kSlotSelectPin>>>;
 
 int main() {
   // Double tap on RUN: the boot before this one was reset while the marker was still armed. A watchdog reboot is not a

@@ -5,6 +5,7 @@
 #include "consulate/io/Format.hpp"
 #include "consulate/time/Chrono.hpp"
 #include "consulate/time/Periodic.hpp"
+#include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Bootrom.hpp"
 #include "rp2040/hal/Flash.hpp"
@@ -54,6 +55,12 @@ void print_reset_cause() {
 }
 
 }  // namespace
+
+namespace info = rp2040::binary_info;
+
+[[gnu::used, gnu::section(".binary_info.keep.consulate")]]
+constexpr auto kInfo = info::entries<info::Description<"Chip and board identity, reset cause and random numbers">,
+                                     info::Pins<"LED", rp2040::board::pico::LedPin>>;
 
 int main() {
   // First thing, so that the second tap is seen however early it comes.

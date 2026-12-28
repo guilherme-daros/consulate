@@ -5,6 +5,7 @@
 #include "consulate/io/Format.hpp"
 #include "consulate/sync/RingBuffer.hpp"
 #include "consulate/time/Periodic.hpp"
+#include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Clocks.hpp"
 #include "rp2040/hal/Nvic.hpp"
@@ -45,6 +46,12 @@ void write_datetime(const rp2040::hal::DateTime& dt) {
 }
 
 }  // namespace
+
+namespace info = rp2040::binary_info;
+
+[[gnu::used, gnu::section(".binary_info.keep.consulate")]]
+constexpr auto kInfo = info::entries<info::Description<"Real-time clock with an alarm interrupt">,
+                                     info::Pins<"LED", rp2040::board::pico::LedPin>>;
 
 int main() {
   rp2040::board::pico::OnboardLed led;

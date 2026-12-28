@@ -10,6 +10,7 @@
 #include "consulate/io/Format.hpp"
 #include "consulate/time/Chrono.hpp"
 #include "consulate/time/Periodic.hpp"
+#include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/Pio.hpp"
@@ -59,6 +60,12 @@ void blink(Sm& sm, std::uint8_t offset, std::uint32_t hz) {
 }
 
 }  // namespace
+
+namespace info = rp2040::binary_info;
+
+[[gnu::used, gnu::section(".binary_info.keep.consulate")]]
+constexpr auto kInfo = info::entries<info::Description<"Blinks the LED from a PIO state machine">,
+                                     info::Pins<"LED", rp2040::hal::GpioPin<kPin>>>;
 
 int main() {
   rp2040::hal::Resets{}.reset_unreset_block_blocking<rp2040::hal::ResetBlock::Pio0>();

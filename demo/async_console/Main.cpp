@@ -5,6 +5,7 @@
 #include "consulate/io/Commands.hpp"
 #include "consulate/io/Format.hpp"
 #include "consulate/time/Chrono.hpp"
+#include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/GpioEvents.hpp"
@@ -135,6 +136,13 @@ Runtime::Task heartbeat_task() {
 }  // namespace
 
 static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::hal::GpioPin<kButtonPin>>());
+
+namespace info = rp2040::binary_info;
+
+[[gnu::used, gnu::section(".binary_info.keep.consulate")]]
+constexpr auto kInfo = info::entries<info::Description<"USB console made of coroutines that sleep until woken">,
+                                     info::Pins<"LED", rp2040::board::pico::LedPin>,
+                                     info::Pins<"button to GND", rp2040::hal::GpioPin<kButtonPin>>>;
 
 int main() {
   auto usb = rp2040::usb::UsbSerial{};  // Brings up TinyUSB; its interrupt feeds usb_stream().

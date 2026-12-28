@@ -40,6 +40,7 @@ class NativeSpi : public Spi<Index, AtomicOps> {
 
  public:
   static constexpr auto kPins = std::array{SckPin, TxPin, RxPin};  // for PinPlan.hpp
+  static constexpr auto kPinFunction = GpioFunction::Spi;          // for BinaryInfo.hpp
 
   NativeSpi() noexcept
     requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
@@ -75,6 +76,7 @@ class NativeSpiSlave : public Spi<Index, AtomicOps> {
 
  public:
   static constexpr auto kPins = std::array{SckPin, TxPin, RxPin, CsnPin};  // for PinPlan.hpp
+  static constexpr auto kPinFunction = GpioFunction::Spi;                  // for BinaryInfo.hpp
 
   NativeSpiSlave() noexcept
     requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>

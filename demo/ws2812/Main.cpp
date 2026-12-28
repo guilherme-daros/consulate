@@ -11,6 +11,7 @@
 #include "consulate/io/Format.hpp"
 #include "consulate/time/Chrono.hpp"
 #include "consulate/time/Periodic.hpp"
+#include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Dma.hpp"
 #include "rp2040/hal/Gpio.hpp"
@@ -80,6 +81,13 @@ void time_frame(Sm& sm, Dma& dma) {
 }
 
 }  // namespace
+
+namespace info = rp2040::binary_info;
+
+[[gnu::used, gnu::section(".binary_info.keep.consulate")]]
+constexpr auto kInfo =
+    info::entries<info::Description<"Rainbow on a WS2812 LED strip">, info::Pins<"LED", rp2040::board::pico::LedPin>,
+                  info::Pins<"WS2812 data", rp2040::hal::GpioPin<kPin>>>;
 
 int main() {
   rp2040::hal::Resets{}.reset_unreset_block_blocking<rp2040::hal::ResetBlock::Pio0>();

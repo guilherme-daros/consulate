@@ -68,7 +68,8 @@ class NativeUart : private detail::UartPlatformHolder<Platform>, public Uart<Ato
   using Base = Uart<AtomicOps, Platform>;
 
  public:
-  static constexpr auto kPins = std::array{TxPin, RxPin};  // for PinPlan.hpp
+  static constexpr auto kPins = std::array{TxPin, RxPin};   // for PinPlan.hpp
+  static constexpr auto kPinFunction = GpioFunction::Uart;  // for BinaryInfo.hpp
 
   // The real block on real hardware.
   NativeUart() noexcept

@@ -99,7 +99,7 @@ nothing to copy afterwards and the OTA server can serve a single file.
 - **Protocol**: `Relocs` (0x0D) sends the in-page offsets for the next `Write`; `Verify` takes an optional link base and
   build id, which the table keeps. The CRC the table stores is that of the *relocated* image as it sits in flash.
 - **`flash app.rpimg`** installs into the slot that is not running (or `--slot`); `rpimg inspect` prints and checks a
-  file (`--verify-only` for CI, `--json`, `--dump-relocs`, `--rebase ADDR -o out.bin`).
+  file, with the program's name, version, description and pins (`rp2040/BinaryInfo.hpp`; `--verify-only` for CI, `--json`, `--dump-relocs`, `--rebase ADDR -o out.bin`).
 - **Tests**: `tests/scripts/` (format and inspector; `flash` against the real engine over a pty) and the
   `Relocate*` / `Relocs` engine tests. The strongest check is in the build itself: both slot builds must agree.
 

@@ -36,6 +36,7 @@ class NativeI2c : public I2c<Index, AtomicOps> {
 
  public:
   static constexpr auto kPins = std::array{SdaPin, SclPin};  // for PinPlan.hpp
+  static constexpr auto kPinFunction = GpioFunction::I2c;    // for BinaryInfo.hpp
 
   NativeI2c() noexcept
     requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>

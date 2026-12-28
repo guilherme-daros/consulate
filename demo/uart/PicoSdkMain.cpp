@@ -3,6 +3,7 @@
 
 #include "pico/stdlib.h"
 #include "rp2040/AtomicOps.hpp"
+#include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Clocks.hpp"
 #include "rp2040/hal/PinPlan.hpp"
@@ -25,6 +26,13 @@ struct NativeUart0Platform {
 }  // namespace
 
 static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::board::pico::Uart0>());
+
+namespace info = rp2040::binary_info;
+
+[[gnu::used, gnu::section(".binary_info.keep.consulate")]]
+constexpr auto kInfo =
+    info::entries<info::Description<"UART0 loopback test, controlled over USB serial">,
+                  info::Pins<"LED", rp2040::board::pico::LedPin>, info::Port<rp2040::board::pico::Uart0>>;
 
 int main() {
   using Uart = rp2040::hal::Uart<rp2040::HwAtomicOps, NativeUart0Platform>;

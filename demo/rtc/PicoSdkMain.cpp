@@ -3,6 +3,7 @@
 
 #include "consulate/sync/RingBuffer.hpp"
 #include "pico/stdlib.h"
+#include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Clocks.hpp"
 #include "rp2040/hal/Nvic.hpp"
@@ -32,6 +33,12 @@ void on_rtc_irq() {
 }
 
 }  // namespace
+
+namespace info = rp2040::binary_info;
+
+[[gnu::used, gnu::section(".binary_info.keep.consulate")]]
+constexpr auto kInfo = info::entries<info::Description<"Real-time clock with an alarm interrupt">,
+                                     info::Pins<"LED", rp2040::board::pico::LedPin>>;
 
 int main() {
   stdio_init_all();

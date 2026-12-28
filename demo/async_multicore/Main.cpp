@@ -7,6 +7,7 @@
 #include "consulate/io/Format.hpp"
 #include "consulate/sync/RingBuffer.hpp"
 #include "consulate/time/Chrono.hpp"
+#include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/FifoDoorbell.hpp"
 #include "rp2040/hal/Multicore.hpp"
@@ -231,6 +232,12 @@ Runtime0::Task results_task() {
 }
 
 }  // namespace
+
+namespace info = rp2040::binary_info;
+
+[[gnu::used, gnu::section(".binary_info.keep.consulate")]]
+constexpr auto kInfo = info::entries<info::Description<"Coroutines on both cores that wake each other">,
+                                     info::Pins<"LED", rp2040::board::pico::LedPin>>;
 
 int main() {
   auto usb = rp2040::usb::UsbSerial{};

@@ -232,6 +232,15 @@ target_compile_options(rp2040_usb_host_hid PRIVATE
   $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
 )
 
+# --- 2d. Binary info for picotool: the name and version of TARGET (see rp2040/BinaryInfo.hpp) ---
+function(consulate_program_info TARGET NAME)
+  target_sources(${TARGET} PRIVATE "${BOOT_DIR}/ProgramInfo.cpp")
+  target_compile_definitions(${TARGET} PRIVATE
+    CONSULATE_PROGRAM_NAME="${NAME}"
+    CONSULATE_PROGRAM_VERSION="${PROJECT_VERSION}"
+  )
+endfunction()
+
 # Defines <BaseName>DemoBareMetal -> output/<BaseName>DemoBareMetal.uf2.
 function(add_rp2040_demo BASE_NAME)
   cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY;FAULT_REPORT" "BAREMETAL;PICOSDK;IMAGE_LIMIT;USB_LIB" "SOURCES;PICO_LIBS" ${ARGN})
@@ -263,6 +272,7 @@ function(add_rp2040_demo BASE_NAME)
     list(APPEND EXTRA_LIBS ${DEMO_USB_LIB})
   endif()
 
+  consulate_program_info(${TARGET_NAME} ${TARGET_NAME})
   target_link_libraries(${TARGET_NAME} PRIVATE consulate::rp2040 consulate::core ${EXTRA_LIBS} gcc)
   target_compile_options(${TARGET_NAME} PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
@@ -318,6 +328,7 @@ function(add_rp2040_bootloaded_app BASE_NAME)
 
   set(OBJ_TARGET "${BASE_NAME}AppObjects")
   add_library(${OBJ_TARGET} OBJECT ${APP_SOURCES})
+  consulate_program_info(${OBJ_TARGET} ${BASE_NAME}App)
   target_link_libraries(${OBJ_TARGET} PRIVATE consulate::rp2040 consulate::core ${EXTRA_LIBS})
   target_compile_options(${OBJ_TARGET} PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
