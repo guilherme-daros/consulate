@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <vector>
 
 #include "mmio/Ops.hpp"
 #include "mmio/Register.hpp"
@@ -136,6 +138,7 @@ TEST(Rp2040PwmInputTest, StartCountsFromZeroInTheRightMode) {
 
   bench.input.start_falling_edges();
   EXPECT_EQ(bench.slice().csr.read<Csr::Divmode>(), rp2040::hal::PwmDivMode::FallingEdge);
+  EXPECT_EQ(bench.slice().div.read<Div::Int_>(), 1u);
 
   bench.input.start_high_time(100u);
   EXPECT_EQ(bench.slice().csr.read<Csr::Divmode>(), rp2040::hal::PwmDivMode::GatedHigh);
@@ -167,5 +170,40 @@ TEST(Rp2040PwmInputTest, FrequencyAndDutyFromCounts) {
   static_assert(pwm_max_window_us(1u, 125'000'000u) == 524u);
   static_assert(pwm_max_window_us(255u, 125'000'000u) == 133'691u);
   static_assert(pwm_max_window_us(1u, 0u) == 0u);
+  static_assert(pwm_max_window_us(0u, 125'000'000u) == 134'215u);  // 0 divides by 256
+  static_assert(pwm_duty_permille(1000u, 0u, 2'048u, 125'000'000u) == 1000u);
   SUCCEED();
+}
+
+namespace {
+
+// Remembers which registers were written, in order.
+struct RecordingOps : mmio::MemoryOps {
+  static inline auto writes = std::vector<const volatile void*>{};
+
+  template <typename T>
+  static void raw_write(volatile T* addr, T val) noexcept {
+    writes.push_back(addr);
+    mmio::MemoryOps::raw_write(addr, val);
+  }
+};
+
+}  // namespace
+
+TEST(Rp2040PwmInputTest, ThePinIsGivenToTheSliceOnlyOnceThatIsAnInput) {
+  auto io = rp2040::regs::svd::IoBank0<RecordingOps>{};
+  auto pads = rp2040::regs::svd::PadsBank0<RecordingOps>{};
+  auto sio = rp2040::regs::svd::Sio<RecordingOps>{};
+  auto pwm = rp2040::regs::svd::Pwm<RecordingOps>{};
+  auto input = rp2040::hal::PwmInput<21, RecordingOps>{io, pads, sio, pwm};
+  RecordingOps::writes.clear();
+
+  input.init();
+
+  const auto& writes = RecordingOps::writes;
+  const auto mode = std::ranges::find(writes, static_cast<const volatile void*>(&pwm.slice[2].csr));
+  const auto function = std::ranges::find(writes, static_cast<const volatile void*>(&io.io[21].ctrl));
+  ASSERT_NE(mode, writes.end());
+  ASSERT_NE(function, writes.end());
+  EXPECT_LT(mode, function);
 }

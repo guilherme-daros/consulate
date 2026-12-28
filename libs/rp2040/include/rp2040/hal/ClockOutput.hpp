@@ -7,6 +7,7 @@
 
 #include "rp2040/AtomicOps.hpp"
 #include "rp2040/PinMap.hpp"
+#include "rp2040/hal/Clocks.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/regs/svd/Clocks.hpp"
 
@@ -51,20 +52,35 @@ class ClockOutput {
   ClockOutput(const ClockOutput&) = delete;
   ClockOutput& operator=(const ClockOutput&) = delete;
 
-  // Divides by div_int + div_frac / 256. A div_int of 0 means 65536, and one above 24 bits traps. A fraction makes some
-  // periods one source cycle longer than others. Changing the source of a running output can glitch it.
+  // Divides by div_int + div_frac / 256. A div_int of 0 means 65536. One above 24 bits traps, and so does 1 with a
+  // fraction: the hardware divides by 1, or by 2 and more. A fraction makes some periods one source cycle longer than
+  // others. The output stops for a moment when a running one is given another source.
   ClockOutput& start(GpoutSrc src, std::uint32_t div_int = 1u, std::uint8_t div_frac = 0u) noexcept {
+    auto& ctrl = regs_.slice(kClock).ctrl;
+    const auto old_src = static_cast<GpoutSrc>(ctrl.template read<typename Ctrl::Auxsrc>());
+    if (is_running() && old_src != src) {
+      // The source may only be changed while the generator is stopped. A pin's clock may be as slow as clk_rtc.
+      stop();
+      detail::wait_clock_stopped(old_src == GpoutSrc::ClkRtc || old_src == GpoutSrc::Gpin0 ||
+                                 old_src == GpoutSrc::Gpin1);
+    }
+    ctrl.modify(Ctrl::Auxsrc::value(static_cast<std::uint32_t>(src)));
     set_divider(div_int, div_frac);
-    // DC50 keeps the output high for half the period when the divisor is odd.
-    regs_.slice(kClock).ctrl.write(Ctrl::Auxsrc::value(static_cast<std::uint32_t>(src)),
-                                   Ctrl::Dc50::value(div_frac == 0u), Ctrl::Enable::value(true));
+    ctrl.template set<typename Ctrl::Enable>();
     pin_.set_function(GpioFunction::Gpck);
     return *this;
   }
 
-  // Can be changed while the output runs.
+  // Can be changed while the output runs. The limits are those of start().
   ClockOutput& set_divider(std::uint32_t div_int, std::uint8_t div_frac = 0u) noexcept {
-    regs_.slice(kClock).div.write(Div::Int_::value(div_int), Div::Frac::value(div_frac));
+    auto& slice = regs_.slice(kClock);
+    if (div_int == 1u && div_frac != 0u) {
+      AtomicOps::bad_value(reinterpret_cast<std::uintptr_t>(&slice.div), mmio::BadValueOp::Write, Div::Frac::offset,
+                           Div::Frac::width, div_frac);
+    }
+    slice.div.write(Div::Int_::value(div_int), Div::Frac::value(div_frac));
+    // DC50 keeps the output high for half the period when the divisor is odd.
+    slice.ctrl.modify(Ctrl::Dc50::value(div_frac == 0u));
     return *this;
   }
 

@@ -50,6 +50,81 @@ TEST(Rp2040ClockOutputTest, StartSetsSourceDividerAndPin) {
   EXPECT_EQ(bench.clocks.clk[0].ctrl.read(), 0u);
 }
 
+TEST(Rp2040ClockOutputTest, SourceCodesAreTheDatasheets) {
+  using enum hal::GpoutSrc;
+  const auto in_order = {PllSys, Gpin0, Gpin1, PllUsb, Rosc, Xosc, ClkSys, ClkUsb, ClkAdc, ClkRtc, ClkRef};
+  auto code = 0u;
+  for (const auto src : in_order) {
+    EXPECT_EQ(static_cast<unsigned>(src), code++);
+  }
+}
+
+TEST(Rp2040ClockOutputTest, TheDutyCorrectionFollowsTheDivider) {
+  auto bench = Bench{};
+  auto output = bench.output<21>();
+  const auto corrected = [&] { return (bench.clocks.clk[0].ctrl.read() & kDc50) != 0u; };
+
+  output.start(hal::GpoutSrc::Xosc, 7u, 128u).set_divider(5u);
+  EXPECT_TRUE(corrected());
+  output.set_divider(7u, 128u);
+  EXPECT_FALSE(corrected());
+  EXPECT_TRUE(output.is_running());
+}
+
+TEST(Rp2040ClockOutputDeathTest, OneWithAFractionTraps) {
+  auto bench = Bench{};
+  auto output = bench.output<21>();
+  output.set_divider(1u);
+  output.set_divider(2u, 1u);
+  EXPECT_DEATH(output.set_divider(1u, 1u), "");
+}
+
+namespace {
+
+// Notes when AUXSRC changes while the generator runs, which the hardware does not allow.
+struct AuxsrcOps : mmio::MemoryOps {
+  static inline const volatile void* ctrl = nullptr;
+  static inline auto switched_while_running = false;
+
+  template <typename T>
+  static void raw_write(volatile T* addr, T val) noexcept {
+    note(addr, val);
+    mmio::MemoryOps::raw_write(addr, val);
+  }
+  template <typename T>
+  static void write_masked(volatile T* addr, T values, T mask) noexcept {
+    note(addr, static_cast<T>((*addr & ~mask) | (values & mask)));
+    mmio::MemoryOps::write_masked(addr, values, mask);
+  }
+
+ private:
+  template <typename T>
+  static void note(volatile T* addr, T val) noexcept {
+    constexpr auto kAuxsrc = T{0xfu << 5u};
+    if (addr == ctrl && (*addr & kEnable) != 0u && ((*addr ^ val) & kAuxsrc) != 0u) {
+      switched_while_running = true;
+    }
+  }
+};
+
+}  // namespace
+
+TEST(Rp2040ClockOutputTest, TheSourceChangesOnlyWhileStopped) {
+  auto io = rp2040::regs::svd::IoBank0<AuxsrcOps>{};
+  auto pads = rp2040::regs::svd::PadsBank0<AuxsrcOps>{};
+  auto sio = rp2040::regs::svd::Sio<AuxsrcOps>{};
+  auto clocks = rp2040::regs::svd::Clocks<AuxsrcOps>{};
+  auto output = hal::ClockOutput<21, AuxsrcOps>{io, pads, sio, clocks};
+  AuxsrcOps::ctrl = &clocks.clk[0].ctrl;
+  AuxsrcOps::switched_while_running = false;
+
+  output.start(hal::GpoutSrc::ClkRtc, 2u).start(hal::GpoutSrc::Xosc, 12u);
+
+  EXPECT_FALSE(AuxsrcOps::switched_while_running);
+  EXPECT_TRUE(output.is_running());
+  EXPECT_EQ(clocks.clk[0].ctrl.read(), (5u << 5u) | kEnable | kDc50);
+}
+
 TEST(Rp2040ClockOutputTest, AFractionalDividerHasNoDutyCorrection) {
   auto bench = Bench{};
   auto output = bench.output<21>();

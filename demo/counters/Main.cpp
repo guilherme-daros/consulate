@@ -103,6 +103,12 @@ void run_pwm_input() {
   check("duty cycle, high for 1/4", duty(kWindowUs / 4u), 250u, 3u);
   check("duty cycle, always high", duty(kWindowUs), 1000u, 3u);
 
+  input.pin().set_pulls(hal::Pull::Down);
+  timer.busy_wait_us(kLevelUs);
+  input.start_rising_edges();
+  pulse(100u);
+  check("rising edges after a duty cycle", stop(), 100u);  // the divider of 100 leaves nothing behind
+
   input.pin().set_pulls(hal::Pull::Up);
   timer.busy_wait_us(kLevelUs);
   input.start_high_time(1u);
@@ -176,7 +182,13 @@ void run_fast_clocks() {
   clock_in.set_function(hal::GpioFunction::Gpck);
   {
     auto output = hal::ClockOutput<kSignalPin>{};
-    const auto measure = [&] { return clocks.measure_khz(hal::Fc0Src::Gpin0); };
+    // 0 if there is no clock on GP20 after all. The measurement itself takes a millisecond.
+    const auto measure = [&] {
+      const auto timer = hal::Timer{};
+      const auto start = timer.now_us_32();
+      return clocks.measure_khz(hal::Fc0Src::Gpin0, hal::kDefaultXoscHz / 1000u, 10u,
+                                [&] { return timer.now_us_32() - start < 100'000u; });
+    };
     output.start(hal::GpoutSrc::Xosc, 12u);
     check("crystal / 12, kHz", measure(), 1000u, 2u);
     output.start(hal::GpoutSrc::ClkSys, 5u);

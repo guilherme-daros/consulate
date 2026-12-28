@@ -241,7 +241,7 @@ class PwmInput {
   void start_falling_edges() noexcept { start(PwmDivMode::FallingEdge, 1u); }
 
   // Counts once for every `div` cycles of clk_sys that the pin is high. The counter has 16 bits: pwm_max_window_us()
-  // says how long a pin that is always high can be measured.
+  // says how long a pin that is always high can be measured. A `div` of 0 means 256.
   void start_high_time(std::uint8_t div) noexcept { start(PwmDivMode::GatedHigh, div); }
 
   // The count, or nothing if it did not fit in 16 bits.
@@ -267,6 +267,12 @@ class PwmInput {
   Slice slice_;
 };
 
+namespace detail {
+
+[[nodiscard]] constexpr std::uint32_t pwm_divisor(std::uint8_t div) noexcept { return div == 0u ? 256u : div; }
+
+}  // namespace detail
+
 // Edges counted in a window, as a frequency. 0 for an empty window.
 [[nodiscard]] constexpr std::uint32_t pwm_frequency_hz(std::uint32_t edges, std::uint32_t window_us) noexcept {
   if (window_us == 0u) {
@@ -282,12 +288,16 @@ class PwmInput {
   if (window_cycles == 0u) {
     return 0u;
   }
-  return static_cast<std::uint32_t>((std::uint64_t{count} * div * 1000u + window_cycles / 2u) / window_cycles);
+  return static_cast<std::uint32_t>((std::uint64_t{count} * detail::pwm_divisor(div) * 1000u + window_cycles / 2u) /
+                                    window_cycles);
 }
 
-// The longest start_high_time(div) that cannot overflow.
+// The longest time from start_high_time(div) to stop() that cannot overflow. That includes what the calls around the
+// wait take, so stay a few microseconds below it.
 [[nodiscard]] constexpr std::uint32_t pwm_max_window_us(std::uint8_t div, std::uint32_t sys_hz) noexcept {
-  return sys_hz == 0u ? 0u : static_cast<std::uint32_t>(std::uint64_t{0xffffu} * div * 1'000'000u / sys_hz);
+  return sys_hz == 0u
+             ? 0u
+             : static_cast<std::uint32_t>(std::uint64_t{0xffffu} * detail::pwm_divisor(div) * 1'000'000u / sys_hz);
 }
 
 }  // namespace rp2040::hal
