@@ -51,6 +51,8 @@ This document tracks how `consulate`'s standalone bare-metal C++23 RP2040 librar
 
 `system` (`unique_board_id`, `rand`, `hello_double_tap`, `boot_info`) is covered by `hal/System.hpp`, `Flash::read_unique_id()` and `demo/system/`, verified on a Pico, standalone and through the UART bootloader; `boot_info`'s partition tables are RP2350 only.
 
+`binary_info` is covered by `rp2040/BinaryInfo.hpp`: name, version, description and pins, which every demo declares and `picotool info -a` prints. Values that picotool can change in a built image (`bi_ptr_int32`, `bi_ptr_string`) are not.
+
 `divider` and `interp` are covered by `hal/Divider.hpp`, `hal/Interp.hpp` and `demo/interp/`, verified on a Pico.
 
 ## 3. Not Yet Supported on RP2040 (Future Roadmap Candidates)
@@ -59,7 +61,6 @@ All underlying register maps already exist in `libs/rp2040/include/rp2040/regs/s
 
 | `pico-examples` Category | Examples | What It Needs in Consulate |
 | --- | --- | --- |
-| `binary_info` | `blink_any`, `hello_anything` | Optional `picotool`-readable Flash metadata section |
 | `freertos` | `hello_freertos` | Third-party RTOS port (Consulate uses zero-heap C++23 coroutines instead) |
 
 ### Pico W (RP2040 + CYW43439 Wireless)

@@ -3,6 +3,7 @@
 
 #include "consulate/time/Chrono.hpp"
 #include "pico/stdlib.h"
+#include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Watchdog.hpp"
@@ -30,6 +31,12 @@ void print_banner(const auto& wdt, std::uint32_t boot_count) {
 }
 
 }  // namespace
+
+namespace info = rp2040::binary_info;
+
+[[gnu::used, gnu::section(".binary_info.keep.consulate")]]
+constexpr auto kInfo = info::entries<info::Description<"Watchdog resets and the boot count that survives them">,
+                                     info::Pins<"LED", rp2040::board::pico::LedPin>>;
 
 int main() {
   stdio_init_all();

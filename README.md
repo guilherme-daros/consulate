@@ -58,13 +58,13 @@ consulate/
 │   └── rp2040/
 │       ├── include/consulate/port/ # Cpu.hpp: interrupt masking and halt for consulate::async
 │       ├── include/rp2040/
-│       │   ├── AddressMap.hpp, AtomicOps.hpp, PinMap.hpp
+│       │   ├── AddressMap.hpp, AtomicOps.hpp, BinaryInfo.hpp, PinMap.hpp
 │       │   ├── regs/          # svd/: generated register maps; types/: what their values mean
 │       │   ├── hal/           # Adc, Bootrom, Clocks, Dma, Flash, Gpio, CorePark, Divider, Interp, I2s, I2c, I2cSlaveMemEngine, LowPower, Multicore, NativeI2c, NativeSpi, NativeUart, Nvic, PinClaims, PinPlan, Pio, PioProgram, Pwm, Resets, Rtc, Spi, SpinLock, System, Timer, Uart, UsbDevice, UsbHost, Watchdog
 │       │   ├── usb/           # Host-testable HidProtocol, MscRamDisk, MidiProtocol
 │       │   ├── boot/          # UartBootProtocol, SlotTable, OtaUpdate, Ed25519, Signing
 │       │   └── board/         # Pico.hpp
-│       ├── boot/, runtime/    # boot2_w25q080.S, rp2040.ld, rp2040_app.ld, Startup.cpp, Freestanding.cpp
+│       ├── boot/, runtime/    # boot2_w25q080.S, rp2040.ld, rp2040_app.ld, Startup.cpp, ProgramInfo.cpp, Freestanding.cpp
 │       └── usb/               # Upstream TinyUSB C++23 DCD & HCD, CDC/HID/MSC/MIDI/Host wrappers & descriptors
 └── tests/                     # GoogleTest unit suites + CTest compile-fail checks
 ```
@@ -121,7 +121,8 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 ./scripts/flash --attach --wait --monitor output/ShellApp.rpimg --trial
 # Until a trial confirms itself the other slot is its fallback, so flashing again is refused (SlotBusy): confirm with
 # ./scripts/slot <port> confirm, or pass --force.
-./scripts/rpimg inspect output/ShellApp.rpimg                        # header, checks, --rebase / --dump-relocs
+picotool info -a output/ShellDemoBareMetal.uf2                       # name, version, description and pins of a .uf2
+./scripts/rpimg inspect output/ShellApp.rpimg                        # name, version, pins, checks, --rebase / --dump-relocs
 ./scripts/flash --attach --wait output/ShellApp.rpimg                 # same command: when OtaApp answers instead of the bootloader it is updated over USB (docs/slot-table.md)
 # Images are signed with the INSECURE development key by default; the bootloader checks that signature (docs/slot-table.md).
 ./scripts/rpimg keygen mykey && cmake -DCONSULATE_SIGNING_KEY=$PWD/mykey.key -DCONSULATE_BOOT_PUBLIC_KEY=$PWD/mykey.pub .   # your own

@@ -13,6 +13,7 @@
 #include "consulate/io/Format.hpp"
 #include "consulate/time/Chrono.hpp"
 #include "consulate/time/Periodic.hpp"
+#include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Divider.hpp"
 #include "rp2040/hal/Interp.hpp"
@@ -134,6 +135,12 @@ void run_interp() {
 }
 
 }  // namespace
+
+namespace info = rp2040::binary_info;
+
+[[gnu::used, gnu::section(".binary_info.keep.consulate")]]
+constexpr auto kInfo = info::entries<info::Description<"Checks the hardware divider and interpolators">,
+                                     info::Pins<"LED", rp2040::board::pico::LedPin>>;
 
 int main() {
   auto led = rp2040::board::pico::OnboardLed{};

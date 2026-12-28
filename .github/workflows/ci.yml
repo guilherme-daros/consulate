@@ -55,5 +55,8 @@ jobs:
       - name: Check the bad-value trap
         run: python3 tests/scripts/test_bad_value_trap.py
 
+      - name: Check the binary info that picotool reads
+        run: python3 tests/scripts/test_binary_info.py
+
       - name: Build standalone bare-metal demos
         run: ./scripts/build --baremetal

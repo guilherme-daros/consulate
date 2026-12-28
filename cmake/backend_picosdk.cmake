@@ -19,6 +19,7 @@ function(add_rp2040_demo BASE_NAME)
   endif()
 
   add_executable(${TARGET_NAME} ${DEMO_SRCS})
+  pico_set_program_version(${TARGET_NAME} "${PROJECT_VERSION}")
 
   if(DEMO_USB_STDIO)
     target_link_libraries(${TARGET_NAME} PRIVATE consulate::rp2040 consulate::core pico_stdlib)

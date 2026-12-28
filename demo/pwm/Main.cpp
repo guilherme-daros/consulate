@@ -1,11 +1,18 @@
 #include <cstdint>
 
 #include "consulate/time/Chrono.hpp"
+#include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Pwm.hpp"
 #include "rp2040/hal/Timer.hpp"
 
 using namespace std::chrono_literals;
+
+namespace info = rp2040::binary_info;
+
+[[gnu::used, gnu::section(".binary_info.keep.consulate")]]
+constexpr auto kInfo = info::entries<info::Description<"Fades the LED with PWM">,
+                                     info::Port<rp2040::hal::PwmOutput<rp2040::board::pico::kLedPin>>>;
 
 int main() {
   // GP25 (onboard LED) -> compile-time deduced PWM Slice 4, Channel B

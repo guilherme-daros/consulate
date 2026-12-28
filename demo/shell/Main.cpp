@@ -8,6 +8,7 @@
 #include "consulate/shell/Shell.hpp"
 #include "consulate/time/Chrono.hpp"
 #include "consulate/time/Periodic.hpp"
+#include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/boot/AppSlot.hpp"
 #include "rp2040/boot/FaultReport.hpp"
@@ -188,6 +189,12 @@ static void print_fault(const rp2040::boot::FaultReport& fault) {
   io::println("    r0=0x{:08x} r1=0x{:08x} r2=0x{:08x} r3=0x{:08x} r12=0x{:08x}", fault.r0, fault.r1, fault.r2,
               fault.r3, fault.r12);
 }
+
+namespace info = rp2040::binary_info;
+
+[[gnu::used, gnu::section(".binary_info.keep.consulate")]]
+constexpr auto kInfo =
+    info::entries<info::Description<"Command shell over USB serial">, info::Pins<"LED", rp2040::board::pico::LedPin>>;
 
 int main() {
   auto led = rp2040::board::pico::OnboardLed{};

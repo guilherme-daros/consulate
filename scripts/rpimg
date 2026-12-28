@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "internal"))
+import binary_info  # noqa: E402
 import rpimg  # noqa: E402
 import ui  # noqa: E402
 from ui import ToolError, log  # noqa: E402
@@ -57,6 +58,8 @@ def describe(path: Path, public_key: bytes | None = None) -> dict:
     if len(parsed.image) >= 8:
         sp, reset = struct.unpack_from("<II", parsed.image, 0)
         info.update(initial_sp=f"0x{sp:08x}", reset_vector=f"0x{reset:08x}")
+    if program := binary_info.read(parsed.image, h.link_base):
+        info["program"] = program
     if parsed.relocs:
         info.update(first_reloc=f"0x{parsed.relocs[0]:x}", last_reloc=f"0x{parsed.relocs[-1]:x}")
     info["problems"] = rpimg.check_image(parsed, public_key)
@@ -82,6 +85,17 @@ def relocation_summary(info):
     return f"{info['relocations']} (offsets {info['first_reloc']}..{info['last_reloc']})"
 
 
+def program_rows(program: dict) -> list[tuple[str, str]]:
+    """What the program says about itself (rp2040/BinaryInfo.hpp)."""
+    pins = [f"GP{pin} {' / '.join(uses)}" for pin, uses in program.get("pins", {}).items()]
+    rows = [
+        ("program", " ".join(program[key] for key in ("name", "version") if key in program)),
+        ("description", program.get("description", "")),
+        ("pins", ", ".join(pins)),
+    ]
+    return [row for row in rows if row[1]]
+
+
 def print_problems(info: dict) -> None:
     for problem in info["problems"]:
         log.phase("Checks").fail(problem)
@@ -93,6 +107,7 @@ def print_report(info: dict) -> None:
         print_problems(info)
         return
     rows = [
+        *program_rows(info.get("program", {})),
         ("header version", info["header_version"]),
         ("hash", info["hash"]),
         ("signature", signature_summary(info)),

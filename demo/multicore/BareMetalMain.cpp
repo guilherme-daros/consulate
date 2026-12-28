@@ -5,6 +5,7 @@
 #include "consulate/io/Format.hpp"
 #include "consulate/sync/RingBuffer.hpp"
 #include "consulate/time/Periodic.hpp"
+#include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/Multicore.hpp"
 #include "rp2040/hal/Nvic.hpp"
@@ -134,6 +135,12 @@ void print_banner(const auto& multicore) {
 }
 
 }  // namespace
+
+namespace info = rp2040::binary_info;
+
+[[gnu::used, gnu::section(".binary_info.keep.consulate")]]
+constexpr auto kInfo = info::entries<info::Description<"Work on both cores, with FIFO messages and a spinlock">,
+                                     info::Pins<"LED", rp2040::board::pico::LedPin>>;
 
 int main() {
   rp2040::board::pico::OnboardLed led;

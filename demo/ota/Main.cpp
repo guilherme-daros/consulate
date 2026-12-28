@@ -5,6 +5,7 @@
 #include <span>
 
 #include "BootPublicKey.hpp"  // generated from CONSULATE_BOOT_PUBLIC_KEY by CMake
+#include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/boot/AppSlot.hpp"
 #include "rp2040/boot/OtaReceiver.hpp"
@@ -54,6 +55,12 @@ bool this_slot_is_a_trial() {
 }
 
 }  // namespace
+
+namespace info = rp2040::binary_info;
+
+[[gnu::used, gnu::section(".binary_info.keep.consulate")]]
+constexpr auto kInfo = info::entries<info::Description<"Replaces itself with an image received over USB serial">,
+                                     info::Pins<"LED", rp2040::board::pico::LedPin>>;
 
 int main() {
   auto led = rp2040::board::pico::OnboardLed{};

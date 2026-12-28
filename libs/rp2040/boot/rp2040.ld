@@ -18,6 +18,15 @@ SECTIONS {
   /* 2. Cortex-M0+ vector table at 0x10000100 (256-byte aligned for VTOR) */
   .vectors ORIGIN(FLASH) + 0x100 : ALIGN(256) {
     KEEP(*(.vectors))
+    /* Binary info header (rp2040/BinaryInfo.hpp): picotool looks for it in the first 256 bytes from here. Then a list
+     * of what is copied to RAM at start-up, which picotool would need to follow addresses there. It is empty: all the
+     * binary info stays in flash. */
+    LONG(0x7188ebf2)
+    LONG(__binary_info_start)
+    LONG(__binary_info_end)
+    LONG(ABSOLUTE(.) + 8)
+    LONG(0xe71aa390)
+    LONG(0) LONG(0) LONG(0)
   } > FLASH
 
   /* 3. Code & read-only data in XIP Flash */
@@ -25,6 +34,13 @@ SECTIONS {
     *(.text*)
     *(.rodata*)
     . = ALIGN(4);
+  } > FLASH
+
+  /* Addresses of the binary info entries */
+  .binary_info : ALIGN(4) {
+    __binary_info_start = .;
+    KEEP(*(.binary_info.keep.*))
+    __binary_info_end = .;
   } > FLASH
 
   /* Shell commands declared as `constexpr shell::Node` in this section (consulate/shell/Section.hpp): one node per

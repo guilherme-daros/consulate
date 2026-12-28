@@ -3,6 +3,7 @@
 #include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
 #include "consulate/time/Periodic.hpp"
+#include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/PinPlan.hpp"
 #include "rp2040/hal/Timer.hpp"
@@ -32,6 +33,13 @@ void print_banner(std::uint32_t actual_baud, const rp2040::board::pico::Uart0& u
 }  // namespace
 
 static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::board::pico::Uart0>());
+
+namespace info = rp2040::binary_info;
+
+[[gnu::used, gnu::section(".binary_info.keep.consulate")]]
+constexpr auto kInfo =
+    info::entries<info::Description<"UART0 loopback test, controlled over USB serial">,
+                  info::Pins<"LED", rp2040::board::pico::LedPin>, info::Port<rp2040::board::pico::Uart0>>;
 
 int main() {
   rp2040::usb::UsbSerial usb;
