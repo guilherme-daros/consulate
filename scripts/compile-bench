@@ -5,12 +5,16 @@
   compile-bench --runs 5 --jobs 1 --split   one file per peripheral
   compile-bench --check                     fail unless both give the same machine code at -O2 (no timing)
 
+The values written are constants. One known only at run time costs more than a bare pointer, because it is checked to
+fit its field; --check does not cover that.
+
 The accesses are generated from the register headers into build/compile-bench/. The code is only compiled, never run.
 Times are CPU seconds (user + system) of the whole compiler process tree, the lowest of --runs.
 Results: docs/compile-times.md.
 """
 
 import argparse
+import fcntl
 import os
 import re
 import shutil
@@ -32,13 +36,38 @@ TOOLCHAIN = ROOT / "cmake" / "toolchains" / "rp2040.cmake"
 
 def compiler_flags() -> list[str]:
     """The C++ flags of the firmware builds."""
+    name = "CMAKE_CXX_FLAGS_INIT"
     text = TOOLCHAIN.read_text(encoding="utf-8")
     variables = dict(re.findall(r'^set\((\w+) "([^"]*)"\)', text, re.M))
-    flags = variables.get("CMAKE_CXX_FLAGS_INIT", "")
-    flags = re.sub(r"\$\{(\w+)\}", lambda m: variables.get(m[1], ""), flags).split()
-    if "-mcpu=cortex-m0plus" not in flags:
-        raise ToolError(f"cannot find the C++ flags in {TOOLCHAIN}", "is CMAKE_CXX_FLAGS_INIT still set there?")
-    return ["-std=c++23", *flags, "-Wall", "-Wextra", "-Wpedantic", "-Werror"]
+    flags = re.sub(r"\$\{(\w+)\}", lambda m: variables.get(m[1], m[0]), variables.get(name, ""))
+    if not flags or "$" in flags or text.count(name) != 1:
+        raise ToolError(
+            f"cannot work out the C++ flags in {TOOLCHAIN.relative_to(ROOT)}",
+            f'this script understands one set({name} "...") with plain variables; teach it the new form',
+        )
+    return ["-std=c++23", *flags.split(), "-Wall", "-Wextra", "-Wpedantic", "-Werror"]
+
+
+def lock_build_directory():
+    """Two runs at once would overwrite each other's files, and spoil the times. Held until the program ends."""
+    BUILD.mkdir(parents=True, exist_ok=True)
+    lock = (BUILD / "lock").open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        with log.phase("Wait", "another compile-bench is running") as step:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            step.ok("the other compile-bench has finished")
+    return lock
+
+
+def binutil(command: list) -> str:
+    """The output of objdump or size, in English."""
+    env = {**os.environ, "LC_ALL": "C"}
+    result = subprocess.run([str(part) for part in command], capture_output=True, text=True, check=False, env=env)
+    if result.returncode != 0:
+        raise ToolError(f"{command[0]} failed: {result.stderr.strip()}")
+    return result.stdout
 
 
 def compile_one(command: list) -> float:
@@ -78,33 +107,34 @@ def compile_all(work: list, jobs: int) -> dict:
 
 def sections(obj: Path, prefix: str) -> dict:
     """{section: its bytes and relocations} for every code or constant section."""
-    dump = subprocess.run([f"{prefix}objdump", "-s", "-r", obj], capture_output=True, text=True, check=True).stdout
+    dump = binutil([f"{prefix}objdump", "-s", "-r", obj])
     out = {}
     for kind, name, body in re.findall(
         r"^(Contents of section|RELOCATION RECORDS FOR) \[?([^\]:\s]+)\]?:\n(.*?)(?=^Contents|^RELOC|\Z)",
         dump,
         re.S | re.M,
     ):
-        if name.startswith((".text", ".rodata", ".data")):
+        if name.startswith((".text", ".rodata", ".data", ".init_array")):
             out[name] = out.get(name, "") + kind + body.strip()
     return out
 
 
 def code_size(objects: list, prefix: str) -> int:
-    lines = subprocess.run([f"{prefix}size", *objects], capture_output=True, text=True, check=True).stdout.splitlines()
-    return sum(int(line.split()[0]) for line in lines[1:])
+    return sum(int(line.split()[0]) for line in binutil([f"{prefix}size", *objects]).splitlines()[1:])
 
 
-def different_functions(typed: list, bare: list, prefix: str) -> tuple[int, list[str]]:
-    """How many functions there are, and the names of those whose machine code is not the same."""
-    count, different = 0, []
+def compare(typed: list, bare: list, prefix: str) -> tuple[int, list[str], list[str]]:
+    """How many functions there are, the names of those whose machine code is not the same, and the sections that only
+    the typed side has, such as a function that was not inlined."""
+    count, different, extra = 0, [], []
     for typed_obj, bare_obj in zip(typed, bare, strict=True):
         ours, theirs = sections(typed_obj, prefix), sections(bare_obj, prefix)
         for name in (name for name in theirs if "exercise_" in name):
             count += 1
             if ours.get(name) != theirs[name]:
-                different.append(re.sub(r".*exercise_(\w+?)v$", r"\1", name))
-    return count, different
+                different.append(re.sub(r".*exercise_(\w+?)[vm]$", r"\1", name))
+        extra += sorted(ours.keys() - theirs.keys())
+    return count, different, extra
 
 
 def main() -> None:
@@ -123,19 +153,23 @@ def main() -> None:
     if args.check:
         args.runs = 1
     args.levels = args.levels or (["O2"] if args.check else ["O0", "Os", "O2"])
-    if shutil.which(f"{args.prefix}g++") is None:
-        raise ToolError(f"{args.prefix}g++ is not installed", "install gcc-arm-none-eabi, or pass --prefix")
+    args.levels = list(dict.fromkeys(args.levels))
+    for tool in ("g++", "objdump", "size"):
+        if shutil.which(f"{args.prefix}{tool}") is None:
+            raise ToolError(f"{args.prefix}{tool} is not installed", "install gcc-arm-none-eabi, or pass --prefix")
 
     log.heading("compile-bench", "one file per peripheral" if args.split else "everything in one file")
+    lock = lock_build_directory()  # noqa: F841 (closing it lets go)
     source = BUILD / "src"
     with log.phase("Generate") as step:
         made = regbench.generate(ROOT / "libs/rp2040/include/rp2040/regs", source)
         step.ok(f"{made.accesses} accesses to {made.registers} registers")
 
-    files = {
-        side: sorted(p for p in (source / side).glob("*.cpp") if (p.stem == "Big") != args.split)
-        for side in ("consulate", "bare")
-    }
+    def wanted(stem: str) -> bool:
+        return args.check if stem == regbench.MASKS else (stem == "Big") != args.split
+
+    files = {side: sorted(p for p in (source / side).glob("*.cpp") if wanted(p.stem)) for side in ("consulate", "bare")}
+    functions = made.functions + (1 if args.check else 0)
     if not args.split and not args.check:
         headers = source / "HeadersOnly.cpp"
         headers.write_text('#include "rp2040/regs/svd/All.hpp"\n', encoding="utf-8")
@@ -162,9 +196,14 @@ def main() -> None:
     for level in args.levels:
         total = {s: sum(cpu for (lv, side, _), cpu in best.items() if (lv, side) == (level, s)) for s in files}
         objects = {side: [target(level, side, path) for path in files[side]] for side in ("consulate", "bare")}
-        count, different = different_functions(objects["consulate"], objects["bare"], args.prefix)
-        if count != made.functions:
-            raise ToolError(f"found {count} of the {made.functions} functions", "did the output of objdump change?")
+        count, different, extra = compare(objects["consulate"], objects["bare"], args.prefix)
+        if count != functions:
+            raise ToolError(f"found {count} of the {functions} functions", "did the output of objdump change?")
+        if args.check and extra and not different:
+            raise ToolError(
+                f"at -{level} the typed registers bring code or data that bare pointers do not: {', '.join(extra)}",
+                f"look at the consulate-{level}-* objects in {BUILD.relative_to(ROOT)}",
+            )
         if args.check and different:
             raise ToolError(
                 f"at -{level} the typed registers give other machine code than bare pointers, for: "
@@ -183,7 +222,7 @@ def main() -> None:
         ])  # fmt: skip
 
     if args.check:
-        log.done(f"all {made.functions} functions have the same machine code as bare pointers")
+        log.done(f"all {functions} functions have the same machine code as bare pointers")
         return
     log.note()
     log.table(

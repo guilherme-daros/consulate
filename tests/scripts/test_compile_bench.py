@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""scripts/compile-bench: that the typed registers cost nothing at run time, and that its generator still reads the
-register headers."""
+"""scripts/compile-bench: that accesses with constant values through the typed registers compile to the same code as
+bare pointers at -O2, and that its generator still reads all of the register headers."""
 
 import pathlib
 import re
@@ -51,19 +51,20 @@ class Generator(unittest.TestCase):
     def test_every_peripheral_is_there(self):
         headers = {path.stem for path in (REGS / "svd").glob("*.hpp")} - {"All"}
         for side in ("consulate", "bare"):
-            self.assertEqual({path.stem for path in (self.out / side).glob("*.cpp")}, headers | {"Big"})
+            self.assertEqual({path.stem for path in (self.out / side).glob("*.cpp")}, headers | {"Big", "Masks"})
         for name in headers:
             self.assertTrue(self.statements("consulate", name), name)
 
     def test_every_register_is_used(self):
         # Counted from the headers' own comments on the offset of each member, without the generator's parser.
-        uart = (REGS / "svd" / "Uart.hpp").read_text()
-        members = re.findall(r"^  \w+ (\w+);  // 0x", uart, re.M)
-        used = set(re.findall(r"regs\.(\w+)", "\n".join(self.statements("consulate", "Uart"))))
-        self.assertEqual(used, set(members))
+        for header in (REGS / "svd").glob("*.hpp"):
+            if header.stem != "All":
+                members = re.findall(r"^  \w+ (\w+)(?:\[\d+\])?;", header.read_text(), re.M)
+                used = set(re.findall(r"regs\.(\w+)", "\n".join(self.statements("consulate", header.stem))))
+                self.assertEqual(used, set(members), header.stem)
 
     def test_both_sides_do_the_same_number_of_accesses(self):
-        for path in (self.out / "bare").glob("*.cpp"):
+        for path in set((self.out / "bare").glob("*.cpp")) - {self.out / "bare" / "Masks.cpp"}:
             typed, bare = self.statements("consulate", path.stem), self.statements("bare", path.stem)
             self.assertEqual(len(typed), len(bare), path.stem)
         self.assertEqual(len(self.statements("bare", "Big")), self.made.accesses)
@@ -71,13 +72,25 @@ class Generator(unittest.TestCase):
         self.assertEqual(len(functions), self.made.functions)
 
     def test_a_header_it_cannot_read_is_an_error(self):
-        with tempfile.TemporaryDirectory() as directory:
-            regs = pathlib.Path(directory) / "regs"
-            shutil.copytree(REGS, regs)
-            header = regs / "svd" / "Pll.hpp"
-            header.write_text(header.read_text().replace("Lock = mmio::FlagField<", "Lock = mmio::NewField<"))
-            with self.assertRaisesRegex(regbench.ToolError, "Pll.hpp: cannot parse: using Lock"):
-                regbench.generate(regs, pathlib.Path(directory) / "out")
+        # (header, what is changed in it, the error)
+        changes = (
+            ("Pll", "Lock = mmio::FlagField<", "Lock = mmio::NewField<", "Pll.hpp: cannot parse: using Lock"),
+            ("Pll", "Pwr pwr;  // 0x0004", "Pwr pwr;  // offset 4", "Pll.hpp: cannot parse: Pwr pwr"),
+            ("Pll", "FbdivInt fbdiv_int;  // 0x0008", "", "Pll.hpp: does not follow the member before it: Prim prim"),
+            ("Pll", "Prim prim;  // 0x000c", "", "Pll.hpp: its registers do not add up to its size"),
+            ("Pll", "pll_usb() noexcept", "pll_usb()", "Pll.hpp: found 1 of its 2 instances"),
+            ("Pll", "mmio::access::RW,", "mmio::access::New,", "Pll.hpp: unknown access"),
+        )
+        for name, old, new, error in changes:
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as directory:
+                regs = pathlib.Path(directory) / "regs"
+                shutil.copytree(REGS, regs)
+                header = regs / "svd" / f"{name}.hpp"
+                text = header.read_text()
+                self.assertIn(old, text)
+                header.write_text(text.replace(old, new))
+                with self.assertRaisesRegex(regbench.ToolError, error):
+                    regbench.generate(regs, pathlib.Path(directory) / "out")
 
 
 if __name__ == "__main__":
