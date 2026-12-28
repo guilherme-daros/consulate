@@ -166,7 +166,9 @@ if(Python3_FOUND)
   add_test(NAME scripts.svd2mmio COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_svd2mmio.py")
   add_test(NAME scripts.ram_sections COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_ram_sections.py")
   add_test(NAME scripts.bad_value_trap COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_bad_value_trap.py")
-  add_test(NAME scripts.binary_info COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_binary_info.py")
+  add_test(NAME scripts.binary_info COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_binary_info.py" InAnImage)
+  # By itself: a skipped test in the same run would hide a failure.
+  add_test(NAME scripts.binary_info_reader COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_binary_info.py" Reader)
   # These need the ARM compiler: show them as skipped, not passed, without one.
   set_tests_properties(scripts.bad_value_trap scripts.binary_info PROPERTIES SKIP_REGULAR_EXPRESSION "skipped=")
   add_test(NAME scripts.library_boundaries COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_library_boundaries.py")

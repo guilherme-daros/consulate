@@ -31,16 +31,21 @@ namespace info = rp2040::binary_info;
 namespace pico = rp2040::board::pico;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
-constexpr auto kInfo =
-    info::entries<info::Description<"A test">, info::Feature<"one">, info::Feature<"two">, info::Port<pico::Uart0>,
-                  info::Port<pico::I2c1>, info::Port<pico::Spi0Slave>, info::Port<rp2040::hal::PwmOutput<25>>,
-                  info::Pins<"BCLK|LRCLK|DOUT|DIN", pico::I2s0>, info::Pins<"button", rp2040::hal::GpioPin<14>>>;
+constexpr auto kInfo = info::entries<
+    info::Description<"A test">, info::Feature<"one">, info::Feature<"two">, info::Url<"https://example.com">,
+    info::Port<pico::Uart0>, info::Port<pico::Uart1>, info::Port<pico::I2c1>, info::Port<pico::Spi0Slave>,
+    info::Port<rp2040::hal::PwmOutput<25>>, info::Pins<"BCLK|LRCLK|DOUT|DIN", pico::I2s0>,
+    info::Pins<"button", rp2040::hal::GpioPin<14>>,
+    info::Pins<"first|rest", rp2040::hal::GpioPin<26>, rp2040::hal::GpioPin<27>, rp2040::hal::GpioPin<28>>>;
 
-int main() {}
+int initialised[8] = {1, 2, 3};  // something in .data, which the end of the image has to count
+
+int main() { asm volatile("" : : "r"(initialised)); }
 """
 PINS = {
-    0: ["UART0 TX"], 1: ["UART0 RX"], 2: ["BCLK"], 3: ["LRCLK"], 6: ["I2C1 SDA"], 7: ["I2C1 SCL"], 14: ["button"],
-    16: ["SPI0 RX"], 17: ["SPI0 CSn"], 18: ["SPI0 SCK"], 19: ["SPI0 TX"], 20: ["DOUT"], 21: ["DIN"], 25: ["PWM4 B"],
+    0: ["UART0 TX"], 1: ["UART0 RX"], 2: ["BCLK"], 3: ["LRCLK"], 6: ["I2C1 SDA"], 7: ["I2C1 SCL"], 8: ["UART1 TX"],
+    9: ["UART1 RX"], 14: ["button"], 16: ["SPI0 RX"], 17: ["SPI0 CSn"], 18: ["SPI0 SCK"], 19: ["SPI0 TX"], 20: ["DOUT"],
+    21: ["DIN"], 25: ["PWM4 B"], 26: ["first"], 27: ["rest"], 28: ["rest"],
 }  # fmt: skip
 
 
@@ -87,14 +92,24 @@ class InAnImage(unittest.TestCase):
     def check(self, info: dict, base: int, size: int, name: str = "Test"):
         self.assertEqual((info["name"], info["version"], info["description"]), (name, "1.2.3", "A test"))
         self.assertEqual(info["features"], ["one", "two"])
+        self.assertEqual(info["url"], "https://example.com")
         self.assertEqual(info["pins"], PINS)
         self.assertEqual(info["binary_end"], base + size)
+
+    def check_header(self, image: bytes, base: int):
+        """What picotool needs beyond our reader: the header within 64 words, and in it the address of an empty list of
+        what is copied to RAM."""
+        words = struct.unpack_from("<64I", image)
+        start = words.index(binary_info.MARKER_START)
+        self.assertEqual(words[start + 4], binary_info.MARKER_END)
+        offset = words[start + 3] - base
+        self.assertTrue(0 <= offset <= len(image) - 12, hex(words[start + 3]))
+        self.assertEqual(struct.unpack_from("<3I", image, offset), (0, 0, 0))
 
     def test_a_whole_flash_image(self):
         _, image = self.link("whole", "rp2040.ld", "main_boot2")
         self.check(binary_info.read(image, 0x10000000), 0x10000000, len(image))
-        # Where picotool looks: the 64 words after boot2, which hold the whole header.
-        self.assertIn(struct.pack("<I", binary_info.MARKER_END), image[0x100:0x200])
+        self.check_header(image[0x100:], 0x10000100)
 
     def test_a_relocatable_image_in_either_slot(self):
         slot_a, image = self.link("a", "rp2040_app.ld", "main")
@@ -106,12 +121,17 @@ class InAnImage(unittest.TestCase):
         program = json.loads(run(*tool, "inspect", "--json", rpimg))[0]["program"]
         program["pins"] = {int(pin): uses for pin, uses in program["pins"].items()}
         self.check(program, 0x10010000, len(image))
+        self.check_header(image, 0x10010000)
         run(*tool, "inspect", rpimg, "--rebase", "0x10108000", "-o", self.dir / "rebased.bin")
-        self.check(binary_info.read((self.dir / "rebased.bin").read_bytes(), 0x10108000), 0x10108000, len(image))
-        self.assertIn("GP14 button", run(*tool, "inspect", rpimg))
+        rebased = (self.dir / "rebased.bin").read_bytes()
+        self.check(binary_info.read(rebased, 0x10108000), 0x10108000, len(image))
+        self.check_header(rebased, 0x10108000)
+        report = run(*tool, "inspect", rpimg)
+        for text in ("Test 1.2.3", "A test", "https://example.com", "one, two", "GP14 button"):
+            self.assertIn(text, report)
 
 
-class BrokenImages(unittest.TestCase):
+class Reader(unittest.TestCase):
     BASE = 0x10010000
 
     def image(self, *words: int, first=20, end=None, text=b"") -> bytes:
@@ -131,7 +151,34 @@ class BrokenImages(unittest.TestCase):
             self.assertEqual(binary_info.read(self.image(bad), self.BASE), {})
             self.assertEqual(binary_info.read(self.image(self.BASE + 24, string, 0x02031C86, bad), self.BASE), {})
 
-    def test_an_absurd_number_of_entries(self):
+    def test_the_function_of_every_pin(self):
+        """Against the function table of the RP2040 datasheet (1.4.3)."""
+        uart = [n for n in (0, 1, 1, 0, 0, 1, 1, 0) for _ in range(4)]
+        for pin in range(30):
+            expected = {
+                1: f"SPI{(0, 1, 0, 1)[pin // 8]} {('RX', 'CSn', 'SCK', 'TX')[pin % 4]}",
+                2: f"UART{uart[pin]} {('TX', 'RX', 'CTS', 'RTS')[pin % 4]}",
+                3: f"I2C{pin // 2 % 2} {('SDA', 'SCL')[pin % 2]}",
+                4: f"PWM{pin // 2 % 8} {'AB'[pin % 2]}",
+                9: f"USB {('OVCUR DET', 'VBUS DET', 'VBUS EN')[pin % 3]}",
+            }
+            for function, name in expected.items():
+                self.assertEqual(binary_info.pin_function(function, pin), name)
+        self.assertEqual(binary_info.pin_function(8, 21), "CLOCK GPOUT0")
+
+    def test_no_pin_is_named_after_an_empty_name(self):
+        named = binary_info.TAG << 16 | binary_info.PINS_WITH_NAME
+        data = self.image(self.BASE + 24, named, 0b1110, self.BASE + 36, text=b"a||c\0")
+        self.assertEqual(binary_info.read(data, self.BASE), {"pins": {1: ["a"]}})
+
+    def test_too_many_entries(self):
+        string = binary_info.TAG << 16 | binary_info.ID_AND_STRING
+        for count, info in ((binary_info.MAX_ENTRIES, {"name": "x"}), (binary_info.MAX_ENTRIES + 1, {})):
+            entry = self.BASE + 20 + 4 * count
+            words = [entry] * count + [string, 0x02031C86, entry + 12]
+            self.assertEqual(binary_info.read(self.image(*words, end=20 + 4 * count, text=b"x\0"), self.BASE), info)
+
+    def test_a_table_outside_the_image_or_backwards(self):
         self.assertEqual(binary_info.read(self.image(end=0x100000), self.BASE), {})
         self.assertEqual(binary_info.read(self.image(first=20, end=16), self.BASE), {})
 

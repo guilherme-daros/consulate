@@ -69,9 +69,15 @@ struct String {
   static constexpr auto kEntry = IdAndValue{{6u, kTag}, Id, Value.chars};
 };
 
+// Not constexpr: reaching it is the compile error.
+void pin_function_does_not_fit_4_bits();
+
 // Up to five pins of 5 bits each; the last one is repeated to end a shorter list.
 consteval std::uint32_t encode_pins(regs::GpioFunction function, const auto& pins) {
   static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(pins)>> <= 5u, "at most five pins fit in one entry");
+  if (static_cast<std::uint32_t>(function) > 15u) {
+    pin_function_does_not_fit_4_bits();
+  }
   auto encoding = 2u | (static_cast<std::uint32_t>(function) << 3u);
   auto shift = 7u;
   for (const auto pin : pins) {

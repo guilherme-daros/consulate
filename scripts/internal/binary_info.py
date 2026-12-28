@@ -27,6 +27,10 @@ def pin_function(function: int, pin: int) -> str:
         return f"I2C{pin >> 1 & 1} {('SDA', 'SCL')[pin % 2]}"
     if function == 4:
         return f"PWM{pin >> 1 & 7} {'AB'[pin % 2]}"
+    if function == 8 and 20 <= pin <= 25:
+        return f"CLOCK {('GPIN0', 'GPOUT0', 'GPIN1', 'GPOUT1', 'GPOUT2', 'GPOUT3')[pin - 20]}"
+    if function == 9:
+        return f"USB {('OVCUR DET', 'VBUS DET', 'VBUS EN')[pin % 3]}"
     return {5: "SIO", 6: "PIO0", 7: "PIO1"}.get(function, f"function {function}")
 
 
@@ -95,7 +99,10 @@ def read(data: bytes, base: int) -> dict:
             elif kind == PINS_WITH_NAME:
                 names = image.text(*image.words(address + 8, 1)).split("|")
                 for index, pin in enumerate(pin for pin in range(32) if value >> pin & 1):
-                    pins.setdefault(pin, []).append(names[min(index, len(names) - 1)])
+                    name = names[min(index, len(names) - 1)]
+                    if not name:
+                        break  # picotool names no pin after an empty name either
+                    pins.setdefault(pin, []).append(name)
         except struct.error:
             continue
     if pins:
