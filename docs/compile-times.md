@@ -24,8 +24,11 @@ code is only compiled, never run. `scripts/compile-bench` does all of it:
 ./scripts/compile-bench --check                     # only: is the machine code the same at -O2?
 ```
 
-CI runs the check, so a change to `libs/mmio` that costs something at run time does not go unnoticed. It does not
-measure times, which vary too much on shared machines.
+CI runs the check, so that a change to `libs/mmio` cannot make these accesses cost more than bare pointers without
+anyone noticing. It covers `-O2` only, not the `-Os` that the firmware is built with, and values that are constants. A
+value known only at run time does cost more, because it is checked to fit its field. The check also compiles the mask
+functions (`set_mask()` and so on), which are not in the times. CI does not measure times, which vary too much on shared
+machines.
 
 Everything in one file, lowest of 5 runs:
 

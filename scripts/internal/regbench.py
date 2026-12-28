@@ -13,14 +13,17 @@ from ui import ToolError
 
 ALIAS = {"toggle": 0x1000, "set": 0x2000, "clear": 0x3000}
 MAX_READS = 4  # fields read back per register
+ACCESSES = ("RO", "RW", "WO", "W1C", "RW1C", "Fifo")
 HINT = "scripts/internal/regbench.py reads what scripts/internal/svd2mmio writes; did its output change?"
 
 STRUCT = re.compile(r"^\s*struct (\w+)(?: : ([^{]*?))? \{(\};)?$")
 FIELD = re.compile(r"^\s*using (\w+) = mmio::(Field|FlagField|EnumField)<\w+, (\d+)(?:, (\d+))?(?:, ([\w:]+))?>;$")
 MEMBER = re.compile(r"^\s*(\w+) (\w+)(?:\[(\d+)\])?;  // 0x([0-9a-f]+)$")
+PADDING = re.compile(r"^\s*std::uint(\d+)_t _pad\d+(?:\[(\d+)\])?;$")
 ACCESSOR = re.compile(
     r"(template <unsigned Index>\n)?inline (\w+)<rp2040::HwAtomicOps>& (\w+)\(\) noexcept \{(.*?)\n\}", re.S
 )
+SIZE = re.compile(r"static_assert\(sizeof\(Hw\w+\) == (0x[0-9a-f]+)\);")
 BASE = re.compile(r"constexpr std::uintptr_t (k\w+Base) = (0x[0-9a-f]+)u;")
 ENUM = re.compile(r"enum class (\w+) : [\w:]+ \{(.*?)\};", re.S)
 
@@ -45,13 +48,7 @@ class Struct:
     fields: list = field(default_factory=list)
     members: list = field(default_factory=list)  # (type, name, count, offset)
     nested: dict = field(default_factory=dict)
-
-    @property
-    def size(self):
-        if self.access:
-            return 4
-        kind, _, count, offset = self.members[-1]
-        return offset + self.nested[kind].size * (count or 1)
+    size: int = 0  # bytes, padding included
 
 
 def parse_enums(text):
@@ -70,7 +67,9 @@ def parse_struct(text, name):
     for line in lines[start + 1 :]:
         if m := STRUCT.match(line):
             access = re.search(r"mmio::access::(\w+)", m[2] or "")
-            child = Struct(m[1], access and access[1])
+            if access and access[1] not in ACCESSES:
+                raise ToolError(f"{name}.hpp: unknown access: {line.strip()}", HINT)
+            child = Struct(m[1], access and access[1], size=4 if access else 0)
             stack[-1].nested[m[1]] = child
             if not m[3]:
                 stack.append(child)
@@ -81,8 +80,14 @@ def parse_struct(text, name):
         elif m := FIELD.match(line):
             stack[-1].fields.append(Field(m[1], m[2], int(m[3]), int(m[4] or 1), m[5]))
         elif m := MEMBER.match(line):
-            stack[-1].members.append((m[1], m[2], int(m[3]) if m[3] else None, int(m[4], 16)))
-        elif "mmio::" in line:
+            block, count, offset = stack[-1], int(m[3]) if m[3] else None, int(m[4], 16)
+            if m[1] not in block.nested or offset != block.size:
+                raise ToolError(f"{name}.hpp: does not follow the member before it: {line.strip()}", HINT)
+            block.members.append((m[1], m[2], count, offset))
+            block.size += block.nested[m[1]].size * (count or 1)
+        elif m := PADDING.match(line):
+            stack[-1].size += int(m[1]) // 8 * int(m[2] or 1)
+        elif line.strip() and not line.strip().startswith("//"):
             raise ToolError(f"{name}.hpp: cannot parse: {line.strip()}", HINT)
     raise ToolError(f"{name}.hpp: no end of struct {name}", HINT)
 
@@ -190,6 +195,33 @@ class Emitter:
                 self.add(f"sink = {access_path}.read();", f"sink = {ptr(addr)};")
 
 
+# What the generated accesses do not use: masks, here computed at run time, and values put together by hand. Only the
+# check compiles this file, so that the times stay comparable with older ones.
+MASKS = "Masks"
+MASKS_TYPED = """#include <cstdint>
+
+#include "rp2040/regs/svd/Resets.hpp"
+
+void exercise_masks(std::uint32_t mask) noexcept {
+  using Reset = rp2040::regs::svd::HwResets::Reset;
+  auto& reset = rp2040::regs::svd::resets().reset;
+  reset.write_raw(mask);
+  reset.set_mask(mask);
+  reset.clear_mask(mask);
+  reset.toggle_mask(mask);
+  reset.write_raw(Reset::Adc::enable().shifted() | Reset::Dma::enable().shifted());
+}
+"""
+MASKS_BARE = """void exercise_masks(unsigned long mask) noexcept {
+  *(volatile unsigned long*)0x4000c000 = mask;
+  *(volatile unsigned long*)0x4000e000 = mask;
+  *(volatile unsigned long*)0x4000f000 = mask;
+  *(volatile unsigned long*)0x4000d000 = mask;
+  *(volatile unsigned long*)0x4000c000 = 0x1ul << 0 | 0x1ul << 2;
+}
+"""
+
+
 @dataclass
 class Generated:
     registers: int = 0
@@ -198,8 +230,8 @@ class Generated:
 
 
 def generate(regs: Path, out: Path) -> Generated:
-    """Fills out/consulate and out/bare with one file per peripheral and a Big.cpp that has them all. `regs` is the
-    directory with the register headers."""
+    """Fills out/consulate and out/bare with one file per peripheral, a Big.cpp that has them all, and Masks.cpp, which
+    is not in the counts. `regs` is the directory with the register headers."""
     shared_enums = {}
     for path in sorted((regs / "types").glob("*.hpp")):
         shared_enums |= parse_enums(path.read_text())
@@ -231,8 +263,12 @@ def generate(regs: Path, out: Path) -> Generated:
             for i, base in enumerate(re.findall(r"k\w+Base", body)):
                 call = f"{accessor}<{i}>()" if template else f"{accessor}()"
                 instances.append((f"{accessor}{i}" if template else accessor, call, bases[base]))
-        if not instances:
-            raise ToolError(f"{path.name}: no accessor function found", HINT)
+        # What the headers say about themselves, so that nothing is left out without a word.
+        if not instances or len(instances) != text.count("mmio_at<"):
+            raise ToolError(f"{path.name}: found {len(instances)} of its {text.count('mmio_at<')} instances", HINT)
+        size = SIZE.search(text)  # the first one is the whole peripheral
+        if size is None or int(size[1], 16) != block.size:
+            raise ToolError(f"{path.name}: its registers do not add up to its size", HINT)
 
         typed, bare = [], []
         for suffix, call, base in instances:
@@ -256,4 +292,6 @@ def generate(regs: Path, out: Path) -> Generated:
         big_typed += typed
         big_bare += bare
     write("Big", "All.hpp", big_typed, big_bare)
+    (out / "consulate" / f"{MASKS}.cpp").write_text(MASKS_TYPED)
+    (out / "bare" / f"{MASKS}.cpp").write_text(MASKS_BARE)
     return total
