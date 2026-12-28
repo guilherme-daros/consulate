@@ -129,11 +129,9 @@ struct NoOpClockWait {
   return (((xosc_hz / 1000u) + 128u) / 256u) * multiplier;
 }
 
-// After clearing ENABLE of a clock without a glitchless mux: the stop takes effect in the clock's own domain, so wait
-// at least 3 of its cycles (pico-sdk does the same). clk_rtc is the slow one: 3 cycles at 46875 Hz are 8000 at 125 MHz.
-inline void wait_clock_stopped(bool slow) noexcept {
-  const auto spins = slow ? 8192u : 64u;
-  for (auto spin = 0u; spin < spins; ++spin) {
+// About 5 cycles of clk_sys each.
+inline void spin(std::uint32_t times) noexcept {
+  for (auto i = std::uint32_t{0u}; i < times; ++i) {
 #if defined(__arm__) || defined(__thumb__)
     asm volatile("nop");  // keeps the loop from being optimised away
 #endif
@@ -489,7 +487,8 @@ class Clocks {
 
     while (!clocks_.fc0.status.template read<typename FcStatus::Done>()) {
       if (!detail::keep_waiting(on_wait)) {
-        clocks_.fc0.src.write(ClocksRegs::FreqCounter::Src::Value::value(Fc0Src::Null));
+        // Counts a clock that always runs instead, so that it ends and the counter is free again.
+        clocks_.fc0.src.write(ClocksRegs::FreqCounter::Src::Value::value(Fc0Src::ClkRef));
         return 0u;
       }
     }
@@ -562,7 +561,9 @@ class Clocks {
       const bool was_running = slice.ctrl.template read<typename Ctrl::Enable>();
       slice.ctrl.template clear<typename Ctrl::Enable>();
       if (was_running) {
-        detail::wait_clock_stopped(id == ClockId::Rtc);
+        // The stop takes effect in the generated clock's domain: wait at least 3 of its cycles (pico-sdk does the
+        // same). clk_rtc is the slow one: 3 cycles at 46875 Hz are 8000 cycles at 125 MHz.
+        detail::spin(id == ClockId::Rtc ? 8192u : 64u);
       }
     }
 

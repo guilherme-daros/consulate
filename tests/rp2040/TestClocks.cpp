@@ -179,7 +179,7 @@ TEST(Rp2040ClocksTest, MeasuringADeadClockCanGiveUp) {
   EXPECT_EQ(clk.measure_khz(rp2040::hal::Fc0Src::Gpin0, 12'000u, 10u, [&] { return ++polls < 5u; }), 0u);
 
   EXPECT_EQ(polls, 5u);
-  EXPECT_EQ(hw.clocks.fc0.src.read<SimClocksRegs::FreqCounter::Src::Value>(), rp2040::hal::Fc0Src::Null);
+  EXPECT_EQ(hw.clocks.fc0.src.read<SimClocksRegs::FreqCounter::Src::Value>(), rp2040::hal::Fc0Src::ClkRef);
 }
 
 // --- Low power ---
