@@ -58,5 +58,8 @@ jobs:
       - name: Check the binary info that picotool reads
         run: python3 tests/scripts/test_binary_info.py
 
+      - name: Check that typed registers compile to the same code as bare pointers
+        run: python3 tests/scripts/test_compile_bench.py
+
       - name: Build standalone bare-metal demos
         run: ./scripts/build --baremetal
