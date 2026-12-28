@@ -39,11 +39,14 @@ def compiler_flags() -> list[str]:
     name = "CMAKE_CXX_FLAGS_INIT"
     text = TOOLCHAIN.read_text(encoding="utf-8")
     variables = dict(re.findall(r'^set\((\w+) "([^"]*)"\)', text, re.M))
-    flags = re.sub(r"\$\{(\w+)\}", lambda m: variables.get(m[1], m[0]), variables.get(name, ""))
-    if not flags or "$" in flags or text.count(name) != 1:
+    value = variables.get(name, "")
+    used = [name, *re.findall(r"\$\{(\w+)\}", value)]
+    flags = re.sub(r"\$\{(\w+)\}", lambda m: variables.get(m[1], m[0]), value)
+    changed_later = any(len(re.findall(rf"\(\s*(?:APPEND\s+|PREPEND\s+)?{var}\b", text)) != 1 for var in used)
+    if not flags or "$" in flags or changed_later:
         raise ToolError(
             f"cannot work out the C++ flags in {TOOLCHAIN.relative_to(ROOT)}",
-            f'this script understands one set({name} "...") with plain variables; teach it the new form',
+            f'this script understands one set({name} "...") with plain variables, each set once; teach it the new form',
         )
     return ["-std=c++23", *flags.split(), "-Wall", "-Wextra", "-Wpedantic", "-Werror"]
 
@@ -55,9 +58,8 @@ def lock_build_directory():
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        with log.phase("Wait", "another compile-bench is running") as step:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            step.ok("the other compile-bench has finished")
+        log.note(" waiting for another compile-bench to finish")
+        fcntl.flock(lock, fcntl.LOCK_EX)
     return lock
 
 
@@ -106,9 +108,9 @@ def compile_all(work: list, jobs: int) -> dict:
 
 
 def sections(obj: Path, prefix: str) -> dict:
-    """{section: its bytes and relocations} for every code or constant section."""
-    dump = binutil([f"{prefix}objdump", "-s", "-r", obj])
-    out = {}
+    """{section: its bytes and relocations} for each section of code or data. For .bss, which has no bytes, its size."""
+    dump = binutil([f"{prefix}objdump", "-h", "-s", "-r", obj])
+    out = {name: size for name, size in re.findall(r"^\s*\d+ (\.bss\S*)\s+([0-9a-f]{8}) ", dump, re.M) if int(size, 16)}
     for kind, name, body in re.findall(
         r"^(Contents of section|RELOCATION RECORDS FOR) \[?([^\]:\s]+)\]?:\n(.*?)(?=^Contents|^RELOC|\Z)",
         dump,
