@@ -125,6 +125,30 @@ TEST(Rp2040ClockOutputTest, TheSourceChangesOnlyWhileStopped) {
   EXPECT_EQ(clocks.clk[0].ctrl.read(), (5u << 5u) | kEnable | kDc50);
 }
 
+TEST(Rp2040ClockOutputTest, ANewSourceWaitsForAPeriodOfTheOldOutput) {
+  auto bench = Bench{};
+  auto output = bench.output<21>();
+  auto waited = 0u;
+  const auto wait = [&] {
+    ++waited;
+    EXPECT_EQ(bench.clocks.clk[0].ctrl.read() & (kEnable | (0xfu << 5u)), 5u << 5u);  // stopped, still the crystal
+  };
+  output.start(hal::GpoutSrc::Xosc, 12'000u);
+
+  output.start(hal::GpoutSrc::ClkSys, 5u, 0u, wait);
+  EXPECT_GE(waited, 12'000u);
+
+  // stop() may not have taken effect yet, so it waits just the same.
+  output.start(hal::GpoutSrc::Xosc, 0u).stop();
+  waited = 0u;
+  output.start(hal::GpoutSrc::ClkSys, 5u, 0u, wait);
+  EXPECT_GE(waited, 65'536u);
+
+  waited = 0u;
+  output.start(hal::GpoutSrc::ClkSys, 7u, 0u, [&] { ++waited; });  // the same source needs no stop
+  EXPECT_EQ(waited, 0u);
+}
+
 TEST(Rp2040ClockOutputTest, AFractionalDividerHasNoDutyCorrection) {
   auto bench = Bench{};
   auto output = bench.output<21>();
