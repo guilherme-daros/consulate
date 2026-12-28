@@ -23,8 +23,8 @@
 
 namespace rp2040::hal {
 
-// Makes a GpioPin, a Led or a PwmOutput on a GPIO that another object owns. The ports have no such constructor; the
-// Native* ones can be given their registers and unowned pins.
+// Makes a GpioPin, a Led, a PwmOutput, a PwmInput or a ClockOutput on a GPIO that another object owns. The ports have
+// no such constructor; the Native* ones can be given their registers and unowned pins.
 struct Unowned {
   explicit Unowned() = default;
 };

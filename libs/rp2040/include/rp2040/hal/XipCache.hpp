@@ -60,11 +60,19 @@ class XipCache {
   }
 
   // Forgets the 8 bytes of flash that `address` is in. Writing to the cached address does that; the flash itself does
-  // not change.
+  // not change. Does nothing for an address outside flash, which is not in the cache.
   void invalidate(const void* address) const noexcept
     requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
   {
-    *reinterpret_cast<volatile std::uint32_t*>(reinterpret_cast<std::uintptr_t>(address) & ~std::uintptr_t{7u}) = 0u;
+    if (const auto line = cache_line(reinterpret_cast<std::uintptr_t>(address)); line != 0u) {
+      *reinterpret_cast<volatile std::uint32_t*>(line) = 0u;
+    }
+  }
+
+  // The cached address of the 8 bytes that `address` is in, 0 if it is not in flash. Flash is at 0x10000000 and again,
+  // read past the cache or without filling it, at 0x11000000, 0x12000000 and 0x13000000. A write there faults.
+  [[nodiscard]] static constexpr std::uintptr_t cache_line(std::uintptr_t address) noexcept {
+    return (address >> 26u) == (0x10000000u >> 26u) ? (address & ~std::uintptr_t{0x03000007u}) : 0u;
   }
 
  private:
