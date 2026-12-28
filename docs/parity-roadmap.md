@@ -89,7 +89,10 @@ Finish the remaining hardware capabilities on peripherals whose base HALs alread
   - Extend `PioStateMachine` with `exec(uint16_t instr)`, `set_consecutive_pindirs(pin, count, is_out)`, `set_pins()`, `set_fifo_join(None | TxOnly | RxOnly)`, `tx_fifo_addr()`/`rx_fifo_addr()`, and `dreq_tx()`/`dreq_rx()`.
 - **Deliverables:** Expanded `hal/Pio.hpp`, `cmake/pioasm.cmake`, unit tests, `demo/pio_blink/` and `demo/ws2812/`.
 
-### 2.4 PWM Input Capture, Clocks Extras & Flash Cache/Stream (`hal/Pwm.hpp`, `hal/Clocks.hpp`, `hal/Flash.hpp`)
+### 2.4 PWM Input Capture, Clocks Extras & Flash Cache/Stream (`hal/Pwm.hpp`, `hal/ClockOutput.hpp`, `hal/XipCache.hpp`)
+
+> **Status:** `hal::PwmInput`, `hal::ClockOutput` and `hal::XipCache` (counters, flush, invalidate) are in, with `demo/counters`, which checks itself (not run on a board yet). Still open: `hello_resus`, `xip_stream`, `ssi_dma`.
+
 - **Covers:** `pwm/measure_duty_cycle`, `clocks/hello_gpout`, `clocks/hello_resus`, `flash/cache_perfctr`, `flash/xip_stream`, `flash/ssi_dma`
 - **Implementation:**
   - `PwmSlice::set_div_mode(FreeRunning | BHigh | BRising | BFalling)` for hardware duty-cycle/frequency measurement on channel B.
