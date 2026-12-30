@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import signal
 import subprocess
 import time
 
@@ -22,13 +23,31 @@ def tio_quiet() -> list[str]:
     return ["--mute"] if "--mute" in help_text else []
 
 
+def run_tio(command: list[str]) -> None:
+    """Runs tio as a child, not in place of this script: muted, it says nothing when it fails, so that is said here."""
+    log.note(log.dim("ctrl-t q quits tio"))
+    # A ctrl-C before tio has the terminal raw must not end this script and leave tio behind. A handler (unlike SIG_IGN)
+    # is not inherited by the child.
+    previous = signal.signal(signal.SIGINT, lambda *_: None)
+    try:
+        status = subprocess.run(command, check=False).returncode
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    if status != 0:
+        raise ToolError(
+            f"tio stopped (exit {status})",
+            "is the port open in another monitor, or did the board or adapter go away?",
+        )
+
+
 def launch_monitor(tty: str, baud: int) -> None:
     # A fresh tty has ECHO on, so the kernel bounces whatever the board prints before the monitor switches the port to
     # raw mode straight back at the board (it then reads its own banner as keystrokes). Make it raw first.
     if shutil.which("stty"):
         subprocess.run(["stty", "-F", tty, "raw", "-echo"], check=False)
     if shutil.which("tio"):
-        os.execvp("tio", ["tio", "--no-reconnect", *tio_quiet(), "-b", str(baud), tty])
+        run_tio(["tio", "--no-reconnect", *tio_quiet(), "-b", str(baud), tty])
+        return
     if shutil.which("picocom"):
         os.execvp("picocom", ["picocom", "-b", str(baud), tty])
     if shutil.which("minicom"):
@@ -151,5 +170,5 @@ def monitor_after_reset(
                     f"{tty} did not come back after the board restarted", "is the app running, and is this its port?"
                 )
             wsl_usb.check_access(tty)
-        step.ok(f"{log.value(tty)} @ {baud} " + log.dim("(ctrl-t q quits tio)"), took=False)
+        step.ok(f"{log.value(tty)} @ {baud} ", took=False)
     launch_monitor(tty, baud)

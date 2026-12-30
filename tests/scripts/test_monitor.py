@@ -60,6 +60,15 @@ class Monitor(unittest.TestCase):
         self.assertIn(f"started tio --no-reconnect --mute -b 115200 {self.port}", result.stdout)
         self.assertIn("ctrl-t q quits", result.stdout)
 
+    def test_a_tio_that_fails_without_a_word_is_reported(self):
+        tool = self.tools / "tio"
+        tool.write_text("#!/bin/sh\n[ \"$1\" = --help ] && exit 0\nexit 1\n")
+        tool.chmod(0o755)
+        result = self.run_script(str(self.port))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("tio stopped (exit 1)", result.stderr)
+        self.assertIn("another monitor", result.stderr)
+
     def test_it_falls_back_to_the_next_monitor_that_is_installed(self):
         self.install("picocom")
         self.assertIn(f"started picocom -b 115200 {self.port}", self.run_script(str(self.port)).stdout)
