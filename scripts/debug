@@ -8,7 +8,8 @@
 
 The argument is an .elf, or a name looked up in build/baremetal/: <name>.elf, <name>App.elf, <name>DemoBareMetal.elf.
 An app is loaded with the symbols of both its slot A and slot B builds, so whichever is running resolves. Nothing is
-flashed: the symbols are right only if the board runs that build (./scripts/flash). Only core 0 is shown.
+flashed: the symbols are right only if the board runs that build (./scripts/flash). Only core 0 is shown. The board runs on
+when gdb quits.
 """
 
 import argparse
@@ -48,16 +49,18 @@ def slot_b_of(elf: Path) -> Path | None:
 
 
 def gdb_command(gdb: str, elf: Path, args: argparse.Namespace, log_path: Path) -> list[str]:
-    server = OPENOCD + ["-c", f"adapter speed {args.swd_speed}", "-c", "gdb_port pipe"]
+    server = OPENOCD + ["-c", f"adapter speed {args.swd_speed}", "-c", "gdb_port pipe",
+                        "-c", "rp2040.core0 configure -event gdb-detach { resume }"]
     command = [gdb, "-q", str(elf), "-ex", "set confirm off", "-ex", "set pagination off"]
     other = slot_b_of(elf)
     if other:
         command += ["-ex", f"add-symbol-file {shlex.quote(str(other))}"]
     command += ["-ex", f"target extended-remote | {shlex.join(server)} 2>{shlex.quote(str(log_path))}"]
     if args.reset:
-        command += ["-ex", "monitor reset halt"]
+        # gdb does not notice that `monitor` moved the core: without the flush it shows where the board was before.
+        command += ["-ex", "monitor reset halt", "-ex", "maintenance flush register-cache"]
     if args.bt:
-        command += ["--batch", "-ex", "bt", "-ex", "monitor resume", "-ex", "detach"]
+        return command + ["--batch", "-ex", "bt", *args.gdb_args, "-ex", "detach"]
     return command + args.gdb_args
 
 
@@ -88,8 +91,12 @@ def main() -> None:
         swd.attach_probe(args)
 
     # gdb only says "connection closed" when OpenOCD cannot reach the board, so that is found out first.
-    check = subprocess.run(OPENOCD + ["-c", f"adapter speed {args.swd_speed}", "-c", "init", "-c", "shutdown"],
-                           capture_output=True, text=True, check=False)
+    try:
+        check = subprocess.run(OPENOCD + ["-c", f"adapter speed {args.swd_speed}", "-c", "init", "-c", "shutdown"],
+                               capture_output=True, text=True, check=False, timeout=swd.RESET_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise ToolError(f"openocd did not finish within {swd.RESET_TIMEOUT_S:.0f} s",
+                        "replug or re-attach the probe (--attach), or try a lower --swd-speed") from None
     if check.returncode != 0:
         raise ToolError(
             "openocd cannot reach the board\n" + swd.failure_lines(check.stdout + check.stderr),

@@ -42,10 +42,12 @@ class Debug(unittest.TestCase):
         self.assertIn("gdb_port pipe", result.stdout)
         self.assertIn("gdb: --batch", result.stdout)
         self.assertNotIn("reset halt", result.stdout)
-        self.assertIn("gdb: info registers", result.stdout)
+        self.assertLess(result.stdout.index("gdb: info registers"), result.stdout.index("gdb: detach"))
+        self.assertIn("gdb-detach { resume }", result.stdout)
 
-    def test_reset_halts_first(self):
-        self.assertIn("monitor reset halt", self.run_script(str(self.dir / "XApp.elf"), "--reset").stdout)
+    def test_reset_halts_first_and_gdb_forgets_the_old_registers(self):
+        out = self.run_script(str(self.dir / "XApp.elf"), "--reset").stdout
+        self.assertLess(out.index("monitor reset halt"), out.index("maintenance flush register-cache"))
 
     def test_a_board_that_cannot_be_reached_is_explained_before_gdb_starts(self):
         self.tool("openocd", "echo 'Error: Failed to connect multidrop rp2040.dap0' >&2; exit 1")

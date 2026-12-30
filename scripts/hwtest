@@ -113,6 +113,12 @@ class Board:
         expect(table is not None, "the bootloader gave no slot table")
         return table
 
+    def settle(self) -> None:
+        """Confirms a trial that a failed check or an earlier run left: while there is one, flashing is refused."""
+        table = self.table()
+        if table["slots"][table["active"]]["state"] == "trial":
+            self.table(command_first="confirm")
+
 
 def check_shell(board: Board) -> str:
     board.flash(SHELL, "--no-trial")
@@ -134,7 +140,7 @@ def check_trial(board: Board) -> str:
     board.flash(SHELL, "--trial")
     with PosixSerial(board.port, 115200) as port:  # what `flash --wait` sends, at the running app
         for _ in range(8):
-            bootproto.try_ping(port)
+            expect(bootproto.try_ping(port) is None, "the bootloader answered, not the app: the probes prove nothing")
     table = board.table()
     active = table["active"]
     expect(table["slots"][active]["state"] == "trial", f"after the probes the slot is {table['slots'][active]['state']}")
@@ -188,21 +194,37 @@ CHECKS = (("Shell", check_shell), ("Paste", check_paste), ("Trial", check_trial)
           ("LED", check_led), ("PWM", check_pwm))
 
 
-def run_checks(board: Board, checks=CHECKS) -> int:
-    failures = 0
+ERRORS = (Failed, ToolError, TimeoutError, RuntimeError, OSError, subprocess.TimeoutExpired)
+
+
+def run_checks(board: Board, checks=CHECKS) -> tuple[int, int]:
+    """(failed, skipped) checks. Each starts from a settled slot table, so one failure does not bring down the next."""
+    failures = skips = 0
     for name, check in checks:
         with log.phase(name) as step:
             try:
+                board.settle()
                 detail = check(board)
                 if detail.startswith("SKIP: "):
+                    skips += 1
                     step.skip(detail[6:])
                 else:
                     step.ok(detail)
-            except (Failed, ToolError, TimeoutError, RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+            except ERRORS as exc:
                 failures += 1
                 step.fail("failed")
                 log.error(f"{name}: {exc}", getattr(exc, "hint", ""))
-    return failures
+    return failures, skips
+
+
+def restore(board: Board) -> None:
+    """Leaves the board running the shell, confirmed."""
+    try:
+        board.settle()
+        board.flash(SHELL, "--no-trial")
+    except ERRORS as exc:
+        raise ToolError(f"could not put the shell back: {exc}",
+                        "confirm and flash: ./scripts/slot --reset confirm, then ./scripts/flash --reset output/ShellApp.rpimg") from None
 
 
 def main() -> None:
@@ -222,17 +244,20 @@ def main() -> None:
 
     log.heading("hwtest")
     board = Board(swd.reset_through_probe(args, None), args)
-    table = board.table()
-    if table["slots"][table["active"]]["state"] == "trial":
-        table = board.table(command_first="confirm")  # an unfinished trial would refuse the first flash
-    failures = run_checks(board)
     try:
-        board.flash(SHELL, "--no-trial")  # leave the board running the shell
+        board.settle()
     except Failed as exc:
-        raise ToolError(f"could not put the shell back: {exc}", "flash it: ./scripts/flash --reset output/ShellApp.rpimg") from None
+        raise ToolError(str(exc), "flash a current bootloader: ./scripts/flash --swd (see README.md)") from None
+    try:
+        failures, skips = run_checks(board)
+    except KeyboardInterrupt:
+        log.warn("interrupted: the board may be in a trial, in the bootloader or running another demo; run hwtest again")
+        raise
+    restore(board)
     if failures:
-        raise ToolError(f"{ui.plural(failures, 'check')} failed")
-    log.done(log.bold("Done") + ". All checks passed; the board runs the Shell demo.")
+        raise ToolError(f"{ui.plural(failures, 'check')} failed", "each one's reason is above")
+    passed = "All checks passed" if not skips else f"The checks that ran passed ({skips} skipped)"
+    log.done(log.bold("Done") + f". {passed}; the board runs the Shell demo.")
 
 
 if __name__ == "__main__":
