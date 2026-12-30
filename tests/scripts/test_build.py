@@ -93,9 +93,10 @@ class Build(unittest.TestCase):
             return (self.work / "build" / "configure-baremetal.log").read_text()
 
         self.assertRegex(configured(), r"-DCONSULATE_BOARD=pico\s")
-        log = configured("--board", "pico_w", "--cyw43-dir", "cyw43")
+        log = configured("--board", "pico_w", "--cyw43-dir", "cyw43", "--lwip-dir", "lwip")
         self.assertIn("-DCONSULATE_BOARD=pico_w", log)
         self.assertIn(f"-DCYW43_DIR={self.work.resolve() / 'cyw43'}", log)
+        self.assertIn(f"-DLWIP_DIR={self.work.resolve() / 'lwip'}", log)
         # The build folder remembers it, so going back must say so.
         self.assertNotIn("pico_w", configured())
 

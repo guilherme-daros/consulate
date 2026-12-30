@@ -1,0 +1,152 @@
+// rp2040::net::Net: an lwIP network interface on wifi::Cyw43.
+
+#include "rp2040/net/Net.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <span>
+
+#include "consulate/sync/RingBuffer.hpp"
+#include "lwip/dhcp.h"
+#include "lwip/dns.h"
+#include "lwip/etharp.h"
+#include "lwip/init.h"
+#include "lwip/netif.h"
+#include "lwip/pbuf.h"
+#include "lwip/timeouts.h"
+#include "netif/ethernet.h"
+
+namespace {
+
+using rp2040::net::Ipv4Address;
+using rp2040::wifi::Cyw43;
+
+constexpr auto kMtu = std::uint16_t{1500u};
+constexpr auto kMaxFrame = std::size_t{kMtu + SIZEOF_ETH_HDR};
+
+bool g_started = false;
+netif g_netif{};
+dhcp g_dhcp{};
+rp2040::net::NetCounters g_counters{};
+
+// Frames wait here for poll(). The chip may hand one over while lwIP is sending, and lwIP must not be entered twice.
+consulate::sync::RingBuffer<pbuf*, 16> g_received;
+static_assert(decltype(g_received)::kCapacity >= PBUF_POOL_SIZE);
+
+void on_frame(std::span<const std::uint8_t> frame) noexcept {
+  auto* buffer =
+      frame.size() <= kMaxFrame ? pbuf_alloc(PBUF_RAW, static_cast<std::uint16_t>(frame.size()), PBUF_POOL) : nullptr;
+  if (buffer == nullptr) {
+    ++g_counters.dropped;
+    return;
+  }
+  pbuf_take(buffer, frame.data(), static_cast<std::uint16_t>(frame.size()));
+  if (!g_received.try_push(buffer)) {
+    pbuf_free(buffer);
+    ++g_counters.dropped;
+    return;
+  }
+  ++g_counters.received;
+}
+
+err_t send(netif*, pbuf* packet) noexcept {
+  static auto whole = std::array<std::uint8_t, kMaxFrame>{};
+  if (packet->tot_len > whole.size()) {
+    return ERR_BUF;
+  }
+  auto frame = std::span{static_cast<const std::uint8_t*>(packet->payload), packet->len};
+  if (packet->next != nullptr) {
+    pbuf_copy_partial(packet, whole.data(), packet->tot_len, 0u);
+    frame = std::span{whole}.first(packet->tot_len);
+  }
+  if (!Cyw43::send_frame(frame)) {
+    ++g_counters.dropped;
+    return ERR_IF;
+  }
+  ++g_counters.sent;
+  return ERR_OK;
+}
+
+err_t set_up_netif(netif* interface) noexcept {
+  interface->name[0] = 'w';
+  interface->name[1] = 'l';
+  interface->output = etharp_output;
+  interface->linkoutput = send;
+  interface->mtu = kMtu;
+  interface->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET;
+  const auto mac = Cyw43::mac_address();
+  static_assert(mac.size() == NETIF_MAX_HWADDR_LEN);
+  std::ranges::copy(mac, interface->hwaddr);
+  interface->hwaddr_len = static_cast<std::uint8_t>(mac.size());
+  return ERR_OK;
+}
+
+[[nodiscard]] Ipv4Address to_address(const ip4_addr_t& address) noexcept {
+  auto out = Ipv4Address{};
+  std::memcpy(out.octets.data(), &address.addr, out.octets.size());  // it is in network byte order
+  return out;
+}
+
+}  // namespace
+
+namespace rp2040::net {
+
+std::expected<void, wifi::Cyw43Error> Net::start(const char* hostname) noexcept {
+  if (g_started) {
+    return {};
+  }
+  if (!Cyw43::started()) {
+    return std::unexpected(wifi::Cyw43Error::NotStarted);
+  }
+  lwip_init();
+  netif_add_noaddr(&g_netif, nullptr, set_up_netif, ethernet_input);
+  netif_set_hostname(&g_netif, hostname);
+  netif_set_default(&g_netif);
+  netif_set_up(&g_netif);
+  dhcp_set_struct(&g_netif, &g_dhcp);
+  dhcp_start(&g_netif);  // asks for an address whenever the link comes up
+  Cyw43::set_receiver(on_frame);
+  g_started = true;
+  return {};
+}
+
+void Net::poll() noexcept {
+  Cyw43::poll();
+  if (!g_started) {
+    return;
+  }
+  const auto joined = Cyw43::join_status() == wifi::JoinStatus::Joined;
+  if (joined != (netif_is_link_up(&g_netif) != 0)) {
+    if (joined) {
+      netif_set_link_up(&g_netif);
+    } else {
+      netif_set_link_down(&g_netif);
+    }
+  }
+  // At most what is waiting now, so that a busy network cannot hold up the main loop.
+  for (auto waiting = g_received.size(); waiting > 0u; --waiting) {
+    auto* const buffer = *g_received.try_pop();
+    if (!joined || g_netif.input(buffer, &g_netif) != ERR_OK) {
+      pbuf_free(buffer);
+    }
+  }
+  sys_check_timeouts();
+}
+
+std::optional<Ipv4Config> Net::config() noexcept {
+  if (!g_started || !netif_is_link_up(&g_netif) || dhcp_supplied_address(&g_netif) == 0u) {
+    return std::nullopt;
+  }
+  return Ipv4Config{
+      .address = to_address(*netif_ip4_addr(&g_netif)),
+      .netmask = to_address(*netif_ip4_netmask(&g_netif)),
+      .gateway = to_address(*netif_ip4_gw(&g_netif)),
+      .dns = to_address(*ip_2_ip4(dns_getserver(0u))),
+  };
+}
+
+NetCounters Net::counters() noexcept { return g_counters; }
+
+}  // namespace rp2040::net

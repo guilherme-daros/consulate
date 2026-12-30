@@ -266,6 +266,11 @@ if(CONSULATE_BOARD STREQUAL "pico_w")
     $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
   )
   set(BOARD_LED_LIBS rp2040_cyw43)
+
+  # TCP/IP over it (NETWORK below): upstream lwIP, BSD licence. Override with -DLWIP_DIR=/path/to/lwip for offline builds.
+  include("${CONSULATE_ROOT}/cmake/lwip.cmake")
+  consulate_add_lwip(rp2040_net "${CONSULATE_ROOT}/libs/rp2040/net/NetPort.cpp")
+  target_link_libraries(rp2040_net PUBLIC rp2040_cyw43 PRIVATE gcc)
 endif()
 
 # --- 2d. Binary info for picotool: the name and version of TARGET (see rp2040/BinaryInfo.hpp) ---
@@ -279,7 +284,7 @@ endfunction()
 
 # Defines <BaseName>DemoBareMetal -> output/<BaseName>DemoBareMetal.uf2.
 function(add_rp2040_demo BASE_NAME)
-  cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY;FAULT_REPORT;BOARD_LED" "BAREMETAL;PICOSDK;IMAGE_LIMIT;USB_LIB" "SOURCES;PICO_LIBS" ${ARGN})
+  cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY;FAULT_REPORT;BOARD_LED;NETWORK" "BAREMETAL;PICOSDK;IMAGE_LIMIT;USB_LIB" "SOURCES;PICO_LIBS" ${ARGN})
   if(DEMO_USB_STDIO AND DEMO_USB_LIB)
     message(FATAL_ERROR "add_rp2040_demo(${BASE_NAME}): USB_STDIO and USB_LIB are mutually exclusive")
   endif()
@@ -309,6 +314,9 @@ function(add_rp2040_demo BASE_NAME)
   endif()
   if(DEMO_BOARD_LED)
     list(APPEND EXTRA_LIBS ${BOARD_LED_LIBS})
+  endif()
+  if(DEMO_NETWORK)
+    list(APPEND EXTRA_LIBS rp2040_net)
   endif()
 
   consulate_program_info(${TARGET_NAME} ${TARGET_NAME})
@@ -353,7 +361,7 @@ endfunction()
 # Only the .rpimg goes to output/. The two .bin files stay in the build directory; they still work on their own, and
 # scripts/flash picks the slot from the image's reset vector.
 function(add_rp2040_bootloaded_app BASE_NAME)
-  cmake_parse_arguments(APP "USB_STDIO;FAULT_REPORT;BOARD_LED" "USB_LIB" "SOURCES" ${ARGN})
+  cmake_parse_arguments(APP "USB_STDIO;FAULT_REPORT;BOARD_LED;NETWORK" "USB_LIB" "SOURCES" ${ARGN})
   if(APP_USB_STDIO AND APP_USB_LIB)
     message(FATAL_ERROR "add_rp2040_bootloaded_app(${BASE_NAME}): USB_STDIO and USB_LIB are mutually exclusive")
   endif()
@@ -366,6 +374,9 @@ function(add_rp2040_bootloaded_app BASE_NAME)
   endif()
   if(APP_BOARD_LED)
     list(APPEND EXTRA_LIBS ${BOARD_LED_LIBS})
+  endif()
+  if(APP_NETWORK)
+    list(APPEND EXTRA_LIBS rp2040_net)
   endif()
 
   set(OBJ_TARGET "${BASE_NAME}AppObjects")

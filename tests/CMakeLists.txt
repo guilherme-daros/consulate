@@ -64,6 +64,7 @@ add_executable(consulate-rp2040-tests
   rp2040/TestGspi.cpp
   rp2040/TestPicoW.cpp
   rp2040/TestWifiScan.cpp
+  rp2040/TestWifiStation.cpp
   rp2040/TestNvic.cpp
   rp2040/TestResets.cpp
   rp2040/TestClocks.cpp
@@ -92,6 +93,16 @@ target_include_directories(consulate-rp2040-tests PRIVATE "${CMAKE_CURRENT_SOURC
 target_link_libraries(consulate-rp2040-tests PRIVATE consulate::rp2040 gtest_main)
 target_compile_options(consulate-rp2040-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-rp2040-tests)
+
+# The real lwIP with the firmware's configuration, over a radio that the test plays.
+enable_language(C)
+include("${PROJECT_SOURCE_DIR}/cmake/lwip.cmake")
+consulate_add_lwip(consulate-net-host)
+target_link_libraries(consulate-net-host PUBLIC consulate::rp2040)
+add_executable(consulate-net-tests rp2040/TestNet.cpp)
+target_link_libraries(consulate-net-tests PRIVATE consulate-net-host gtest_main)
+target_compile_options(consulate-net-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+gtest_discover_tests(consulate-net-tests)
 
 # --- Compile-fail tests verifying requires constraints and static_asserts ---
 function(add_compile_fail_test NAME SOURCE DEFINE EXPECTED_REGEX)

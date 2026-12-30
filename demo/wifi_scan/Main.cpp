@@ -30,7 +30,7 @@ wifi::ScanResults g_results;
 void print_results() {
   io::println("{:<32}  {:>4}  {:>2}  {:<8}  {}", "SSID", "dBm", "Ch", "Security", "BSSID");
   for (const auto& network : g_results.networks()) {
-    const auto ssid = wifi::printable_ssid(network);
+    const auto ssid = wifi::printable_ssid(network.ssid());
     const auto& b = network.bssid;
     io::println("{:<32}  {:>4}  {:>2}  {:<8}  {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
                 network.ssid_length == 0u ? "(hidden)" : ssid.view(), network.rssi, network.channel,

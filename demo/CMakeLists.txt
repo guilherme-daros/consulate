@@ -103,6 +103,7 @@ add_rp2040_demo(UsbHostHid     SOURCES   usb_host_hid/Main.cpp        USB_LIB rp
 # Needs the wireless chip.
 if(CONSULATE_BOARD STREQUAL "pico_w")
   add_rp2040_demo(WifiScan     BOARD_LED USB_STDIO BAREMETAL_ONLY SOURCES wifi_scan/Main.cpp)
+  add_rp2040_demo(WifiStation  BOARD_LED USB_STDIO NETWORK BAREMETAL_ONLY FAULT_REPORT SOURCES wifi_station/Main.cpp)
 endif()
 
 # --- UART-Bootloaded App Slot Binaries (one output/*App.rpimg each, installs into either slot) ---
@@ -136,6 +137,7 @@ if(DEMO_BACKEND STREQUAL "baremetal")
   add_rp2040_bootloaded_app(UsbHostHid SOURCES usb_host_hid/Main.cpp        USB_LIB rp2040_usb_host_hid)
   if(CONSULATE_BOARD STREQUAL "pico_w")
     add_rp2040_bootloaded_app(WifiScan BOARD_LED USB_STDIO SOURCES wifi_scan/Main.cpp)
+    add_rp2040_bootloaded_app(WifiStation BOARD_LED USB_STDIO NETWORK FAULT_REPORT SOURCES wifi_station/Main.cpp)
   endif()
   # Installs signed .rpimg files sent over USB (scripts/flash); needs the key the bootloader trusts.
   if(CONSULATE_BOOT_PUBLIC_KEY)

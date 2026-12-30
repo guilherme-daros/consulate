@@ -2,15 +2,18 @@
 #define CONSULATE_RP2040_WIFI_CYW43_HPP
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <span>
+#include <string_view>
 
 #include "drivers/Concepts.hpp"
 #include "rp2040/wifi/ScanResults.hpp"
 
 // The CYW43439 wireless chip of the Pico W, driven by the upstream cyw43-driver (libs/rp2040/wifi/). Link
-// rp2040_cyw43 to use it. So far this is power-up, the chip's own GPIOs and scanning for networks; it cannot join one
-// yet.
+// rp2040_cyw43 to use it. This is power-up, the chip's own GPIOs, scanning, joining a network and raw Ethernet
+// frames. wifi/Station.hpp stays joined, and net/Net.hpp puts TCP/IP on top.
 //
 //   if (Cyw43::start() && Cyw43::enable_station() && Cyw43::start_scan(results)) {
 //     while (Cyw43::scan_finished() == false) {  // an error ends the loop too
@@ -61,6 +64,36 @@ struct Country {
   char second = 'X';
 };
 
+enum class JoinStatus : std::uint8_t {
+  Idle,     // not joined: never asked to, left, or the access point went away
+  Joining,  // also while the chip tries to get back to a network it has lost
+  Joined,
+  NetworkNotFound,
+  WrongPassword,  // or another refusal while the keys were agreed on
+  Failed,
+};
+
+[[nodiscard]] constexpr const char* name(JoinStatus status) noexcept {
+  switch (status) {
+    case JoinStatus::Idle:
+      return "not joined";
+    case JoinStatus::Joining:
+      return "joining";
+    case JoinStatus::Joined:
+      return "joined";
+    case JoinStatus::NetworkNotFound:
+      return "network not found";
+    case JoinStatus::WrongPassword:
+      return "wrong password";
+    case JoinStatus::Failed:
+      return "failed";
+  }
+  return "unknown";
+}
+
+inline constexpr std::size_t kMinPasswordLength = 8u;
+inline constexpr std::size_t kMaxPasswordLength = 64u;  // 63 characters, or a key as 64 hexadecimal digits
+
 struct Cyw43 {
   static constexpr auto kPins = std::array{kCyw43PowerPin, kCyw43DataPin, kCyw43CsPin, kCyw43ClkPin};  // PinPlan.hpp
   static constexpr unsigned kGpioCount = 3u;
@@ -87,6 +120,19 @@ struct Cyw43 {
   [[nodiscard]] static std::expected<void, Cyw43Error> start_scan(ScanResults& results) noexcept;
   // False while a scan runs. Timeout if it has not ended after 10 seconds; it is given up then.
   [[nodiscard]] static std::expected<bool, Cyw43Error> scan_finished() noexcept;
+
+  // Starts joining a network, open if `password` is empty and otherwise WPA2 (a network that is WPA3 or WPA only cannot
+  // be joined). The outcome shows in join_status() while poll() is called. Neither text is kept.
+  [[nodiscard]] static std::expected<void, Cyw43Error> join(std::string_view ssid, std::string_view password) noexcept;
+  // Its effect may come a moment later, so give poll() some time before the next join().
+  static void leave() noexcept;
+  [[nodiscard]] static JoinStatus join_status() noexcept;
+
+  // Ethernet frames, without their checksum. `receiver` runs inside poll() or any request: it must copy the frame and
+  // call nothing here.
+  using FrameReceiver = void (*)(std::span<const std::uint8_t> frame) noexcept;
+  static void set_receiver(FrameReceiver receiver) noexcept;
+  [[nodiscard]] static std::expected<void, Cyw43Error> send_frame(std::span<const std::uint8_t> frame) noexcept;
 
   // The chip's address, all zeros before start().
   [[nodiscard]] static std::array<std::uint8_t, 6> mac_address() noexcept;
