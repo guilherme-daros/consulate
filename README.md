@@ -46,7 +46,7 @@ consulate/
 │   └── uart_bootloader/Main.cpp  # Standalone RP2040 USB+UART Bootloader (0x10000000..0x1000BFFF)
 ├── scripts/
 │   ├── build                  # build + test + clean
-│   ├── flash                  # firmware to a board: .uf2 (BOOTSEL), .bin / .rpimg (bootloader or OTA app)
+│   ├── flash                  # firmware to a board: .uf2 (BOOTSEL), .bin / .rpimg (bootloader or OTA app), --swd (debug probe)
 │   ├── slot                   # the slot table: status, confirm, rollback, activate, ping, bootsel
 │   ├── monitor                # serial monitor on a board's port
 │   ├── attach-serial          # WSL2: list / attach / detach the Pico with usbipd-win
@@ -122,6 +122,11 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 
 # WSL2: the same in one command (attach the Pico, flash, re-attach the new app's USB port, open a monitor)
 ./scripts/flash --attach --wait --monitor output/ShellApp.rpimg
+
+# Or write flash over SWD with a debug probe (Raspberry Pi Debug Probe, or a Pico running debugprobe) and OpenOCD 0.12+:
+# no BOOTSEL needed. Takes an .elf or .uf2; with --attach (WSL2) it attaches the probe. It bypasses the slot table and
+# the signature check, so use it for the bootloader and *DemoBareMetal builds and install apps over serial.
+./scripts/flash --swd --attach build/baremetal/UartBootloaderDemoBareMetal.elf
 
 # Two application slots: slot A (0x10010000) and slot B (0x10108000), 992 KB each. One relocatable <Name>App.rpimg
 # installs into either. A slot table in flash (0x1000C000) remembers which slot boots and in which state each slot is
