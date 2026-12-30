@@ -1,4 +1,4 @@
-// rp2040::net::TcpSocket and UdpSocket on lwIP's raw API.
+// rp2040::net::TcpSocket, TcpListener and UdpSocket on lwIP's raw API.
 
 #include "rp2040/net/Sockets.hpp"
 
