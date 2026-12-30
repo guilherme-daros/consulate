@@ -54,13 +54,20 @@ class LedPage {
   static constexpr std::string_view kNotFound =
       "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
-  // Only a POST switches: browsers may GET a page unasked.
+  // Not `request.starts_with()`: it goes through `substr`, which on some GCCs refers to a throwing libstdc++ helper
+  // that a -nostdlib build does not have.
+  [[nodiscard]] static bool begins(std::string_view request, std::string_view prefix) noexcept {
+    return request.size() >= prefix.size() && std::string_view{request.data(), prefix.size()} == prefix;
+  }
+
+  // Only a POST switches: browsers may GET a page unasked. Any page open on the same network can send one too, which
+  // is harmless for an LED and would not be for much else.
   [[nodiscard]] static std::string_view answer(std::string_view request, bool& lit) noexcept {
-    if (request.starts_with("GET / ")) {
+    if (begins(request, "GET / ")) {
       return lit ? kOn : kOff;
     }
-    if (request.starts_with("POST /on ") || request.starts_with("POST /off ")) {
-      lit = request.starts_with("POST /on ");
+    if (begins(request, "POST /on ") || begins(request, "POST /off ")) {
+      lit = begins(request, "POST /on ");
       return kSwitched;
     }
     return kNotFound;

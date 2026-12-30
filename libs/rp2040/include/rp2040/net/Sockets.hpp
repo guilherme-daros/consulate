@@ -82,7 +82,7 @@ class TcpSocket {
   std::optional<NetError> error_{};
 };
 
-// Takes connections from clients.
+// Takes connections from clients. Keep calling accept(): connections left waiting hold receive buffers, which are few.
 class TcpListener {
  public:
   TcpListener() noexcept = default;
