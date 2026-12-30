@@ -43,7 +43,6 @@ def main() -> None:
         parser.error("provide a serial port (e.g. /dev/ttyACM0), or pass --attach")
 
     log.heading("monitor", f"{port_path} @ {args.baud}")
-    log.note(log.dim("ctrl-t q quits tio"))
     monitor.launch_monitor(port_path, args.baud)
 
 
