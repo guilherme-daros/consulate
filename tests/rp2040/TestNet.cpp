@@ -7,16 +7,23 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "rp2040/net/Net.hpp"
+#include "rp2040/net/Sockets.hpp"
 
 namespace {
 
 using Bytes = std::vector<std::uint8_t>;
 using rp2040::net::Ipv4Address;
 using rp2040::net::Net;
+using rp2040::net::NetError;
+using rp2040::net::TcpSocket;
+using rp2040::net::UdpSocket;
 using rp2040::wifi::Cyw43;
 using rp2040::wifi::Cyw43Error;
 using rp2040::wifi::JoinStatus;
@@ -25,6 +32,7 @@ constexpr auto kMac = std::array<std::uint8_t, 6>{0x28, 0xcd, 0xc1, 0x01, 0x02, 
 constexpr auto kRouterMac = std::array<std::uint8_t, 6>{0x02, 0x00, 0x00, 0x00, 0x00, 0x01};
 constexpr auto kAddress = std::array<std::uint8_t, 4>{192, 168, 7, 42};
 constexpr auto kRouter = std::array<std::uint8_t, 4>{192, 168, 7, 1};
+constexpr auto kDns = std::array<std::uint8_t, 4>{9, 9, 9, 9};
 
 std::uint32_t g_now_ms = 1000u;
 bool g_radio_on = false;
@@ -55,13 +63,14 @@ void store(std::span<std::uint8_t> at, std::uint16_t value) {
   at[1] = static_cast<std::uint8_t>(value);
 }
 
-// An Ethernet frame from the router.
-Bytes ip_frame(std::uint8_t protocol, std::span<const std::uint8_t> payload) {
+// An Ethernet frame from the router, or one that it passes on.
+Bytes ip_frame(std::uint8_t protocol, std::span<const std::uint8_t> payload,
+               std::span<const std::uint8_t> source = kRouter) {
   auto frame = Bytes{};
   put(frame, kMac);
   put(frame, kRouterMac);
   put(frame, {0x08, 0x00, 0x45, 0, 0, 0, 0, 0, 0, 0, 64, protocol, 0, 0});
-  put(frame, kRouter);
+  put(frame, source);
   put(frame, kAddress);
   store(std::span{frame}.subspan(16u), static_cast<std::uint16_t>(20u + payload.size()));
   store(std::span{frame}.subspan(24u), checksum(std::span{frame}.subspan(14u, 20u)));
@@ -132,13 +141,146 @@ Bytes arp_request() {
   return frame;
 }
 
+[[nodiscard]] std::uint32_t load(const Bytes& frame, std::size_t at, std::size_t size) {
+  auto value = std::uint32_t{0u};
+  for (auto i = std::size_t{0u}; i < size; ++i) {
+    value = value << 8u | frame.at(at + i);
+  }
+  return value;
+}
+
+Bytes udp_frame(std::uint16_t from, std::uint16_t to, std::span<const std::uint8_t> payload,
+                std::span<const std::uint8_t> source = kRouter) {
+  auto udp = Bytes(8u);  // no checksum
+  store(udp, from);
+  store(std::span{udp}.subspan(2u), to);
+  store(std::span{udp}.subspan(4u), static_cast<std::uint16_t>(8u + payload.size()));
+  put(udp, payload);
+  return ip_frame(17u, udp, source);
+}
+
+std::span<const std::byte> as_bytes(std::string_view text) { return std::as_bytes(std::span{text}); }
+std::span<const std::uint8_t> as_octets(std::string_view text) {
+  return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
+}
+
+std::string read_all(TcpSocket& socket, std::size_t step) {
+  auto out = std::string{};
+  auto buffer = std::vector<std::byte>(step);
+  while (const auto size = socket.read(buffer)) {
+    out.append(reinterpret_cast<const char*>(buffer.data()), size);
+  }
+  return out;
+}
+
+// The other end of a TCP connection, on the router.
+class Server {
+ public:
+  static constexpr auto kFin = std::uint8_t{0x01};
+  static constexpr auto kSyn = std::uint8_t{0x02};
+  static constexpr auto kRst = std::uint8_t{0x04};
+  static constexpr auto kAck = std::uint8_t{0x10};
+  static constexpr auto kPort = std::uint16_t{80u};
+
+  // Takes what the board has sent since the last time.
+  void take() {
+    for (const auto& frame : g_sent) {
+      if (frame[23] != 6u) {
+        continue;
+      }
+      port_ = static_cast<std::uint16_t>(load(frame, 34u, 2u));
+      flags = frame[47];
+      const auto start = 34u + std::size_t{frame[46]} / 16u * 4u;
+      const auto end = 14u + load(frame, 16u, 2u);
+      const auto sequence = load(frame, 38u, 4u);
+      window = load(frame, 48u, 2u);
+      if ((flags & kSyn) != 0u) {
+        next_ = sequence + 1u;
+      } else if (sequence == next_) {
+        text.append(frame.begin() + static_cast<std::ptrdiff_t>(start),
+                    frame.begin() + static_cast<std::ptrdiff_t>(end));
+        next_ += static_cast<std::uint32_t>(end - start) + ((flags & kFin) != 0u ? 1u : 0u);
+      }
+    }
+    g_sent.clear();
+  }
+
+  void send(std::uint8_t with, std::string_view data = {}) {
+    auto tcp = Bytes(20u);
+    store(tcp, kPort);
+    store(std::span{tcp}.subspan(2u), port_);
+    store32(std::span{tcp}.subspan(4u), sequence_);
+    store32(std::span{tcp}.subspan(8u), next_);
+    tcp[12] = 0x50u;
+    tcp[13] = with;
+    store(std::span{tcp}.subspan(14u), 8000u);
+    put(tcp, as_octets(data));
+    auto whole = Bytes{};  // with the addresses, for the checksum
+    put(whole, kRouter);
+    put(whole, kAddress);
+    put(whole, {0, 6, static_cast<int>(tcp.size() >> 8u), static_cast<int>(tcp.size() & 0xffu)});
+    put(whole, tcp);
+    store(std::span{tcp}.subspan(16u), checksum(whole));
+    g_receiver(ip_frame(6u, tcp));
+    sequence_ += static_cast<std::uint32_t>(data.size()) + ((with & (kSyn | kFin)) != 0u ? 1u : 0u);
+  }
+
+  std::string text;  // from the board
+  std::uint8_t flags{0u};
+  std::uint32_t window{0u};
+
+ private:
+  static void store32(std::span<std::uint8_t> at, std::uint32_t value) {
+    store(at, static_cast<std::uint16_t>(value >> 16u));
+    store(at.subspan(2u), static_cast<std::uint16_t>(value));
+  }
+
+  std::uint32_t sequence_{5000u};
+  std::uint32_t next_{0u};
+  std::uint16_t port_{0u};
+};
+
+void connect(TcpSocket& socket, Server& server) {
+  ASSERT_TRUE(socket.connect({kRouter}, Server::kPort));
+  EXPECT_EQ(socket.state(), TcpSocket::State::Connecting);
+  run(10u, false);
+  server.take();
+  ASSERT_EQ(server.flags, Server::kSyn);
+  server.send(Server::kSyn | Server::kAck);
+  run(10u, false);
+  ASSERT_TRUE(socket.connected());
+}
+
+// The answer to a DNS query: an address, or that there is no such name.
+Bytes dns_reply(const Bytes& query, std::optional<std::array<std::uint8_t, 4>> address) {
+  const auto question = std::span{query}.subspan(42u);
+  auto reply = Bytes{};
+  put(reply, question.first(2u));
+  put(reply, {0x81, address ? 0x80 : 0x83, 0, 1, 0, address ? 1 : 0, 0, 0, 0, 0});
+  put(reply, question.subspan(12u));
+  if (address) {
+    put(reply, {0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4});
+    put(reply, *address);
+  }
+  return udp_frame(53u, static_cast<std::uint16_t>(load(query, 34u, 2u)), reply, kDns);
+}
+
+[[nodiscard]] std::optional<Bytes> dns_query() {
+  for (const auto& frame : g_sent) {
+    if (frame[23] == 17u && load(frame, 36u, 2u) == 53u) {
+      return frame;
+    }
+  }
+  return std::nullopt;
+}
+
 class Rp2040NetTest : public testing::Test {
  protected:
   void SetUp() override {
     g_radio_on = true;
     ASSERT_TRUE(Net::start("consulate"));
     g_status = JoinStatus::Idle;
-    run(10u, false);
+    run(600'000u, false);  // lwIP lives on between tests: let it give up on what the last one left
     g_sent.clear();
   }
 
@@ -155,7 +297,11 @@ class Rp2040NetTest : public testing::Test {
 }  // namespace
 
 extern "C" std::uint32_t sys_now(void) { return g_now_ms; }
-extern "C" unsigned int consulate_lwip_rand(void) { return 0x12345678u; }
+extern "C" unsigned int consulate_lwip_rand(void) {
+  static auto value = 1u;  // the same every time, but never constant: lwIP tries until it hits a free port
+  value = value * 1'103'515'245u + 12'345u;
+  return value >> 8u;
+}
 
 namespace rp2040::wifi {
 bool Cyw43::started() noexcept { return g_radio_on; }
@@ -253,4 +399,216 @@ TEST_F(Rp2040NetTest, NonsenseIsIgnored) {
   run(10u, false);
   ASSERT_EQ(g_sent.size(), 1u);
   EXPECT_EQ(g_sent[0].size(), 14u + 20u + 8u + 56u);  // the answer to the ping
+}
+
+TEST_F(Rp2040NetTest, TcpSendsAndReceivesUntilTheServerIsDone) {
+  join();
+  auto server = Server{};
+  auto socket = TcpSocket{};
+  connect(socket, server);
+  EXPECT_EQ(socket.write(as_bytes("GET /")), 5u);
+  socket.flush();
+  run(10u, false);
+  server.take();
+  EXPECT_EQ(server.text, "GET /");
+
+  server.send(Server::kAck, "Hello, ");
+  server.send(Server::kAck, "world");
+  server.send(Server::kAck | Server::kFin);
+  run(10u, false);
+  EXPECT_FALSE(socket.finished());  // not before it has been read
+  EXPECT_EQ(socket.read_byte(), std::uint8_t{'H'});
+  EXPECT_EQ(read_all(socket, 3u), "ello, world");
+  EXPECT_TRUE(socket.finished());
+  EXPECT_FALSE(socket.error());
+  socket.close();
+  run(10u, false);
+  server.take();
+  EXPECT_NE(server.flags & Server::kFin, 0);
+  server.send(Server::kAck);
+  EXPECT_EQ(socket.state(), TcpSocket::State::Closed);
+}
+
+TEST_F(Rp2040NetTest, TcpHoldsTheServerBackUntilTheDataIsRead) {
+  join();
+  auto server = Server{};
+  auto socket = TcpSocket{};
+  connect(socket, server);
+  const auto full = server.window;
+  const auto block = std::string(1000u, 'x');
+  for (auto i = 0; i < 4; ++i) {
+    server.send(Server::kAck, block);
+    run(300u, false);
+  }
+  server.take();
+  EXPECT_EQ(server.window, full - 4000u);
+  EXPECT_EQ(read_all(socket, 256u).size(), 4000u);
+  run(300u, false);
+  server.take();
+  EXPECT_GT(server.window, full - 1460u);  // lwIP does not announce less than a quarter
+}
+
+TEST_F(Rp2040NetTest, TcpTakesOnlyWhatFits) {
+  join();
+  auto server = Server{};
+  auto socket = TcpSocket{};
+  EXPECT_EQ(socket.write(as_bytes("early")), 0u);
+  connect(socket, server);
+  const auto much = std::string(20000u, 'y');
+  const auto taken = socket.write(as_bytes(much));
+  EXPECT_GT(taken, 1000u);
+  EXPECT_LT(taken, much.size());
+  socket.flush();
+  for (auto i = 0; i < 40 && server.text.size() < taken; ++i) {
+    run(10u, false);
+    server.take();
+    server.send(Server::kAck);
+  }
+  EXPECT_EQ(server.text.size(), taken);
+  run(10u, false);
+  EXPECT_GT(socket.write(as_bytes(much)), 1000u);
+}
+
+TEST_F(Rp2040NetTest, TcpSaysWhyItFailed) {
+  join();
+  auto server = Server{};
+  auto socket = TcpSocket{};
+  ASSERT_TRUE(socket.connect({kRouter}, Server::kPort));
+  EXPECT_EQ(socket.connect({kRouter}, Server::kPort).error(), NetError::Busy);
+  run(10u, false);
+  server.take();
+  server.send(Server::kRst | Server::kAck);
+  run(10u, false);
+  EXPECT_EQ(socket.state(), TcpSocket::State::Closed);
+  EXPECT_EQ(socket.error(), NetError::Refused);
+
+  auto second = Server{};
+  connect(socket, second);  // the same socket again
+  EXPECT_FALSE(socket.error());
+  second.send(Server::kAck, "last words");
+  second.send(Server::kRst | Server::kAck);
+  run(10u, false);
+  EXPECT_EQ(socket.error(), NetError::Lost);
+  EXPECT_FALSE(socket.finished());
+  EXPECT_EQ(read_all(socket, 64u), "last words");
+  EXPECT_TRUE(socket.finished());
+
+  ASSERT_TRUE(socket.connect({kRouter}, Server::kPort));
+  run(120'000u, false);  // nobody answers
+  EXPECT_EQ(socket.error(), NetError::NoAnswer);
+}
+
+TEST_F(Rp2040NetTest, AbortFreesTheConnectionOfAServerThatIsGone) {
+  join();
+  for (auto i = 0; i < 20; ++i) {  // lwIP has five
+    auto server = Server{};
+    auto socket = TcpSocket{};
+    connect(socket, server);
+    EXPECT_GT(socket.write(as_bytes(std::string(2000u, 'z'))), 0u);
+    socket.flush();
+    run(10u, false);
+    g_sent.clear();
+    socket.abort();
+    server.take();
+    EXPECT_NE(server.flags & Server::kRst, 0);
+    EXPECT_EQ(socket.state(), TcpSocket::State::Closed);
+  }
+}
+
+TEST_F(Rp2040NetTest, ALostConnectionIsNoticed) {
+  join();
+  auto server = Server{};
+  auto socket = TcpSocket{};
+  connect(socket, server);
+  socket.write(as_bytes("anyone?"));
+  socket.flush();
+  run(300'000u, false);
+  EXPECT_EQ(socket.error(), NetError::Lost);
+}
+
+TEST_F(Rp2040NetTest, SocketsAreGivenBack) {
+  join();
+  for (auto i = 0; i < 50; ++i) {
+    auto server = Server{};
+    auto socket = TcpSocket{};
+    connect(socket, server);
+    server.send(Server::kAck, "never read");
+    run(10u, false);
+    auto udp = UdpSocket{};
+    ASSERT_TRUE(udp.open(7000u));
+    g_receiver(udp_frame(1u, 7000u, as_octets("never read")));
+    run(10u, false);
+    g_sent.clear();
+  }
+}
+
+TEST_F(Rp2040NetTest, UdpSendsAndReceives) {
+  join();
+  auto socket = UdpSocket{};
+  EXPECT_EQ(socket.send({kRouter}, 123u, as_bytes("x")).error(), NetError::NotReady);
+  ASSERT_TRUE(socket.open(7000u));
+  auto other = UdpSocket{};
+  EXPECT_EQ(other.open(7000u).error(), NetError::Busy);
+  ASSERT_TRUE(socket.send({kRouter}, 123u, as_bytes("ping")));
+  ASSERT_EQ(g_sent.size(), 1u);
+  EXPECT_EQ(load(g_sent[0], 34u, 2u), 7000u);
+  EXPECT_EQ(load(g_sent[0], 36u, 2u), 123u);
+  EXPECT_TRUE(std::ranges::equal(std::span{g_sent[0]}.subspan(42u), as_octets("ping")));
+
+  auto buffer = std::array<std::byte, 4>{};
+  EXPECT_FALSE(socket.receive(buffer));
+  for (const auto* text : {"one", "two and more", "3", "4", "one too many"}) {
+    g_receiver(udp_frame(123u, 7000u, as_octets(text)));
+  }
+  run(10u, false);
+  const auto first = socket.receive(buffer);
+  ASSERT_TRUE(first);
+  EXPECT_EQ(first->address, (Ipv4Address{kRouter}));
+  EXPECT_EQ(first->port, 123u);
+  EXPECT_EQ(first->size, 3u);
+  EXPECT_EQ(socket.receive(buffer)->size, 12u);  // cut off
+  EXPECT_EQ(buffer[3], std::byte{' '});
+  EXPECT_TRUE(socket.receive(buffer));
+  EXPECT_TRUE(socket.receive(buffer));
+  EXPECT_FALSE(socket.receive(buffer));
+}
+
+TEST_F(Rp2040NetTest, LooksNamesUp) {
+  EXPECT_EQ(Net::start_lookup("example.com").error(), NetError::NotReady);
+  join();
+  EXPECT_EQ(Net::start_lookup("").error(), NetError::InvalidArg);
+  ASSERT_TRUE(Net::start_lookup("10.1.2.3"));
+  EXPECT_EQ(Net::lookup_result().value().value(), (Ipv4Address{{10, 1, 2, 3}}));
+
+  ASSERT_TRUE(Net::start_lookup("example.com"));
+  EXPECT_FALSE(Net::lookup_result());
+  run(10u, false);
+  auto query = dns_query();
+  ASSERT_TRUE(query);
+  g_receiver(dns_reply(*query, std::array<std::uint8_t, 4>{93, 184, 1, 2}));
+  run(10u, false);
+  EXPECT_EQ(Net::lookup_result().value().value(), (Ipv4Address{{93, 184, 1, 2}}));
+
+  g_sent.clear();
+  ASSERT_TRUE(Net::start_lookup("nowhere.example"));
+  run(10u, false);
+  query = dns_query();
+  ASSERT_TRUE(query);
+  g_receiver(dns_reply(*query, std::nullopt));
+  run(10u, false);
+  EXPECT_EQ(Net::lookup_result().value().error(), NetError::NotFound);
+}
+
+TEST_F(Rp2040NetTest, ALateAnswerIsNotTakenForTheNextLookup) {
+  join();
+  ASSERT_TRUE(Net::start_lookup("first.example"));
+  run(10u, false);
+  const auto query = dns_query();
+  ASSERT_TRUE(query);
+  ASSERT_TRUE(Net::start_lookup("second.example"));
+  g_receiver(dns_reply(*query, kRouter));
+  run(10u, false);
+  EXPECT_FALSE(Net::lookup_result());
+  run(60'000u, false);
+  EXPECT_EQ(Net::lookup_result().value().error(), NetError::NotFound);
 }

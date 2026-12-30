@@ -5,11 +5,12 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
+#include <string_view>
 
 #include "rp2040/wifi/Cyw43.hpp"
 
 // IPv4 over the Pico W's wireless chip, by the upstream lwIP (libs/rp2040/net/). Link rp2040_net to use it. It gets an
-// address by DHCP and answers pings; there are no sockets yet, but a program can use lwIP's own raw API.
+// address by DHCP, answers pings and looks names up. net/Sockets.hpp has TCP and UDP.
 //
 //   Cyw43::start(); Cyw43::enable_station(); Net::start("my-pico");
 //   while (true) {
@@ -41,6 +42,39 @@ struct NetCounters {
   std::uint32_t dropped{0u};  // received with no room for them, or not taken by the chip
 };
 
+enum class NetError : std::uint8_t {
+  NotReady,  // no address yet
+  InvalidArg,
+  Busy,  // the socket is in use, or so is the port
+  NoMemory,
+  NotFound,  // no such name, or no answer about it
+  Refused,   // nobody listens there
+  NoAnswer,
+  Lost,  // the other side ended the connection abruptly, or stopped answering
+};
+
+[[nodiscard]] constexpr const char* name(NetError error) noexcept {
+  switch (error) {
+    case NetError::NotReady:
+      return "no address yet";
+    case NetError::InvalidArg:
+      return "invalid argument";
+    case NetError::Busy:
+      return "busy";
+    case NetError::NoMemory:
+      return "out of memory";
+    case NetError::NotFound:
+      return "name not found";
+    case NetError::Refused:
+      return "connection refused";
+    case NetError::NoAnswer:
+      return "no answer";
+    case NetError::Lost:
+      return "connection lost";
+  }
+  return "unknown";
+}
+
 struct Net {
   // Once, after Cyw43::enable_station(); does nothing after that. `hostname` is what the network's router shows. It
   // must end in a zero and outlive the program.
@@ -51,6 +85,12 @@ struct Net {
 
   // Nothing until the network has given an address, and again once it is left.
   [[nodiscard]] static std::optional<Ipv4Config> config() noexcept;
+
+  // Looks up the address of a name, up to 255 characters; one like "192.168.0.1" is its own answer. There is one lookup
+  // at a time: another one takes its place.
+  [[nodiscard]] static std::expected<void, NetError> start_lookup(std::string_view name) noexcept;
+  // Nothing while it runs, which takes up to some 15 seconds if no server answers.
+  [[nodiscard]] static std::optional<std::expected<Ipv4Address, NetError>> lookup_result() noexcept;
 
   [[nodiscard]] static NetCounters counters() noexcept;
 };

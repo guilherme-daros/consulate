@@ -15,6 +15,7 @@
 #define MEM_SIZE (8 * 1024)  // what is sent
 #define PBUF_POOL_SIZE 12    // received frames, of 1.5 KB each
 #define MEMP_NUM_TCP_SEG 32
+#define MEMP_NUM_UDP_PCB 6  // DHCP and DNS take two
 
 #define LWIP_IPV4 1
 #define LWIP_IPV6 0
@@ -32,6 +33,8 @@
 #define TCP_WND (4 * TCP_MSS)
 #define TCP_SND_BUF (4 * TCP_MSS)
 #define TCP_SND_QUEUELEN 16
+// How often a packet is sent again before the connection counts as lost: a few minutes, instead of about ten.
+#define TCP_MAXRTX 6
 
 #define LWIP_CHKSUM_ALGORITHM 3
 #define LWIP_STATS 0

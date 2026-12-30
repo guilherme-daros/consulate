@@ -106,7 +106,7 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 # For a Pico W, whose LED is on the wireless chip: fetches cyw43-driver, which has its own licence (see libs/rp2040/README.md)
 ./scripts/build --baremetal --board pico_w --target BlinkDemoBareMetal
 ./scripts/build --baremetal --board pico_w --target WifiScanDemoBareMetal   # lists the networks nearby over USB
-./scripts/build --baremetal --board pico_w --target WifiStationDemoBareMetal   # joins one and answers pings
+./scripts/build --baremetal --board pico_w --target WifiStationDemoBareMetal   # joins one, answers pings, fetches a page
 
 # Cross-compile pico-sdk comparison demos (*DemoPicoSdk.uf2)
 ./scripts/build --picosdk
