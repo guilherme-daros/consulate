@@ -31,7 +31,7 @@ inline constexpr unsigned kLedWlGpio = 0u;
 inline constexpr unsigned kSupplyPwmWlGpio = 1u;  // high: less ripple on 3V3 at light loads, and less efficient
 inline constexpr unsigned kVbusSenseWlGpio = 2u;  // high: powered from USB
 
-// Needs rp2040_cyw43. init() starts the wireless chip, and blocks while it loads the firmware.
+// Needs rp2040_cyw43 or rp2040_cyw43_bt. init() starts the wireless chip, and blocks while it loads the firmware.
 using OnboardLed = drivers::Led<wifi::Cyw43GpioPin<kLedWlGpio>, drivers::LedPolarity::ActiveHigh>;
 
 // To list in a pin check: the GPIOs that the LED needs, which are those of the whole wireless chip.

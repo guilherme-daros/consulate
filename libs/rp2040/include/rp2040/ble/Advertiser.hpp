@@ -14,7 +14,7 @@
 // Bluetooth LE advertising over HCI: a beacon that others can find and read, and that accepts no connections.
 //
 //   auto advertiser = Advertiser{};
-//   advertiser.start(address, data.bytes(), timer.now_us());
+//   advertiser.start(address, data.bytes());
 //   while (true) {
 //     advertiser.update(timer.now_us());
 //     Cyw43::poll();
@@ -110,14 +110,14 @@ class Advertiser {
   static constexpr std::uint16_t kInterval = 800u;  // of 0.625 ms: twice a second
 
   // Sets the controller up and advertises `data`; update() does the work. `address` becomes the public address.
-  void start(const Address& address, std::span<const std::uint8_t> data, std::uint64_t now_us) noexcept {
+  void start(const Address& address, std::span<const std::uint8_t> data) noexcept {
     address_ = address;
     store(data);
     state_ = State::Starting;
     step_ = 0u;
     data_changed_ = false;
     waiting_ = 0u;
-    deadline_us_ = now_us + kAnswerTimeoutUs;
+    busy_ = false;
   }
 
   // Replaces what is advertised. It takes effect in a moment, without a gap in the advertising.
@@ -161,12 +161,12 @@ class Advertiser {
   void send_step(std::uint64_t now_us) noexcept {
     switch (step_) {
       case 0u:
-        command(kReset, {}, now_us);
+        static_cast<void>(command(kReset, {}, now_us));
         break;
       case 1u: {
         auto reversed = address_;
         std::ranges::reverse(reversed);
-        command(kSetAddress, reversed, now_us);
+        static_cast<void>(command(kSetAddress, reversed, now_us));
         break;
       }
       case 2u: {
@@ -175,7 +175,7 @@ class Advertiser {
         const auto high = static_cast<std::uint8_t>(kInterval >> 8u);
         const auto parameters =
             std::array<std::uint8_t, 15>{low, high, low, high, 0x03u, 0, 0, 0, 0, 0, 0, 0, 0, 0x07u, 0};
-        command(kSetParameters, parameters, now_us);
+        static_cast<void>(command(kSetParameters, parameters, now_us));
         break;
       }
       case 3u:
@@ -183,7 +183,7 @@ class Advertiser {
         send_data(now_us);
         break;
       default:
-        command(kSetEnable, std::array{std::uint8_t{1u}}, now_us);
+        static_cast<void>(command(kSetEnable, std::array{std::uint8_t{1u}}, now_us));
         break;
     }
   }
@@ -191,21 +191,36 @@ class Advertiser {
   void send_data(std::uint64_t now_us) noexcept {
     auto parameters = std::array<std::uint8_t, 1u + AdvertisingData::kCapacity>{};
     parameters[0] = static_cast<std::uint8_t>(size_);
-    std::ranges::copy(data_, parameters.begin() + 1);
-    command(kSetData, parameters, now_us);
+    std::ranges::copy(std::span{data_}.first(size_), parameters.begin() + 1);  // the rest stays zero
+    if (!command(kSetData, parameters, now_us)) {
+      data_changed_ = true;
+    }
   }
 
-  void command(std::uint16_t opcode, std::span<const std::uint8_t> parameters, std::uint64_t now_us) noexcept {
+  // False if the controller has not taken what was sent before: update() then tries again, for as long as it would wait
+  // for an answer.
+  bool command(std::uint16_t opcode, std::span<const std::uint8_t> parameters, std::uint64_t now_us) noexcept {
     auto packet = std::array<std::uint8_t, 3u + 1u + AdvertisingData::kCapacity>{
         static_cast<std::uint8_t>(opcode), static_cast<std::uint8_t>(opcode >> 8u),
         static_cast<std::uint8_t>(parameters.size())};
     std::ranges::copy(parameters, packet.begin() + 3);
-    if (!Hci::send(wifi::HciPacket::Command, std::span{packet}.first(3u + parameters.size()))) {
-      fail(AdvertiserError::Transport);
-      return;
+    if (const auto sent = Hci::send(wifi::HciPacket::Command, std::span{packet}.first(3u + parameters.size())); !sent) {
+      if (sent.error() != wifi::Cyw43Error::Busy) {
+        fail(AdvertiserError::Transport);
+        return true;
+      }
+      if (!busy_) {
+        busy_ = true;
+        deadline_us_ = now_us + kAnswerTimeoutUs;
+      } else if (now_us >= deadline_us_) {
+        fail(AdvertiserError::Transport);
+      }
+      return false;
     }
+    busy_ = false;
     waiting_ = opcode;
     deadline_us_ = now_us + kAnswerTimeoutUs;
+    return true;
   }
 
   void read_events() noexcept {
@@ -263,6 +278,7 @@ class Advertiser {
   std::uint16_t waiting_{0u};  // the command that has no answer yet
   unsigned step_{0u};
   bool data_changed_{false};
+  bool busy_{false};  // a command waits to be sent
   State state_{State::Off};
   AdvertiserError error_{AdvertiserError::Transport};
 };

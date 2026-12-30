@@ -253,8 +253,8 @@ if(CONSULATE_BOARD STREQUAL "pico_w")
   endif()
 
   set(WIFI_DIR "${CONSULATE_ROOT}/libs/rp2040/wifi")
-  # rp2040_cyw43 is Wi-Fi alone. rp2040_cyw43_bt has Bluetooth too, with a chip firmware for both that is some 7 KB
-  # larger. A program links one of them.
+  # rp2040_cyw43 is Wi-Fi alone. rp2040_cyw43_bt has Bluetooth too, whose chip firmware takes some 14 KB
+  # more flash. A program links one of them.
   foreach(CYW43_LIB rp2040_cyw43 rp2040_cyw43_bt)
     add_library(${CYW43_LIB} STATIC
       "${CYW43_SOURCE_DIR}/src/cyw43_ctrl.c"
@@ -292,6 +292,9 @@ endfunction()
 # Defines <BaseName>DemoBareMetal -> output/<BaseName>DemoBareMetal.uf2.
 function(add_rp2040_demo BASE_NAME)
   cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY;FAULT_REPORT;BOARD_LED;NETWORK;BLUETOOTH" "BAREMETAL;PICOSDK;IMAGE_LIMIT;USB_LIB" "SOURCES;PICO_LIBS" ${ARGN})
+  if(DEMO_BLUETOOTH AND (DEMO_NETWORK OR DEMO_BOARD_LED))
+    message(FATAL_ERROR "add_rp2040_demo(${BASE_NAME}): BLUETOOTH has its own wireless library: no NETWORK or BOARD_LED")
+  endif()
   if(DEMO_USB_STDIO AND DEMO_USB_LIB)
     message(FATAL_ERROR "add_rp2040_demo(${BASE_NAME}): USB_STDIO and USB_LIB are mutually exclusive")
   endif()
@@ -372,6 +375,9 @@ endfunction()
 # scripts/flash picks the slot from the image's reset vector.
 function(add_rp2040_bootloaded_app BASE_NAME)
   cmake_parse_arguments(APP "USB_STDIO;FAULT_REPORT;BOARD_LED;NETWORK;BLUETOOTH" "USB_LIB" "SOURCES" ${ARGN})
+  if(APP_BLUETOOTH AND (APP_NETWORK OR APP_BOARD_LED))
+    message(FATAL_ERROR "add_rp2040_bootloaded_app(${BASE_NAME}): BLUETOOTH has its own wireless library: no NETWORK or BOARD_LED")
+  endif()
   if(APP_USB_STDIO AND APP_USB_LIB)
     message(FATAL_ERROR "add_rp2040_bootloaded_app(${BASE_NAME}): USB_STDIO and USB_LIB are mutually exclusive")
   endif()
