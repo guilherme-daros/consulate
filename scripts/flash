@@ -6,7 +6,10 @@
   flash --attach --wait --monitor output/ShellApp.rpimg     # WSL2: attach the Pico, flash, re-attach the app, open a monitor
   flash --attach --wait output/ShellApp.rpimg               # a running OtaApp answers instead of the bootloader: it is updated over USB
 
-A .uf2 goes to the BOOTSEL drive. A .bin or .rpimg goes over serial to whatever answers there: the bootloader
+  flash --swd build/baremetal/UartBootloaderDemoBareMetal.elf   # through a debug probe (OpenOCD), no BOOTSEL needed
+
+With --swd an .elf or .uf2 is written straight to flash, past the bootloader's slot table and signature check
+(scripts/internal/swd.py). Otherwise a .uf2 goes to the BOOTSEL drive. A .bin or .rpimg goes over serial to whatever answers there: the bootloader
 (libs/rp2040/include/rp2040/boot/UartBootProtocol.hpp) or, for a signed .rpimg, the OTA demo app (OtaReceiver.hpp), told
 apart by a probe; --via bootloader|ota skips the probe. Slot table commands (status, confirm, rollback) are `slot`.
 
@@ -26,6 +29,7 @@ import bootproto  # noqa: E402
 import monitor  # noqa: E402
 import ota  # noqa: E402
 import rpimg  # noqa: E402
+import swd  # noqa: E402
 import uf2  # noqa: E402
 import ui  # noqa: E402
 import wsl_usb  # noqa: E402
@@ -53,9 +57,16 @@ def bootloader_only_options(args: argparse.Namespace) -> list[str]:
                                      ("--no-activate", args.no_activate), ("--force", args.force)) if given]
 
 
+def swd_refused_options(args: argparse.Namespace) -> list[str]:
+    """The options that mean nothing when flash is written over SWD: refused, so none is silently ignored."""
+    others = [("--via", args.via != "auto"), ("--trial", args.trial), ("--no-trial", args.no_trial),
+              ("--monitor", args.monitor), ("--monitor-uart", args.monitor_uart), ("--drive", args.drive)]
+    return bootloader_only_options(args) + [flag for flag, given in others if given]
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Flash a .uf2 (BOOTSEL drive), or a .bin / .rpimg (over serial, through the bootloader or an OtaApp).",
+        description="Flash an .elf / .uf2 over SWD (--swd), a .uf2 (BOOTSEL drive), or a .bin / .rpimg (over serial, through the bootloader or an OtaApp).",
         epilog="Slot table commands (status, confirm, rollback, activate) are in ./scripts/slot.",
     )
     parser.add_argument("paths", nargs="+", metavar="[port] file", help="the firmware file; a serial device (e.g. /dev/ttyACM0) "
@@ -78,6 +89,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--force", action="store_true",
                         help="Bootloader: overwrite the slot that is running. .uf2: flash a drive without INFO_UF2.TXT.")
     parser.add_argument("-d", "--drive", metavar="LETTER", help=".uf2: the Windows drive letter of the BOOTSEL drive (default: detect it).")
+    parser.add_argument("--swd", action="store_true",
+                        help="Write an .elf or .uf2 through a CMSIS-DAP debug probe with OpenOCD. With --attach, attaches the probe.")
+    parser.add_argument("--swd-speed", type=int, default=5000, metavar="KHZ", help="--swd: the SWD clock (default: 5000).")
     ui.add_arguments(parser)
     return parser
 
@@ -243,7 +257,17 @@ def main() -> None:
     if not path.is_file():
         raise ToolError(f"{path} does not exist", "build it with ./scripts/build --baremetal; the files are in output/")
     suffix = path.suffix.lower()
-    if suffix == ".uf2":
+    if args.swd:
+        if port_path:
+            parser.error("--swd goes through the debug probe: give no serial port")
+        if swd_refused_options(args):
+            parser.error(f"{', '.join(swd_refused_options(args))} cannot be used with --swd")
+        if suffix not in (".elf", ".uf2"):
+            parser.error(f"{path.name}: --swd takes an .elf or .uf2 (a .bin or .rpimg goes over serial)")
+        swd.flash(path, args)
+    elif suffix == ".elf":
+        parser.error(f"{path.name}: an .elf goes over SWD: add --swd")
+    elif suffix == ".uf2":
         if port_path or args.attach or args.monitor or args.monitor_uart:
             parser.error("a .uf2 goes to the BOOTSEL drive: no serial port, --attach or --monitor (use ./scripts/monitor afterwards)")
         try:
