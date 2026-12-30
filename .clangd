@@ -1,6 +1,6 @@
 # Default: host build (libs/, tests/)
 If:
-  PathExclude: .*(demo|libs/rp2040/(boot|runtime|usb))/.*
+  PathExclude: .*(demo|libs/rp2040/(boot|runtime|usb|wifi))/.*
 CompileFlags:
   CompilationDatabase: build/host
   Add:
@@ -43,7 +43,7 @@ CompileFlags:
 ---
 # Standalone bare-metal RP2040 demos & boot/runtime/usb (uses build/baremetal/ + ARM sysroot)
 If:
-  PathMatch: .*(demo|libs/rp2040/(boot|runtime|usb))/.*
+  PathMatch: .*(demo|libs/rp2040/(boot|runtime|usb|wifi))/.*
   PathExclude: .*demo/.*/PicoSdkMain\.cpp$
 CompileFlags:
   CompilationDatabase: build/baremetal

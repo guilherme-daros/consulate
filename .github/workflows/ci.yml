@@ -63,3 +63,7 @@ jobs:
 
       - name: Build standalone bare-metal demos
         run: ./scripts/build --baremetal
+
+      # Only what differs from the Pico: the programs that use the wireless chip.
+      - name: Build the Pico W demos
+        run: ./scripts/build --baremetal --board pico_w --target "BlinkDemoBareMetal WifiScanDemoBareMetal"

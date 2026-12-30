@@ -63,6 +63,17 @@ int memcmp(const void* lhs, const void* rhs, std::size_t n) {
   return 0;
 }
 
+int strncmp(const char* lhs, const char* rhs, std::size_t n) {
+  for (std::size_t i = 0; i < n; ++i) {
+    const auto a = static_cast<unsigned char>(lhs[i]);
+    const auto b = static_cast<unsigned char>(rhs[i]);
+    if (a != b || a == 0u) {
+      return static_cast<int>(a) - static_cast<int>(b);
+    }
+  }
+  return 0;
+}
+
 std::size_t strlen(const char* str) {
   std::size_t len = 0u;
   while (str[len] != '\0') {

@@ -66,8 +66,8 @@ All underlying register maps already exist in `libs/rp2040/include/rp2040/regs/s
 
 | `pico-examples` Category | Examples | What It Needs in Consulate |
 | --- | --- | --- |
-| `status_led`, `blink` (Pico W) | `status_blink`, `pico_w` onboard LED | `board/PicoW.hpp` + CYW43439 PIO gSPI bus (GP23/24/25/29) controlling `WL_GPIO0` |
-| `pico_w/wifi` | `wifi_scan`, `tcp_client`, `tcp_server`, `http_client`, `ntp_client`, `access_point`, `freertos` | Upstream `cyw43-driver` (over `hal::Pio` + `hal::Dma`) + `lwip` TCP/IP stack (and optional `mbedtls` for TLS) |
+| `status_led`, `blink` (Pico W) | `status_blink`, `pico_w` onboard LED | Implemented (`board/PicoW.hpp`, `hal::Gspi`, `wifi::Cyw43`, `demo/blink` built with `--board pico_w`), verified on a Pico W |
+| `pico_w/wifi` | `wifi_scan`, `tcp_client`, `tcp_server`, `http_client`, `ntp_client`, `access_point`, `freertos` | `wifi_scan` is implemented (`demo/wifi_scan`), verified on a Pico W. The others: joining a network + `lwip` TCP/IP stack (and optional `mbedtls` for TLS) |
 | `bluetooth` | `ble_temp_sensor`, `ble_doorbell`, `ble_pointer`, `ble_wifi_provisioner`, `btstack_examples` | Upstream `cyw43-driver` HCI transport + `btstack` |
 
 ---

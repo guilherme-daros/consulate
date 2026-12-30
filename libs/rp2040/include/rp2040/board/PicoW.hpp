@@ -1,0 +1,44 @@
+#ifndef CONSULATE_RP2040_BOARD_PICO_W_HPP
+#define CONSULATE_RP2040_BOARD_PICO_W_HPP
+
+#include "drivers/Led.hpp"
+#include "rp2040/board/Pico.hpp"
+#include "rp2040/hal/PinPlan.hpp"
+#include "rp2040/wifi/Cyw43.hpp"
+
+// Board-level definitions for the Raspberry Pi Pico W. The header has the same pins as the Pico's, so the ports are the
+// Pico's too. What differs is behind the header: GP23, GP24, GP25 and GP29 go to the CYW43439, and the LED, the supply
+// mode and the VBUS sense that the Pico has on such pins are on GPIOs of that chip.
+
+namespace rp2040::board::pico_w {
+
+using pico::kDefaultSysClockHz;
+using pico::kXoscHz;
+
+using pico::I2c0;
+using pico::I2c1;
+using pico::I2s0;
+using pico::I2s0MasterClock;
+using pico::Spi0;
+using pico::Spi0Slave;
+using pico::Spi1;
+using pico::Spi1Slave;
+using pico::Uart0;
+using pico::Uart1;
+
+// GPIOs of the CYW43439, not of the RP2040.
+inline constexpr unsigned kLedWlGpio = 0u;
+inline constexpr unsigned kSupplyPwmWlGpio = 1u;  // high: less ripple on 3V3 at light loads, and less efficient
+inline constexpr unsigned kVbusSenseWlGpio = 2u;  // high: powered from USB
+
+// Needs rp2040_cyw43. init() starts the wireless chip, and blocks while it loads the firmware.
+using OnboardLed = drivers::Led<wifi::Cyw43GpioPin<kLedWlGpio>, drivers::LedPolarity::ActiveHigh>;
+
+// To list in a pin check: the GPIOs that the LED needs, which are those of the whole wireless chip.
+using LedPin = wifi::Cyw43;
+
+static_assert(hal::pins_are_exclusive<LedPin, Uart0, Uart1, I2c0, I2c1, Spi0Slave, Spi1Slave, I2s0, I2s0MasterClock>());
+
+}  // namespace rp2040::board::pico_w
+
+#endif

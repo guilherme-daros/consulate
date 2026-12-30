@@ -27,6 +27,7 @@ if "--build" in sys.argv:
     print("[3/3] Linking CXX executable app")
 else:
     print("-- Configuring done")
+    print("args:", *sys.argv[1:])
 """
 
 FAKE_CTEST = """#!/usr/bin/env python3
@@ -82,6 +83,21 @@ class Build(unittest.TestCase):
         log = (self.work / "build" / "compile-host.log").read_text()
         self.assertIn("Building CXX object a.o", log)
         self.assertIn("unused variable", log)
+
+    def test_board_and_driver_checkouts_reach_the_bare_metal_configuration(self):
+        (self.work / "demo").mkdir()  # gets a link to the compile commands
+
+        def configured(*args):
+            result = self.run_build("--baremetal", *args)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return (self.work / "build" / "configure-baremetal.log").read_text()
+
+        self.assertRegex(configured(), r"-DCONSULATE_BOARD=pico\s")
+        log = configured("--board", "pico_w", "--cyw43-dir", "cyw43")
+        self.assertIn("-DCONSULATE_BOARD=pico_w", log)
+        self.assertIn(f"-DCYW43_DIR={self.work.resolve() / 'cyw43'}", log)
+        # The build folder remembers it, so going back must say so.
+        self.assertNotIn("pico_w", configured())
 
     def test_a_compile_failure_shows_the_cause_and_where_the_log_is(self):
         result = self.run_build("--tests", FAKE_FAIL="compile")
