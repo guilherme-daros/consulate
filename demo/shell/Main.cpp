@@ -1,13 +1,12 @@
 #include <cstdint>
+#include <optional>
 #include <string_view>
 
-#include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
 #include "consulate/shell/MemoryDump.hpp"
 #include "consulate/shell/Section.hpp"
 #include "consulate/shell/Shell.hpp"
 #include "consulate/time/Chrono.hpp"
-#include "consulate/time/Periodic.hpp"
 #include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/boot/AppSlot.hpp"
@@ -17,22 +16,46 @@
 #include "rp2040/hal/Pwm.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
+#include "rp2040/hal/Uart.hpp"
 #include "rp2040/hal/Watchdog.hpp"
 #include "rp2040/regs/types/Resets.hpp"
-#include "rp2040/usb/UsbSerial.hpp"
 
 using namespace consulate;
-using namespace std::chrono_literals;
+namespace {
+
+// The console: UART0 on GP0 (TX) / GP1 (RX), 115200 8N1, as the bootloader's.
+struct Console {
+  static constexpr std::string_view kLineEnding = "\r\n";
+
+  static rp2040::board::pico::Uart0& uart() noexcept {
+    static auto instance = rp2040::board::pico::Uart0{};
+    return instance;
+  }
+  static void write(std::string_view text) noexcept { uart().puts(text); }
+
+  // Bytes that arrived damaged are dropped.
+  static std::optional<std::uint8_t> read_byte() noexcept {
+    while (uart().is_readable()) {
+      const auto frame = uart().read_frame_blocking();
+      if (!frame.has_error()) {
+        return frame.data;
+      }
+    }
+    return std::nullopt;
+  }
+};
+
+}  // namespace
 
 struct consulate::io::DefaultSink {
-  using type = rp2040::usb::UsbSerial;
+  using type = Console;
 };
 
 struct consulate::io::DefaultSource {
-  using type = rp2040::usb::UsbSerial;
+  using type = Console;
 };
 
-// Standalone bare-metal RP2040 interactive shell over USB CDC (U-Boot style).
+// Standalone bare-metal RP2040 interactive shell over UART0 (U-Boot style).
 // Zero pico-sdk, zero newlib, zero printf, zero heap allocation.
 //
 //   - Line editing (arrows, Home/End, Ctrl-A/E/U/K/W/C), history (Up/Down) and Tab completion
@@ -42,7 +65,8 @@ struct consulate::io::DefaultSource {
 //         collected by the linker into flash
 //       * `shell::TupleRegistry`:    commands that capture state (the LED, the ADC), stored by value
 //
-// Connect with `./scripts/attach-serial --monitor` (or `tio /dev/ttyACM0`).
+// Connect a USB-serial adapter or debug probe to GP0 / GP1 and run `./scripts/monitor <its port>`. Press Enter for a
+// prompt if the program was already running.
 
 namespace {
 
@@ -72,8 +96,8 @@ int cmd_reset(shell::Args, io::OutputStream out) {
 
 // ---- Application slots (see rp2040/boot/SlotTable.hpp) ----
 //
-// The bootloader activates an update as a trial; this app confirms itself once a terminal has connected (so USB works),
-// or by hand with `slot confirm`. Booting it without ever opening a terminal therefore lets the bootloader roll back.
+// The bootloader activates an update as a trial; this app confirms itself once something is typed (so the console
+// works), or by hand with `slot confirm`. Booting it without ever typing therefore lets the bootloader roll back.
 
 constexpr std::string_view state_name(rp2040::boot::SlotState state) {
   using rp2040::boot::SlotState;
@@ -194,19 +218,18 @@ namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
 constexpr auto kInfo =
-    info::entries<info::Description<"Command shell over USB serial">, info::Pins<"LED", rp2040::board::pico::LedPin>>;
+    info::entries<info::Description<"Command shell over UART0">, info::Pins<"LED", rp2040::board::pico::LedPin>,
+                  info::Port<rp2040::board::pico::Uart0>>;
 
 int main() {
   auto led = rp2040::board::pico::OnboardLed{};
   led.init(/*initial_on=*/false);
-  auto timer = rp2040::hal::Timer{};
+  (void)Console::uart().init({.baudrate = 115200u, .rx_pull_up = true});
 
   auto resets = rp2040::hal::Resets{};
   resets.reset_unreset_block_blocking<rp2040::hal::ResetBlock::Adc>();
   auto adc = rp2040::hal::Adc{};
   adc.enable().set_temp_sensor_enabled(true);
-
-  auto usb = rp2040::usb::UsbSerial{};
 
   // ---- Commands that need the LED / ADC (captured by reference) ----
   auto board = shell::TupleRegistry{
@@ -269,62 +292,26 @@ int main() {
   auto sh = shell::Shell{board, section};
   sh.set_prompt("pico> ");
 
-  // A HardFault ends in a watchdog reboot (the FAULT_REPORT handler in rp2040/boot/FaultHandler.cpp); say so once a
-  // terminal is listening.
-  auto fault = rp2040::boot::take_fault(rp2040::boot::__fault_slot);
+  io::println();
+  io::println("Consulate RP2040 shell - type 'help' (Tab completes, Up/Down browse history)");
+  // A HardFault ends in a watchdog reboot (the FAULT_REPORT handler in rp2040/boot/FaultHandler.cpp); say so.
+  if (const auto fault = rp2040::boot::take_fault(rp2040::boot::__fault_slot); fault.has_value()) {
+    print_fault(*fault);
+  }
+  sh.print_prompt();
 
-  // Terminals (and tools such as ModemManager that probe new serial ports) often send noise just as they attach, and a
-  // previous session may have left a half-typed line behind. So for a moment after the link comes up the input is
-  // thrown away; only then does the banner and the first prompt appear.
-  constexpr auto kSettleTime = 300ms;
-  auto link = io::EdgeDetector{};
-  auto settle = time::Periodic{kSettleTime, timer.now_us()};
-  auto settling = false;
   auto confirm_checked = false;
-  auto waiting_blink = time::Periodic{500ms, timer.now_us()};
-
   while (true) {
-    usb.poll();
-    const auto connected = usb.connected();
-
-    if (link.update(connected) == io::Edge::Rising) {
-      settle = time::Periodic{kSettleTime, timer.now_us()};
-      settling = true;
-      sh.reset_line();
-    }
-    if (!connected) {
-      settling = false;
-    }
-
-    // Slow LED heartbeat while waiting for a terminal to connect.
-    if (!connected && waiting_blink.due(timer.now_us())) {
-      led.toggle();
-    }
-
-    if (settling) {
-      while (usb.read_byte().has_value()) {
-      }
-      if (settle.due(timer.now_us())) {
-        settling = false;
+    // Something was typed and understood, so the console works: that is this demo's idea of "healthy" after an update.
+    if (sh.poll() > 0u && !confirm_checked) {
+      confirm_checked = true;
+      if (const auto table = rp2040::boot::read_table();
+          table.has_value() && table->slots[table->active].state == rp2040::boot::SlotState::Trial &&
+          rp2040::boot::confirm()) {
         io::println();
-        io::println("Consulate RP2040 shell - type 'help' (Tab completes, Up/Down browse history)");
-        if (fault.has_value()) {
-          print_fault(*fault);
-          fault.reset();
-        }
-        // A terminal reached us, so USB works: that is this demo's idea of "healthy" after an update.
-        if (!confirm_checked) {
-          confirm_checked = true;
-          if (const auto table = rp2040::boot::read_table();
-              table.has_value() && table->slots[table->active].state == rp2040::boot::SlotState::Trial &&
-              rp2040::boot::confirm()) {
-            io::println("This update is confirmed (type 'slot status').");
-          }
-        }
+        io::println("This update is confirmed (type 'slot status').");
         sh.print_prompt();
       }
-    } else if (connected) {
-      sh.poll();
     }
   }
 }
