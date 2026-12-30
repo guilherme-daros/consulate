@@ -6,12 +6,14 @@
 #include "consulate/shell/MemoryDump.hpp"
 #include "consulate/shell/Section.hpp"
 #include "consulate/shell/Shell.hpp"
+#include "consulate/sync/RingBuffer.hpp"
 #include "consulate/time/Chrono.hpp"
 #include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/boot/AppSlot.hpp"
 #include "rp2040/boot/FaultReport.hpp"
 #include "rp2040/hal/Adc.hpp"
+#include "rp2040/hal/Nvic.hpp"
 #include "rp2040/hal/PinClaims.hpp"
 #include "rp2040/hal/Pwm.hpp"
 #include "rp2040/hal/Resets.hpp"
@@ -24,6 +26,10 @@ using namespace consulate;
 
 namespace {
 
+// What the UART has received and the shell has not read yet. The shell is busy while it writes, far longer than the
+// UART's 32-byte FIFO lasts, so an interrupt moves the input here. A paste longer than this can still lose its end.
+sync::RingBuffer<std::uint8_t, 2048> g_received;
+
 // The console: UART0 on GP0 (TX) / GP1 (RX), 115200 8N1, as the bootloader's.
 struct Console {
   static constexpr std::string_view kLineEnding = "\r\n";
@@ -34,15 +40,24 @@ struct Console {
   }
   static void write(std::string_view text) noexcept { uart().puts(text); }
 
-  // Bytes that arrived damaged are dropped.
-  static std::optional<std::uint8_t> read_byte() noexcept {
+  static std::optional<std::uint8_t> read_byte() noexcept { return g_received.try_pop(); }
+
+  // The interrupt handler. Bytes that arrived damaged are dropped, as is what no longer fits.
+  static void on_received() noexcept {
     while (uart().is_readable()) {
       const auto frame = uart().read_frame_blocking();
       if (!frame.has_error()) {
-        return frame.data;
+        (void)g_received.try_push(frame.data);
       }
     }
-    return std::nullopt;
+  }
+
+  // Raises the interrupt when the FIFO fills past an eighth, or when a few bytes have sat in it for a moment.
+  static void listen() noexcept {
+    auto nvic = rp2040::hal::Nvic{};
+    nvic.set_handler<rp2040::hal::Irq::Uart0>(on_received);
+    uart().set_irqs_enabled(/*rx_has_data=*/true, /*tx_needs_data=*/false);
+    nvic.enable<rp2040::hal::Irq::Uart0>();
   }
 };
 
@@ -227,6 +242,7 @@ int main() {
   auto led = rp2040::board::pico::OnboardLed{};
   led.init(/*initial_on=*/false);
   (void)Console::uart().init({.baudrate = 115200u, .rx_pull_up = true});
+  Console::listen();
 
   auto resets = rp2040::hal::Resets{};
   resets.reset_unreset_block_blocking<rp2040::hal::ResetBlock::Adc>();
