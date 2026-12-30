@@ -65,6 +65,8 @@ add_executable(consulate-rp2040-tests
   rp2040/TestPicoW.cpp
   rp2040/TestWifiScan.cpp
   rp2040/TestWifiStation.cpp
+  rp2040/TestBtBus.cpp
+  rp2040/TestBleAdvertiser.cpp
   rp2040/TestNvic.cpp
   rp2040/TestResets.cpp
   rp2040/TestClocks.cpp

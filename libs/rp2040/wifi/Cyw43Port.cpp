@@ -17,12 +17,20 @@
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/regs/types/Resets.hpp"
 #include "rp2040/wifi/Cyw43.hpp"
+#if CYW43_ENABLE_BLUETOOTH  // rp2040_cyw43_bt
+#include "rp2040/wifi/Bluetooth.hpp"
+#include "rp2040/wifi/BtBus.hpp"
+#endif
 
 extern "C" {
 #include "cyw43.h"
 #include "cyw43_country.h"
 #include "cyw43_internal.h"
 #include "cyw43_spi.h"
+#if CYW43_ENABLE_BLUETOOTH
+#include "cyw43_btbus.h"
+#include "cyw43_btfw_43439.h"
+#endif
 }
 
 namespace {
@@ -119,9 +127,78 @@ int write_reg(std::uint32_t fn, std::uint32_t reg, std::uint32_t value, std::uin
   }
 }
 
+#if CYW43_ENABLE_BLUETOOTH
+// The chip's address space for BtBus, over the driver's backplane access.
+struct Backplane {
+  cyw43_ll_t* ll = nullptr;
+
+  std::uint32_t read_reg(std::uint32_t address) noexcept { return cyw43_ll_read_backplane_reg(ll, address); }
+  void write_reg(std::uint32_t address, std::uint32_t value) noexcept {
+    cyw43_ll_write_backplane_reg(ll, address, value);
+  }
+  void read(std::uint32_t address, std::span<std::uint8_t> data) noexcept {
+    static_cast<void>(cyw43_ll_read_backplane_mem(ll, address, data.size(), data.data()));
+  }
+  void write(std::uint32_t address, std::span<const std::uint8_t> data) noexcept {
+    static_cast<void>(cyw43_ll_write_backplane_mem(ll, address, data.size(), data.data()));
+  }
+  void delay_ms(std::uint32_t ms) noexcept { cyw43_delay_ms(ms); }
+};
+
+using BtRings = rp2040::wifi::BtBus<Backplane>;
+static_assert(BtRings::kBlockSize == CYW43_BUS_MAX_BLOCK_SIZE);
+
+Backplane g_backplane;
+BtRings g_bt{g_backplane};
+
+[[nodiscard]] constexpr int to_cyw43(rp2040::wifi::BtBusError error) noexcept {
+  switch (error) {
+    case rp2040::wifi::BtBusError::Timeout:
+      return -CYW43_ETIMEDOUT;
+    case rp2040::wifi::BtBusError::TooLong:
+      return -CYW43_EINVAL;
+    case rp2040::wifi::BtBusError::QueueFull:
+      return -CYW43_EPERM;
+    default:
+      return -CYW43_EIO;
+  }
+}
+#endif
+
 }  // namespace
 
 extern "C" {
+
+#if CYW43_ENABLE_BLUETOOTH
+// --- Bluetooth: cyw43_btbus.h. Buffers have 4 bytes in front of the packet, the last of them its type. ---
+
+int cyw43_btbus_init(cyw43_ll_t* self) {
+  g_backplane.ll = self;
+  const auto result = g_bt.init({cyw43_btfw_43439, cyw43_btfw_43439_len});
+  return result ? 0 : to_cyw43(result.error());
+}
+
+int cyw43_btbus_write(std::uint8_t* buf, std::uint32_t size) {
+  const auto result = g_bt.send(buf[3], {buf + BtRings::kHeaderSize, size - BtRings::kHeaderSize});
+  return result ? 0 : to_cyw43(result.error());
+}
+
+int cyw43_btbus_read(std::uint8_t* buf, std::uint32_t max_size, std::uint32_t* size) {
+  *size = 0u;
+  const auto result = g_bt.receive({buf + BtRings::kHeaderSize, max_size - BtRings::kHeaderSize});
+  if (!result) {
+    return to_cyw43(result.error());
+  }
+  if (result->length != 0u) {
+    buf[3] = result->type;
+    *size = static_cast<std::uint32_t>(result->length + BtRings::kHeaderSize);
+  }
+  return 0;
+}
+
+// Called by cyw43_poll() when the chip reports something. Bluetooth::receive() asks by itself.
+void cyw43_bluetooth_hci_process(void) {}
+#endif
 
 // --- Bus: cyw43_spi.h ---
 
@@ -456,5 +533,59 @@ std::array<std::uint8_t, 6> Cyw43::mac_address() noexcept {
   std::memcpy(mac.data(), cyw43_state.mac, mac.size());
   return mac;
 }
+
+#if CYW43_ENABLE_BLUETOOTH
+std::expected<void, Cyw43Error> Bluetooth::start() noexcept {
+  if (const auto started = Cyw43::start(); !started) {
+    return started;
+  }
+  if (const auto result = cyw43_bluetooth_hci_init(); result != 0) {
+    return std::unexpected(to_error(result));
+  }
+  return {};
+}
+
+std::expected<void, Cyw43Error> Bluetooth::send(HciPacket type, std::span<const std::uint8_t> packet) noexcept {
+  if (!g_started || !cyw43_state.bt_loaded) {
+    return std::unexpected(Cyw43Error::NotStarted);
+  }
+  auto buffer = std::array<std::uint8_t, BtRings::kHeaderSize + 259u>{};  // the longest command
+  if (packet.size() > buffer.size() - BtRings::kHeaderSize) {
+    return std::unexpected(Cyw43Error::InvalidArg);
+  }
+  buffer[3] = static_cast<std::uint8_t>(type);
+  std::ranges::copy(packet, buffer.begin() + BtRings::kHeaderSize);
+  const auto result = cyw43_bluetooth_hci_write(buffer.data(), BtRings::kHeaderSize + packet.size());
+  if (result == -CYW43_EPERM) {
+    return std::unexpected(Cyw43Error::Busy);
+  }
+  if (result != 0) {
+    return std::unexpected(to_error(result));
+  }
+  return {};
+}
+
+// Through the driver, which wakes the chip's bus first.
+std::expected<Bluetooth::Received, Cyw43Error> Bluetooth::receive(std::span<std::uint8_t> buffer) noexcept {
+  if (!g_started || !cyw43_state.bt_loaded) {
+    return std::unexpected(Cyw43Error::NotStarted);
+  }
+  // The longest ACL packet the chip sends, and the driver's header. Static: the stack is small.
+  static auto packet = std::array<std::uint8_t, BtRings::kHeaderSize + 1028u>{};
+  auto size = std::uint32_t{0u};
+  if (const auto result = cyw43_bluetooth_hci_read(packet.data(), packet.size(), &size); result != 0) {
+    return std::unexpected(to_error(result));
+  }
+  if (size <= BtRings::kHeaderSize) {
+    return Received{};
+  }
+  const auto length = size - BtRings::kHeaderSize;
+  if (length > buffer.size()) {
+    return std::unexpected(Cyw43Error::InvalidArg);
+  }
+  std::copy_n(packet.begin() + BtRings::kHeaderSize, length, buffer.begin());
+  return Received{static_cast<HciPacket>(packet[3]), length};
+}
+#endif
 
 }  // namespace rp2040::wifi

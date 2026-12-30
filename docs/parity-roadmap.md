@@ -185,6 +185,7 @@ Brings full Wi-Fi and Bluetooth LE support to your **Pico W** board with the sam
   - Optionally link upstream `mbedtls` for HTTPS / TLS client demos.
 
 ### 5.4 Bluetooth LE (`BTstack`)
+> **Status:** started. `wifi::Bluetooth` loads the chip's Bluetooth firmware and carries HCI packets (`wifi/BtBus.hpp`, host-tested), and `ble::Advertiser` advertises over it: `demo/ble_beacon` is received by a PC on a Pico W, with the temperature in it. No BTstack yet, so no connections or GATT, and Wi-Fi and Bluetooth have not been run together.
 - **Covers:** `bluetooth/{ble_temp_sensor,ble_doorbell,ble_pointer,ble_wifi_provisioner,btstack_examples}`
 - **Implementation:**
   - Fetch upstream `bluekitchen/btstack` and wire its HCI transport to `cyw43-driver`'s Bluetooth HCI channel (shared over the same PIO gSPI bus).
