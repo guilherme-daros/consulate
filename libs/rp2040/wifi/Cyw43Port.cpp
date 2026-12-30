@@ -403,6 +403,16 @@ std::expected<void, Cyw43Error> Cyw43::join(std::string_view ssid, std::string_v
   return {};
 }
 
+std::expected<void, Cyw43Error> Cyw43::set_power_save(bool enabled) noexcept {
+  if (!g_started) {
+    return std::unexpected(Cyw43Error::NotStarted);
+  }
+  if (const auto result = cyw43_wifi_pm(&cyw43_state, enabled ? CYW43_DEFAULT_PM : CYW43_NONE_PM); result != 0) {
+    return std::unexpected(to_error(result));
+  }
+  return {};
+}
+
 void Cyw43::leave() noexcept {
   if (g_started) {
     g_joined = false;

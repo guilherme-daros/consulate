@@ -1,6 +1,7 @@
 #ifndef CONSULATE_RP2040_NET_SOCKETS_HPP
 #define CONSULATE_RP2040_NET_SOCKETS_HPP
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -14,8 +15,8 @@ struct pbuf;
 struct tcp_pcb;
 struct udp_pcb;
 
-// TCP connections to a server, and UDP, on lwIP. Nothing here waits: things happen while Net::poll() is called, from
-// the same loop.
+// TCP, as a client and as a server, and UDP, on lwIP. Nothing here waits: things happen while Net::poll() is called,
+// from the same loop.
 //
 //   auto socket = TcpSocket{};
 //   socket.connect(address, 80);
@@ -23,6 +24,10 @@ struct udp_pcb;
 //   socket.write(request);
 //   ... until socket.finished():
 //   const auto count = socket.read(buffer);
+//
+//   auto listener = TcpListener{};
+//   listener.listen(80);
+//   ... whenever listener.accept(socket): the socket is connected
 
 namespace rp2040::net {
 
@@ -56,15 +61,18 @@ class TcpSocket {
   }
 
   // Ends the connection once what is queued has been sent. If something has not been read, it ends at once instead.
-  // lwIP keeps one of its five connections busy until the server has agreed, for minutes if that is gone: use abort()
-  // when giving up on it.
+  // lwIP keeps one of its eight connections busy until the other side has agreed, for minutes if that is gone: use
+  // abort() when giving up on it.
   void close() noexcept;
   // Ends the connection at once and drops what is queued.
   void abort() noexcept;
 
  private:
+  friend class TcpListener;
   struct Callbacks;
 
+  void adopt(tcp_pcb* pcb) noexcept;
+  void take_over(TcpSocket& other) noexcept;
   void end(bool at_once) noexcept;
 
   tcp_pcb* pcb_{nullptr};
@@ -72,6 +80,32 @@ class TcpSocket {
   State state_{State::Closed};
   bool peer_closed_{false};
   std::optional<NetError> error_{};
+};
+
+// Takes connections from clients.
+class TcpListener {
+ public:
+  TcpListener() noexcept = default;
+  ~TcpListener() noexcept { close(); }
+  TcpListener(const TcpListener&) = delete;  // lwIP keeps its address
+  TcpListener& operator=(const TcpListener&) = delete;
+
+  // Needs an address the first time, and keeps listening when that changes.
+  [[nodiscard]] std::expected<void, NetError> listen(std::uint16_t port) noexcept;
+  [[nodiscard]] bool listening() const noexcept { return pcb_ != nullptr; }
+
+  // Hands a waiting connection to a closed socket; false if there is none, or the socket is in use. Two can wait, with
+  // what they have sent, and are not taken in any particular order. Further ones are turned away.
+  [[nodiscard]] bool accept(TcpSocket& socket) noexcept;
+
+  // Turns away those that wait. Accepted connections live on.
+  void close() noexcept;
+
+ private:
+  struct Callbacks;
+
+  tcp_pcb* pcb_{nullptr};
+  std::array<TcpSocket, 2> waiting_{};
 };
 
 struct Datagram {

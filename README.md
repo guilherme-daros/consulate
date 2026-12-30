@@ -107,7 +107,7 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 ./scripts/build --baremetal --board pico_w --target BlinkDemoBareMetal
 ./scripts/build --baremetal --board pico_w --target UartBootloaderDemoBareMetal   # status LED on GP16 (docs/slot-table.md)
 ./scripts/build --baremetal --board pico_w --target WifiScanDemoBareMetal   # lists the networks nearby over USB
-./scripts/build --baremetal --board pico_w --target WifiStationDemoBareMetal   # joins one, answers pings, fetches a page
+./scripts/build --baremetal --board pico_w --target WifiStationDemoBareMetal   # joins one, fetches a page, serves one for the LED
 
 # Cross-compile pico-sdk comparison demos (*DemoPicoSdk.uf2)
 ./scripts/build --picosdk

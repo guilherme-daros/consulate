@@ -120,6 +120,9 @@ struct Cyw43 {
   // Turns the radio on as a station. Takes a quarter of a second the first time, and then does nothing: the country
   // stays the one given first, until stop().
   [[nodiscard]] static std::expected<void, Cyw43Error> enable_station(Country country = {}) noexcept;
+  // On after enable_station(): the radio sleeps between the access point's beacons when little happens, so what others
+  // send arrives later. Off suits a server, for more current.
+  [[nodiscard]] static std::expected<void, Cyw43Error> set_power_save(bool enabled) noexcept;
 
   // Empties `results` and fills it while poll() is called, for some 2 seconds. It must live until scan_finished() is no
   // longer false.

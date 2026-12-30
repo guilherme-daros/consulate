@@ -13,6 +13,7 @@
 #include <string_view>
 #include <vector>
 
+#include "../../demo/wifi_station/LedPage.hpp"
 #include "rp2040/net/Net.hpp"
 #include "rp2040/net/Sockets.hpp"
 
@@ -22,6 +23,7 @@ using Bytes = std::vector<std::uint8_t>;
 using rp2040::net::Ipv4Address;
 using rp2040::net::Net;
 using rp2040::net::NetError;
+using rp2040::net::TcpListener;
 using rp2040::net::TcpSocket;
 using rp2040::net::UdpSocket;
 using rp2040::wifi::Cyw43;
@@ -182,10 +184,14 @@ class Server {
   static constexpr auto kAck = std::uint8_t{0x10};
   static constexpr auto kPort = std::uint16_t{80u};
 
-  // Takes what the board has sent since the last time.
+  Server() = default;
+  // As a client instead, with a port of its own.
+  Server(std::uint16_t own_port, std::uint16_t board_port) : own_port_{own_port}, port_{board_port} {}
+
+  // Takes what the board has sent here since the last time.
   void take() {
     for (const auto& frame : g_sent) {
-      if (frame[23] != 6u) {
+      if (!is_mine(frame)) {
         continue;
       }
       port_ = static_cast<std::uint16_t>(load(frame, 34u, 2u));
@@ -202,12 +208,12 @@ class Server {
         next_ += static_cast<std::uint32_t>(end - start) + ((flags & kFin) != 0u ? 1u : 0u);
       }
     }
-    g_sent.clear();
+    std::erase_if(g_sent, [this](const Bytes& frame) { return is_mine(frame); });
   }
 
   void send(std::uint8_t with, std::string_view data = {}) {
     auto tcp = Bytes(20u);
-    store(tcp, kPort);
+    store(tcp, own_port_);
     store(std::span{tcp}.subspan(2u), port_);
     store32(std::span{tcp}.subspan(4u), sequence_);
     store32(std::span{tcp}.subspan(8u), next_);
@@ -230,6 +236,10 @@ class Server {
   std::uint32_t window{0u};
 
  private:
+  [[nodiscard]] bool is_mine(const Bytes& frame) const {
+    return frame[12] == 8u && frame[13] == 0u && frame[23] == 6u && load(frame, 36u, 2u) == own_port_;
+  }
+
   static void store32(std::span<std::uint8_t> at, std::uint32_t value) {
     store(at, static_cast<std::uint16_t>(value >> 16u));
     store(at.subspan(2u), static_cast<std::uint16_t>(value));
@@ -237,6 +247,7 @@ class Server {
 
   std::uint32_t sequence_{5000u};
   std::uint32_t next_{0u};
+  std::uint16_t own_port_{kPort};
   std::uint16_t port_{0u};
 };
 
@@ -249,6 +260,16 @@ void connect(TcpSocket& socket, Server& server) {
   server.send(Server::kSyn | Server::kAck);
   run(10u, false);
   ASSERT_TRUE(socket.connected());
+}
+
+// Connects to the board as a client.
+void call(Server& client) {
+  client.send(Server::kSyn);
+  run(10u, false);
+  client.take();
+  ASSERT_EQ(client.flags, Server::kSyn | Server::kAck);
+  client.send(Server::kAck);
+  run(10u, false);
 }
 
 // The answer to a DNS query: an address, or that there is no such name.
@@ -500,7 +521,7 @@ TEST_F(Rp2040NetTest, TcpSaysWhyItFailed) {
 
 TEST_F(Rp2040NetTest, AbortFreesTheConnectionOfAServerThatIsGone) {
   join();
-  for (auto i = 0; i < 20; ++i) {  // lwIP has five
+  for (auto i = 0; i < 20; ++i) {  // lwIP has eight
     auto server = Server{};
     auto socket = TcpSocket{};
     connect(socket, server);
@@ -611,4 +632,129 @@ TEST_F(Rp2040NetTest, ALateAnswerIsNotTakenForTheNextLookup) {
   EXPECT_FALSE(Net::lookup_result());
   run(60'000u, false);
   EXPECT_EQ(Net::lookup_result().value().error(), NetError::NotFound);
+}
+
+TEST_F(Rp2040NetTest, AListenerHandsOverAConnectionWithWhatItSent) {
+  auto listener = TcpListener{};
+  EXPECT_EQ(listener.listen(80u).error(), NetError::NotReady);
+  join();
+  EXPECT_EQ(listener.listen(0u).error(), NetError::InvalidArg);
+  ASSERT_TRUE(listener.listen(80u));
+  EXPECT_EQ(listener.listen(80u).error(), NetError::Busy);
+  auto other = TcpListener{};
+  EXPECT_EQ(other.listen(80u).error(), NetError::Busy);
+
+  auto socket = TcpSocket{};
+  EXPECT_FALSE(listener.accept(socket));
+  auto client = Server{50000u, 80u};
+  call(client);
+  client.send(Server::kAck, "early");  // before it is accepted
+  client.send(Server::kAck | Server::kFin);
+  run(10u, false);
+  ASSERT_TRUE(listener.accept(socket));
+  EXPECT_TRUE(socket.connected());
+  EXPECT_FALSE(socket.finished());
+  EXPECT_EQ(read_all(socket, 64u), "early");
+  EXPECT_TRUE(socket.finished());
+  EXPECT_EQ(socket.write(as_bytes("bye")), 3u);
+  socket.close();
+  run(10u, false);
+  client.take();
+  EXPECT_EQ(client.text, "bye");
+  EXPECT_NE(client.flags & Server::kFin, 0);
+}
+
+TEST_F(Rp2040NetTest, AListenerTurnsAwayWhomItCannotKeep) {
+  join();
+  auto listener = TcpListener{};
+  ASSERT_TRUE(listener.listen(80u));
+  auto first = Server{50001u, 80u};
+  auto second = Server{50002u, 80u};
+  auto third = Server{50003u, 80u};
+  call(first);
+  call(second);
+  call(third);
+  third.take();
+  EXPECT_NE(third.flags & Server::kRst, 0);
+
+  auto socket = TcpSocket{};
+  ASSERT_TRUE(listener.accept(socket));
+  EXPECT_FALSE(listener.accept(socket));  // in use
+  auto fourth = Server{50004u, 80u};
+  call(fourth);  // there is room again
+  fourth.take();
+  EXPECT_EQ(fourth.flags & Server::kRst, 0);
+
+  first.take();
+  second.take();
+  listener.close();
+  run(10u, false);
+  first.take();
+  second.take();
+  fourth.take();
+  EXPECT_NE(fourth.flags & Server::kRst, 0);
+  EXPECT_TRUE(socket.connected());  // accepted, so it stays
+  EXPECT_TRUE(((first.flags | second.flags) & Server::kRst) != 0);
+  EXPECT_FALSE(listener.listening());
+  EXPECT_TRUE(listener.listen(80u));
+}
+
+TEST_F(Rp2040NetTest, AClientLostWhileWaitingIsNotHandedOver) {
+  join();
+  auto listener = TcpListener{};
+  ASSERT_TRUE(listener.listen(80u));
+  auto client = Server{50005u, 80u};
+  call(client);
+  client.send(Server::kAck, "hello");
+  client.send(Server::kRst | Server::kAck);
+  run(10u, false);
+  auto socket = TcpSocket{};
+  EXPECT_FALSE(listener.accept(socket));
+}
+
+// Sends a request to the page and returns its answer.
+std::string ask(demo::LedPage& page, bool& lit, std::uint16_t port, std::string_view request) {
+  auto client = Server{port, 80u};
+  call(client);
+  for (const auto half : {request.substr(0u, request.size() / 2u), request.substr(request.size() / 2u)}) {
+    client.send(Server::kAck, half);
+    run(10u, false);
+    page.update(g_now_ms * 1000ull, lit);
+  }
+  run(10u, false);
+  client.take();
+  EXPECT_NE(client.flags & Server::kFin, 0) << request;
+  client.send(Server::kFin | Server::kAck);
+  run(10u, false);
+  return client.text;
+}
+
+TEST_F(Rp2040NetTest, TheLedPageShowsAndSwitches) {
+  join();
+  auto page = demo::LedPage{};
+  ASSERT_TRUE(page.start());
+  auto lit = false;
+  EXPECT_NE(ask(page, lit, 51000u, "GET / HTTP/1.1\r\nHost: pico\r\n\r\n").find("The LED is off"), std::string::npos);
+  EXPECT_NE(ask(page, lit, 51001u, "POST /on HTTP/1.1\r\nContent-Length: 0\r\n\r\n").find("303"), std::string::npos);
+  EXPECT_TRUE(lit);
+  EXPECT_NE(ask(page, lit, 51002u, "GET / HTTP/1.1\r\n\r\n").find("The LED is on"), std::string::npos);
+  EXPECT_NE(ask(page, lit, 51003u, "GET /off HTTP/1.1\r\n\r\n").find("404"), std::string::npos);
+  EXPECT_TRUE(lit);  // only a POST switches
+  EXPECT_NE(ask(page, lit, 51004u, "POST /off HTTP/1.1\r\n\r\n").find("303"), std::string::npos);
+  EXPECT_FALSE(lit);
+}
+
+TEST_F(Rp2040NetTest, SilentVisitorsDoNotBlockTheLedPageForLong) {
+  join();
+  auto page = demo::LedPage{};
+  ASSERT_TRUE(page.start());
+  auto lit = true;
+  for (auto port = std::uint16_t{52000u}; port < 52003u; ++port) {  // all it serves at a time
+    auto silent = Server{port, 80u};
+    call(silent);
+    page.update(g_now_ms * 1000ull, lit);
+  }
+  run(6000u, false);
+  page.update(g_now_ms * 1000ull, lit);
+  EXPECT_NE(ask(page, lit, 52010u, "GET / HTTP/1.1\r\n\r\n").find("The LED is on"), std::string::npos);
 }
