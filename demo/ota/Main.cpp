@@ -27,7 +27,7 @@
 //   steady on                an update is being received (the slot erase and the signature check take a while)
 //
 // A trial image has three boots to confirm itself. This demo confirms once a host has had the port open for a moment
-// (so a newly installed copy of it is kept as soon as you connect), the way the Shell demo does.
+// (so a newly installed copy of it is kept as soon as you connect).
 
 namespace {
 

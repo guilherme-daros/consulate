@@ -161,6 +161,10 @@ class ShellBase {
   ShellBase& operator=(const ShellBase&) = delete;
 
   void set_prompt(std::string_view prompt) noexcept { prompt_ = prompt; }
+
+  // How many commands have run and returned kOk. Unlike the bytes poll() counts, noise on a line cannot raise it, nor
+  // can an empty or unknown command.
+  [[nodiscard]] std::size_t commands_succeeded() const noexcept { return commands_succeeded_; }
   [[nodiscard]] std::string_view prompt() const noexcept { return prompt_; }
   void print_prompt(io::OutputStream out) const noexcept { out.write(prompt_); }
 
@@ -344,6 +348,9 @@ class ShellBase {
       return kUsage;
     }
     const auto status = node->invoke(node->ctx, args, out);
+    if (status == kOk) {
+      ++commands_succeeded_;
+    }
     if (status == kUsage) {
       print_usage(words.first(used), *node, out);
     }
@@ -677,6 +684,7 @@ class ShellBase {
   std::array<Node, kBuiltinCount> builtins_{};
   std::string_view prompt_ = "> ";
   bool executing_ = false;
+  std::size_t commands_succeeded_ = 0u;
 };
 
 // The storage of a shell. It is a base class listed before `ShellBase`, so every array exists (its lifetime has begun)
