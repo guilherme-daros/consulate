@@ -75,6 +75,10 @@ image the bootloader stays running instead.
 
 Two resets on RUN within half a second enter the ROM's BOOTSEL (UF2) mode.
 
+The LED is GP25 on a Pico. A Pico W's own LED hangs off the wireless chip, which the bootloader does not start, so a
+`--board pico_w` build drives an external LED on GP16 (pin 21, through a resistor to GND) at 10 % duty instead. The
+pin is left driven low when the app starts; keep anything that drives it (GP16 is also an SPI0 RX pin) off it.
+
 ## One image for either slot (`.rpimg`)
 
 Applications run in place from flash and are not position-independent, so a plain `.bin` only runs in the slot it was
