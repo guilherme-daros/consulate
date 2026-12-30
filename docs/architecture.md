@@ -77,7 +77,7 @@ The codebase is organized into four header-only C++23 libraries plus standalone 
    - `demo/usb_hid` (`Main.cpp`, bare-metal only): Composite USB CDC + HID (Keyboard, Mouse, Consumer Control) demo using `rp2040_usb_cdc_hid` and `UsbHid`.
    - `demo/usb_msc_midi` (`Main.cpp`, bare-metal only): Composite USB CDC + Mass Storage (FAT12 RAM disk) + USB-MIDI 1.0 demo using `rp2040_usb_cdc_msc_midi`, `UsbMsc`, and `UsbMidi`.
    - `demo/usb_host_hid` (`Main.cpp`, bare-metal only): Native RP2040 USB Host HID (Keyboard + Mouse + Hub) demo using `rp2040_usb_host_hid`, `UsbHost`, and a hardware `UART0` (`GP0`/`GP1`) console.
-   - `demo/shell` (`Main.cpp`, bare-metal only): U-Boot-style interactive serial shell over USB CDC (see `docs/shell.md`).
+   - `demo/shell` (`Main.cpp`, bare-metal only): U-Boot-style interactive serial shell over UART0 on GP0 / GP1 (see `docs/shell.md`).
    - `demo/uart_bootloader` (`Main.cpp`, bare-metal only): Dual USB CDC + `UART0` CRC32 bootloader (`0x10000000..0x1000BFFF`) that erases, programs, verifies, and chainloads `*App.rpimg` (or per-slot `.bin`) images from two slots (A `0x10010000`, B `0x10108000`) chosen by a slot table in flash (`0x1000C000`): updates go to the inactive slot as a trial and roll back by themselves if the new app does not confirm.
 
 ## Hybrid Compile-Time Safety Model
