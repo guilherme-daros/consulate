@@ -92,7 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-d", "--drive", metavar="LETTER", help=".uf2: the Windows drive letter of the BOOTSEL drive (default: detect it).")
     parser.add_argument("--swd", action="store_true",
                         help="Write an .elf or .uf2 through a CMSIS-DAP debug probe with OpenOCD. With --attach, attaches the probe.")
-    parser.add_argument("--swd-speed", type=int, default=5000, metavar="KHZ", help="--swd: the SWD clock (default: 5000).")
+    parser.add_argument("--swd-speed", type=int, default=5000, metavar="KHZ", help="--swd and --reset: the SWD clock (default: 5000).")
     ui.add_arguments(parser)
     return parser
 
@@ -147,7 +147,7 @@ def flash_serial(args: argparse.Namespace, port_path: str | None, path: Path, st
         )
     if args.via == "ota":
         ways = {"ota"}
-    elif args.via == "bootloader" or not signed:
+    elif args.via == "bootloader" or args.reset or not signed:  # OtaApp only listens on USB, which --reset never uses
         ways = {"bootloader"}
     else:
         ways = {"bootloader", "ota"}
@@ -236,7 +236,7 @@ def flash_serial(args: argparse.Namespace, port_path: str | None, path: Path, st
             baud=args.baud,
             timeout=args.timeout,
             attach=args.attach,
-            busid=busid,
+            busid=busid if own_port else None,  # through an adapter, the app is on another USB socket
             no_uac=args.no_uac,
             uart=monitor_uart,
         )
@@ -257,6 +257,8 @@ def main() -> None:
         parser.error("--trial and --no-trial exclude each other")
     if args.trial and args.no_activate:
         parser.error("--trial cannot be combined with --no-activate")
+    if args.via == "ota" and args.reset:
+        parser.error("--reset flashes over a UART, where no OtaApp listens: drop it or --via ota")
     if args.via == "ota" and bootloader_only_options(args):
         parser.error(f"{', '.join(bootloader_only_options(args))} only apply to the bootloader, not to --via ota")
     if not path.is_file():

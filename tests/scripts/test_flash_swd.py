@@ -1,5 +1,6 @@
 """scripts/flash --swd against a fake openocd: what it asks OpenOCD to do, and what it refuses before touching a board."""
 
+import argparse
 import os
 import stat
 import struct
@@ -18,6 +19,7 @@ FLASH = ROOT / "scripts" / "flash"
 RESET = ROOT / "scripts" / "reset"
 sys.path.insert(0, str(ROOT / "scripts" / "internal"))
 import swd  # noqa: E402
+import ui  # noqa: E402
 import wsl_usb  # noqa: E402
 
 FAKE_OPENOCD = """#!/usr/bin/env python3
@@ -104,6 +106,22 @@ class FlashSwd(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.commands()[-3:], ["init", "reset run", "shutdown"])
 
+    def test_reset_refuses_the_boards_own_port_and_a_missing_one(self):
+        args = argparse.Namespace(attach=False, wait=False, timeout=1.0)
+        with mock.patch.object(swd, "require_openocd"), mock.patch.object(swd, "reset_board") as reset:
+            with mock.patch.object(wsl_usb, "is_board_port", return_value=True), self.assertRaises(ui.ToolError):
+                swd.reset_through_probe(args, "/dev/ttyACM0")
+            with self.assertRaises(ui.ToolError):
+                swd.reset_through_probe(args, str(self.dir / "ttyACM9"))
+            reset.assert_not_called()
+
+    def test_a_reset_that_hangs_is_explained(self):
+        hang = subprocess.TimeoutExpired("openocd", swd.RESET_TIMEOUT_S)
+        with mock.patch.object(swd, "require_openocd"), mock.patch.object(subprocess, "run", side_effect=hang):
+            with self.assertRaises(ui.ToolError) as caught:
+                swd.reset_board(argparse.Namespace())
+        self.assertIn("--swd-speed", caught.exception.hint)
+
     def test_the_probe_port_is_found_by_its_usb_id(self):
         ids = {"/dev/ttyACM0": ("cafe", "1001"), "/dev/ttyACM1": ("2e8a", "000c"), "/dev/ttyUSB0": None}
         with mock.patch.object(wsl_usb, "serial_ports", return_value=set(ids)), \
@@ -125,6 +143,7 @@ class FlashSwd(unittest.TestCase):
             "give no serial port": ["--swd", "/dev/ttyACM0", good],
             "--slot": ["--swd", "--slot", "a", good],
             "--reset": ["--swd", "--reset", good],
+            "no OtaApp listens": ["--reset", "--via", "ota", self.image("Signed.rpimg", b"x")],
             "another chip": ["--swd", self.image("Pico2.uf2", uf2_block(0x10000000, b"a" * 256, family=0xE48BFF59))],
             "bad block": ["--swd", self.image("Junk.uf2", b"\0" * 512)],
             "not a 32-bit": ["--swd", self.image("Junk.elf", b"junk")],

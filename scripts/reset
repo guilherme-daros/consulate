@@ -29,6 +29,7 @@ def main() -> None:
     ui.configure(args)
 
     ui.log.heading("reset")
+    swd.require_openocd()
     if args.attach:
         swd.attach_probe(args)
     swd.reset_board(args)

@@ -26,8 +26,8 @@ Headers live in `libs/core/include/consulate/shell/`. The demo is `demo/shell/Ma
 Its console is UART0 (GP0 TX, GP1 RX, 115200 8N1) with no flow control. An interrupt keeps the input in a 2 KB buffer
 while the shell is busy writing, so several lines can be pasted at once. If more than 2 KB is waiting to be read, bytes
 are dropped and lines can be garbled; input can also be lost while the slot table is written (`slot confirm`, a trial
-confirming itself), when interrupts are off. The running app has no USB: with a debug probe plugged in, give `scripts/flash` the port
-rather than `--attach`, which may take the probe for the board.
+confirming itself), when interrupts are off. The running app has no USB: with a debug probe on those pins, use `scripts/flash --attach --reset`,
+which restarts the board over SWD and flashes over the probe's UART. Plain `--attach` may take the probe for the board.
 
 The demo's `md` comes from `consulate/shell/MemoryDump.hpp`, which is not tied to any board. The board lists the regions
 that answer a read as a `constexpr shell::MemoryMap` (name, first and last address); `md` refuses everything else,

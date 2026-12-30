@@ -4,6 +4,7 @@ SWD writes flash directly: no bootloader, no slot table, no signature check. An 
 cannot read a .uf2, so that is unpacked into one raw binary per contiguous run of blocks.
 """
 
+import os
 import shutil
 import struct
 import subprocess
@@ -26,6 +27,7 @@ FIRST_SLOT = 0x10010000  # as in libs/rp2040/include/rp2040/boot/Layout.hpp: bel
 DEFAULT_SPEED_KHZ = 5000
 # The bootloader takes two resets within half a second as a wish for BOOTSEL: none follows another sooner than this.
 RESET_GAP_S = 0.6
+RESET_TIMEOUT_S = 30.0
 PORT_APPEARS_S = 5.0  # how long the probe's serial port may take to show up after it was attached
 
 
@@ -147,7 +149,14 @@ def reset_board(args) -> None:
     command = openocd_command(["init"], speed)
     log.debug(" ".join(command))
     with log.phase("Reset", "over SWD") as step:
-        result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=30)
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=RESET_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            step.fail("no answer")
+            raise ToolError(
+                f"openocd did not finish within {RESET_TIMEOUT_S:.0f} s",
+                "replug or re-attach the probe (--attach), or try a lower --swd-speed",
+            ) from None
         output = result.stdout + result.stderr
         for line in output.splitlines():
             log.debug(line)
@@ -168,6 +177,9 @@ def reset_through_probe(args, port: str | None) -> str:
             f"--reset works over a UART, and {port} is the board's own USB port, which a reset takes away",
             "leave the port out to use the debug probe's, or give a USB-serial adapter's",
         )
+    require_openocd()
+    if port and not args.attach and not os.path.exists(port):
+        raise ToolError(f"{port} does not exist", "leave the port out to use the debug probe's")
     if args.attach:
         attach_probe(args)
     port = port or probe_port(PORT_APPEARS_S if args.attach else 0.0)
@@ -224,5 +236,6 @@ def flash(path: Path, args) -> None:
                 "check the probe is attached (--attach) and readable, the SWCLK / SWDIO / GND wiring and the target's "
                 "power; try --swd-speed 1000, and -v for all of OpenOCD's output",
             )
+        time.sleep(RESET_GAP_S)  # a `flash --reset` right after this must not count as the second tap for BOOTSEL
         step.ok(f"{ui.format_size(size)} written and verified")
     log.done(log.bold("Done") + ". The board was reset.")

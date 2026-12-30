@@ -450,7 +450,7 @@ def add_link_arguments(parser) -> None:
     parser.add_argument("--baud", type=int, default=115200, help="UART / monitor baud rate (default: 115200).")
     parser.add_argument(
         "-r", "--reset", action="store_true",
-        help="Restart the board over SWD with a debug probe first. Without a port, use the probe's UART; --attach then attaches the probe.",
+        help="Restart the board over SWD with a debug probe first. Without a port, use the probe's UART; --attach then attaches the probe. For flash, watch that UART with --monitor-uart.",
     )
 
 
