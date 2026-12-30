@@ -27,7 +27,7 @@ using namespace consulate;
 namespace {
 
 // What the UART has received and the shell has not read yet. The shell is busy while it writes, far longer than the
-// UART's 32-byte FIFO lasts, so an interrupt moves the input here. A paste longer than this can still lose its end.
+// UART's 32-byte FIFO lasts, so an interrupt moves the input here. With more than this waiting, bytes are dropped.
 sync::RingBuffer<std::uint8_t, 2048> g_received;
 
 // The console: UART0 on GP0 (TX) / GP1 (RX), 115200 8N1, as the bootloader's.
