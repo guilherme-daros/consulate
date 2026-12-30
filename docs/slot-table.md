@@ -63,8 +63,9 @@ so a corrupt record cannot make the bootloader erase or boot the wrong place.
 ./scripts/slot /dev/ttyACM0 erase b --force                               # empty a slot (refuses without --force; the running slot too)
 ```
 
-In the Shell demo `slot status | confirm | rollback` do the same from the device, and it confirms itself the first time
-something is typed on its UART0 console (GP0 / GP1). An application that never calls `rp2040::boot::confirm()` can only be flashed without `--trial`.
+In the Shell demo `slot status | confirm | rollback` do the same from the device, and it confirms itself after the first
+command that succeeds on its UART0 console (GP0 / GP1). An application that never calls `rp2040::boot::confirm()` can
+only be flashed without `--trial`.
 A `.rpimg` goes to the slot that is not running. To overwrite the *running* one (the development loop), name it and force
 it: `--slot <running> --force`. A `.bin` linked for the running slot needs only `--force`.
 
@@ -186,7 +187,8 @@ abort), each answered by one status byte (`OtaStatus`, 0 = Ok). `scripts/flash` 
 
 The LED shows the running slot (one flash every 2.4 s for A, two for B; steady while an update is being received). The
 update is a trial: the new app has three boots to confirm itself, which the `Ota` demo does once a terminal is
-connected and the Shell demo once something is typed on UART0. The key the app trusts is the bootloader's (`CONSULATE_BOOT_PUBLIC_KEY`).
+connected and the Shell demo after a command succeeds on UART0. The key the app trusts is the bootloader's
+(`CONSULATE_BOOT_PUBLIC_KEY`).
 
 ## Notes
 

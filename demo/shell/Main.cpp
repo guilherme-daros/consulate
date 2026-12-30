@@ -21,6 +21,7 @@
 #include "rp2040/regs/types/Resets.hpp"
 
 using namespace consulate;
+
 namespace {
 
 // The console: UART0 on GP0 (TX) / GP1 (RX), 115200 8N1, as the bootloader's.
@@ -96,8 +97,9 @@ int cmd_reset(shell::Args, io::OutputStream out) {
 
 // ---- Application slots (see rp2040/boot/SlotTable.hpp) ----
 //
-// The bootloader activates an update as a trial; this app confirms itself once something is typed (so the console
-// works), or by hand with `slot confirm`. Booting it without ever typing therefore lets the bootloader roll back.
+// The bootloader activates an update as a trial; this app confirms itself once a command has succeeded (so the console
+// works both ways), or by hand with `slot confirm`. Bytes alone do not count: the flashing scripts' probes and noise on
+// the line arrive as bytes too. Booting it without ever running a command lets the bootloader roll back.
 
 constexpr std::string_view state_name(rp2040::boot::SlotState state) {
   using rp2040::boot::SlotState;
@@ -302,8 +304,9 @@ int main() {
 
   auto confirm_checked = false;
   while (true) {
-    // Something was typed and understood, so the console works: that is this demo's idea of "healthy" after an update.
-    if (sh.poll() > 0u && !confirm_checked) {
+    sh.poll();
+    // A command someone typed has succeeded: that is this demo's idea of "healthy" after an update.
+    if (sh.commands_succeeded() > 0u && !confirm_checked) {
       confirm_checked = true;
       if (const auto table = rp2040::boot::read_table();
           table.has_value() && table->slots[table->active].state == rp2040::boot::SlotState::Trial &&

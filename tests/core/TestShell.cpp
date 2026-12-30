@@ -171,6 +171,22 @@ TEST(ShellTest, AcceptsAllThreeHandlerShapes) {
   EXPECT_TRUE(session.terminal().contains("c ran"));
 }
 
+TEST(ShellTest, CountsOnlyCommandsThatSucceed) {
+  auto commands = shell::TupleRegistry{shell::Command{"ok", "", "", 0, 0, [] {}},
+                                       shell::Command{"fail", "", "", 0, 0, [] { return 7; }}};
+  auto sh = shell::Shell{commands};
+  auto session = Session{sh};
+
+  session.line("");
+  session.line("\xffRP\x01");
+  session.line("nonsense");
+  session.line("fail");
+  session.line("ok too many");
+  EXPECT_EQ(sh.commands_succeeded(), 0u);
+  session.line("ok");
+  EXPECT_EQ(sh.commands_succeeded(), 1u);
+}
+
 TEST(ShellTest, ReturnsTheHandlersStatus) {
   auto commands = shell::TupleRegistry{shell::Command{"fail", "", "", 0, 0, [] { return 7; }}};
   auto sh = shell::Shell{commands};
