@@ -23,8 +23,9 @@ pico> md 0x10000000 8
 Headers live in `libs/core/include/consulate/shell/`. The demo is `demo/shell/Main.cpp` (target `ShellDemoBareMetal`, or
 `ShellApp` for the UART-bootloaded slot).
 
-Its console is UART0 (GP0 TX, GP1 RX, 115200 8N1) with no flow control and a 32-byte receive FIFO, so pasting several
-lines at once can lose input. The running app has no USB: with a debug probe plugged in, give `scripts/flash` the port
+Its console is UART0 (GP0 TX, GP1 RX, 115200 8N1) with no flow control. An interrupt keeps the input in a 2 KB buffer
+while the shell is busy writing, so several lines can be pasted at once; a paste longer than the buffer can still lose
+its end. The running app has no USB: with a debug probe plugged in, give `scripts/flash` the port
 rather than `--attach`, which may take the probe for the board.
 
 The demo's `md` comes from `consulate/shell/MemoryDump.hpp`, which is not tied to any board. The board lists the regions
