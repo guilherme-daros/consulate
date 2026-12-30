@@ -146,6 +146,9 @@ picotool info -a output/ShellDemoBareMetal.uf2                       # name, ver
 ./scripts/slot /dev/ttyACM0 status      # slot states; also confirm, rollback, activate a|b [--trial], ping, bootsel, erase a|b --force
 ./scripts/monitor --attach --wait      # just a serial monitor on the Pico (WSL2); `monitor /dev/ttyUSB0` for any port
 
+# State machine diagrams (SVG, or -f mermaid / dot) from boost::sml-style make_transition_table() blocks, into output/uml/
+./scripts/sml2uml demo/uart_bootloader/Main.cpp
+
 # Use a specific host compiler or Release mode
 ./scripts/build --tests --compiler clang++ --release
 

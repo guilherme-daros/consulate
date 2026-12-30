@@ -1,0 +1,471 @@
+#!/usr/bin/env python3
+"""Parse boost::sml make_transition_table(...) blocks and generate UML state diagrams (SVG / Mermaid / DOT).
+
+Standard library only. In the SVG the states are stacked in one column and every transition has its own row and its own
+vertical lane, so no label can cover another label or a state.
+
+Usage:
+  ./scripts/sml2uml demo/uart_bootloader/Main.cpp
+  ./scripts/sml2uml libs/rp2040/include/rp2040/boot/UartBootProtocol.hpp -o output/rx_fsm.svg
+  ./scripts/sml2uml demo/uart_bootloader/Main.cpp --format mermaid
+"""
+
+import argparse
+import html
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "internal"))
+import ui  # noqa: E402
+
+
+@dataclass
+class Transition:
+    src: str
+    event: str = ""
+    guard: str = ""
+    action: str = ""
+    dst: str = ""  # Empty means internal transition (stays in src without exit/re-entry)
+    is_initial: bool = False
+
+
+@dataclass
+class StateMachine:
+    name: str
+    source_file: str
+    initial_states: List[str] = field(default_factory=list)  # one per orthogonal region
+    states: List[str] = field(default_factory=list)
+    transitions: List[Transition] = field(default_factory=list)
+    internal_transitions: Dict[str, List[Transition]] = field(default_factory=dict)
+
+
+def strip_cpp_comments(text: str) -> str:
+    text = re.sub(r"//[^\n]*", "", text)
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+    return text
+
+
+def extract_balanced_parens(text: str, open_idx: int) -> Tuple[str, int]:
+    depth = 0
+    for i in range(open_idx, len(text)):
+        if text[i] == "(":
+            depth += 1
+        elif text[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return text[open_idx + 1 : i], i + 1
+    raise ValueError("Unbalanced parentheses in make_transition_table")
+
+
+def split_top_level_commas(text: str) -> List[str]:
+    parts: List[str] = []
+    cur: List[str] = []
+    paren = 0
+    bracket = 0
+    angle = 0
+    for ch in text:
+        if ch == "(":
+            paren += 1
+        elif ch == ")":
+            paren = max(0, paren - 1)
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]":
+            bracket = max(0, bracket - 1)
+        elif ch == "<" and paren == 0 and bracket == 0:
+            angle += 1
+        elif ch == ">" and paren == 0 and bracket == 0 and angle > 0:
+            angle -= 1
+
+        if ch == "," and paren == 0 and bracket == 0 and angle == 0:
+            item = "".join(cur).strip()
+            if item:
+                parts.append(item)
+            cur.clear()
+        else:
+            cur.append(ch)
+    tail = "".join(cur).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def normalize_state_name(raw: str, aliases: Dict[str, str]) -> str:
+    raw = raw.strip()
+    if raw in aliases:
+        return aliases[raw]
+    m = re.fullmatch(r"(?:boost::sml::)?state<\s*(?:class\s+|struct\s+)?([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)\s*>", raw)
+    if m:
+        return m.group(1)
+    return raw
+
+
+def find_enclosing_struct_name(text: str, pos: int, fallback: str) -> str:
+    # Track brace nesting so only currently-open struct/class scopes are considered.
+    stack: List[Tuple[int, str]] = []
+    depth = 0
+    pending_type: Optional[str] = None
+    i = 0
+    while i < pos:
+        if text[i] == "{":
+            depth += 1
+            if pending_type is not None:
+                stack.append((depth, pending_type))
+                pending_type = None
+            i += 1
+        elif text[i] == "}":
+            while stack and stack[-1][0] >= depth:
+                stack.pop()
+            depth = max(0, depth - 1)
+            pending_type = None
+            i += 1
+        elif text[i] == ";":
+            pending_type = None
+            i += 1
+        else:
+            m = re.match(r"(?:struct|class)\s+([A-Za-z_]\w*)\b", text[i:])
+            if m and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+                pending_type = m.group(1)
+                i += len(m.group(0))
+            else:
+                i += 1
+
+    names = [name for _, name in stack]
+    if not names:
+        return fallback
+    if names[-1] in ("RxTransitionTable", "TransitionTable") and len(names) >= 2:
+        return names[-2]
+    return names[-1]
+
+
+def collect_state_aliases(text: str, pos: int) -> Dict[str, str]:
+    # `auto x = state<Type>;` anywhere before the table; the closest one wins.
+    aliases: Dict[str, str] = {}
+    for m in re.finditer(
+        r"\b([A-Za-z_]\w*)\s*=\s*(?:boost::sml::)?state<\s*(?:class\s+|struct\s+)?"
+        r"([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)\s*>",
+        text[:pos],
+    ):
+        aliases[m.group(1)] = m.group(2)
+    return aliases
+
+
+def find_top_level(s: str, wanted: str) -> int:
+    """Where `wanted` ('=' or '/') is outside every (), [] and {}, or -1. Comparison operators are not '='."""
+    depth = 0
+    for i, ch in enumerate(s):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif ch == wanted and depth == 0:
+            before, after = s[i - 1 : i], s[i + 1 : i + 2]
+            if wanted == "=" and (before in ("=", "!", "<", ">") or after == "="):
+                continue
+            return i
+    return -1
+
+
+def parse_transition_row(row: str, aliases: Dict[str, str]) -> Transition:
+    s = " ".join(row.split())
+    is_initial = False
+    if s.startswith("*"):
+        is_initial = True
+        s = s[1:].strip()
+
+    # Split optional `= dst` at top level
+    dst_raw = ""
+    eq_idx = find_top_level(s, "=")
+    if eq_idx != -1:
+        dst_raw = s[eq_idx + 1 :].strip()
+        s = s[:eq_idx].strip()
+
+    # Split optional `/ action` at top level
+    action = ""
+    slash_idx = find_top_level(s, "/")
+    if slash_idx != -1:
+        action = s[slash_idx + 1 :].strip()
+        s = s[:slash_idx].strip()
+
+    # Split optional `[guard]` at top level
+    guard = ""
+    b_start = s.find("[")
+    if b_start != -1 and s.endswith("]"):
+        guard = s[b_start + 1 : -1].strip()
+        s = s[:b_start].strip()
+
+    # Split optional `+ event<...>`
+    event = ""
+    plus_idx = s.find("+")
+    if plus_idx != -1:
+        event_raw = s[plus_idx + 1 :].strip()
+        s = s[:plus_idx].strip()
+        m_ev = re.fullmatch(r"(?:boost::sml::)?event<\s*([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)\s*>", event_raw)
+        event = m_ev.group(1) if m_ev else event_raw
+
+    src = normalize_state_name(s, aliases)
+    dst = normalize_state_name(dst_raw, aliases) if dst_raw else ""
+    return Transition(src=src, event=event, guard=guard, action=action, dst=dst, is_initial=is_initial)
+
+
+def parse_file(path: Path) -> List[StateMachine]:
+    raw_text = path.read_text(encoding="utf-8")
+    clean_text = strip_cpp_comments(raw_text)
+    machines: List[StateMachine] = []
+
+    for m in re.finditer(r"\bmake_transition_table\s*\(", clean_text):
+        open_paren = clean_text.find("(", m.start())
+        body, _ = extract_balanced_parens(clean_text, open_paren)
+        aliases = collect_state_aliases(clean_text, m.start())
+        name = find_enclosing_struct_name(clean_text, m.start(), path.stem)
+        sm = StateMachine(name=name, source_file=str(path))
+
+        for row in split_top_level_commas(body):
+            tr = parse_transition_row(row, aliases)
+            if tr.src and tr.src not in sm.states:
+                sm.states.append(tr.src)
+            if tr.dst and tr.dst not in sm.states:
+                sm.states.append(tr.dst)
+            if tr.is_initial and tr.src not in sm.initial_states:
+                sm.initial_states.append(tr.src)
+
+            if tr.dst == "":
+                sm.internal_transitions.setdefault(tr.src, []).append(tr)
+            else:
+                sm.transitions.append(tr)
+
+        machines.append(sm)
+
+    return machines
+
+
+def format_label(tr: Transition) -> str:
+    parts: List[str] = []
+    if tr.event:
+        parts.append(tr.event)
+    if tr.guard:
+        parts.append(f"[{tr.guard}]")
+    if tr.action:
+        parts.append(f"/ {tr.action}")
+    return " ".join(parts) if parts else "(completion)"
+
+
+# --- Mermaid & DOT exporters ---
+
+
+def mermaid_id(state: str) -> str:
+    return re.sub(r"\W", "_", state)
+
+
+def to_mermaid(sm: StateMachine) -> str:
+    lines = ["---", f"title: {sm.name}", "---", "stateDiagram-v2"]
+    for st in sm.states:
+        if mermaid_id(st) != st:
+            lines.append(f'    state "{st}" as {mermaid_id(st)}')
+    for st in sm.initial_states:
+        lines.append(f"    [*] --> {mermaid_id(st)}")
+    for st in sm.states:
+        for itr in sm.internal_transitions.get(st, []):
+            lines.append(f"    {mermaid_id(st)} : {format_label(itr)}")
+    for tr in sm.transitions:
+        lines.append(f"    {mermaid_id(tr.src)} --> {mermaid_id(tr.dst)}: {format_label(tr)}")
+    return "\n".join(lines) + "\n"
+
+
+def dot_string(text: str) -> str:
+    return text.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def to_dot(sm: StateMachine) -> str:
+    # Plain boxes, not record shapes: in a record label | { } < > are syntax, and guards are full of them.
+    lines = [f'digraph "{dot_string(sm.name)}" {{', "  rankdir=LR;", '  node [shape=box, style=rounded, fontname="Helvetica"];']
+    for i, st in enumerate(sm.initial_states):
+        lines.append(f"  __start{i}__ [shape=point, width=0.18];")
+        lines.append(f'  __start{i}__ -> "{dot_string(st)}";')
+    for st in sm.states:
+        internals = sm.internal_transitions.get(st, [])
+        if internals:
+            body = "\\n".join([dot_string(st)] + [dot_string(format_label(t)) for t in internals])
+            lines.append(f'  "{dot_string(st)}" [label="{body}"];')
+        else:
+            lines.append(f'  "{dot_string(st)}";')
+    for tr in sm.transitions:
+        lines.append(f'  "{dot_string(tr.src)}" -> "{dot_string(tr.dst)}" [label="{dot_string(format_label(tr))}"];')
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+# --- SVG renderer ---
+
+CHAR_W = 7.4  # an upper bound for one character of the 11 to 13 px monospace fonts used
+ROW_H = 24.0
+HEADER_H = 34.0
+BOX_GAP = 30.0
+BOX_X = 70.0
+TOP = 76.0
+LANE_W = 14.0
+
+
+def order_states(sm: StateMachine) -> List[str]:
+    """Breadth first from the initial states, then whatever was not reached."""
+    order = list(sm.initial_states)
+    for st in order:  # grows while it is walked
+        for t in sm.transitions:
+            if t.src == st and t.dst not in order:
+                order.append(t.dst)
+    return order + [st for st in sm.states if st not in order]
+
+
+def render_svg(sm: StateMachine) -> str:
+    states = order_states(sm)
+    # Every end of a transition gets a row of its own on its state: (transition, is it the source end).
+    ports: Dict[str, List[Tuple[int, bool]]] = {st: [] for st in states}
+    for i, tr in enumerate(sm.transitions):
+        ports[tr.src].append((i, True))
+        ports[tr.dst].append((i, False))
+
+    texts = [sm.name]
+    for st in states:
+        texts.append(st)
+        texts += [format_label(t) for t in sm.internal_transitions.get(st, [])]
+    box_w = max(150.0, max(len(t) for t in texts) * CHAR_W + 24.0)
+    label_x = BOX_X + box_w + 12.0
+    label_w = max([len(format_label(t)) * CHAR_W for t in sm.transitions] + [0.0])
+    lane_x = label_x + label_w + 16.0
+
+    boxes: Dict[str, Tuple[float, float]] = {}  # state -> (y, height)
+    port_y: Dict[Tuple[int, bool], float] = {}
+    y = TOP
+    for st in states:
+        internals = sm.internal_transitions.get(st, [])
+        first_port = y + HEADER_H + len(internals) * ROW_H
+        for row, key in enumerate(ports[st]):
+            port_y[key] = first_port + row * ROW_H + ROW_H / 2.0
+        height = HEADER_H + (len(internals) + len(ports[st])) * ROW_H + 8.0
+        boxes[st] = (y, height)
+        y += height + BOX_GAP
+
+    subtitle = f"{sm.source_file} (boost::sml)"
+    width = max(lane_x + len(sm.transitions) * LANE_W + 30.0, len(subtitle) * CHAR_W + 48.0)
+    height_total = y + 10.0
+
+    out: List[str] = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0f}" height="{height_total:.0f}" '
+        f'viewBox="0 0 {width:.0f} {height_total:.0f}">',
+        "  <defs>",
+        '    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">',
+        '      <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8"/>',
+        "    </marker>",
+        "    <style>",
+        "      .bg { fill: #0f172a; }",
+        "      .title { fill: #f8fafc; font: 700 16px system-ui, sans-serif; }",
+        "      .subtitle { fill: #64748b; font: 400 11px monospace; }",
+        "      .state-box { fill: #1e293b; stroke: #38bdf8; stroke-width: 1.75; }",
+        "      .state-divider { stroke: #334155; stroke-width: 1; }",
+        "      .state-name { fill: #f1f5f9; font: 700 13px monospace; }",
+        "      .internal { fill: #cbd5e1; font: 400 11px monospace; }",
+        "      .edge { fill: none; stroke: #94a3b8; stroke-width: 1.5; }",
+        "      .edge-label { fill: #e2e8f0; font: 500 11px monospace; }",
+        "      .init-dot { fill: #38bdf8; }",
+        "    </style>",
+        "  </defs>",
+        f'  <rect class="bg" x="0" y="0" width="{width:.0f}" height="{height_total:.0f}"/>',
+        f'  <text class="title" x="24" y="34">{html.escape(sm.name)}</text>',
+        f'  <text class="subtitle" x="24" y="52">{html.escape(subtitle)}</text>',
+    ]
+
+    for st in states:
+        by, bh = boxes[st]
+        out.append(f'  <rect class="state-box" x="{BOX_X:.1f}" y="{by:.1f}" width="{box_w:.1f}" height="{bh:.1f}" rx="10"/>')
+        out.append(
+            f'  <text class="state-name" x="{BOX_X + box_w / 2:.1f}" y="{by + 22:.1f}" '
+            f'text-anchor="middle">{html.escape(st)}</text>'
+        )
+        internals = sm.internal_transitions.get(st, [])
+        if internals:
+            line_y = by + HEADER_H
+            out.append(
+                f'  <line class="state-divider" x1="{BOX_X:.1f}" y1="{line_y:.1f}" x2="{BOX_X + box_w:.1f}" y2="{line_y:.1f}"/>'
+            )
+            for i, itr in enumerate(internals):
+                out.append(
+                    f'  <text class="internal" x="{BOX_X + 12:.1f}" y="{line_y + i * ROW_H + 16:.1f}">'
+                    f"{html.escape(format_label(itr))}</text>"
+                )
+        if st in sm.initial_states:
+            mid = by + HEADER_H / 2.0
+            out.append(f'  <circle class="init-dot" cx="{BOX_X - 40:.1f}" cy="{mid:.1f}" r="7"/>')
+            out.append(f'  <path class="edge" d="M {BOX_X - 33:.1f} {mid:.1f} H {BOX_X - 2:.1f}" marker-end="url(#arrow)"/>')
+
+    right = BOX_X + box_w
+    for i, tr in enumerate(sm.transitions):
+        y1, y2, x = port_y[(i, True)], port_y[(i, False)], lane_x + i * LANE_W
+        out.append(f'  <path class="edge" d="M {right:.1f} {y1:.1f} H {x:.1f} V {y2:.1f} H {right + 2:.1f}" marker-end="url(#arrow)"/>')
+        out.append(f'  <text class="edge-label" x="{label_x:.1f}" y="{y1 - 4:.1f}">{html.escape(format_label(tr))}</text>')
+
+    out.append("</svg>\n")
+    return "\n".join(out)
+
+
+RENDERERS = {"svg": (render_svg, ".svg"), "mermaid": (to_mermaid, ".mmd"), "dot": (to_dot, ".dot")}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Generate UML state machine diagrams from boost::sml make_transition_table()."
+    )
+    parser.add_argument("inputs", nargs="+", help="C++ source/header files containing make_transition_table()")
+    parser.add_argument("-f", "--format", choices=tuple(RENDERERS), default="svg", help="Output format (default: svg)")
+    parser.add_argument("-o", "--output", default=None, help="Output file path (only valid for a single machine)")
+    parser.add_argument("--out-dir", default="output/uml", help="Output directory without -o (default: output/uml)")
+    ui.add_arguments(parser)
+    args = parser.parse_args()
+    log = ui.configure(args)
+
+    machines: List[StateMachine] = []
+    for raw_path in args.inputs:
+        path = Path(raw_path)
+        if not path.is_file():
+            log.error(f"file not found: {path}", hint="give the path of a C++ source or header file")
+            return 1
+        try:
+            found = parse_file(path)
+        except (ValueError, UnicodeDecodeError) as error:
+            log.error(f"cannot read {path}: {error}", hint="check that the file is UTF-8 C++ with balanced parentheses")
+            return 1
+        if not found:
+            log.warn(f"no make_transition_table() found in {path}")
+        machines.extend(found)
+
+    if not machines:
+        log.error("no state machines found", hint="name a file that calls make_transition_table()")
+        return 1
+    if args.output and len(machines) > 1:
+        log.error("-o/--output takes a single state machine", hint="use --out-dir instead")
+        return 1
+
+    render, ext = RENDERERS[args.format]
+    taken: Dict[str, int] = {}
+    for sm in machines:
+        taken[sm.name] = taken.get(sm.name, 0) + 1
+        stem = sm.name if taken[sm.name] == 1 else f"{sm.name}_{taken[sm.name]}"
+        out_path = Path(args.output) if args.output else Path(args.out_dir) / f"{stem}{ext}"
+        internal = sum(len(rows) for rows in sm.internal_transitions.values())
+        try:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(render(sm), encoding="utf-8")
+        except OSError as error:
+            log.error(f"cannot write {out_path}: {error}", hint="pick another --out-dir or -o")
+            return 1
+        log.done(
+            f"wrote {out_path} ({ui.plural(len(sm.states), 'state')}, "
+            f"{ui.plural(len(sm.transitions), 'transition')}, {internal} internal)"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
