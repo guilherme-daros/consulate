@@ -41,6 +41,7 @@ consulate/
 │   ├── {async_console,async_multicore,sensors,low_power,interp,counters,system,usb_hid,usb_msc_midi,usb_host_hid}/Main.cpp
 │   ├── {dma,adc_dma,pio_blink,ws2812,i2s}/Main.cpp  # self-checking; wiring is described at the top of each
 │   ├── wifi_scan/Main.cpp     # Pico W only
+│   ├── wifi_station/Main.cpp  # Pico W only
 │   ├── shell/Main.cpp         # U-Boot-style serial shell over USB CDC (see docs/shell.md)
 │   └── uart_bootloader/Main.cpp  # Standalone RP2040 USB+UART Bootloader (0x10000000..0x1000BFFF)
 ├── scripts/
@@ -65,9 +66,10 @@ consulate/
 │       │   ├── hal/           # Adc, Bootrom, ClockOutput, Clocks, Dma, Flash, Gpio, Gspi, CorePark, Divider, Interp, I2s, I2c, I2cSlaveMemEngine, LowPower, Multicore, NativeI2c, NativeSpi, NativeUart, Nvic, PinClaims, PinPlan, Pio, PioProgram, Pwm, Resets, Rtc, Spi, SpinLock, System, Timer, Uart, UsbDevice, UsbHost, Watchdog, XipCache
 │       │   ├── usb/           # Host-testable HidProtocol, MscRamDisk, MidiProtocol
 │       │   ├── boot/          # UartBootProtocol, SlotTable, OtaUpdate, Ed25519, Signing
-│       │   ├── wifi/          # Cyw43.hpp: the wireless chip of the Pico W; ScanResults.hpp
+│       │   ├── wifi/          # Cyw43.hpp: the wireless chip of the Pico W; Station.hpp, ScanResults.hpp
 │       │   └── board/         # Pico.hpp, PicoW.hpp, Board.hpp (the one the build is for)
 │       ├── boot/, runtime/    # boot2_w25q080.S, rp2040.ld, rp2040_app.ld, Startup.cpp, ProgramInfo.cpp, Freestanding.cpp
+│       ├── net/               # Upstream lwIP on the wireless chip
 │       ├── wifi/              # Upstream cyw43-driver on hal::Gspi
 │       └── usb/               # Upstream TinyUSB C++23 DCD & HCD, CDC/HID/MSC/MIDI/Host wrappers & descriptors
 └── tests/                     # GoogleTest unit suites + CTest compile-fail checks
@@ -104,6 +106,7 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 # For a Pico W, whose LED is on the wireless chip: fetches cyw43-driver, which has its own licence (see libs/rp2040/README.md)
 ./scripts/build --baremetal --board pico_w --target BlinkDemoBareMetal
 ./scripts/build --baremetal --board pico_w --target WifiScanDemoBareMetal   # lists the networks nearby over USB
+./scripts/build --baremetal --board pico_w --target WifiStationDemoBareMetal   # joins one and answers pings
 
 # Cross-compile pico-sdk comparison demos (*DemoPicoSdk.uf2)
 ./scripts/build --picosdk

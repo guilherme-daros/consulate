@@ -175,6 +175,8 @@ Brings full Wi-Fi and Bluetooth LE support to your **Pico W** board with the sam
   - **Milestone 2:** Run a live 2.4 GHz Wi-Fi scan and print nearby SSIDs/RSSIs over `UsbSerial`.
 
 ### 5.3 TCP/IP Networking (`lwIP` + Optional `mbedTLS`)
+> **Status:** started. `wifi::Station` joins a WPA2 or open network and joins it again when it is lost; `net::Net` runs lwIP 2.2.1 on it, with DHCP and answers to pings (`demo/wifi_station`). Joining, DHCP and answering pings are verified on a Pico W; rejoining only by the host tests, which also run the same lwIP against a simulated router. An access point that a scan shows may still be too far away to join (seen at -71 dBm): it does not hear the Pico W, and `Station` then only says "failed". `Station` is a plain `switch` instead of `boost::sml`, for four states. Open: TCP/UDP wrappers, DNS lookups, access point, WPA3-only networks, TLS, and waking on the chip's interrupt.
+
 - **Covers:** `pico_w/wifi/{tcp_client,tcp_server,http_client,ntp_client,access_point,iperf}`
 - **Implementation:**
   - Fetch upstream `lwip` (raw `NO_SYS=1` callback API, zero RTOS required) and bind `cyw43-driver`'s Ethernet frames to an `lwip` `netif`.

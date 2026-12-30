@@ -149,7 +149,7 @@ def configure_picosdk(board="pico", build_type="Release"):
     run_step("Configure", cmd, "configure-pico")
 
 
-def configure_baremetal(board="pico", build_type="MinSizeRel", tinyusb_dir=None, cyw43_dir=None):
+def configure_baremetal(board="pico", build_type="MinSizeRel", tinyusb_dir=None, cyw43_dir=None, lwip_dir=None):
     os.makedirs(BAREMETAL_BUILD_DIR, exist_ok=True)
     toolchain = os.path.abspath(os.path.join("cmake", "toolchains", "rp2040.cmake"))
     cmd = (
@@ -163,6 +163,8 @@ def configure_baremetal(board="pico", build_type="MinSizeRel", tinyusb_dir=None,
         cmd += f' -DTINYUSB_DIR="{os.path.abspath(tinyusb_dir)}"'
     if cyw43_dir:
         cmd += f' -DCYW43_DIR="{os.path.abspath(cyw43_dir)}"'
+    if lwip_dir:
+        cmd += f' -DLWIP_DIR="{os.path.abspath(lwip_dir)}"'
     run_step("Configure", cmd, "configure-baremetal")
     ensure_symlink(
         os.path.join("demo", "compile_commands.json"), f"../{BAREMETAL_BUILD_DIR}/compile_commands.json"
@@ -223,6 +225,7 @@ def main():
     parser.add_argument("--board", type=str, default="pico", help="Board to build for: pico (default) or pico_w; --picosdk takes any pico-sdk board.")
     parser.add_argument("--tinyusb-dir", type=str, default=None, help="Optional local upstream TinyUSB checkout.")
     parser.add_argument("--cyw43-dir", type=str, default=None, help="Optional local upstream cyw43-driver checkout.")
+    parser.add_argument("--lwip-dir", type=str, default=None, help="Optional local upstream lwIP checkout.")
     parser.add_argument("--compiler", type=str, default=None, help="Host C++ compiler (e.g. clang++, g++).")
     parser.add_argument("--release", action="store_true", help="Build in Release mode.")
     parser.add_argument(
@@ -255,7 +258,11 @@ def main():
     if args.baremetal:
         bm_build_type = "Release" if args.release else "MinSizeRel"
         configure_baremetal(
-            board=args.board, build_type=bm_build_type, tinyusb_dir=args.tinyusb_dir, cyw43_dir=args.cyw43_dir
+            board=args.board,
+            build_type=bm_build_type,
+            tinyusb_dir=args.tinyusb_dir,
+            cyw43_dir=args.cyw43_dir,
+            lwip_dir=args.lwip_dir,
         )
         build(build_dir=BAREMETAL_BUILD_DIR, target=args.target)
         report_images("Bare-metal", "DemoBareMetal.uf2", extra_suffixes=(".rpimg",))

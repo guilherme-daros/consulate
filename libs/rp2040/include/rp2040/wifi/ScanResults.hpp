@@ -71,9 +71,9 @@ struct PrintableSsid {
 };
 
 // The name with everything but printable ASCII as dots, so that it cannot send escape sequences to a terminal.
-[[nodiscard]] constexpr PrintableSsid printable_ssid(const Network& network) noexcept {
+[[nodiscard]] constexpr PrintableSsid printable_ssid(std::string_view ssid) noexcept {
   auto out = PrintableSsid{};
-  for (const auto ch : network.ssid()) {
+  for (const auto ch : ssid.substr(0u, kMaxSsidLength)) {
     out.chars[out.length++] = ch >= ' ' && ch <= '~' ? ch : '.';
   }
   return out;

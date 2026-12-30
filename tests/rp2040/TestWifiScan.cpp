@@ -81,9 +81,9 @@ TEST(Rp2040WifiScanTest, AFullListDropsTheWeakest) {
 }
 
 TEST(Rp2040WifiScanTest, NamesCannotSendEscapeSequences) {
-  EXPECT_EQ(rp2040::wifi::printable_ssid(network(1u, 0, "a\x1b[2J\xc3\xa9~ b")).view(), "a.[2J..~ b");
+  EXPECT_EQ(rp2040::wifi::printable_ssid(network(1u, 0, "a\x1b[2J\xc3\xa9~ b").ssid()).view(), "a.[2J..~ b");
   constexpr auto kLongest = std::string_view{"0123456789abcdef0123456789abcdef"};
-  EXPECT_EQ(rp2040::wifi::printable_ssid(network(1u, 0, kLongest)).view(), kLongest);
+  EXPECT_EQ(rp2040::wifi::printable_ssid(network(1u, 0, kLongest).ssid()).view(), kLongest);
 }
 
 TEST(Rp2040WifiScanTest, SecurityFromTheDriversFlags) {

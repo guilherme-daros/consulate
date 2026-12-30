@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstring>
 #include <span>
+#include <string_view>
 
 #include "rp2040/hal/Flash.hpp"
 #include "rp2040/hal/Gpio.hpp"
@@ -51,7 +52,9 @@ Port& port() noexcept {
 }
 
 bool g_started = false;
+bool g_joined = false;
 std::uint32_t g_scan_started_us = 0u;
+rp2040::wifi::Cyw43::FrameReceiver g_receiver = nullptr;
 
 constexpr auto kScanTimeoutUs = std::uint32_t{10'000'000u};
 
@@ -234,13 +237,28 @@ void cyw43_hal_generate_laa_mac(int, std::uint8_t buf[6]) {
 // Nothing runs in the background: the work waits for Cyw43::poll().
 void cyw43_schedule_internal_poll_dispatch(void (*)(void)) {}
 
-// --- No TCP/IP stack yet ---
+// --- What the driver tells the TCP/IP stack. net/Net.cpp asks for the link instead, and takes the frames. ---
 
 void cyw43_cb_tcpip_init(cyw43_t*, int) {}
 void cyw43_cb_tcpip_deinit(cyw43_t*, int) {}
-void cyw43_cb_tcpip_set_link_up(cyw43_t*, int) {}
-void cyw43_cb_tcpip_set_link_down(cyw43_t*, int) {}
-void cyw43_cb_process_ethernet(void*, int, std::size_t, const std::uint8_t*) {}
+
+void cyw43_cb_tcpip_set_link_up(cyw43_t*, int itf) {
+  if (itf == CYW43_ITF_STA) {
+    g_joined = true;
+  }
+}
+
+void cyw43_cb_tcpip_set_link_down(cyw43_t*, int itf) {
+  if (itf == CYW43_ITF_STA) {
+    g_joined = false;
+  }
+}
+
+void cyw43_cb_process_ethernet(void*, int itf, std::size_t len, const std::uint8_t* buf) {
+  if (itf == CYW43_ITF_STA && g_receiver != nullptr) {
+    g_receiver({buf, len});
+  }
+}
 
 }  // extern "C"
 
@@ -340,6 +358,63 @@ std::expected<bool, Cyw43Error> Cyw43::scan_finished() noexcept {
   }
   cyw43_state.wifi_scan_state = 0u;  // late results are ignored, so the list may go
   return std::unexpected(Cyw43Error::Timeout);
+}
+
+std::expected<void, Cyw43Error> Cyw43::join(std::string_view ssid, std::string_view password) noexcept {
+  if (ssid.empty() || ssid.size() > kMaxSsidLength ||
+      (!password.empty() && (password.size() < kMinPasswordLength || password.size() > kMaxPasswordLength))) {
+    return std::unexpected(Cyw43Error::InvalidArg);
+  }
+  if (!g_started || (cyw43_state.itf_state & (1u << CYW43_ITF_STA)) == 0u) {
+    return std::unexpected(Cyw43Error::NotStarted);
+  }
+  g_joined = false;
+  const auto bytes = [](std::string_view text) { return reinterpret_cast<const std::uint8_t*>(text.data()); };
+  if (const auto result =
+          cyw43_wifi_join(&cyw43_state, ssid.size(), bytes(ssid), password.size(), bytes(password),
+                          password.empty() ? CYW43_AUTH_OPEN : CYW43_AUTH_WPA2_MIXED_PSK, nullptr, CYW43_CHANNEL_NONE);
+      result != 0) {
+    return std::unexpected(to_error(result));
+  }
+  return {};
+}
+
+void Cyw43::leave() noexcept {
+  if (g_started) {
+    g_joined = false;
+    static_cast<void>(cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA));
+  }
+}
+
+JoinStatus Cyw43::join_status() noexcept {
+  if (g_joined) {
+    return JoinStatus::Joined;
+  }
+  switch (cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA)) {
+    case CYW43_LINK_JOIN:
+      return JoinStatus::Joining;
+    case CYW43_LINK_NONET:
+      return JoinStatus::NetworkNotFound;
+    case CYW43_LINK_BADAUTH:
+      return JoinStatus::WrongPassword;
+    case CYW43_LINK_FAIL:
+      return JoinStatus::Failed;
+    default:
+      return JoinStatus::Idle;
+  }
+}
+
+void Cyw43::set_receiver(FrameReceiver receiver) noexcept { g_receiver = receiver; }
+
+std::expected<void, Cyw43Error> Cyw43::send_frame(std::span<const std::uint8_t> frame) noexcept {
+  if (!g_started) {
+    return std::unexpected(Cyw43Error::NotStarted);
+  }
+  if (const auto result = cyw43_send_ethernet(&cyw43_state, CYW43_ITF_STA, frame.size(), frame.data(), false);
+      result != 0) {
+    return std::unexpected(to_error(result));
+  }
+  return {};
 }
 
 std::array<std::uint8_t, 6> Cyw43::mac_address() noexcept {

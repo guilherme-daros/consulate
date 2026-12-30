@@ -1,0 +1,349 @@
+// Joins a Wi-Fi network, gets an address and answers pings, on a Pico W (scripts/build --baremetal --board pico_w). The
+// network is picked from a list on the USB console, and its password is kept in RAM only. The LED is on while there is
+// an address.
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string_view>
+
+#include "consulate/io/Commands.hpp"
+#include "consulate/io/EdgeDetector.hpp"
+#include "consulate/io/Format.hpp"
+#include "consulate/shell/LineEditor.hpp"
+#include "rp2040/BinaryInfo.hpp"
+#include "rp2040/board/PicoW.hpp"
+#include "rp2040/hal/Timer.hpp"
+#include "rp2040/net/Net.hpp"
+#include "rp2040/usb/UsbSerial.hpp"
+#include "rp2040/wifi/Cyw43.hpp"
+#include "rp2040/wifi/Station.hpp"
+
+struct consulate::io::DefaultSink {
+  using type = rp2040::usb::UsbSerial;
+};
+
+namespace io = consulate::io;
+namespace net = rp2040::net;
+namespace shell = consulate::shell;
+namespace wifi = rp2040::wifi;
+
+namespace {
+
+constexpr auto kSettleUs = std::uint64_t{500'000u};
+
+void print_address(std::string_view label, const net::Ipv4Address& address) {
+  const auto& o = address.octets;
+  io::println("  {:<8} {}.{}.{}.{}", label, o[0], o[1], o[2], o[3]);
+}
+
+void print_config(const net::Ipv4Config& config) {
+  print_address("Address", config.address);
+  print_address("Netmask", config.netmask);
+  print_address("Gateway", config.gateway);
+  print_address("DNS", config.dns);
+}
+
+namespace info = rp2040::binary_info;
+
+[[gnu::used, gnu::section(".binary_info.keep.consulate")]]
+constexpr auto kInfo = info::entries<info::Description<"Joins a Wi-Fi network and answers pings">,
+                                     info::Pins<"CYW43 power|CYW43 data|CYW43 CS|CYW43 clock", wifi::Cyw43>>;
+
+enum class Prompt : std::uint8_t {
+  None,
+  Scanning,  // no input yet: the list comes first
+  Choice,
+  Ssid,
+  Password,
+};
+
+// What can be picked: one line for each name, as the chip is asked for a name and not for an access point.
+struct Choices {
+  std::array<const wifi::Network*, wifi::ScanResults::kCapacity> networks{};
+  std::size_t count{0u};
+};
+
+wifi::ScanResults g_results;
+
+[[nodiscard]] constexpr bool can_join(wifi::Security security) noexcept {
+  return security != wifi::Security::Wep && security != wifi::Security::Wpa;
+}
+
+[[nodiscard]] Choices list_networks() {
+  auto choices = Choices{};
+  for (const auto& network : g_results.networks()) {  // strongest first
+    const auto shown = std::span{choices.networks}.first(choices.count);
+    if (network.ssid_length != 0u &&
+        std::ranges::none_of(shown, [&](const auto* other) { return other->ssid() == network.ssid(); })) {
+      choices.networks[choices.count++] = &network;
+    }
+  }
+  io::println(" {:>2}  {:<32}  {:>4}  {}", "#", "Name", "dBm", "Security");
+  for (auto i = std::size_t{0u}; i < choices.count; ++i) {
+    const auto& network = *choices.networks[i];
+    io::println(" {:>2}  {:<32}  {:>4}  {}{}", i + 1u, wifi::printable_ssid(network.ssid()).view(), network.rssi,
+                wifi::name(network.security), can_join(network.security) ? "" : " (not supported)");
+  }
+  io::println(" {:>2}  another one, by its name", 0);
+  return choices;
+}
+
+// Nothing if it is not a number of at most two digits.
+[[nodiscard]] constexpr std::optional<std::size_t> parse_choice(std::string_view text) noexcept {
+  if (text.empty() || text.size() > 2u) {
+    return std::nullopt;
+  }
+  auto value = std::size_t{0u};
+  for (const auto ch : text) {
+    if (ch < '0' || ch > '9') {
+      return std::nullopt;
+    }
+    value = value * 10u + static_cast<std::size_t>(ch - '0');
+  }
+  return value;
+}
+
+}  // namespace
+
+int main() {
+  // Before USB: starting the chip blocks for longer than a host waits for a new device to answer.
+  auto radio = wifi::Cyw43::start();
+  if (radio) {
+    radio = wifi::Cyw43::enable_station();
+  }
+  if (radio) {
+    radio = net::Net::start("consulate");
+  }
+  auto led = rp2040::board::pico_w::OnboardLed{};
+  if (radio) {
+    led.init();
+  }
+
+  using Station = wifi::Station<wifi::Cyw43>;
+  const auto timer = rp2040::hal::Timer{};
+  auto usb = rp2040::usb::UsbSerial{};
+  auto station = Station{};
+  auto shown_state = Station::State::Off;
+  auto shown_config = std::optional<net::Ipv4Config>{};
+
+  auto prompt = Prompt::None;
+  auto editor = shell::LineEditor<wifi::kMaxPasswordLength>{};
+  auto ssid = std::array<char, wifi::kMaxPasswordLength>{};
+  auto ssid_length = std::size_t{0u};
+  auto choices = Choices{};
+  auto needs_password = false;  // the list says so
+
+  const auto print_status = [&] {
+    if (!radio) {
+      io::println("The wireless chip did not start: {}", wifi::name(radio.error()));
+      return;
+    }
+    switch (station.state()) {
+      case Station::State::Off:
+        io::println("Not connected");
+        break;
+      case Station::State::Waiting:
+        if (station.failure() == wifi::JoinStatus::Idle) {
+          io::println("Connecting to {}...", wifi::printable_ssid(station.ssid()).view());
+        } else {
+          io::println("Could not join {}: {}. Trying again in a few seconds",
+                      wifi::printable_ssid(station.ssid()).view(), wifi::name(station.failure()));
+        }
+        break;
+      case Station::State::Joining:
+        io::println("Joining {}...", wifi::printable_ssid(station.ssid()).view());
+        break;
+      case Station::State::Joined:
+        io::println("Joined {}", wifi::printable_ssid(station.ssid()).view());
+        if (const auto config = net::Net::config()) {
+          print_config(*config);
+        } else {
+          io::println("  Waiting for an address...");
+        }
+        break;
+    }
+    const auto counters = net::Net::counters();
+    io::println("  Frames: {} received, {} sent, {} dropped", counters.received, counters.sent, counters.dropped);
+  };
+
+  auto commands = io::CommandTable{
+      io::Command{"j", "join a network",
+                  [&] {
+                    if (!radio) {
+                      print_status();
+                      return;
+                    }
+                    // A join under way would get in the way of the scan. A finished one does not.
+                    if (station.state() != Station::State::Joined) {
+                      station.disconnect();
+                    }
+                    if (const auto started = wifi::Cyw43::start_scan(g_results); !started) {
+                      io::println("Cannot scan: {}", wifi::name(started.error()));
+                      return;
+                    }
+                    io::println("Looking for networks...");
+                    prompt = Prompt::Scanning;
+                  }},
+      io::Command{"d", "disconnect", [&] { station.disconnect(); }},
+      io::Command{"s", "status", print_status},
+      io::HelpCommand{"h"},
+  };
+
+  const auto ask_choice = [&] {
+    prompt = Prompt::Choice;
+    editor.reset();
+    io::print("Number (Enter to go back): ");
+  };
+
+  const auto connect = [&](std::string_view password) {
+    prompt = Prompt::None;
+    if (!station.connect({ssid.data(), ssid_length}, password, timer.now_us())) {
+      io::println("A name has 1 to {} characters, a password {} to {}", wifi::kMaxSsidLength, wifi::kMinPasswordLength,
+                  wifi::kMaxPasswordLength);
+    }
+  };
+
+  const auto ask_password = [&](std::string_view name) {
+    std::ranges::copy(name, ssid.begin());
+    ssid_length = name.size();
+    prompt = Prompt::Password;
+  };
+
+  const auto choose = [&](std::string_view line) {
+    const auto choice = parse_choice(line);
+    if (!choice || *choice > choices.count) {
+      io::println("Pick 0 to {}", choices.count);
+      ask_choice();
+      return;
+    }
+    if (*choice == 0u) {
+      prompt = Prompt::Ssid;
+      io::print("Network name: ");
+      return;
+    }
+    const auto& network = *choices.networks[*choice - 1u];
+    if (!can_join(network.security)) {
+      io::println("Only WPA2 and open networks can be joined");
+      ask_choice();
+      return;
+    }
+    ask_password(network.ssid());
+    if (network.security == wifi::Security::Open) {
+      connect({});
+    } else {
+      needs_password = true;
+      io::print("Password (not shown, Enter to go back): ");
+    }
+  };
+
+  const auto feed_prompt = [&](std::uint8_t byte) {
+    // The password is not echoed: its editor gets an output that goes nowhere.
+    const auto echo =
+        prompt == Prompt::Password
+            ? io::OutputStream{}
+            : io::OutputStream{[](void*, std::string_view text) noexcept { rp2040::usb::UsbSerial::write_all(text); },
+                               nullptr};
+    const auto event = editor.feed(byte, echo);
+    if (event == shell::LineEvent::Cancel) {
+      prompt = Prompt::None;
+      io::println();
+      return;
+    }
+    if (event != shell::LineEvent::Line) {
+      return;
+    }
+    const auto line = editor.line();
+    if (prompt == Prompt::Password) {
+      io::println();
+      if (line.empty() && needs_password) {
+        prompt = Prompt::None;
+      } else {
+        connect(line);
+      }
+    } else if (line.empty()) {
+      prompt = Prompt::None;
+    } else if (prompt == Prompt::Choice) {
+      choose(line);
+    } else {
+      ask_password(line);
+      needs_password = false;
+      io::print("Password (not shown, empty for an open network): ");
+    }
+  };
+
+  auto link = io::EdgeDetector{};
+  auto greet_at = std::uint64_t{0u};  // 0 = nothing pending
+
+  while (true) {
+    usb.poll();
+    if (prompt != Prompt::Scanning) {
+      station.update(timer.now_us());
+    }
+    net::Net::poll();
+
+    if (prompt == Prompt::Scanning) {
+      const auto finished = wifi::Cyw43::scan_finished();
+      if (!finished) {
+        io::println("The scan failed: {}", wifi::name(finished.error()));
+        prompt = Prompt::None;
+      } else if (*finished) {
+        choices = list_networks();
+        ask_choice();
+      }
+    }
+
+    // News waits while something is being typed.
+    if (prompt == Prompt::None && greet_at == 0u && usb.connected()) {
+      const auto config = net::Net::config();
+      const auto news = station.state() != shown_state;
+      if (news) {
+        shown_state = station.state();
+        print_status();
+      }
+      if (config != shown_config) {
+        shown_config = config;
+        if (config && !news) {
+          print_config(*config);
+        }
+        if (config) {
+          const auto& o = config->address.octets;
+          io::println("Try: ping {}.{}.{}.{}", o[0], o[1], o[2], o[3]);
+        }
+      }
+    }
+    if (radio && net::Net::config().has_value() != led.is_on()) {
+      led.toggle();
+    }
+
+    const auto connected = usb.connected();
+    if (link.update(connected) == io::Edge::Rising) {
+      greet_at = timer.now_us() + kSettleUs;
+      prompt = Prompt::None;
+    }
+    if (!connected || greet_at != 0u) {
+      while (usb.read_byte()) {
+      }
+    } else if (prompt == Prompt::Scanning) {
+      // What is typed now waits for the list.
+    } else if (prompt != Prompt::None) {
+      if (const auto byte = usb.read_byte()) {
+        feed_prompt(*byte);
+      }
+    } else if (const auto byte = usb.read_byte()) {
+      // One at a time: what follows a "j" belongs to its prompt.
+      static_cast<void>(commands.dispatch(static_cast<char>(*byte)));
+    }
+    if (connected && greet_at != 0u && timer.now_us() >= greet_at) {
+      greet_at = 0u;
+      io::println();
+      io::println("=== Consulate Wi-Fi station ===");
+      commands.print_help();
+      print_status();
+      shown_state = station.state();
+    }
+  }
+}
