@@ -8,6 +8,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 os.environ.pop("FORCE_COLOR", None)
 os.environ["NO_COLOR"] = "1"
@@ -32,14 +33,27 @@ class HwTest(unittest.TestCase):
         def fails(board):
             hwtest.expect(False, "saw something else")
 
+        board = mock.Mock()
         ran = []
         checks = (("One", fails), ("Two", lambda board: "SKIP: not this board"), ("Three", lambda board: ran.append(1) or "ok"))
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             hwtest.log.out, hwtest.log.err = out, err
-            self.assertEqual(hwtest.run_checks(None, checks), 1)
+            self.assertEqual(hwtest.run_checks(board, checks), (1, 1))
         self.assertEqual(ran, [1])
         self.assertIn("saw something else", err.getvalue())
+        self.assertEqual(board.settle.call_count, 3)
+
+    def test_a_trial_left_behind_is_confirmed_before_flashing(self):
+        board = hwtest.Board("port", None)
+        trial = {"active": 0, "slots": [{"state": "trial"}, {"state": "confirmed"}]}
+        calls = mock.Mock()
+        with mock.patch.object(board, "table", return_value=trial) as table, mock.patch.object(board, "flash") as flash:
+            calls.attach_mock(table, "table")
+            calls.attach_mock(flash, "flash")
+            hwtest.restore(board)
+        self.assertEqual(calls.mock_calls,
+                         [mock.call.table(), mock.call.table(command_first="confirm"), mock.call.flash(hwtest.SHELL, "--no-trial")])
 
 
 if __name__ == "__main__":
