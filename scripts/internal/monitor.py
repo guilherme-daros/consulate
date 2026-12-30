@@ -16,13 +16,19 @@ BOOTLOADER_STAYED_HINT = (
 )
 
 
+def tio_quiet() -> list[str]:
+    """The option that keeps tio's own timestamped lines out of the board's output, where this tio has it."""
+    help_text = subprocess.run(["tio", "--help"], capture_output=True, text=True, check=False).stdout
+    return ["--mute"] if "--mute" in help_text else []
+
+
 def launch_monitor(tty: str, baud: int) -> None:
     # A fresh tty has ECHO on, so the kernel bounces whatever the board prints before the monitor switches the port to
     # raw mode straight back at the board (it then reads its own banner as keystrokes). Make it raw first.
     if shutil.which("stty"):
         subprocess.run(["stty", "-F", tty, "raw", "-echo"], check=False)
     if shutil.which("tio"):
-        os.execvp("tio", ["tio", "--no-reconnect", "-b", str(baud), tty])
+        os.execvp("tio", ["tio", "--no-reconnect", *tio_quiet(), "-b", str(baud), tty])
     if shutil.which("picocom"):
         os.execvp("picocom", ["picocom", "-b", str(baud), tty])
     if shutil.which("minicom"):

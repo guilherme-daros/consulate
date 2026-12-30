@@ -52,6 +52,14 @@ class Monitor(unittest.TestCase):
         self.assertIn(f"started tio --no-reconnect -b 9600 {self.port}", result.stdout)
         self.assertIn(f"monitor  {self.port} @ 9600", result.stdout)
 
+    def test_a_tio_that_can_be_muted_is(self):
+        tool = self.tools / "tio"
+        tool.write_text('#!/bin/sh\nif [ "$1" = --help ]; then echo "      --mute  Mute tio messages"; else echo "started tio $*"; fi\n')
+        tool.chmod(0o755)
+        result = self.run_script(str(self.port))
+        self.assertIn(f"started tio --no-reconnect --mute -b 115200 {self.port}", result.stdout)
+        self.assertIn("ctrl-t q quits", result.stdout)
+
     def test_it_falls_back_to_the_next_monitor_that_is_installed(self):
         self.install("picocom")
         self.assertIn(f"started picocom -b 115200 {self.port}", self.run_script(str(self.port)).stdout)
@@ -472,7 +480,7 @@ class FlashHandsOver(unittest.TestCase):
 
     def test_flashed_through_an_adapter_the_boards_own_port_is_looked_for(self):
         call = self.flash("--monitor", own_port=False)
-        self.assertEqual((call.args, call.kwargs["busid"], call.kwargs["uart"]), ((None,), "2-2", False))
+        self.assertEqual((call.args, call.kwargs["busid"], call.kwargs["uart"]), ((None,), None, False))
         self.assertEqual(self.flash("--monitor-uart", own_port=False).args, ("/dev/ttyACM0",))
         self.assertEqual(self.flash("--monitor", own_port=False, attach=False).args, ("/dev/ttyACM0",))
 

@@ -49,6 +49,7 @@ consulate/
 │   ├── flash                  # firmware to a board: .uf2 (BOOTSEL), .bin / .rpimg (bootloader or OTA app), --swd (debug probe)
 │   ├── slot                   # the slot table: status, confirm, rollback, activate, ping, bootsel
 │   ├── monitor                # serial monitor on a board's port
+│   ├── reset                  # restart the board through a debug probe (SWD)
 │   ├── attach-serial          # WSL2: list / attach / detach the Pico with usbipd-win
 │   ├── rpimg                  # .rpimg images and keys: inspect, build, keygen
 │   ├── compile-bench          # what the typed registers cost to compile (docs/compile-times.md)
@@ -167,7 +168,7 @@ picotool info -a output/ShellDemoBareMetal.uf2                       # name, ver
 
 ### What the scripts print
 
-Every host script (`build`, `flash`, `slot`, `monitor`, `attach-serial`, `rpimg`) prints
+Every host script (`build`, `flash`, `slot`, `monitor`, `reset`, `attach-serial`, `rpimg`) prints
 the same way, from `scripts/internal/ui.py`: a heading, then one line per step with a status tag, a label, its values and
 how long it took. ASCII only. Colour means status (green done, yellow warning or trial, red failure, cyan values, grey
 detail) and appears only on a terminal; a pipe or a log gets the same lines without escape codes.
