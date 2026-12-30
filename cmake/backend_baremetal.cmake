@@ -261,6 +261,7 @@ if(CONSULATE_BOARD STREQUAL "pico_w")
   target_include_directories(rp2040_cyw43 PRIVATE "${WIFI_DIR}/include")
   target_include_directories(rp2040_cyw43 SYSTEM PRIVATE "${CYW43_SOURCE_DIR}/src" "${CYW43_SOURCE_DIR}")
   target_link_libraries(rp2040_cyw43 PUBLIC consulate::rp2040)
+  target_link_options(rp2040_cyw43 INTERFACE "-Wl,--wrap=cyw43_cb_process_async_event")  # Cyw43Port.cpp sees them first
   target_compile_definitions(rp2040_cyw43 PRIVATE NDEBUG)  # there is no assert() to link
   target_compile_options(rp2040_cyw43 PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>

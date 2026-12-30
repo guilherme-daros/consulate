@@ -83,10 +83,25 @@ err_t set_up_netif(netif* interface) noexcept {
   return ERR_OK;
 }
 
+// A lookup cannot be cancelled in lwIP, so an answer comes with the number of its question.
+std::uintptr_t g_lookup = 0u;
+std::optional<std::expected<Ipv4Address, rp2040::net::NetError>> g_lookup_result;
+
 [[nodiscard]] Ipv4Address to_address(const ip4_addr_t& address) noexcept {
   auto out = Ipv4Address{};
   std::memcpy(out.octets.data(), &address.addr, out.octets.size());  // it is in network byte order
   return out;
+}
+
+void on_lookup(const char*, const ip_addr_t* address, void* lookup) noexcept {
+  if (reinterpret_cast<std::uintptr_t>(lookup) != g_lookup) {
+    return;
+  }
+  if (address != nullptr) {
+    g_lookup_result = to_address(*ip_2_ip4(address));
+  } else {
+    g_lookup_result = std::unexpected(rp2040::net::NetError::NotFound);
+  }
 }
 
 }  // namespace
@@ -146,6 +161,33 @@ std::optional<Ipv4Config> Net::config() noexcept {
       .dns = to_address(*ip_2_ip4(dns_getserver(0u))),
   };
 }
+
+std::expected<void, NetError> Net::start_lookup(std::string_view name) noexcept {
+  auto text = std::array<char, DNS_MAX_NAME_LENGTH>{};  // zero at the end
+  if (name.empty() || name.size() >= text.size()) {
+    return std::unexpected(NetError::InvalidArg);
+  }
+  if (!config()) {
+    return std::unexpected(NetError::NotReady);
+  }
+  std::ranges::copy(name, text.begin());
+  ++g_lookup;
+  g_lookup_result.reset();
+  auto address = ip_addr_t{};
+  switch (dns_gethostbyname(text.data(), &address, on_lookup, reinterpret_cast<void*>(g_lookup))) {
+    case ERR_OK:  // known already
+      g_lookup_result = to_address(*ip_2_ip4(&address));
+      return {};
+    case ERR_INPROGRESS:
+      return {};
+    case ERR_MEM:
+      return std::unexpected(NetError::NoMemory);
+    default:
+      return std::unexpected(NetError::NotFound);
+  }
+}
+
+std::optional<std::expected<Ipv4Address, NetError>> Net::lookup_result() noexcept { return g_lookup_result; }
 
 NetCounters Net::counters() noexcept { return g_counters; }
 

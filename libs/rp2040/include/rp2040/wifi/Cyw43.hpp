@@ -59,6 +59,7 @@ inline constexpr unsigned kCyw43CsPin = 25u;
 inline constexpr unsigned kCyw43ClkPin = 29u;  // also VSYS/3 for the ADC, while the bus is idle
 
 // Two capital letters (ISO 3166-1): which channels may be used, and how. XX is what is allowed everywhere.
+// The chip does not say if it knows a code.
 struct Country {
   char first = 'X';
   char second = 'X';
@@ -69,6 +70,7 @@ enum class JoinStatus : std::uint8_t {
   Joining,  // also while the chip tries to get back to a network it has lost
   Joined,
   NetworkNotFound,
+  NoAnswer,       // the access point does not hear us: likely too far away, though a scan shows it
   WrongPassword,  // or another refusal while the keys were agreed on
   Failed,
 };
@@ -83,6 +85,8 @@ enum class JoinStatus : std::uint8_t {
       return "joined";
     case JoinStatus::NetworkNotFound:
       return "network not found";
+    case JoinStatus::NoAnswer:
+      return "the access point does not answer, it may be too far away";
     case JoinStatus::WrongPassword:
       return "wrong password";
     case JoinStatus::Failed:
@@ -102,6 +106,8 @@ struct Cyw43 {
   // after an error the chip is off again and start() may be repeated.
   [[nodiscard]] static std::expected<void, Cyw43Error> start() noexcept;
   [[nodiscard]] static bool started() noexcept;
+  // Powers the chip down, which forgets everything, its GPIOs included. A scan that runs is given up.
+  static void stop() noexcept;
 
   // The chip's own GPIOs, WL_GPIO0..2. A write that the chip does not confirm is not reported.
   [[nodiscard]] static std::expected<void, Cyw43Error> write_gpio(unsigned gpio, bool high) noexcept;
@@ -112,7 +118,7 @@ struct Cyw43 {
   static void poll() noexcept;
 
   // Turns the radio on as a station. Takes a quarter of a second the first time, and then does nothing: the country
-  // stays the one given first.
+  // stays the one given first, until stop().
   [[nodiscard]] static std::expected<void, Cyw43Error> enable_station(Country country = {}) noexcept;
 
   // Empties `results` and fills it while poll() is called, for some 2 seconds. It must live until scan_finished() is no

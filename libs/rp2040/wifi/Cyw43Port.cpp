@@ -53,6 +53,7 @@ Port& port() noexcept {
 
 bool g_started = false;
 bool g_joined = false;
+bool g_no_answer = false;  // to the last join
 std::uint32_t g_scan_started_us = 0u;
 rp2040::wifi::Cyw43::FrameReceiver g_receiver = nullptr;
 
@@ -237,6 +238,18 @@ void cyw43_hal_generate_laa_mac(int, std::uint8_t buf[6]) {
 // Nothing runs in the background: the work waits for Cyw43::poll().
 void cyw43_schedule_internal_poll_dispatch(void (*)(void)) {}
 
+// --- The driver's events on their way to it (--wrap in cmake/backend_baremetal.cmake), as it does not keep this one
+// ---
+
+void __real_cyw43_cb_process_async_event(void* cb_data, const cyw43_async_event_t* event);
+
+void __wrap_cyw43_cb_process_async_event(void* cb_data, const cyw43_async_event_t* event) {
+  if (event->event_type == CYW43_EV_AUTH) {
+    g_no_answer = event->status == CYW43_STATUS_NO_ACK || event->status == CYW43_STATUS_TIMEOUT;
+  }
+  __real_cyw43_cb_process_async_event(cb_data, event);
+}
+
 // --- What the driver tells the TCP/IP stack. net/Net.cpp asks for the link instead, and takes the frames. ---
 
 void cyw43_cb_tcpip_init(cyw43_t*, int) {}
@@ -282,6 +295,16 @@ std::expected<void, Cyw43Error> Cyw43::start() noexcept {
 }
 
 bool Cyw43::started() noexcept { return g_started; }
+
+void Cyw43::stop() noexcept {
+  if (!g_started) {
+    return;
+  }
+  g_started = false;
+  g_joined = false;
+  cyw43_deinit(&cyw43_state);
+  port().power.set_low();
+}
 
 std::expected<void, Cyw43Error> Cyw43::write_gpio(unsigned gpio, bool high) noexcept {
   if (gpio >= kGpioCount) {
@@ -369,6 +392,7 @@ std::expected<void, Cyw43Error> Cyw43::join(std::string_view ssid, std::string_v
     return std::unexpected(Cyw43Error::NotStarted);
   }
   g_joined = false;
+  g_no_answer = false;
   const auto bytes = [](std::string_view text) { return reinterpret_cast<const std::uint8_t*>(text.data()); };
   if (const auto result =
           cyw43_wifi_join(&cyw43_state, ssid.size(), bytes(ssid), password.size(), bytes(password),
@@ -396,9 +420,9 @@ JoinStatus Cyw43::join_status() noexcept {
     case CYW43_LINK_NONET:
       return JoinStatus::NetworkNotFound;
     case CYW43_LINK_BADAUTH:
-      return JoinStatus::WrongPassword;
+      return g_no_answer ? JoinStatus::NoAnswer : JoinStatus::WrongPassword;
     case CYW43_LINK_FAIL:
-      return JoinStatus::Failed;
+      return g_no_answer ? JoinStatus::NoAnswer : JoinStatus::Failed;
     default:
       return JoinStatus::Idle;
   }

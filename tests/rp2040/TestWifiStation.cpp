@@ -90,6 +90,15 @@ TEST_F(Rp2040WifiStationTest, SaysWhyItFailedAndTriesAgainLater) {
   EXPECT_EQ(FakeRadio::calls, (Calls{"join home/password", "leave", "join home/password"}));
 }
 
+TEST_F(Rp2040WifiStationTest, AnAccessPointThatDoesNotAnswerIsReported) {
+  ASSERT_TRUE(station.connect("home", "password", 0u));
+  station.update(0u);
+  FakeRadio::status = JoinStatus::NoAnswer;
+  station.update(1u);
+  EXPECT_EQ(station.state(), State::Waiting);
+  EXPECT_EQ(station.failure(), JoinStatus::NoAnswer);
+}
+
 TEST_F(Rp2040WifiStationTest, ANetworkNotFoundIsAskedForAgainAtOnce) {
   ASSERT_TRUE(station.connect("home", "password", 0u));
   station.update(0u);

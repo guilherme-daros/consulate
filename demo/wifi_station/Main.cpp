@@ -1,6 +1,6 @@
-// Joins a Wi-Fi network, gets an address and answers pings, on a Pico W (scripts/build --baremetal --board pico_w). The
-// network is picked from a list on the USB console, and its password is kept in RAM only. The LED is on while there is
-// an address.
+// Joins a Wi-Fi network, gets an address, answers pings and fetches a web page and the time, on a Pico W (scripts/build
+// --baremetal --board pico_w). The network is picked from a list on the USB console, and its password is kept in RAM
+// only. The LED is on while there is an address.
 
 #include <algorithm>
 #include <array>
@@ -10,6 +10,7 @@
 #include <span>
 #include <string_view>
 
+#include "Internet.hpp"
 #include "consulate/io/Commands.hpp"
 #include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
@@ -50,7 +51,7 @@ void print_config(const net::Ipv4Config& config) {
 namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
-constexpr auto kInfo = info::entries<info::Description<"Joins a Wi-Fi network and answers pings">,
+constexpr auto kInfo = info::entries<info::Description<"Joins a Wi-Fi network, answers pings, fetches a page">,
                                      info::Pins<"CYW43 power|CYW43 data|CYW43 CS|CYW43 clock", wifi::Cyw43>>;
 
 enum class Prompt : std::uint8_t {
@@ -59,6 +60,7 @@ enum class Prompt : std::uint8_t {
   Choice,
   Ssid,
   Password,
+  Country,
 };
 
 // What can be picked: one line for each name, as the chip is asked for a name and not for an access point.
@@ -136,6 +138,9 @@ int main() {
   auto ssid_length = std::size_t{0u};
   auto choices = Choices{};
   auto needs_password = false;  // the list says so
+  auto country = wifi::Country{};
+  auto page = demo::PageFetcher{};
+  auto clock = demo::TimeFetcher{};
 
   const auto print_status = [&] {
     if (!radio) {
@@ -170,6 +175,15 @@ int main() {
     io::println("  Frames: {} received, {} sent, {} dropped", counters.received, counters.sent, counters.dropped);
   };
 
+  // Both look a name up, and there is one lookup at a time.
+  const auto may_fetch = [&] {
+    if (page.busy() || clock.busy()) {
+      io::println("Wait for the last one to finish");
+      return false;
+    }
+    return true;
+  };
+
   auto commands = io::CommandTable{
       io::Command{"j", "join a network",
                   [&] {
@@ -190,6 +204,24 @@ int main() {
                   }},
       io::Command{"d", "disconnect", [&] { station.disconnect(); }},
       io::Command{"s", "status", print_status},
+      io::Command{"g", "get a web page",
+                  [&] {
+                    if (may_fetch()) {
+                      page.fetch(timer.now_us());
+                    }
+                  }},
+      io::Command{"t", "get the time",
+                  [&] {
+                    if (may_fetch()) {
+                      clock.fetch(timer.now_us());
+                    }
+                  }},
+      io::Command{"c", "set the country",
+                  [&] {
+                    prompt = Prompt::Country;
+                    editor.reset();
+                    io::print("Country, two letters (now {}{}, Enter to go back): ", country.first, country.second);
+                  }},
       io::HelpCommand{"h"},
   };
 
@@ -240,6 +272,33 @@ int main() {
     }
   };
 
+  // The chip takes the country only when its radio is turned on, so it has to start anew.
+  const auto set_country = [&](std::string_view line) {
+    prompt = Prompt::None;
+    const auto to_upper = [](char ch) { return ch >= 'a' && ch <= 'z' ? static_cast<char>(ch - 'a' + 'A') : ch; };
+    const auto is_letter = [&](char ch) { return to_upper(ch) >= 'A' && to_upper(ch) <= 'Z'; };
+    if (line.size() != 2u || !is_letter(line[0]) || !is_letter(line[1])) {
+      io::println("Two letters, such as BR or DE. XX is what is allowed everywhere");
+      return;
+    }
+    country = {.first = to_upper(line[0]), .second = to_upper(line[1])};
+    io::println("Restarting the wireless chip for {}{}...", country.first, country.second);
+    station.disconnect();
+    wifi::Cyw43::stop();
+    radio = wifi::Cyw43::start();
+    if (radio) {
+      radio = wifi::Cyw43::enable_station(country);
+    }
+    if (radio) {
+      radio = net::Net::start("consulate");  // if it could not at first
+    }
+    if (radio) {
+      led.init();
+    }
+    print_status();
+    shown_state = station.state();
+  };
+
   const auto feed_prompt = [&](std::uint8_t byte) {
     // The password is not echoed: its editor gets an output that goes nowhere.
     const auto echo =
@@ -268,6 +327,8 @@ int main() {
       prompt = Prompt::None;
     } else if (prompt == Prompt::Choice) {
       choose(line);
+    } else if (prompt == Prompt::Country) {
+      set_country(line);
     } else {
       ask_password(line);
       needs_password = false;
@@ -295,6 +356,9 @@ int main() {
         ask_choice();
       }
     }
+
+    page.update(timer.now_us());
+    clock.update(timer.now_us());
 
     // News waits while something is being typed.
     if (prompt == Prompt::None && greet_at == 0u && usb.connected()) {
