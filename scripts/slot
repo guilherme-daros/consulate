@@ -3,6 +3,7 @@
 
   slot /dev/ttyACM0                      # the slot table: which slot is active, the state of each, boots left of a trial
   slot --attach --wait status            # WSL2: attach the Pico first
+  slot --attach --reset status           # with a debug probe: reset over SWD, ask over its UART
   slot /dev/ttyACM0 confirm              # the running trial slot becomes confirmed
   slot /dev/ttyACM0 rollback             # go back to the previous confirmed slot
   slot /dev/ttyACM0 activate b --trial   # boot slot B next, as a trial
@@ -20,6 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "internal"))
 import bootproto  # noqa: E402
+import swd  # noqa: E402
 import ui  # noqa: E402
 import wsl_usb  # noqa: E402
 from bootproto import CMD_ACTIVATE, CMD_BOOTSEL, CMD_CONFIRM, CMD_ERASE, CMD_ROLLBACK, check_ok, send_command  # noqa: E402
@@ -110,7 +112,10 @@ def main() -> None:
             f"slot erase deletes the image in slot {letter.upper()}", "add --force to confirm (the running slot can be erased too)"
         )
 
-    if args.attach:
+    if args.reset:
+        port_path = swd.reset_through_probe(args, port_path)
+        args.wait = True
+    elif args.attach:
         _, tty = wsl_usb.attach_pico(args, "is the bootloader running? reset the Pico, or pass --wait to give it time")
         port_path = port_path or tty
     if not port_path:

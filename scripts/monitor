@@ -3,6 +3,7 @@
 
   monitor /dev/ttyACM0                 # a port WSL already has
   monitor --attach --wait              # WSL2: attach the Pico from Windows first, then monitor it
+  monitor --attach --reset             # with a debug probe: restart the board and watch its UART from the start
   monitor /dev/ttyUSB0 --baud 9600     # an app that logs on UART0 through a USB-serial adapter
 
 The monitor takes over this terminal (ctrl-t q quits tio).
@@ -14,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "internal"))
 import monitor  # noqa: E402
+import swd  # noqa: E402
 import ui  # noqa: E402
 import wsl_usb  # noqa: E402
 from ui import ToolError, log  # noqa: E402
@@ -27,7 +29,10 @@ def main() -> None:
     args = parser.parse_args()
     ui.configure(args)
 
-    if args.attach:
+    if args.reset:
+        # The bootloader holds the board for a few seconds, so the monitor is up before the app prints.
+        port_path = swd.reset_through_probe(args, args.port)
+    elif args.attach:
         _, tty = wsl_usb.attach_pico(args, "is the app running with USB serial? pass --wait to give it time")
         port_path = args.port or tty
     elif args.port:

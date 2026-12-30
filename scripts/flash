@@ -4,6 +4,7 @@
   flash output/BlinkDemoBareMetal.uf2 --wait                # a board in BOOTSEL mode: copied through Windows PowerShell
   flash /dev/ttyACM0 output/BlinkApp.rpimg                  # a board running the bootloader: erase, write, verify, boot
   flash --attach --wait --monitor output/UsbSerialApp.rpimg # WSL2: attach the Pico, flash, re-attach the app, open a monitor
+  flash --attach --reset output/ShellApp.rpimg              # with a debug probe: reset over SWD, flash over its UART
   flash --attach --wait output/ShellApp.rpimg               # a running OtaApp answers instead of the bootloader: it is updated over USB
 
   flash --swd build/baremetal/UartBootloaderDemoBareMetal.elf   # through a debug probe (OpenOCD), no BOOTSEL needed
@@ -60,7 +61,7 @@ def bootloader_only_options(args: argparse.Namespace) -> list[str]:
 def swd_refused_options(args: argparse.Namespace) -> list[str]:
     """The options that mean nothing when flash is written over SWD: refused, so none is silently ignored."""
     others = [("--via", args.via != "auto"), ("--trial", args.trial), ("--no-trial", args.no_trial),
-              ("--monitor", args.monitor), ("--monitor-uart", args.monitor_uart), ("--drive", args.drive)]
+              ("--monitor", args.monitor), ("--monitor-uart", args.monitor_uart), ("--drive", args.drive), ("--reset", args.reset)]
     return bootloader_only_options(args) + [flag for flag, given in others if given]
 
 
@@ -120,7 +121,8 @@ def probe_both(port: PosixSerial, wait: bool, timeout: float, step) -> tuple[str
         if time.monotonic() >= deadline:
             raise ToolError(
                 "no answer from the board",
-                "is it running the bootloader (reset it, or pull GP14 low) or OtaApp? with --attach, add --wait",
+                "is it running the bootloader (reset it, pass --reset with a debug probe, or pull GP14 low) or OtaApp? "
+                "with --attach, add --wait",
             )
         if not waiting:
             step.update("waiting for the bootloader or OtaApp to answer")
@@ -156,7 +158,10 @@ def flash_serial(args: argparse.Namespace, port_path: str | None, path: Path, st
     )
 
     busid = None
-    if args.attach:
+    if args.reset:
+        port_path = swd.reset_through_probe(args, port_path)
+        args.wait = True
+    elif args.attach:
         busid, tty = wsl_usb.attach_pico(
             args, "is the board running its bootloader or OtaApp? reset it, or pass --wait to give it time"
         )
@@ -268,8 +273,8 @@ def main() -> None:
     elif suffix == ".elf":
         parser.error(f"{path.name}: an .elf goes over SWD: add --swd")
     elif suffix == ".uf2":
-        if port_path or args.attach or args.monitor or args.monitor_uart:
-            parser.error("a .uf2 goes to the BOOTSEL drive: no serial port, --attach or --monitor (use ./scripts/monitor afterwards)")
+        if port_path or args.attach or args.monitor or args.monitor_uart or args.reset:
+            parser.error("a .uf2 goes to the BOOTSEL drive: no serial port, --attach, --reset or --monitor (use ./scripts/monitor afterwards)")
         try:
             flash_uf2(args, path)
         except ValueError as exc:  # a drive letter that is not one
