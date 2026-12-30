@@ -162,8 +162,8 @@ class ShellBase {
 
   void set_prompt(std::string_view prompt) noexcept { prompt_ = prompt; }
 
-  // How many commands have run and returned kOk. Unlike the bytes poll() counts, noise on a line cannot raise it, nor
-  // can an empty or unknown command.
+  // How many commands have run and returned kOk. Unlike the bytes poll() counts, noise on a line is very unlikely to
+  // raise it, and an empty or unknown command cannot.
   [[nodiscard]] std::size_t commands_succeeded() const noexcept { return commands_succeeded_; }
   [[nodiscard]] std::string_view prompt() const noexcept { return prompt_; }
   void print_prompt(io::OutputStream out) const noexcept { out.write(prompt_); }
