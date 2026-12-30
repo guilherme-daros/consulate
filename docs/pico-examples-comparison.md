@@ -13,7 +13,7 @@ This document tracks how `consulate`'s standalone bare-metal C++23 RP2040 librar
 | `blink`, `blink_simple`, `picoboard/blinky` | LED blinking | `drivers::Led`, `rp2040::board::pico::OnboardLed`, `demo/blink` |
 | `gpio` | `hello_gpio_irq`, `dht_sensor`, `hello_7segment` | `hal::GpioPin`, `hal::GpioPort`, `hal::Nvic`, `consulate::sync::RingBuffer`, `demo/irq` |
 | `timer` | `hello_timer`, `timer_lowlevel`, `periodic_sampler` | `hal::Timer` (64-bit timestamps, busy-wait, 4 hardware alarms + IRQs), `hal::SteadyClock` |
-| `pwm` | `hello_pwm`, `led_fade`, `measure_duty_cycle` | `hal::PwmSlice`, `hal::PwmOutput<Pin>`, `hal::PwmInput<Pin>`, `demo/pwm`, `demo/counters` (not run on a board yet) |
+| `pwm` | `hello_pwm`, `led_fade`, `measure_duty_cycle` | `hal::PwmSlice`, `hal::PwmOutput<Pin>`, `hal::PwmInput<Pin>`, `demo/pwm`, `demo/counters` (verified on a Pico) |
 | `uart` | `hello_uart`, `uart_advanced` | PL011 `hal::Uart` (baud, format, `LcrGuard`, flow control, loopback, IRQs), `demo/uart` |
 | `adc` | Single-shot reads, temp sensor, FIFO, free-running capture by DMA with round robin (`demo/adc_dma`) | `microphone_adc` as its own example |
 | `watchdog` | `hello_watchdog` | `hal::Watchdog` (RP2040-E1 2× scaling, `PSM.WDSEL`, `std::chrono` timeouts, `SCRATCH0..7`, `reboot`/`reboot_to`), `demo/watchdog` |
