@@ -58,7 +58,7 @@ These blocks are entirely on-chip and only require register/HAL code against our
 
 Finish the remaining hardware capabilities on peripherals whose base HALs already exist.
 
-### 2.1 DMA IRQs, CRC Sniffer & Ring Transfers (`hal/Dma.hpp`) — ✅ implemented (not run on a board yet)
+### 2.1 DMA IRQs, CRC Sniffer & Ring Transfers (`hal/Dma.hpp`) — ✅ implemented, verified on a Pico
 
 > **Status:** `DmaChannel` interrupts on both lines, `DmaConfig::{ring_bits, ring_write, sniff}`, `DmaSniffer`, `demo/dma/` (copy, sniffer, ring, control blocks, SPI loopback).
 
@@ -69,7 +69,7 @@ Finish the remaining hardware capabilities on peripherals whose base HALs alread
   - Add `DmaSniffer` (`SNIFF_CTRL`, `SNIFF_DATA`) supporting CRC32, CRC16-CCITT, and byte-sum modes.
 - **Deliverables:** Expanded `hal/Dma.hpp`, unit tests, `demo/dma/` (memory-to-memory + CRC32 sniffer + completion IRQ).
 
-### 2.2 ADC FIFO + Free-Running DMA Capture (`hal/Adc.hpp`) — ✅ implemented (not run on a board yet)
+### 2.2 ADC FIFO + Free-Running DMA Capture (`hal/Adc.hpp`) — ✅ implemented, verified on a Pico
 
 > **Status:** `Adc` FIFO, free running, round robin, `adc_divider_for_rate()`, `demo/adc_dma/`.
 
@@ -79,7 +79,7 @@ Finish the remaining hardware capabilities on peripherals whose base HALs alread
   - `set_clkdiv(float_or_fixed)`, `set_round_robin(mask)`, `run_free_running(bool)` (`CS.START_MANY`), and `fifo_data_addr()` for DMA DREQ (`DmaDreq::Adc`).
 - **Deliverables:** Expanded `hal/Adc.hpp`, unit tests, `demo/adc_dma/`.
 
-### 2.3 PIO Ergonomics & `pioasm` CMake Integration (`hal/Pio.hpp`, `cmake/pioasm.cmake`) — ✅ implemented (not run on a board yet)
+### 2.3 PIO Ergonomics & `pioasm` CMake Integration (`hal/Pio.hpp`, `cmake/pioasm.cmake`) — ✅ implemented, verified on a Pico
 
 > **Status:** `scripts/pioasm` (standard-library assembler for a subset of the syntax; what it accepts it encodes as the official `pioasm` does), `cmake/pioasm.cmake`, the `PioStateMachine` additions, jump relocation in `load_program`, `demo/pio_blink/` and `demo/ws2812/`. The other `pio/*` examples are not ported.
 
@@ -91,7 +91,7 @@ Finish the remaining hardware capabilities on peripherals whose base HALs alread
 
 ### 2.4 PWM Input Capture, Clocks Extras & Flash Cache/Stream (`hal/Pwm.hpp`, `hal/ClockOutput.hpp`, `hal/XipCache.hpp`)
 
-> **Status:** `hal::PwmInput`, `hal::ClockOutput` and `hal::XipCache` (counters, flush, invalidate) are in, with `demo/counters`, which checks itself (not run on a board yet). Still open: `hello_resus`, `xip_stream`, `ssi_dma`.
+> **Status:** `hal::PwmInput`, `hal::ClockOutput` and `hal::XipCache` (counters, flush, invalidate) are in, with `demo/counters`, which checks itself (verified on a Pico). Still open: `hello_resus`, `xip_stream`, `ssi_dma`.
 
 - **Covers:** `pwm/measure_duty_cycle`, `clocks/hello_gpout`, `clocks/hello_resus`, `flash/cache_perfctr`, `flash/xip_stream`, `flash/ssi_dma`
 - **Implementation:**
@@ -99,7 +99,7 @@ Finish the remaining hardware capabilities on peripherals whose base HALs alread
   - `Clocks::configure_gpout<0..3>(aux, div)` and `Clocks::enable_resus(...)`.
   - `XipCache` helper on `regs::svd::XipCtrl` (`ctr_hit()`, `ctr_acc()`, `reset_counters()`, `start_stream()` for `XIP_STREAM` DMA).
 
-### 2.5 I2S Audio over PIO (`hal/I2s.hpp`) — ✅ implemented (not run on a board yet)
+### 2.5 I2S Audio over PIO (`hal/I2s.hpp`) — ✅ implemented, self-checks verified on a Pico (not with a codec)
 
 > **Status:** `hal::I2s` (duplex, transmit or receive, 16 or 24 bit, four DMA channels), `hal::I2sMasterClock`, `libs/rp2040/pio/i2s.pio`, `demo/i2s/`.
 
