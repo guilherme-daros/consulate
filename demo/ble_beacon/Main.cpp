@@ -115,6 +115,7 @@ int main() {
     }
     if (shown == State::Failed && timer.now_us() >= retry_at) {
       advertiser.start(address, advertisement(temperature(), count).bytes());
+      shown = advertiser.state();  // so that failing again is seen, and waits again
     }
 
     if (reading.due(timer.now_us()) && advertiser.state() == State::Advertising) {
