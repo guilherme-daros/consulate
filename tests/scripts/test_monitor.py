@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MONITOR = ROOT / "scripts" / "monitor"
 sys.path.insert(0, str(ROOT / "scripts" / "internal"))
 import monitor as monitor_module  # noqa: E402
+import swd  # noqa: E402
 import ui  # noqa: E402
 import wsl_usb  # noqa: E402
 
@@ -69,6 +70,16 @@ class Monitor(unittest.TestCase):
         self.assertIn("tio stopped (exit 1)", result.stderr)
         self.assertIn("another monitor", result.stderr)
 
+    def test_without_a_port_the_boards_own_comes_before_the_probes(self):
+        ids = {"/dev/ttyACM0": ("2e8a", "000c"), "/dev/ttyACM1": ("cafe", "1001"), "/dev/ttyACM2": ("cafe", "1011")}
+        with mock.patch.object(wsl_usb, "serial_ports", return_value=set(ids)), \
+                mock.patch.object(wsl_usb, "port_usb_id", side_effect=ids.get), \
+                mock.patch.object(wsl_usb, "check_access"):
+            self.assertEqual(swd.console_port(0.0), "/dev/ttyACM1")
+            del ids["/dev/ttyACM1"]
+            with mock.patch.object(wsl_usb, "serial_ports", return_value=set(ids)):
+                self.assertEqual(swd.console_port(0.0), "/dev/ttyACM0")
+
     def test_it_falls_back_to_the_next_monitor_that_is_installed(self):
         self.install("picocom")
         self.assertIn(f"started picocom -b 115200 {self.port}", self.run_script(str(self.port)).stdout)
@@ -85,9 +96,15 @@ class Monitor(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("does not exist", result.stderr)
 
-    def test_without_a_port_or_attach_it_is_a_usage_error(self):
-        result = self.run_script()
-        self.assertEqual(result.returncode, 2)
+    def test_without_a_port_and_nothing_plugged_in_it_says_what_to_do(self):
+        script = (
+            "import runpy, sys; sys.path.insert(0, sys.argv[1]); import wsl_usb; wsl_usb.serial_ports = set; "
+            "sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+        )
+        internal = str(MONITOR.parent / "internal")
+        result = subprocess.run([sys.executable, "-c", script, internal, str(MONITOR)],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 1)
         self.assertIn("--attach", result.stderr)
 
 

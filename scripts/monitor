@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Opens a serial monitor (tio, picocom, minicom or screen) on a board's port.
 
+  monitor                              # the board's USB port, else the debug probe's UART, found by USB ID
   monitor /dev/ttyACM0                 # a port WSL already has
   monitor --attach --wait              # WSL2: attach the Pico from Windows first, then monitor it
   monitor --attach --reset             # with a debug probe: restart the board and watch its UART from the start
@@ -23,7 +24,7 @@ from ui import ToolError, log  # noqa: E402
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Open a serial monitor on a board's port.")
-    parser.add_argument("port", nargs="?", help="a serial device, e.g. /dev/ttyACM0 (not needed with --attach)")
+    parser.add_argument("port", nargs="?", help="a serial device, e.g. /dev/ttyACM0 (default: found by USB ID)")
     wsl_usb.add_link_arguments(parser)
     ui.add_arguments(parser)
     args = parser.parse_args()
@@ -40,7 +41,7 @@ def main() -> None:
         if not wsl_usb.wait_until_present(port_path, args.timeout if args.wait else 0.0):
             raise ToolError(f"{port_path} does not exist", "is the board plugged in (WSL2: --attach), and is this its port?")
     else:
-        parser.error("provide a serial port (e.g. /dev/ttyACM0), or pass --attach")
+        port_path = swd.console_port(args.timeout if args.wait else 0.0)
 
     log.heading("monitor", f"{port_path} @ {args.baud}")
     monitor.launch_monitor(port_path, args.baud)

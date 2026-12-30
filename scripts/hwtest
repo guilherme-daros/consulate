@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""Checks on a real board, through a debug probe wired to SWD and to UART0 (GP0 / GP1): no button or jumper is touched.
+
+  hwtest                                  # WSL2 with the probe attached, or Linux
+  hwtest --attach
+
+It needs the bootloader on the board and the apps built for it (./scripts/build --baremetal [--board pico_w]). It
+OVERWRITES BOTH APPLICATION SLOTS and leaves the Shell demo running, confirmed.
+
+Checked: flashing over the UART and the shell's console; a paste of 100 lines; that a trial is not confirmed by the
+flashing scripts' probes but is by a command; that an unconfirmed trial is rolled back; the Pico W bootloader's LED on
+GP16; and that an app gets the PWM block back from the bootloader.
+"""
+
+import argparse
+import os
+import re
+import select
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPTS / "internal"))
+import bootproto  # noqa: E402
+import swd  # noqa: E402
+import ui  # noqa: E402
+from serialport import PosixSerial  # noqa: E402
+from slots import read_table  # noqa: E402
+from ui import ToolError, log  # noqa: E402
+
+PROMPT = "pico> "
+PASTED_LINES = 100
+SHELL, PWM = "output/ShellApp.rpimg", "output/PwmApp.rpimg"
+GPIO16_CTRL, GPIO25_CTRL, PWM0_CC, PWM4_CC, SIO_OUT = 0x40014084, 0x400140CC, 0x4005000C, 0x4005005C, 0xD0000010
+FUNC_PWM, FUNC_SIO = 4, 5
+
+
+class Failed(Exception):
+    """What a check saw instead of what it wanted."""
+
+
+def expect(condition: bool, message: str) -> None:
+    if not condition:
+        raise Failed(message)
+
+
+def lines_run(output: str, count: int) -> int:
+    """How many of the pasted `echo lineN` commands printed their line."""
+    return sum(f"\r\nline{i}\r\n" in output for i in range(count))
+
+
+def parse_words(output: str) -> dict[int, int]:
+    """OpenOCD's `mdw` lines as {address: word}."""
+    return {int(a, 16): int(v, 16) for a, v in re.findall(r"^(0x[0-9a-f]{8}): ([0-9a-f]{8})", output, re.M)}
+
+
+class Board:
+    def __init__(self, port: str, args: argparse.Namespace) -> None:
+        self.port, self.args = port, args
+
+    def reset(self) -> None:
+        swd.reset_board(self.args, quiet=True)  # a line for every restart would bury the results
+
+    def openocd(self, *commands: str) -> str:
+        command = swd.openocd_command([], self.args.swd_speed)[:-4] + ["-c", "init"]
+        for text in commands:
+            command += ["-c", text]
+        result = subprocess.run(command + ["-c", "shutdown"], capture_output=True, text=True, check=False, timeout=30)
+        expect(result.returncode == 0, swd.failure_lines(result.stdout + result.stderr))
+        return result.stdout + result.stderr
+
+    def words(self, *addresses: int, before: tuple[str, ...] = ()) -> dict[int, int]:
+        values = parse_words(self.openocd(*before, *(f"echo [capture {{mdw 0x{a:08x}}}]" for a in addresses)))
+        expect(set(addresses) <= set(values), "openocd did not read the registers")
+        return values
+
+    def flash(self, image: str, *options: str) -> None:
+        command = [sys.executable, str(SCRIPTS / "flash"), "--reset", "--swd-speed", str(self.args.swd_speed),
+                   *options, self.port, str(ROOT / image)]
+        result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=180)
+        expect(result.returncode == 0, "flashing failed:\n" + (result.stdout + result.stderr)[-800:])
+        time.sleep(0.6)
+
+    def console(self, text: str = "", until: str = PROMPT, timeout: float = 8.0, reset: bool = False) -> str:
+        """Types `text` (after a reset, if asked) and reads until `until` is last, or for `timeout` seconds."""
+        with PosixSerial(self.port, 115200) as port:
+            if reset:
+                self.reset()
+            if text:
+                port.write_all(text.encode())
+            received, deadline = b"", time.monotonic() + timeout
+            while time.monotonic() < deadline and not (until and received.decode(errors="replace").endswith(until)):
+                if select.select([port.fd], [], [], 0.1)[0]:
+                    received += os.read(port.fd, 4096)
+            return received.decode(errors="replace")
+
+    def boot_shell(self) -> str:
+        output = self.console(reset=True)
+        expect(output.endswith(PROMPT), f"no shell prompt after a reset, got {output[-120:]!r}")
+        return output
+
+    def table(self, command_first: str = "") -> dict:
+        """Resets into the bootloader and reads the slot table; the board stays there until the next reset."""
+        with PosixSerial(self.port, 115200) as port:
+            self.reset()
+            bootproto.sync_ping(port, True, 10.0)
+            if command_first:
+                bootproto.send_command(port, bootproto.CMD_CONFIRM, 2, b"")
+            table = read_table(port)
+        expect(table is not None, "the bootloader gave no slot table")
+        return table
+
+
+def check_shell(board: Board) -> str:
+    board.flash(SHELL, "--no-trial")
+    board.boot_shell()
+    output = board.console("uptime\r")
+    expect("\r\nup " in output, f"uptime did not answer: {output!r}")
+    return "flashed over the UART, the shell answers"
+
+
+def check_paste(board: Board) -> str:
+    board.boot_shell()
+    output = board.console("".join(f"echo line{i}\r" for i in range(PASTED_LINES)), until="", timeout=5.0)
+    ran = lines_run(output, PASTED_LINES)
+    expect(ran == PASTED_LINES, f"only {ran} of {PASTED_LINES} pasted lines ran")
+    return f"{ran} of {PASTED_LINES} pasted lines ran"
+
+
+def check_trial(board: Board) -> str:
+    board.flash(SHELL, "--trial")
+    with PosixSerial(board.port, 115200) as port:  # what `flash --wait` sends, at the running app
+        for _ in range(8):
+            bootproto.try_ping(port)
+    table = board.table()
+    active = table["active"]
+    expect(table["slots"][active]["state"] == "trial", f"after the probes the slot is {table['slots'][active]['state']}")
+    board.boot_shell()
+    output = board.console("uptime\r", until="", timeout=2.0)
+    expect("This update is confirmed" in output, "a command did not confirm the trial")
+    state = board.table()["slots"][active]["state"]
+    expect(state == "confirmed", f"the slot is {state} after the confirmation")
+    return "probes left it a trial, a command confirmed it"
+
+
+def check_rollback(board: Board) -> str:
+    previous = board.table()["active"]
+    board.flash(SHELL, "--trial")  # its first boot
+    for _ in range(3):
+        board.boot_shell()
+    table = board.table()
+    expect(table["active"] == previous, "the old slot did not come back")
+    other = table["slots"][1 - previous]["state"]
+    expect(other == "bad", f"the unconfirmed slot is {other}, not bad")
+    return "back on the old slot after three unconfirmed boots"
+
+
+def check_led(board: Board) -> str:
+    time.sleep(1.0)
+    during = board.words(GPIO16_CTRL, PWM0_CC, before=("reset run", "sleep 700"))
+    time.sleep(5.0)
+    after = board.words(GPIO16_CTRL, GPIO25_CTRL, SIO_OUT)
+    if during[GPIO16_CTRL] & 31 != FUNC_PWM:
+        return "SKIP: the bootloader does not drive GP16 (not a pico_w build)"
+    level = during[PWM0_CC] & 0xFFFF
+    expect(level in (0, 100), f"the LED's PWM level is {level}, not 0 or 100")
+    expect(after[GPIO16_CTRL] & 31 == FUNC_SIO and not after[SIO_OUT] >> 16 & 1, "GP16 is not left low for the app")
+    return "PWM on GP16 in the bootloader, low once the app runs"
+
+
+def check_pwm(board: Board) -> str:
+    board.flash(PWM, "--no-trial")
+    time.sleep(4.0)
+    levels = set()
+    for _ in range(3):
+        values = board.words(GPIO25_CTRL, PWM4_CC)
+        expect(values[GPIO25_CTRL] & 31 == FUNC_PWM, "GP25 is not on PWM in the PWM app")
+        levels.add(values[PWM4_CC] >> 16)
+        time.sleep(0.3)
+    expect(len(levels) > 1, f"the PWM level does not change: {levels}")
+    return "the PWM app fades GP25"
+
+
+CHECKS = (("Shell", check_shell), ("Paste", check_paste), ("Trial", check_trial), ("Rollback", check_rollback),
+          ("LED", check_led), ("PWM", check_pwm))
+
+
+def run_checks(board: Board, checks=CHECKS) -> int:
+    failures = 0
+    for name, check in checks:
+        with log.phase(name) as step:
+            try:
+                detail = check(board)
+                if detail.startswith("SKIP: "):
+                    step.skip(detail[6:])
+                else:
+                    step.ok(detail)
+            except (Failed, ToolError, TimeoutError, RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+                failures += 1
+                step.fail("failed")
+                log.error(f"{name}: {exc}", getattr(exc, "hint", ""))
+    return failures
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run the on-board checks through a debug probe (overwrites both slots).")
+    parser.add_argument("-a", "--attach", action="store_true", help="WSL2: first attach the probe from Windows with usbipd-win.")
+    parser.add_argument("-w", "--wait", action="store_true", help="With --attach: wait up to --timeout seconds for the probe.")
+    parser.add_argument("--timeout", type=float, default=30.0, help="Wait timeout in seconds (default: 30).")
+    parser.add_argument("--no-uac", action="store_true", help="With --attach: no Windows UAC prompt for `usbipd bind`.")
+    parser.add_argument("--swd-speed", type=int, default=swd.DEFAULT_SPEED_KHZ, metavar="KHZ", help="The SWD clock (default: 5000).")
+    ui.add_arguments(parser)
+    args = parser.parse_args()
+    ui.configure(args)
+
+    missing = [image for image in (SHELL, PWM) if not (ROOT / image).is_file()]
+    if missing:
+        raise ToolError(f"{', '.join(missing)} not built", "build for your board: ./scripts/build --baremetal --board pico_w")
+
+    log.heading("hwtest")
+    board = Board(swd.reset_through_probe(args, None), args)
+    table = board.table()
+    if table["slots"][table["active"]]["state"] == "trial":
+        table = board.table(command_first="confirm")  # an unfinished trial would refuse the first flash
+    failures = run_checks(board)
+    try:
+        board.flash(SHELL, "--no-trial")  # leave the board running the shell
+    except Failed as exc:
+        raise ToolError(f"could not put the shell back: {exc}", "flash it: ./scripts/flash --reset output/ShellApp.rpimg") from None
+    if failures:
+        raise ToolError(f"{ui.plural(failures, 'check')} failed")
+    log.done(log.bold("Done") + ". All checks passed; the board runs the Shell demo.")
+
+
+if __name__ == "__main__":
+    ui.run(main)

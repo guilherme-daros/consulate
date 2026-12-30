@@ -50,6 +50,8 @@ consulate/
 │   ├── slot                   # the slot table: status, confirm, rollback, activate, ping, bootsel
 │   ├── monitor                # serial monitor on a board's port
 │   ├── reset                  # restart the board through a debug probe (SWD)
+│   ├── debug                  # gdb on the running board through a debug probe
+│   ├── hwtest                 # checks on a real board through a debug probe (overwrites both app slots)
 │   ├── attach-serial          # WSL2: list / attach / detach the Pico with usbipd-win
 │   ├── rpimg                  # .rpimg images and keys: inspect, build, keygen
 │   ├── compile-bench          # what the typed registers cost to compile (docs/compile-times.md)
@@ -139,6 +141,13 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 ./scripts/flash --attach --reset output/ShellApp.rpimg
 ./scripts/monitor --attach --reset
 
+# gdb on the board (needs gdb-multiarch): breakpoints and backtraces. Nothing is flashed.
+./scripts/debug ShellApp
+./scripts/debug ShellApp --bt                       # just print where it is, and let it run on
+
+# The on-board checks: console, paste, trial and rollback, bootloader LED, PWM hand-off. Overwrites both app slots.
+./scripts/hwtest
+
 # Two application slots: slot A (0x10010000) and slot B (0x10108000), 992 KB each. One relocatable <Name>App.rpimg
 # installs into either. A slot table in flash (0x1000C000) remembers which slot boots and in which state each slot is
 # (GP14 low keeps the bootloader running; GP15 low boots the *inactive* slot once; either can be shorted at any point
@@ -168,7 +177,7 @@ picotool info -a output/ShellDemoBareMetal.uf2                       # name, ver
 
 ### What the scripts print
 
-Every host script (`build`, `flash`, `slot`, `monitor`, `reset`, `attach-serial`, `rpimg`) prints
+Every host script (`build`, `flash`, `slot`, `monitor`, `reset`, `debug`, `hwtest`, `attach-serial`, `rpimg`) prints
 the same way, from `scripts/internal/ui.py`: a heading, then one line per step with a status tag, a label, its values and
 how long it took. ASCII only. Colour means status (green done, yellow warning or trial, red failure, cyan values, grey
 detail) and appears only on a terminal; a pipe or a log gets the same lines without escape codes.
