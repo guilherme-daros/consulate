@@ -12,8 +12,9 @@
 #include "rp2040/wifi/ScanResults.hpp"
 
 // The CYW43439 wireless chip of the Pico W, driven by the upstream cyw43-driver (libs/rp2040/wifi/). Link
-// rp2040_cyw43 to use it. This is power-up, the chip's own GPIOs, scanning, joining a network and raw Ethernet
-// frames. wifi/Station.hpp stays joined, and net/Net.hpp puts TCP/IP on top.
+// rp2040_cyw43 to use it, or rp2040_cyw43_bt for Bluetooth too (wifi/Bluetooth.hpp). This is power-up, the chip's own
+// GPIOs, scanning, joining a network and raw Ethernet frames. wifi/Station.hpp stays joined, and net/Net.hpp puts
+// TCP/IP on top.
 //
 //   if (Cyw43::start() && Cyw43::enable_station() && Cyw43::start_scan(results)) {
 //     while (Cyw43::scan_finished() == false) {  // an error ends the loop too
@@ -33,7 +34,7 @@ enum class Cyw43Error : std::uint8_t {
   NotStarted,
   NoResponse,  // no chip on the bus (not a Pico W?), or it did not take the firmware
   Timeout,     // the firmware did not answer a request, or a scan did not end
-  Busy,        // a scan is running
+  Busy,        // a scan is running, or the Bluetooth side has not taken earlier packets
 };
 
 [[nodiscard]] constexpr const char* name(Cyw43Error err) noexcept {

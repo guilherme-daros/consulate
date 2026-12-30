@@ -29,7 +29,11 @@ struct Bluetooth {
     std::size_t length{0u};  // 0: nothing is waiting
   };
 
-  // Starts the chip if it does not run yet, and its Bluetooth side, which takes a few hundred milliseconds more.
+  // The longest packet send() takes: enough for every command, and for ACL data only in small pieces.
+  static constexpr std::size_t kMaxSendLength = 259u;
+
+  // Starts the chip if it does not run yet, and its Bluetooth side, which takes a few hundred milliseconds more. After
+  // an error it may be repeated; if the chip was running already (Wi-Fi), call Cyw43::stop() first.
   [[nodiscard]] static std::expected<void, Cyw43Error> start() noexcept;
   // Busy: the chip has not taken earlier packets yet.
   [[nodiscard]] static std::expected<void, Cyw43Error> send(HciPacket type,

@@ -536,10 +536,14 @@ std::array<std::uint8_t, 6> Cyw43::mac_address() noexcept {
 
 #if CYW43_ENABLE_BLUETOOTH
 std::expected<void, Cyw43Error> Bluetooth::start() noexcept {
+  const auto was_running = Cyw43::started();
   if (const auto started = Cyw43::start(); !started) {
     return started;
   }
   if (const auto result = cyw43_bluetooth_hci_init(); result != 0) {
+    if (!was_running) {
+      Cyw43::stop();  // so that the next try starts from a chip that is off
+    }
     return std::unexpected(to_error(result));
   }
   return {};
@@ -549,7 +553,7 @@ std::expected<void, Cyw43Error> Bluetooth::send(HciPacket type, std::span<const 
   if (!g_started || !cyw43_state.bt_loaded) {
     return std::unexpected(Cyw43Error::NotStarted);
   }
-  auto buffer = std::array<std::uint8_t, BtRings::kHeaderSize + 259u>{};  // the longest command
+  auto buffer = std::array<std::uint8_t, BtRings::kHeaderSize + Bluetooth::kMaxSendLength>{};
   if (packet.size() > buffer.size() - BtRings::kHeaderSize) {
     return std::unexpected(Cyw43Error::InvalidArg);
   }
@@ -570,7 +574,7 @@ std::expected<Bluetooth::Received, Cyw43Error> Bluetooth::receive(std::span<std:
   if (!g_started || !cyw43_state.bt_loaded) {
     return std::unexpected(Cyw43Error::NotStarted);
   }
-  // The longest ACL packet the chip sends, and the driver's header. Static: the stack is small.
+  // The longest ACL packet the chip sends, and the driver's header. Static, to spare the stack.
   static auto packet = std::array<std::uint8_t, BtRings::kHeaderSize + 1028u>{};
   auto size = std::uint32_t{0u};
   if (const auto result = cyw43_bluetooth_hci_read(packet.data(), packet.size(), &size); result != 0) {

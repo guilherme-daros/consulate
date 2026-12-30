@@ -51,6 +51,7 @@ constexpr auto kInfo = info::entries<info::Description<"Advertises the temperatu
                                      info::Pins<"CYW43 power|CYW43 data|CYW43 CS|CYW43 clock", wifi::Cyw43>>;
 
 constexpr auto kName = std::string_view{"consulate"};
+constexpr auto kRetryUs = std::uint64_t{5'000'000u};  // after the advertising failed
 
 [[nodiscard]] ble::AdvertisingData advertisement(std::int32_t temp_c_x10, std::uint8_t count) noexcept {
   const auto temperature = static_cast<std::uint16_t>(temp_c_x10);
@@ -91,12 +92,13 @@ int main() {
   auto advertiser = ble::Advertiser{};
   auto count = std::uint8_t{0u};
   if (radio) {
-    advertiser.start(address, advertisement(temperature(), count).bytes(), timer.now_us());
+    advertiser.start(address, advertisement(temperature(), count).bytes());
   }
   auto shown = advertiser.state();
+  auto retry_at = std::uint64_t{0u};
   auto reading = consulate::time::Periodic{2s, timer.now_us()};
 
-  using State = ble::Advertiser<>::State;
+  using State = decltype(advertiser)::State;
   while (true) {
     wifi::Cyw43::poll();
     advertiser.update(timer.now_us());
@@ -108,7 +110,11 @@ int main() {
                     address[1], address[2], address[3], address[4], address[5]);
       } else if (shown == State::Failed) {
         io::println("Advertising failed: {}", ble::name(advertiser.error()));
+        retry_at = timer.now_us() + kRetryUs;
       }
+    }
+    if (shown == State::Failed && timer.now_us() >= retry_at) {
+      advertiser.start(address, advertisement(temperature(), count).bytes());
     }
 
     if (reading.due(timer.now_us()) && advertiser.state() == State::Advertising) {

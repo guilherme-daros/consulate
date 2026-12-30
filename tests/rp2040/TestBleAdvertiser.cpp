@@ -21,11 +21,16 @@ struct FakeHci {
   static inline std::vector<Bytes> sent;
   static inline std::deque<Bytes> events;
   static inline bool broken = false;
+  static inline int busy = 0;  // sends to refuse
 
   static std::expected<void, Cyw43Error> send(HciPacket type, std::span<const std::uint8_t> packet) noexcept {
     EXPECT_EQ(type, HciPacket::Command);
     if (broken) {
       return std::unexpected(Cyw43Error::Timeout);
+    }
+    if (busy > 0) {
+      --busy;
+      return std::unexpected(Cyw43Error::Busy);
     }
     sent.emplace_back(packet.begin(), packet.end());
     return {};
@@ -57,21 +62,26 @@ class Rp2040BleAdvertiserTest : public testing::Test {
     FakeHci::sent.clear();
     FakeHci::events.clear();
     FakeHci::broken = false;
+    FakeHci::busy = 0;
   }
 
   // Runs until nothing more is sent, answering every command.
   void answer_all() {
     for (auto answered = std::size_t{0u};;) {
+      const auto refusing = FakeHci::busy > 0;
       advertiser.update(now);
       if (answered == FakeHci::sent.size()) {
-        return;
+        if (!refusing) {
+          return;
+        }
+        continue;  // refused: it comes again
       }
       FakeHci::events.push_back(complete(opcode(FakeHci::sent[answered++])));
     }
   }
 
   void advertise() {
-    advertiser.start(kAddress, Bytes{1u, 2u, 3u}, now);
+    advertiser.start(kAddress, Bytes{1u, 2u, 3u});
     answer_all();
     ASSERT_EQ(advertiser.state(), State::Advertising);
     FakeHci::sent.clear();
@@ -84,7 +94,7 @@ class Rp2040BleAdvertiserTest : public testing::Test {
 }  // namespace
 
 TEST_F(Rp2040BleAdvertiserTest, SetsTheControllerUpOneCommandAtATime) {
-  advertiser.start(kAddress, Bytes{2u, 1u, 6u}, now);
+  advertiser.start(kAddress, Bytes{2u, 1u, 6u});
   advertiser.update(now);
   advertiser.update(now);
   ASSERT_EQ(FakeHci::sent.size(), 1u);
@@ -113,10 +123,12 @@ TEST_F(Rp2040BleAdvertiserTest, ReplacesTheDataWhileItAdvertises) {
   EXPECT_EQ(opcode(FakeHci::sent[0]), Advertiser::kSetData);
   EXPECT_EQ(FakeHci::sent[0][3], 2u);
   EXPECT_EQ(FakeHci::sent[0][4], 7u);
+  // Nothing is left of the longer data before it.
+  EXPECT_TRUE(std::all_of(FakeHci::sent[0].begin() + 6, FakeHci::sent[0].end(), [](auto byte) { return byte == 0u; }));
 }
 
 TEST_F(Rp2040BleAdvertiserTest, IgnoresOtherEventsAndAcceptsCommandStatus) {
-  advertiser.start(kAddress, Bytes{}, now);
+  advertiser.start(kAddress, Bytes{});
   advertiser.update(now);
   FakeHci::events.push_back({0x3eu, 4u, 0u, 0u, 0u, 0u});
   FakeHci::events.push_back(complete(Advertiser::kSetEnable));
@@ -128,21 +140,42 @@ TEST_F(Rp2040BleAdvertiserTest, IgnoresOtherEventsAndAcceptsCommandStatus) {
 }
 
 TEST_F(Rp2040BleAdvertiserTest, FailsOnAnErrorSilenceOrABrokenTransport) {
-  advertiser.start(kAddress, Bytes{}, now);
+  advertiser.start(kAddress, Bytes{});
   advertiser.update(now);
   FakeHci::events.push_back(complete(Advertiser::kReset, 0x0cu));
   advertiser.update(now);
   EXPECT_EQ(advertiser.state(), State::Failed);
   EXPECT_EQ(advertiser.error(), AdvertiserError::Refused);
 
-  advertiser.start(kAddress, Bytes{}, now);
+  advertiser.start(kAddress, Bytes{});
   advertiser.update(now);
   advertiser.update(now + Advertiser::kAnswerTimeoutUs);
   EXPECT_EQ(advertiser.error(), AdvertiserError::NoAnswer);
 
   FakeHci::broken = true;
-  advertiser.start(kAddress, Bytes{}, now);
+  advertiser.start(kAddress, Bytes{});
   advertiser.update(now);
+  EXPECT_EQ(advertiser.state(), State::Failed);
+  EXPECT_EQ(advertiser.error(), AdvertiserError::Transport);
+}
+
+TEST_F(Rp2040BleAdvertiserTest, TriesAgainWhileTheControllerIsBusy) {
+  FakeHci::busy = 2;
+  advertise();
+
+  FakeHci::busy = 1;
+  advertiser.set_data(Bytes{9u});
+  advertiser.update(now);
+  EXPECT_TRUE(FakeHci::sent.empty());
+  answer_all();
+  ASSERT_EQ(FakeHci::sent.size(), 1u);
+  EXPECT_EQ(opcode(FakeHci::sent[0]), Advertiser::kSetData);
+  EXPECT_EQ(advertiser.state(), State::Advertising);
+
+  FakeHci::busy = 100;
+  advertiser.set_data(Bytes{8u});
+  advertiser.update(now);
+  advertiser.update(now + Advertiser::kAnswerTimeoutUs);
   EXPECT_EQ(advertiser.state(), State::Failed);
   EXPECT_EQ(advertiser.error(), AdvertiserError::Transport);
 }
