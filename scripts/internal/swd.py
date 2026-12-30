@@ -4,12 +4,14 @@ SWD writes flash directly: no bootloader, no slot table, no signature check. An 
 cannot read a .uf2, so that is unpacked into one raw binary per contiguous run of blocks.
 """
 
+import contextlib
 import os
 import shutil
 import struct
 import subprocess
 import tempfile
 import time
+import types
 from pathlib import Path
 
 import ui
@@ -112,6 +114,9 @@ def failure_lines(output: str) -> str:
     return "\n".join(errors or lines[-5:])
 
 
+SILENT = types.SimpleNamespace(ok=lambda *a, **k: None, fail=lambda *a, **k: None)  # a step that prints nothing
+
+
 def require_openocd() -> None:
     if shutil.which("openocd") is None:
         raise ToolError("openocd was not found", "install it: sudo apt install openocd (0.12 or newer)")
@@ -142,13 +147,30 @@ def probe_port(timeout_s: float) -> str:
         time.sleep(0.2)
 
 
-def reset_board(args) -> None:
+def console_port(timeout_s: float) -> str:
+    """The port to monitor when none is named: the board's own USB port, else the debug probe's UART."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        # The bootloader's port is left alone: opening it would keep the board there.
+        ports = [p for p in sorted(wsl_usb.serial_ports()) if wsl_usb.is_board_port(p) and not wsl_usb.is_bootloader_port(p)]
+        ports = ports or probe_ports()
+        if len(ports) == 1:
+            wsl_usb.check_access(ports[0])
+            return ports[0]
+        if ports:
+            raise ToolError("several ports could be the board's", f"give one of {', '.join(ports)}")
+        if time.monotonic() >= deadline:
+            raise ToolError("no board or debug probe port found", "plug one in (WSL2: pass --attach), or give the port")
+        time.sleep(0.2)
+
+
+def reset_board(args, quiet: bool = False) -> None:
     """Restarts the board through the probe. The bootloader then listens for a few seconds before it starts the app."""
     require_openocd()
     speed = getattr(args, "swd_speed", DEFAULT_SPEED_KHZ)
     command = openocd_command(["init"], speed)
     log.debug(" ".join(command))
-    with log.phase("Reset", "over SWD") as step:
+    with (contextlib.nullcontext(SILENT) if quiet else log.phase("Reset", "over SWD")) as step:
         try:
             result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=RESET_TIMEOUT_S)
         except subprocess.TimeoutExpired:

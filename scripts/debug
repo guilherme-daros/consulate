@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""gdb on the running board through a CMSIS-DAP debug probe: OpenOCD behind gdb-multiarch, in one command.
+
+  debug ShellApp                          # halts the board where it is: bt, b <function>, c, ...
+  debug ShellApp --reset                  # restarts it first and halts before the bootloader runs
+  debug UartBootloader --attach --bt      # WSL2: attach the probe, print a backtrace, let the board run on
+  debug ShellApp -- -ex "break cmd_temp" -ex continue
+
+The argument is an .elf, or a name looked up in build/baremetal/: <name>.elf, <name>App.elf, <name>DemoBareMetal.elf.
+An app is loaded with the symbols of both its slot A and slot B builds, so whichever is running resolves. Nothing is
+flashed: the symbols are right only if the board runs that build (./scripts/flash). Only core 0 is shown.
+"""
+
+import argparse
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent / "internal"))
+import swd  # noqa: E402
+import ui  # noqa: E402
+from ui import ToolError, log  # noqa: E402
+
+OPENOCD = ["openocd", "-f", "interface/cmsis-dap.cfg", "-c", "set USE_CORE 0; set _ {}", "-f", "target/rp2040.cfg"]
+
+
+def find_elf(name: str, build: Path) -> Path:
+    if name.endswith(".elf"):
+        path = Path(name)
+        if path.is_file():
+            return path
+        raise ToolError(f"{name} does not exist", "build it with ./scripts/build --baremetal")
+    for candidate in (f"{name}.elf", f"{name}App.elf", f"{name}DemoBareMetal.elf"):
+        if (build / candidate).is_file():
+            return build / candidate
+    raise ToolError(f"no .elf for '{name}' in {build}", "build it with ./scripts/build --baremetal, or give a path")
+
+
+def slot_b_of(elf: Path) -> Path | None:
+    """The same app linked for slot B, if `elf` is an app's slot A build."""
+    other = elf.with_name(elf.stem + "B.elf")
+    return other if elf.stem.endswith("App") and other.is_file() else None
+
+
+def gdb_command(gdb: str, elf: Path, args: argparse.Namespace, log_path: Path) -> list[str]:
+    server = OPENOCD + ["-c", f"adapter speed {args.swd_speed}", "-c", "gdb_port pipe"]
+    command = [gdb, "-q", str(elf), "-ex", "set confirm off", "-ex", "set pagination off"]
+    other = slot_b_of(elf)
+    if other:
+        command += ["-ex", f"add-symbol-file {shlex.quote(str(other))}"]
+    command += ["-ex", f"target extended-remote | {shlex.join(server)} 2>{shlex.quote(str(log_path))}"]
+    if args.reset:
+        command += ["-ex", "monitor reset halt"]
+    if args.bt:
+        command += ["--batch", "-ex", "bt", "-ex", "monitor resume", "-ex", "detach"]
+    return command + args.gdb_args
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Debug the board with gdb through a debug probe.",
+                                     epilog="Arguments after -- go to gdb.")
+    parser.add_argument("elf", help="an .elf, or a program's name (ShellApp, UartBootloader)")
+    parser.add_argument("-a", "--attach", action="store_true", help="WSL2: first attach the probe from Windows with usbipd-win.")
+    parser.add_argument("-w", "--wait", action="store_true", help="With --attach: wait up to --timeout seconds for the probe.")
+    parser.add_argument("--timeout", type=float, default=30.0, help="Wait timeout in seconds (default: 30).")
+    parser.add_argument("--no-uac", action="store_true", help="With --attach: no Windows UAC prompt for `usbipd bind`.")
+    parser.add_argument("-r", "--reset", action="store_true", help="Restart the board and halt before it runs.")
+    parser.add_argument("--bt", action="store_true", help="Print a backtrace, let the board run on, and exit.")
+    parser.add_argument("--swd-speed", type=int, default=swd.DEFAULT_SPEED_KHZ, metavar="KHZ", help="The SWD clock (default: 5000).")
+    ui.add_arguments(parser)
+    argv = sys.argv[1:]
+    cut = argv.index("--") if "--" in argv else len(argv)
+    args = parser.parse_args(argv[:cut])
+    args.gdb_args = argv[cut + 1:]
+    ui.configure(args)
+
+    elf = find_elf(args.elf, ROOT / "build" / "baremetal")
+    gdb = shutil.which("gdb-multiarch") or shutil.which("arm-none-eabi-gdb")
+    if gdb is None:
+        raise ToolError("no gdb for ARM was found", "install it: sudo apt install gdb-multiarch")
+    swd.require_openocd()
+    if args.attach:
+        swd.attach_probe(args)
+
+    # gdb only says "connection closed" when OpenOCD cannot reach the board, so that is found out first.
+    check = subprocess.run(OPENOCD + ["-c", f"adapter speed {args.swd_speed}", "-c", "init", "-c", "shutdown"],
+                           capture_output=True, text=True, check=False)
+    if check.returncode != 0:
+        raise ToolError(
+            "openocd cannot reach the board\n" + swd.failure_lines(check.stdout + check.stderr),
+            "check the probe is attached (--attach), the SWCLK / SWDIO / GND wiring and the target's power, and that "
+            "no other debugger is running",
+        )
+
+    log_path = Path(tempfile.gettempdir()) / f"consulate-openocd-{os.getuid()}.log"
+    log.heading("debug", elf.name)
+    log.note(log.dim(f"OpenOCD's log: {log_path}"))
+    command = gdb_command(gdb, elf, args, log_path)
+    log.debug(shlex.join(command))
+    sys.stdout.flush()
+    os.execvp(command[0], command)
+
+
+if __name__ == "__main__":
+    ui.run(main)
