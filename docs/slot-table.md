@@ -56,15 +56,15 @@ so a corrupt record cannot make the bootloader erase or boot the wrong place.
 ## Using it
 
 ```sh
-./scripts/flash --attach --wait --monitor output/ShellApp.rpimg          # first install
-./scripts/flash --attach --wait --monitor output/ShellApp.rpimg --trial  # update: the other slot, as a trial
+./scripts/flash --attach --wait output/ShellApp.rpimg                    # first install
+./scripts/flash --attach --wait output/ShellApp.rpimg --trial            # update: the other slot, as a trial
 ./scripts/slot /dev/ttyACM0 status                                  # states, active / fallback, boots left
 ./scripts/slot /dev/ttyACM0 confirm | rollback | activate a
 ./scripts/slot /dev/ttyACM0 erase b --force                               # empty a slot (refuses without --force; the running slot too)
 ```
 
-In the Shell demo `slot status | confirm | rollback` do the same from the device, and it confirms itself the first time a
-terminal connects. An application that never calls `rp2040::boot::confirm()` can only be flashed without `--trial`.
+In the Shell demo `slot status | confirm | rollback` do the same from the device, and it confirms itself the first time
+something is typed on its UART0 console (GP0 / GP1). An application that never calls `rp2040::boot::confirm()` can only be flashed without `--trial`.
 A `.rpimg` goes to the slot that is not running. To overwrite the *running* one (the development loop), name it and force
 it: `--slot <running> --force`. A `.bin` linked for the running slot needs only `--force`.
 
@@ -181,12 +181,12 @@ abort), each answered by one status byte (`OtaStatus`, 0 = Ok). `scripts/flash` 
 
 ```bash
 ./scripts/flash --attach --wait --monitor output/OtaApp.rpimg          # install the OTA app itself, once
-./scripts/flash --attach --wait --monitor output/ShellApp.rpimg          # then update it over USB with another app
+./scripts/flash --attach --wait output/ShellApp.rpimg                    # then update it over USB with another app
 ```
 
 The LED shows the running slot (one flash every 2.4 s for A, two for B; steady while an update is being received). The
-update is a trial: the new app has three boots to confirm itself, which the Shell and `Ota` demos do once a terminal is
-connected. The key the app trusts is the bootloader's (`CONSULATE_BOOT_PUBLIC_KEY`).
+update is a trial: the new app has three boots to confirm itself, which the `Ota` demo does once a terminal is
+connected and the Shell demo once something is typed on UART0. The key the app trusts is the bootloader's (`CONSULATE_BOOT_PUBLIC_KEY`).
 
 ## Notes
 

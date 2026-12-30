@@ -54,7 +54,7 @@ watchdog reset but not a power cycle, and a magic value plus a check word keep l
 
 The next image to run reports it:
 
-- The shell demo prints it when a terminal connects (`*** HardFault; the board was rebooted`, then the registers).
+- The shell demo prints it on UART0 when it starts (`*** HardFault; the board was rebooted`, then the registers).
 - The UART bootloader (`UartBootloaderDemoBareMetal`, which opts in too) serves it to the host with the `Fault` command
   (0x07), and `scripts/flash` prints it on connect, so an app that crashes and reboots into the bootloader shows
   up at the next flash. Erasing the app slot clears it, since it described the old image. An app that does not read the
@@ -212,7 +212,7 @@ Measured on the RP2040 (Cortex-M0+, GCC 14, `-Os`):
 | `Shell` object, default `Config`, one registry (+8 B per extra registry) | 1,700 B of RAM |
 | `Shell` object, `line_bytes=64, scratch=128, max_args=8, history 128 B x 4, env 4 x 128 B`, one registry | 1,084 B of RAM |
 | One command `Node` | 44 B (flash for section commands, RAM for `TupleRegistry` commands) |
-| Whole `ShellDemoBareMetal` image (shell + USB CDC stack + 3 section commands + 2 stateful commands) | 32,340 B flash, 3,628 B static RAM |
+| Whole `ShellDemoBareMetal` image (shell + UART + 3 section commands + 2 stateful commands) | 27,064 B flash, 504 B static RAM |
 
 The `Shell` object lives wherever you create it (the demo keeps it on the stack of `main`, so it is not in the static RAM
 figure). The built image links with no `malloc`, `printf`, `operator new` or unresolved symbol.

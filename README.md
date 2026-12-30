@@ -42,7 +42,7 @@ consulate/
 │   ├── {dma,adc_dma,pio_blink,ws2812,i2s}/Main.cpp  # self-checking; wiring is described at the top of each
 │   ├── wifi_scan/Main.cpp     # Pico W only
 │   ├── wifi_station/Main.cpp  # Pico W only
-│   ├── shell/Main.cpp         # U-Boot-style serial shell over USB CDC (see docs/shell.md)
+│   ├── shell/Main.cpp         # U-Boot-style serial shell over UART0 (see docs/shell.md)
 │   └── uart_bootloader/Main.cpp  # Standalone RP2040 USB+UART Bootloader (0x10000000..0x1000BFFF)
 ├── scripts/
 │   ├── build                  # build + test + clean
@@ -122,7 +122,11 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 ./scripts/flash /dev/ttyACM0 output/BlinkApp.rpimg --wait
 
 # WSL2: the same in one command (attach the Pico, flash, re-attach the new app's USB port, open a monitor)
-./scripts/flash --attach --wait --monitor output/ShellApp.rpimg
+./scripts/flash --attach --wait --monitor output/UsbSerialApp.rpimg
+
+# The Shell demo talks over UART0 (GP0 / GP1), not USB: flash it, then open the adapter or probe on those pins
+./scripts/flash --attach --wait output/ShellApp.rpimg
+./scripts/monitor /dev/ttyACM0                                       # the adapter's port; press Enter for a prompt
 
 # Or write flash over SWD with a debug probe (Raspberry Pi Debug Probe, or a Pico running debugprobe) and OpenOCD 0.12+:
 # no BOOTSEL needed. Takes an .elf or .uf2; with --attach (WSL2) it attaches the probe. It bypasses the slot table and
@@ -133,9 +137,9 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 # installs into either. A slot table in flash (0x1000C000) remembers which slot boots and in which state each slot is
 # (GP14 low keeps the bootloader running; GP15 low boots the *inactive* slot once; either can be shorted at any point
 # of the 3 s boot window). Two quick resets on RUN enter BOOTSEL.
-./scripts/flash --attach --wait --monitor output/ShellApp.rpimg   # goes to the slot that is not running
+./scripts/flash --attach --wait output/ShellApp.rpimg             # goes to the slot that is not running
 # The safe update is a trial: the app has 3 boots to confirm itself, otherwise the bootloader boots the old slot again.
-./scripts/flash --attach --wait --monitor output/ShellApp.rpimg --trial
+./scripts/flash --attach --wait output/ShellApp.rpimg --trial
 # Until a trial confirms itself the other slot is its fallback, so flashing again is refused (SlotBusy): confirm with
 # ./scripts/slot <port> confirm, or pass --force.
 picotool info -a output/ShellDemoBareMetal.uf2                       # name, version, description and pins of a .uf2
