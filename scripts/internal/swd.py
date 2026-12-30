@@ -8,6 +8,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 import ui
@@ -22,6 +23,10 @@ UF2_FAMILY_RP2040 = 0xE48BFF56
 FLASH_BASE = 0x10000000
 FLASH_END = 0x11000000
 FIRST_SLOT = 0x10010000  # as in libs/rp2040/include/rp2040/boot/Layout.hpp: below it are the bootloader and the table
+DEFAULT_SPEED_KHZ = 5000
+# The bootloader takes two resets within half a second as a wish for BOOTSEL: none follows another sooner than this.
+RESET_GAP_S = 0.6
+PORT_APPEARS_S = 5.0  # how long the probe's serial port may take to show up after it was attached
 
 
 def uf2_segments(raw: bytes) -> list[tuple[int, bytes]]:
@@ -105,6 +110,71 @@ def failure_lines(output: str) -> str:
     return "\n".join(errors or lines[-5:])
 
 
+def require_openocd() -> None:
+    if shutil.which("openocd") is None:
+        raise ToolError("openocd was not found", "install it: sudo apt install openocd (0.12 or newer)")
+
+
+def probe_ports() -> list[str]:
+    """The serial ports (the UART bridge) of the debug probes WSL or Linux has."""
+    found = []
+    for port in sorted(wsl_usb.serial_ports()):
+        vid, pid = wsl_usb.port_usb_id(port) or ("", "")
+        if vid == wsl_usb.RPI_VID and pid in wsl_usb.DEBUG_PROBE_PIDS:
+            found.append(port)
+    return found
+
+
+def probe_port(timeout_s: float) -> str:
+    """The serial port of the one debug probe there is."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        ports = probe_ports()
+        if len(ports) == 1:
+            wsl_usb.check_access(ports[0])
+            return ports[0]
+        if ports:
+            raise ToolError("several debug probes have a serial port", f"give the port: one of {', '.join(ports)}")
+        if time.monotonic() >= deadline:
+            raise ToolError("no debug probe serial port", "plug the probe in (WSL2: pass --attach), or give the port")
+        time.sleep(0.2)
+
+
+def reset_board(args) -> None:
+    """Restarts the board through the probe. The bootloader then listens for a few seconds before it starts the app."""
+    require_openocd()
+    speed = getattr(args, "swd_speed", DEFAULT_SPEED_KHZ)
+    command = openocd_command(["init"], speed)
+    log.debug(" ".join(command))
+    with log.phase("Reset", "over SWD") as step:
+        result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=30)
+        output = result.stdout + result.stderr
+        for line in output.splitlines():
+            log.debug(line)
+        if result.returncode != 0:
+            step.fail("failed")
+            raise ToolError(
+                f"openocd failed (exit {result.returncode})\n" + failure_lines(output),
+                "check the probe is attached (--attach), the SWCLK / SWDIO / GND wiring and the target's power",
+            )
+        time.sleep(RESET_GAP_S)
+        step.ok("the board restarted", took=False)
+
+
+def reset_through_probe(args, port: str | None) -> str:
+    """--reset: restarts the board over SWD and returns the port to talk to it on: the one given, else the probe's UART."""
+    if port and wsl_usb.is_board_port(port):
+        raise ToolError(
+            f"--reset works over a UART, and {port} is the board's own USB port, which a reset takes away",
+            "leave the port out to use the debug probe's, or give a USB-serial adapter's",
+        )
+    if args.attach:
+        attach_probe(args)
+    port = port or probe_port(PORT_APPEARS_S if args.attach else 0.0)
+    reset_board(args)
+    return port
+
+
 def flash(path: Path, args) -> None:
     raw = path.read_bytes()
     is_uf2 = path.suffix.lower() == ".uf2"
@@ -118,8 +188,7 @@ def flash(path: Path, args) -> None:
         raise ToolError(f"{path}: {exc}", "build it with ./scripts/build --baremetal") from None
     if any(address < FLASH_BASE or address + length > FLASH_END for address, length in ranges):
         raise ToolError(f"{path} does not load into flash only", "flash a flash-linked build, not a RAM one")
-    if shutil.which("openocd") is None:
-        raise ToolError("openocd was not found", "install it: sudo apt install openocd (0.12 or newer)")
+    require_openocd()
 
     if args.attach:
         attach_probe(args)

@@ -133,6 +133,11 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 # the signature check, so use it for the bootloader and *DemoBareMetal builds and install apps over serial.
 ./scripts/flash --swd --attach build/baremetal/UartBootloaderDemoBareMetal.elf
 
+# With the probe's UART wired to GP0 / GP1, --reset (flash, slot, monitor) restarts the board over SWD and uses that UART:
+# no port to name and nothing to press. ./scripts/reset only restarts it.
+./scripts/flash --attach --reset output/ShellApp.rpimg
+./scripts/monitor --attach --reset
+
 # Two application slots: slot A (0x10010000) and slot B (0x10108000), 992 KB each. One relocatable <Name>App.rpimg
 # installs into either. A slot table in flash (0x1000C000) remembers which slot boots and in which state each slot is
 # (GP14 low keeps the bootloader running; GP15 low boots the *inactive* slot once; either can be shorted at any point

@@ -8,12 +8,17 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 os.environ.pop("FORCE_COLOR", None)  # the scripts are run in a pipe: plain lines, whatever the machine sets
 os.environ["NO_COLOR"] = "1"
 
 ROOT = Path(__file__).resolve().parents[2]
 FLASH = ROOT / "scripts" / "flash"
+RESET = ROOT / "scripts" / "reset"
+sys.path.insert(0, str(ROOT / "scripts" / "internal"))
+import swd  # noqa: E402
+import wsl_usb  # noqa: E402
 
 FAKE_OPENOCD = """#!/usr/bin/env python3
 import os, sys
@@ -93,6 +98,25 @@ class FlashSwd(unittest.TestCase):
         self.assertIn("unable to find a matching CMSIS-DAP device", result.stderr)
         self.assertIn("hint:", result.stderr)
 
+    def test_reset_runs_openocd_once(self):
+        env = {**os.environ, "PATH": str(self.dir) + os.pathsep + os.environ["PATH"], "OPENOCD_LOG": str(self.log)}
+        result = subprocess.run([sys.executable, str(RESET)], capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.commands()[-3:], ["init", "reset run", "shutdown"])
+
+    def test_the_probe_port_is_found_by_its_usb_id(self):
+        ids = {"/dev/ttyACM0": ("cafe", "1001"), "/dev/ttyACM1": ("2e8a", "000c"), "/dev/ttyUSB0": None}
+        with mock.patch.object(wsl_usb, "serial_ports", return_value=set(ids)), \
+                mock.patch.object(wsl_usb, "port_usb_id", side_effect=ids.get), \
+                mock.patch.object(wsl_usb, "check_access"):
+            self.assertEqual(swd.probe_port(0.0), "/dev/ttyACM1")
+
+    def test_a_probe_is_never_taken_for_the_app_that_was_flashed(self):
+        probe = wsl_usb.UsbDevice("1-1", "2e8a", "000c", "CMSIS-DAP", True, True)
+        app = wsl_usb.UsbDevice("2-2", "cafe", "1001", "USB Serial Device", True, False)
+        self.assertIsNone(wsl_usb.select_device([probe], None, None, skip_bootloader=True))
+        self.assertEqual(wsl_usb.select_device([probe, app], None, None, skip_bootloader=True), app)
+
     def test_bad_files_and_options_never_reach_openocd(self):
         good = self.image("Boot.elf", elf(0x10000000, 256))
         cases = {
@@ -100,6 +124,7 @@ class FlashSwd(unittest.TestCase):
             "add --swd": [good],
             "give no serial port": ["--swd", "/dev/ttyACM0", good],
             "--slot": ["--swd", "--slot", "a", good],
+            "--reset": ["--swd", "--reset", good],
             "another chip": ["--swd", self.image("Pico2.uf2", uf2_block(0x10000000, b"a" * 256, family=0xE48BFF59))],
             "bad block": ["--swd", self.image("Junk.uf2", b"\0" * 512)],
             "not a 32-bit": ["--swd", self.image("Junk.elf", b"junk")],

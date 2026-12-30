@@ -75,6 +75,10 @@ class UsbDevice:
         return self.vid == RPI_VID and self.pid in BOOTSEL_PIDS
 
     @property
+    def is_debug_probe(self) -> bool:
+        return self.vid == RPI_VID and self.pid in DEBUG_PROBE_PIDS
+
+    @property
     def is_serial_candidate(self) -> bool:
         """A Consulate product or a Raspberry Pi device that is not the BOOTSEL drive: the one to attach as a serial
         port. Other 0xCAFE devices (TinyUSB's examples and many hobby boards share it) do not count."""
@@ -209,7 +213,7 @@ def select_device(
     is wanted."""
     if busid:
         for d in devices:
-            not_the_app = d.is_consulate_bootloader or d.is_bootsel or d.vid == "0000"
+            not_the_app = d.is_consulate_bootloader or d.is_bootsel or d.is_debug_probe or d.vid == "0000"
             if d.busid == busid and not (skip_bootloader and not_the_app):
                 return d
         return None
@@ -228,7 +232,9 @@ def select_device(
         return (d.vid != CONSULATE_VID, not ("serial" in desc or "com" in desc or "pico" in desc))
 
     candidates = sorted(
-        (d for d in devices if d.is_serial_candidate and not (skip_bootloader and d.is_consulate_bootloader)), key=rank
+        (d for d in devices
+         if d.is_serial_candidate and not (skip_bootloader and (d.is_consulate_bootloader or d.is_debug_probe))),
+        key=rank,
     )
     return candidates[0] if candidates else None
 
@@ -442,6 +448,10 @@ def add_link_arguments(parser) -> None:
     parser.add_argument("--timeout", type=float, default=30.0, help="Wait timeout in seconds (default: 30).")
     parser.add_argument("--no-uac", action="store_true", help="With --attach: no Windows UAC prompt for `usbipd bind`.")
     parser.add_argument("--baud", type=int, default=115200, help="UART / monitor baud rate (default: 115200).")
+    parser.add_argument(
+        "-r", "--reset", action="store_true",
+        help="Restart the board over SWD with a debug probe first. Without a port, use the probe's UART; --attach then attaches the probe.",
+    )
 
 
 def attach_pico(args, missing_hint: str) -> tuple[str, str]:
