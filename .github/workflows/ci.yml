@@ -66,4 +66,4 @@ jobs:
 
       # Only what differs from the Pico: the programs that use the wireless chip, and the bootloader's LED.
       - name: Build the Pico W demos
-        run: ./scripts/build --baremetal --board pico_w --target "UartBootloaderDemoBareMetal BlinkDemoBareMetal WifiScanDemoBareMetal WifiStationDemoBareMetal"
+        run: ./scripts/build --baremetal --board pico_w --target "UartBootloaderDemoBareMetal BlinkDemoBareMetal WifiScanDemoBareMetal WifiStationDemoBareMetal BleBeaconDemoBareMetal"

@@ -253,19 +253,25 @@ if(CONSULATE_BOARD STREQUAL "pico_w")
   endif()
 
   set(WIFI_DIR "${CONSULATE_ROOT}/libs/rp2040/wifi")
-  add_library(rp2040_cyw43 STATIC
-    "${CYW43_SOURCE_DIR}/src/cyw43_ctrl.c"
-    "${CYW43_SOURCE_DIR}/src/cyw43_ll.c"
-    "${WIFI_DIR}/Cyw43Port.cpp"
-  )
-  target_include_directories(rp2040_cyw43 PRIVATE "${WIFI_DIR}/include")
-  target_include_directories(rp2040_cyw43 SYSTEM PRIVATE "${CYW43_SOURCE_DIR}/src" "${CYW43_SOURCE_DIR}")
-  target_link_libraries(rp2040_cyw43 PUBLIC consulate::rp2040)
-  target_link_options(rp2040_cyw43 INTERFACE "-Wl,--wrap=cyw43_cb_process_async_event")  # Cyw43Port.cpp sees them first
-  target_compile_definitions(rp2040_cyw43 PRIVATE NDEBUG)  # there is no assert() to link
-  target_compile_options(rp2040_cyw43 PRIVATE
-    $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
-  )
+  # rp2040_cyw43 is Wi-Fi alone. rp2040_cyw43_bt has Bluetooth too, with a chip firmware for both that is some 7 KB
+  # larger. A program links one of them.
+  foreach(CYW43_LIB rp2040_cyw43 rp2040_cyw43_bt)
+    add_library(${CYW43_LIB} STATIC
+      "${CYW43_SOURCE_DIR}/src/cyw43_ctrl.c"
+      "${CYW43_SOURCE_DIR}/src/cyw43_ll.c"
+      "${WIFI_DIR}/Cyw43Port.cpp"
+    )
+    target_include_directories(${CYW43_LIB} PRIVATE "${WIFI_DIR}/include")
+    target_include_directories(${CYW43_LIB} SYSTEM PRIVATE
+      "${CYW43_SOURCE_DIR}/src" "${CYW43_SOURCE_DIR}" "${CYW43_SOURCE_DIR}/firmware")
+    target_link_libraries(${CYW43_LIB} PUBLIC consulate::rp2040)
+    target_link_options(${CYW43_LIB} INTERFACE "-Wl,--wrap=cyw43_cb_process_async_event")  # Cyw43Port.cpp sees them first
+    target_compile_definitions(${CYW43_LIB} PRIVATE NDEBUG)  # there is no assert() to link
+    target_compile_options(${CYW43_LIB} PRIVATE
+      $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
+    )
+  endforeach()
+  target_compile_definitions(rp2040_cyw43_bt PRIVATE CYW43_ENABLE_BLUETOOTH=1)
   set(BOARD_LED_LIBS rp2040_cyw43)
 
   # TCP/IP over it (NETWORK below): upstream lwIP, BSD licence. Override with -DLWIP_DIR=/path/to/lwip for offline builds.
@@ -285,7 +291,7 @@ endfunction()
 
 # Defines <BaseName>DemoBareMetal -> output/<BaseName>DemoBareMetal.uf2.
 function(add_rp2040_demo BASE_NAME)
-  cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY;FAULT_REPORT;BOARD_LED;NETWORK" "BAREMETAL;PICOSDK;IMAGE_LIMIT;USB_LIB" "SOURCES;PICO_LIBS" ${ARGN})
+  cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY;FAULT_REPORT;BOARD_LED;NETWORK;BLUETOOTH" "BAREMETAL;PICOSDK;IMAGE_LIMIT;USB_LIB" "SOURCES;PICO_LIBS" ${ARGN})
   if(DEMO_USB_STDIO AND DEMO_USB_LIB)
     message(FATAL_ERROR "add_rp2040_demo(${BASE_NAME}): USB_STDIO and USB_LIB are mutually exclusive")
   endif()
@@ -318,6 +324,9 @@ function(add_rp2040_demo BASE_NAME)
   endif()
   if(DEMO_NETWORK)
     list(APPEND EXTRA_LIBS rp2040_net)
+  endif()
+  if(DEMO_BLUETOOTH)
+    list(APPEND EXTRA_LIBS rp2040_cyw43_bt)
   endif()
 
   consulate_program_info(${TARGET_NAME} ${TARGET_NAME})
@@ -362,7 +371,7 @@ endfunction()
 # Only the .rpimg goes to output/. The two .bin files stay in the build directory; they still work on their own, and
 # scripts/flash picks the slot from the image's reset vector.
 function(add_rp2040_bootloaded_app BASE_NAME)
-  cmake_parse_arguments(APP "USB_STDIO;FAULT_REPORT;BOARD_LED;NETWORK" "USB_LIB" "SOURCES" ${ARGN})
+  cmake_parse_arguments(APP "USB_STDIO;FAULT_REPORT;BOARD_LED;NETWORK;BLUETOOTH" "USB_LIB" "SOURCES" ${ARGN})
   if(APP_USB_STDIO AND APP_USB_LIB)
     message(FATAL_ERROR "add_rp2040_bootloaded_app(${BASE_NAME}): USB_STDIO and USB_LIB are mutually exclusive")
   endif()
@@ -378,6 +387,9 @@ function(add_rp2040_bootloaded_app BASE_NAME)
   endif()
   if(APP_NETWORK)
     list(APPEND EXTRA_LIBS rp2040_net)
+  endif()
+  if(APP_BLUETOOTH)
+    list(APPEND EXTRA_LIBS rp2040_cyw43_bt)
   endif()
 
   set(OBJ_TARGET "${BASE_NAME}AppObjects")

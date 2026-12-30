@@ -104,6 +104,8 @@ add_rp2040_demo(UsbHostHid     SOURCES   usb_host_hid/Main.cpp        USB_LIB rp
 if(CONSULATE_BOARD STREQUAL "pico_w")
   add_rp2040_demo(WifiScan     BOARD_LED USB_STDIO BAREMETAL_ONLY SOURCES wifi_scan/Main.cpp)
   add_rp2040_demo(WifiStation  BOARD_LED USB_STDIO NETWORK BAREMETAL_ONLY FAULT_REPORT SOURCES wifi_station/Main.cpp)
+  # BLUETOOTH and not BOARD_LED: the library with Bluetooth drives the LED too.
+  add_rp2040_demo(BleBeacon    BLUETOOTH BAREMETAL_ONLY FAULT_REPORT SOURCES ble_beacon/Main.cpp)
 endif()
 
 # --- UART-Bootloaded App Slot Binaries (one output/*App.rpimg each, installs into either slot) ---
@@ -138,6 +140,7 @@ if(DEMO_BACKEND STREQUAL "baremetal")
   if(CONSULATE_BOARD STREQUAL "pico_w")
     add_rp2040_bootloaded_app(WifiScan BOARD_LED USB_STDIO SOURCES wifi_scan/Main.cpp)
     add_rp2040_bootloaded_app(WifiStation BOARD_LED USB_STDIO NETWORK FAULT_REPORT SOURCES wifi_station/Main.cpp)
+    add_rp2040_bootloaded_app(BleBeacon BLUETOOTH FAULT_REPORT SOURCES ble_beacon/Main.cpp)
   endif()
   # Installs signed .rpimg files sent over USB (scripts/flash); needs the key the bootloader trusts.
   if(CONSULATE_BOOT_PUBLIC_KEY)
