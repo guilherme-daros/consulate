@@ -1,6 +1,6 @@
-// Joins a Wi-Fi network, gets an address, answers pings and fetches a web page and the time, on a Pico W (scripts/build
-// --baremetal --board pico_w). The network is picked from a list on the USB console, and its password is kept in RAM
-// only. The LED is on while there is an address.
+// Joins a Wi-Fi network, gets an address, answers pings, fetches a web page and the time, and serves a page that
+// switches the LED, on a Pico W (scripts/build --baremetal --board pico_w). The network is picked from a list on the
+// USB console, and its password is kept in RAM only. The LED goes on with an address and off without one.
 
 #include <algorithm>
 #include <array>
@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include "Internet.hpp"
+#include "LedPage.hpp"
 #include "consulate/io/Commands.hpp"
 #include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
@@ -51,7 +52,7 @@ void print_config(const net::Ipv4Config& config) {
 namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
-constexpr auto kInfo = info::entries<info::Description<"Joins a Wi-Fi network, answers pings, fetches a page">,
+constexpr auto kInfo = info::entries<info::Description<"Joins a Wi-Fi network, serves a page for the LED">,
                                      info::Pins<"CYW43 power|CYW43 data|CYW43 CS|CYW43 clock", wifi::Cyw43>>;
 
 enum class Prompt : std::uint8_t {
@@ -141,6 +142,10 @@ int main() {
   auto country = wifi::Country{};
   auto page = demo::PageFetcher{};
   auto clock = demo::TimeFetcher{};
+  auto led_page = demo::LedPage{};
+  auto lit = false;
+  auto had_address = false;
+  auto power_save = true;
 
   const auto print_status = [&] {
     if (!radio) {
@@ -222,6 +227,15 @@ int main() {
                     editor.reset();
                     io::print("Country, two letters (now {}{}, Enter to go back): ", country.first, country.second);
                   }},
+      io::Command{"p", "power saving on or off",
+                  [&] {
+                    if (const auto set = wifi::Cyw43::set_power_save(!power_save); !set) {
+                      io::println("Cannot change power saving: {}", wifi::name(set.error()));
+                      return;
+                    }
+                    power_save = !power_save;
+                    io::println("Power saving is {}", power_save ? "on" : "off: the radio always listens");
+                  }},
       io::HelpCommand{"h"},
   };
 
@@ -288,6 +302,7 @@ int main() {
     radio = wifi::Cyw43::start();
     if (radio) {
       radio = wifi::Cyw43::enable_station(country);
+      power_save = true;  // as after every start
     }
     if (radio) {
       radio = net::Net::start("consulate");  // if it could not at first
@@ -360,6 +375,17 @@ int main() {
     page.update(timer.now_us());
     clock.update(timer.now_us());
 
+    if (const auto has_address = net::Net::config().has_value(); has_address != had_address) {
+      had_address = has_address;
+      lit = has_address;
+      if (has_address && !led_page.started()) {
+        if (const auto started = led_page.start(); !started) {
+          io::println("Cannot serve the LED page: {}", net::name(started.error()));
+        }
+      }
+    }
+    led_page.update(timer.now_us(), lit);
+
     // News waits while something is being typed.
     if (prompt == Prompt::None && greet_at == 0u && usb.connected()) {
       const auto config = net::Net::config();
@@ -376,10 +402,13 @@ int main() {
         if (config) {
           const auto& o = config->address.octets;
           io::println("Try: ping {}.{}.{}.{}", o[0], o[1], o[2], o[3]);
+          if (led_page.started()) {
+            io::println("Switch the LED: open http://{}.{}.{}.{} in a browser on this network", o[0], o[1], o[2], o[3]);
+          }
         }
       }
     }
-    if (radio && net::Net::config().has_value() != led.is_on()) {
+    if (radio && lit != led.is_on()) {
       led.toggle();
     }
 

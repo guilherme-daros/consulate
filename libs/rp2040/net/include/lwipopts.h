@@ -15,6 +15,8 @@
 #define MEM_SIZE (8 * 1024)  // what is sent
 #define PBUF_POOL_SIZE 12    // received frames, of 1.5 KB each
 #define MEMP_NUM_TCP_SEG 32
+#define MEMP_NUM_TCP_PCB 8
+#define MEMP_NUM_TCP_PCB_LISTEN 2
 #define MEMP_NUM_UDP_PCB 6  // DHCP and DNS take two
 
 #define LWIP_IPV4 1
@@ -28,6 +30,8 @@
 #define LWIP_DHCP_DOES_ACD_CHECK 0
 #define LWIP_NETIF_HOSTNAME 1
 #define LWIP_SINGLE_NETIF 1
+
+#define SO_REUSE 1  // so that a listener can start again while its old connections end
 
 #define TCP_MSS 1460
 #define TCP_WND (4 * TCP_MSS)

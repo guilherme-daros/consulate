@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 #include "lwip/pbuf.h"
 #include "lwip/tcp.h"
@@ -137,6 +138,23 @@ std::optional<std::uint8_t> TcpSocket::read_byte() noexcept {
   return std::to_integer<std::uint8_t>(byte);
 }
 
+void TcpSocket::adopt(tcp_pcb* pcb) noexcept {
+  pcb_ = pcb;
+  tcp_arg(pcb, this);
+  tcp_recv(pcb, Callbacks::received);
+  tcp_err(pcb, Callbacks::failed);
+  state_ = State::Connected;
+  error_.reset();
+}
+
+void TcpSocket::take_over(TcpSocket& other) noexcept {
+  close();  // drops what an earlier connection left unread
+  adopt(std::exchange(other.pcb_, nullptr));
+  received_ = std::exchange(other.received_, nullptr);
+  peer_closed_ = other.peer_closed_;
+  other.close();
+}
+
 void TcpSocket::close() noexcept { end(/*at_once=*/false); }
 void TcpSocket::abort() noexcept { end(/*at_once=*/true); }
 
@@ -156,6 +174,75 @@ void TcpSocket::end(bool at_once) noexcept {
   }
   state_ = State::Closed;
   peer_closed_ = false;
+}
+
+struct TcpListener::Callbacks {
+  static err_t accepted(void* self, tcp_pcb* pcb, err_t error) noexcept {
+    if (self == nullptr || pcb == nullptr || error != ERR_OK) {
+      return ERR_VAL;
+    }
+    for (auto& socket : static_cast<TcpListener*>(self)->waiting_) {
+      if (!socket.connected()) {
+        socket.close();  // one may have been lost while it waited, with data left
+        socket.adopt(pcb);
+        return ERR_OK;
+      }
+    }
+    return ERR_MEM;  // lwIP aborts the connection
+  }
+};
+
+std::expected<void, NetError> TcpListener::listen(std::uint16_t port) noexcept {
+  if (port == 0u) {
+    return std::unexpected(NetError::InvalidArg);
+  }
+  if (pcb_ != nullptr) {
+    return std::unexpected(NetError::Busy);
+  }
+  if (!Net::config()) {
+    return std::unexpected(NetError::NotReady);
+  }
+  auto* const pcb = tcp_new();
+  if (pcb == nullptr) {
+    return std::unexpected(NetError::NoMemory);
+  }
+  ip_set_option(pcb, SOF_REUSEADDR);
+  if (const auto error = tcp_bind(pcb, IP4_ADDR_ANY, port); error != ERR_OK) {
+    tcp_abort(pcb);
+    return std::unexpected(to_error(error));
+  }
+  auto error = err_t{ERR_OK};
+  pcb_ = tcp_listen_with_backlog_and_err(pcb, TCP_DEFAULT_LISTEN_BACKLOG, &error);  // a smaller one in its place
+  if (pcb_ == nullptr) {
+    tcp_abort(pcb);
+    return std::unexpected(to_error(error));
+  }
+  tcp_arg(pcb_, this);
+  tcp_accept(pcb_, Callbacks::accepted);
+  return {};
+}
+
+bool TcpListener::accept(TcpSocket& socket) noexcept {
+  if (socket.pcb_ != nullptr) {
+    return false;
+  }
+  for (auto& waiting : waiting_) {
+    if (waiting.connected()) {
+      socket.take_over(waiting);
+      return true;
+    }
+  }
+  return false;
+}
+
+void TcpListener::close() noexcept {
+  if (pcb_ != nullptr) {
+    tcp_close(pcb_);  // cannot fail for a listener
+    pcb_ = nullptr;
+  }
+  for (auto& waiting : waiting_) {
+    waiting.abort();
+  }
 }
 
 // --- UDP ---
