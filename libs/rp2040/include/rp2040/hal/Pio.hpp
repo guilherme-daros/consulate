@@ -109,6 +109,16 @@ class PioBlock {
     return offset;
   }
 
+  // Inputs normally pass two flip-flops, which delays them by two system clocks. A bus that is synchronous to the state
+  // machine's own clock can skip them to be sampled in time.
+  void set_input_sync_bypass(std::uint32_t pin_mask, bool bypass) noexcept {
+    if (bypass) {
+      regs_.input_sync_bypass.set_mask(pin_mask);
+    } else {
+      regs_.input_sync_bypass.clear_mask(pin_mask);
+    }
+  }
+
   void clear_irq(std::uint8_t irq_mask) noexcept { regs_.irq.clear_flags_mask(irq_mask); }
   [[nodiscard]] std::uint8_t irq_flags() const noexcept { return static_cast<std::uint8_t>(regs_.irq.read() & 0xffu); }
 
@@ -219,6 +229,16 @@ class PioStateMachine {
   }
 
   void exec(std::uint16_t instruction) noexcept { sm_reg(4u)->write_raw(instruction); }
+
+  // An instruction given to exec() is still waiting, for example an OUT for data. Another exec() would replace it.
+  [[nodiscard]] bool exec_stalled() const noexcept {
+    return (sm_reg(1u)->read() & Regs::Sm0Execctrl::ExecStalled::shifted_mask) != 0u;
+  }
+
+  // Whether the state machine has waited for TX data since the flag was cleared. While it waits it sets the flag again
+  // at once, so clearing it after the last word went into the FIFO and then waiting for it finds the end of the data.
+  void clear_tx_stall() noexcept { regs_->fdebug.clear_flags_mask(kSmBit << 24u); }
+  [[nodiscard]] bool tx_stalled() const noexcept { return (regs_->fdebug.read() & (kSmBit << 24u)) != 0u; }
 
   [[nodiscard]] std::uint8_t pc() const noexcept { return static_cast<std::uint8_t>(sm_reg(3u)->read() & 0x1fu); }
 

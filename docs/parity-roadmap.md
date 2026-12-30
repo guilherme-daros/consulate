@@ -157,12 +157,16 @@ Our `hal::UsbDeviceController`, `hal::UsbHostController`, and upstream TinyUSB `
 Brings full Wi-Fi and Bluetooth LE support to your **Pico W** board with the same upstream-C-stack + pure-C++23-hardware-bridge pattern that worked so cleanly for TinyUSB!
 
 ### 5.1 Multi-Board Abstraction (`board/PicoW.hpp`, `-DCONSULATE_BOARD=pico|pico_w`)
+> **Status:** implemented (`board/PicoW.hpp`, `board/Board.hpp`, `scripts/build --board pico_w`) and verified on a Pico W with `demo/blink`. `demo/blink` follows the board; the other demos keep `board::pico`, so on a Pico W they run without the LED. The LED pin type is `wifi::Cyw43GpioPin<0>`.
+
 - **Covers:** `blink` (Pico W), `status_led`
 - **Implementation:**
   - Add `libs/rp2040/include/rp2040/board/PicoW.hpp` defining the CYW43439 pins (`kCyw43WlOnPin = 23`, `kCyw43DataPin = 24`, `kCyw43CsPin = 25`, `kCyw43ClkPin = 29`) and `Cyw43LedPin` satisfying `drivers::OutputPin` (drives `WL_GPIO0`).
   - Add `-DCONSULATE_BOARD=pico|pico_w` to `demo/CMakeLists.txt` so `Blink`, `UsbSerial`, etc. work cleanly on Pico W too.
 
 ### 5.2 Infineon CYW43439 PIO gSPI Transport & Upstream `cyw43-driver` (`libs/rp2040/wifi/`)
+> **Status:** `hal::Gspi` (host-tested) and the `cyw43-driver` 1.1.1 port are in. Milestone 1 is done: `demo/blink` built with `--board pico_w` blinks the LED of a Pico W. Milestone 2 is done too: `demo/wifi_scan` lists the networks nearby on a Pico W (`Cyw43::poll()`, `enable_station()`, `start_scan()`, `wifi/ScanResults.hpp`). Polling only: the chip's interrupt line is not used yet.
+
 - **Covers:** `status_led/status_blink`, `pico_w/wifi/wifi_scan`
 - **Implementation:**
   - Implement the 3-wire bidirectional PIO gSPI bus (`hal::Pio` + `hal::Dma` + `hal::Gpio`) and `cyw43_bus_spi_*` / `cyw43_arch` platform hooks in C++23.

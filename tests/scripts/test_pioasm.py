@@ -100,11 +100,15 @@ class Directives(unittest.TestCase):
 
 
 class CommittedHeaders(unittest.TestCase):
-    def test_i2s_header_is_current(self):
-        source = ROOT / "libs" / "rp2040" / "pio" / "i2s.pio"
-        header = ROOT / "libs" / "rp2040" / "include" / "rp2040" / "pio" / "i2s.pio.hpp"
-        want = pioasm.to_header(pioasm.assemble(source.read_text()), source.name, "PIO_PROGRAMS_I2S_PIO_HPP")
-        self.assertEqual(header.read_text(), want, "run scripts/pioasm on i2s.pio again (see the top of that file)")
+    def test_headers_are_current(self):
+        for name in ("i2s", "gspi"):
+            with self.subTest(name):
+                source = ROOT / "libs" / "rp2040" / "pio" / f"{name}.pio"
+                header = ROOT / "libs" / "rp2040" / "include" / "rp2040" / "pio" / f"{name}.pio.hpp"
+                guard = f"PIO_PROGRAMS_{name.upper()}_PIO_HPP"
+                want = pioasm.to_header(pioasm.assemble(source.read_text()), source.name, guard)
+                hint = f"run scripts/pioasm on {name}.pio again (see the top of that file)"
+                self.assertEqual(header.read_text(), want, hint)
 
 
 class Errors(unittest.TestCase):

@@ -7,6 +7,14 @@ cmake_minimum_required(VERSION 3.28)
 set(DEMO_BACKEND "baremetal" CACHE STRING "RP2040 firmware backend: baremetal or pico-sdk")
 set_property(CACHE DEMO_BACKEND PROPERTY STRINGS baremetal pico-sdk)
 
+# The board the bare-metal demos are built for. Most use nothing but header pins and run on either; those that light the
+# LED through board::current (BOARD_LED below) are built for the one chosen here.
+set(CONSULATE_BOARD "pico" CACHE STRING "Board of the bare-metal demos: pico or pico_w")
+set_property(CACHE CONSULATE_BOARD PROPERTY STRINGS pico pico_w)
+if(NOT CONSULATE_BOARD MATCHES "^(pico|pico_w)$")
+  message(FATAL_ERROR "Unsupported CONSULATE_BOARD='${CONSULATE_BOARD}'. Expected 'pico' or 'pico_w'.")
+endif()
+
 get_filename_component(CONSULATE_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 
 if(DEMO_BACKEND STREQUAL "pico-sdk")
@@ -40,6 +48,9 @@ set(CONSULATE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${CONSULATE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/consulate")
 
 if(DEMO_BACKEND STREQUAL "baremetal")
+  if(CONSULATE_BOARD STREQUAL "pico_w")
+    add_compile_definitions(CONSULATE_BOARD_PICO_W=1)
+  endif()
   include("${CONSULATE_ROOT}/cmake/backend_baremetal.cmake")
   include("${CONSULATE_ROOT}/cmake/pioasm.cmake")
 else()
@@ -49,7 +60,7 @@ endif()
 # --- Unified RP2040 Demos ---
 # Shared Main.cpp demos have identical logic across both backends;
 # USB console demos select BareMetalMain.cpp or PicoSdkMain.cpp automatically.
-add_rp2040_demo(Blink          SOURCES   blink/Main.cpp)
+add_rp2040_demo(Blink          BOARD_LED SOURCES blink/Main.cpp)
 add_rp2040_demo(Pwm            SOURCES   pwm/Main.cpp)
 add_rp2040_demo(AsyncBlink     SOURCES   async_blink/Main.cpp)
 add_rp2040_demo(UsbSerial      BAREMETAL usb_serial/BareMetalMain.cpp PICOSDK usb_serial/PicoSdkMain.cpp USB_STDIO)
@@ -89,9 +100,14 @@ add_rp2040_demo(UsbHid         SOURCES   usb_hid/Main.cpp             USB_LIB rp
 add_rp2040_demo(UsbMscMidi     SOURCES   usb_msc_midi/Main.cpp        USB_LIB rp2040_usb_cdc_msc_midi BAREMETAL_ONLY)
 add_rp2040_demo(UsbHostHid     SOURCES   usb_host_hid/Main.cpp        USB_LIB rp2040_usb_host_hid BAREMETAL_ONLY)
 
+# Needs the wireless chip.
+if(CONSULATE_BOARD STREQUAL "pico_w")
+  add_rp2040_demo(WifiScan     BOARD_LED USB_STDIO BAREMETAL_ONLY SOURCES wifi_scan/Main.cpp)
+endif()
+
 # --- UART-Bootloaded App Slot Binaries (one output/*App.rpimg each, installs into either slot) ---
 if(DEMO_BACKEND STREQUAL "baremetal")
-  add_rp2040_bootloaded_app(Blink      SOURCES blink/Main.cpp)
+  add_rp2040_bootloaded_app(Blink      BOARD_LED SOURCES blink/Main.cpp)
   add_rp2040_bootloaded_app(Pwm        SOURCES pwm/Main.cpp)
   add_rp2040_bootloaded_app(AsyncBlink SOURCES async_blink/Main.cpp)
   add_rp2040_bootloaded_app(UsbSerial  SOURCES usb_serial/BareMetalMain.cpp USB_STDIO)
@@ -118,6 +134,9 @@ if(DEMO_BACKEND STREQUAL "baremetal")
   add_rp2040_bootloaded_app(UsbHid     SOURCES usb_hid/Main.cpp             USB_LIB rp2040_usb_cdc_hid)
   add_rp2040_bootloaded_app(UsbMscMidi SOURCES usb_msc_midi/Main.cpp        USB_LIB rp2040_usb_cdc_msc_midi)
   add_rp2040_bootloaded_app(UsbHostHid SOURCES usb_host_hid/Main.cpp        USB_LIB rp2040_usb_host_hid)
+  if(CONSULATE_BOARD STREQUAL "pico_w")
+    add_rp2040_bootloaded_app(WifiScan BOARD_LED USB_STDIO SOURCES wifi_scan/Main.cpp)
+  endif()
   # Installs signed .rpimg files sent over USB (scripts/flash); needs the key the bootloader trusts.
   if(CONSULATE_BOOT_PUBLIC_KEY)
     consulate_boot_public_key_header("${CONSULATE_BOOT_PUBLIC_KEY}" "${CMAKE_CURRENT_BINARY_DIR}/ota")

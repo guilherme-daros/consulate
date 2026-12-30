@@ -1,0 +1,25 @@
+; gSPI master for hal/Gspi.hpp. After editing, regenerate the header (a host test checks that it is current):
+;   scripts/pioasm libs/rp2040/pio/gspi.pio -o libs/rp2040/include/rp2040/pio/gspi.pio.hpp
+;
+; One data line for both directions, and the clock on side-set. X is the number of bits to send minus one and Y the
+; number to receive minus one; hal::Gspi loads both before it starts the program. Sent bits change as the clock falls
+; and the device takes them as it rises.
+;
+; A write wraps after `write_end`, so it stalls on the first `out` with the clock low and the line still driven. A read
+; goes on: it lets go of the line, gives one more clock while the device takes over, and samples each bit in the cycle in
+; which the clock falls. The way through both pads takes a good part of a bit at full speed, so sampling any earlier
+; would read the bit before.
+
+.program gspi
+.side_set 1
+.wrap_target
+write_bit:
+    out pins, 1         side 0
+    jmp x-- write_bit   side 1
+public write_end:
+    set pindirs, 0      side 0
+    nop                 side 1
+read_bit:
+    in pins, 1          side 0
+    jmp y-- read_bit    side 1
+.wrap

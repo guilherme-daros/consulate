@@ -232,6 +232,42 @@ target_compile_options(rp2040_usb_host_hid PRIVATE
   $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
 )
 
+# --- 3b. CYW43439 wireless chip of the Pico W: upstream cyw43-driver on our own gSPI bus ---
+# The driver and the firmware in it have a licence of their own: free to use with Raspberry Pi's chips (LICENSE.RP in the
+# driver), otherwise non-commercial. So they are fetched for the board that needs them and never copied into this
+# repository. The version is the one that pico-sdk 2.3.1 uses.
+# Override with -DCYW43_DIR=/path/to/cyw43-driver for offline builds.
+set(CYW43_DIR "" CACHE PATH "Optional path to a local upstream cyw43-driver checkout")
+set(BOARD_LED_LIBS "")  # what a program that uses board::current::OnboardLed links (BOARD_LED below)
+if(CONSULATE_BOARD STREQUAL "pico_w")
+  if(CYW43_DIR)
+    set(CYW43_SOURCE_DIR "${CYW43_DIR}")
+  else()
+    FetchContent_Declare(
+      cyw43_driver
+      URL https://github.com/georgerobotics/cyw43-driver/archive/refs/tags/v1.1.1.tar.gz
+      DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    )
+    FetchContent_MakeAvailable(cyw43_driver)
+    set(CYW43_SOURCE_DIR "${cyw43_driver_SOURCE_DIR}")
+  endif()
+
+  set(WIFI_DIR "${CONSULATE_ROOT}/libs/rp2040/wifi")
+  add_library(rp2040_cyw43 STATIC
+    "${CYW43_SOURCE_DIR}/src/cyw43_ctrl.c"
+    "${CYW43_SOURCE_DIR}/src/cyw43_ll.c"
+    "${WIFI_DIR}/Cyw43Port.cpp"
+  )
+  target_include_directories(rp2040_cyw43 PRIVATE "${WIFI_DIR}/include")
+  target_include_directories(rp2040_cyw43 SYSTEM PRIVATE "${CYW43_SOURCE_DIR}/src" "${CYW43_SOURCE_DIR}")
+  target_link_libraries(rp2040_cyw43 PUBLIC consulate::rp2040)
+  target_compile_definitions(rp2040_cyw43 PRIVATE NDEBUG)  # there is no assert() to link
+  target_compile_options(rp2040_cyw43 PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
+  )
+  set(BOARD_LED_LIBS rp2040_cyw43)
+endif()
+
 # --- 2d. Binary info for picotool: the name and version of TARGET (see rp2040/BinaryInfo.hpp) ---
 function(consulate_program_info TARGET NAME)
   target_sources(${TARGET} PRIVATE "${BOOT_DIR}/ProgramInfo.cpp")
@@ -243,7 +279,7 @@ endfunction()
 
 # Defines <BaseName>DemoBareMetal -> output/<BaseName>DemoBareMetal.uf2.
 function(add_rp2040_demo BASE_NAME)
-  cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY;FAULT_REPORT" "BAREMETAL;PICOSDK;IMAGE_LIMIT;USB_LIB" "SOURCES;PICO_LIBS" ${ARGN})
+  cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY;FAULT_REPORT;BOARD_LED" "BAREMETAL;PICOSDK;IMAGE_LIMIT;USB_LIB" "SOURCES;PICO_LIBS" ${ARGN})
   if(DEMO_USB_STDIO AND DEMO_USB_LIB)
     message(FATAL_ERROR "add_rp2040_demo(${BASE_NAME}): USB_STDIO and USB_LIB are mutually exclusive")
   endif()
@@ -270,6 +306,9 @@ function(add_rp2040_demo BASE_NAME)
     list(APPEND EXTRA_LIBS rp2040_usb_cdc)
   elseif(DEMO_USB_LIB)
     list(APPEND EXTRA_LIBS ${DEMO_USB_LIB})
+  endif()
+  if(DEMO_BOARD_LED)
+    list(APPEND EXTRA_LIBS ${BOARD_LED_LIBS})
   endif()
 
   consulate_program_info(${TARGET_NAME} ${TARGET_NAME})
@@ -314,7 +353,7 @@ endfunction()
 # Only the .rpimg goes to output/. The two .bin files stay in the build directory; they still work on their own, and
 # scripts/flash picks the slot from the image's reset vector.
 function(add_rp2040_bootloaded_app BASE_NAME)
-  cmake_parse_arguments(APP "USB_STDIO;FAULT_REPORT" "USB_LIB" "SOURCES" ${ARGN})
+  cmake_parse_arguments(APP "USB_STDIO;FAULT_REPORT;BOARD_LED" "USB_LIB" "SOURCES" ${ARGN})
   if(APP_USB_STDIO AND APP_USB_LIB)
     message(FATAL_ERROR "add_rp2040_bootloaded_app(${BASE_NAME}): USB_STDIO and USB_LIB are mutually exclusive")
   endif()
@@ -324,6 +363,9 @@ function(add_rp2040_bootloaded_app BASE_NAME)
     list(APPEND EXTRA_LIBS rp2040_usb_cdc)
   elseif(APP_USB_LIB)
     list(APPEND EXTRA_LIBS ${APP_USB_LIB})
+  endif()
+  if(APP_BOARD_LED)
+    list(APPEND EXTRA_LIBS ${BOARD_LED_LIBS})
   endif()
 
   set(OBJ_TARGET "${BASE_NAME}AppObjects")
