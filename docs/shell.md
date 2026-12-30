@@ -24,8 +24,9 @@ Headers live in `libs/core/include/consulate/shell/`. The demo is `demo/shell/Ma
 `ShellApp` for the UART-bootloaded slot).
 
 Its console is UART0 (GP0 TX, GP1 RX, 115200 8N1) with no flow control. An interrupt keeps the input in a 2 KB buffer
-while the shell is busy writing, so several lines can be pasted at once; a paste longer than the buffer can still lose
-its end. The running app has no USB: with a debug probe plugged in, give `scripts/flash` the port
+while the shell is busy writing, so several lines can be pasted at once. If more than 2 KB is waiting to be read, bytes
+are dropped and lines can be garbled; input can also be lost while the slot table is written (`slot confirm`, a trial
+confirming itself), when interrupts are off. The running app has no USB: with a debug probe plugged in, give `scripts/flash` the port
 rather than `--attach`, which may take the probe for the board.
 
 The demo's `md` comes from `consulate/shell/MemoryDump.hpp`, which is not tied to any board. The board lists the regions
@@ -217,7 +218,7 @@ Measured on the RP2040 (Cortex-M0+, GCC 14, `-Os`):
 | `Shell` object, default `Config`, one registry (+8 B per extra registry) | 1,700 B of RAM |
 | `Shell` object, `line_bytes=64, scratch=128, max_args=8, history 128 B x 4, env 4 x 128 B`, one registry | 1,084 B of RAM |
 | One command `Node` | 44 B (flash for section commands, RAM for `TupleRegistry` commands) |
-| Whole `ShellDemoBareMetal` image (shell + UART + 3 section commands + 2 stateful commands) | 27,176 B flash, 504 B static RAM |
+| Whole `ShellDemoBareMetal` image (shell + UART + 3 section commands + 2 stateful commands) | 27,320 B flash, 2,560 B static RAM |
 
 The `Shell` object lives wherever you create it (the demo keeps it on the stack of `main`, so it is not in the static RAM
 figure). The built image links with no `malloc`, `printf`, `operator new` or unresolved symbol.
