@@ -4,6 +4,7 @@
 #include <optional>
 #include <span>
 
+#include "drivers/Led.hpp"
 #include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/boot/UartBootProtocol.hpp"
@@ -11,6 +12,7 @@
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/hal/PinPlan.hpp"
+#include "rp2040/hal/Pwm.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/System.hpp"
 #include "rp2040/hal/Timer.hpp"
@@ -46,7 +48,9 @@
 //   GP15 (Pin 20) -> Pull LOW at any point of the 3s window to boot the slot that is NOT active, once, without
 //                    changing the table (the LED goes dark to confirm it); if that slot is empty, stay in the
 //                    bootloader
-//   GP25 (LED)    -> Solid ON during 3s auto-boot window; fast 5 Hz blink in flash mode
+//   LED           -> GP25; on the Pico W an external LED on GP16 (Pin 21) through a resistor to GND, as the board's own
+//                    is on the wireless chip, out of reach without its firmware
+//   LED states    -> Solid ON during 3s auto-boot window; fast 5 Hz blink in flash mode
 //
 // Host flasher:
 //   ./scripts/attach-serial --wait
@@ -60,6 +64,57 @@ inline constexpr unsigned kForceBootPin = 14u;
 inline constexpr unsigned kSlotSelectPin = 15u;
 
 using BootUart = rp2040::board::pico::Uart0;
+
+#if defined(CONSULATE_BOARD_PICO_W) && CONSULATE_BOARD_PICO_W
+inline constexpr unsigned kBootLedPin = 16u;
+#else
+inline constexpr unsigned kBootLedPin = rp2040::board::pico::kLedPin;
+#endif
+using BootLedPin = rp2040::hal::GpioPin<kBootLedPin>;
+
+#if defined(CONSULATE_BOARD_PICO_W) && CONSULATE_BOARD_PICO_W
+// The external LED is dimmed with PWM: at full duty it glares even through a large resistor.
+class BootLed {
+ public:
+  static constexpr std::uint16_t kPeriod = 1000u;
+  static constexpr std::uint16_t kOnLevel = 100u;  // 10 % duty
+
+  void init(bool initial_on) noexcept {
+    rp2040::hal::Resets{}.reset_unreset_block_blocking<rp2040::hal::ResetBlock::Pwm>();
+    pwm_.init({.wrap = kPeriod - 1u, .div_int = 125u});  // 1 kHz from a 125 MHz system clock
+    set(initial_on);
+  }
+  void on() noexcept { set(true); }
+  void off() noexcept { set(false); }
+  void toggle() noexcept { set(!on_); }
+
+  // Stops the PWM and leaves the pin low, for the program that runs next.
+  void release() noexcept {
+    pwm_.pin().init_output(false);
+    rp2040::hal::Resets{}.reset_unreset_block_blocking<rp2040::hal::ResetBlock::Pwm>();
+  }
+
+ private:
+  void set(bool on) noexcept {
+    on_ = on;
+    pwm_.set_level(on ? kOnLevel : 0u);
+  }
+
+  rp2040::hal::PwmOutput<kBootLedPin> pwm_{};
+  bool on_{false};
+};
+#else
+using BootLed = drivers::Led<BootLedPin, drivers::LedPolarity::ActiveHigh>;
+#endif
+
+// Puts the LED out before another program takes over.
+template <typename LedT>
+void release_led(LedT& led) noexcept {
+  led.off();
+  if constexpr (requires { led.release(); }) {
+    led.release();
+  }
+}
 
 enum class ActiveChannel : std::uint8_t {
   Usb,
@@ -121,7 +176,7 @@ struct BootloaderActions {
   LedT& led;
 
   [[noreturn]] void boot_app(std::uintptr_t app_xip_base) const noexcept {
-    led.off();
+    release_led(led);
     // The app must not find our marker and take its own start for a second tap.
     rp2040::hal::disarm_double_tap(rp2040::hal::__double_tap_slot);
     // Cleanly tear down USB and UART0 so the loaded app sees a fresh hardware state
@@ -132,7 +187,7 @@ struct BootloaderActions {
   }
 
   [[noreturn]] void enter_bootsel() const noexcept {
-    led.off();
+    release_led(led);
     rp2040::hal::disarm_double_tap(rp2040::hal::__double_tap_slot);
     rp2040::hal::Nvic{}.disable<rp2040::hal::Irq::UsbCtrl>();
     rp2040::hal::Resets{}.reset_block<rp2040::hal::ResetBlock::UsbCtrl, rp2040::hal::ResetBlock::Uart0>();
@@ -247,16 +302,15 @@ struct BootloaderStateMachine {
 
 }  // namespace
 
-static_assert(
-    rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, BootUart, rp2040::hal::GpioPin<kForceBootPin>,
-                                    rp2040::hal::GpioPin<kSlotSelectPin>>());
+static_assert(rp2040::hal::pins_are_exclusive<BootLedPin, BootUart, rp2040::hal::GpioPin<kForceBootPin>,
+                                              rp2040::hal::GpioPin<kSlotSelectPin>>());
 
 namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
 constexpr auto kInfo =
     info::entries<info::Description<"Installs and boots applications in two flash slots, over USB or UART">,
-                  info::Pins<"LED", rp2040::board::pico::LedPin>, info::Port<BootUart>,
+                  info::Pins<"LED", BootLedPin>, info::Port<BootUart>,
                   info::Pins<"GND: stay in the bootloader", rp2040::hal::GpioPin<kForceBootPin>>,
                   info::Pins<"GND: boot the other slot", rp2040::hal::GpioPin<kSlotSelectPin>>>;
 
@@ -264,13 +318,13 @@ int main() {
   // Double tap on RUN: the boot before this one was reset while the marker was still armed. A watchdog reboot is not a
   // tap. The window is closed from the main loop, so it costs no boot time.
   if (rp2040::hal::take_double_tap(rp2040::hal::__double_tap_slot) && !rp2040::hal::Watchdog{}.caused_reboot()) {
-    rp2040::hal::bootrom::reset_usb_boot(1u << rp2040::board::pico::kLedPin);
+    rp2040::hal::bootrom::reset_usb_boot(1u << kBootLedPin);
   }
   rp2040::hal::arm_double_tap(rp2040::hal::__double_tap_slot);
   const auto tap_deadline_us = rp2040::hal::Timer{}.now_us() + rp2040::hal::kDoubleTapWindowUs;
   auto tap_window_open = true;
 
-  auto led = rp2040::board::pico::OnboardLed{};
+  auto led = BootLed{};
   led.init(/*initial_on=*/true);
 
   // GP14 with internal pull-up: short to GND to hold in bootloader mode indefinitely.
