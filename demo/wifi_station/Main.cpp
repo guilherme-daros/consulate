@@ -191,6 +191,7 @@ int main() {
   const auto bluetooth = radio && sensor.start();
   auto shown_bluetooth = Peripheral::State::Starting;
   auto shown_lit = false;
+  auto shown_passkey = std::optional<std::uint32_t>{};
   auto reading = consulate::time::Periodic{std::chrono::seconds{2}, timer.now_us()};
 #endif
 
@@ -417,6 +418,13 @@ int main() {
 #if CONSULATE_DEMO_BLE
     if (bluetooth) {
       Peripheral::poll(static_cast<std::uint32_t>(timer.now_us() / 1000u));
+      // Shown even in the middle of a prompt, as the pairing does not wait.
+      if (const auto passkey = Peripheral::passkey(); passkey != shown_passkey) {
+        shown_passkey = passkey;
+        if (passkey) {
+          io::println("Bluetooth passkey: {:0>6}", *passkey);
+        }
+      }
       if (const auto written = sensor.take_led_write()) {
         lit = *written;
       }

@@ -3,7 +3,8 @@
 
 // The GATT services of the BLE demos, and their advertisement:
 //   - Environmental Sensing (0x181A) / Temperature (0x2A6E): read, or subscribe. Hundredths of a degree C, signed.
-//   - Automation IO (0x1815) / Digital (0x2A56): write 1 or 0 to light the LED or not, and read it back.
+//   - Automation IO (0x1815) / Digital (0x2A56): write 1 or 0 to light the LED or not, and read it back. This one takes
+//     pairing, with the passkey that the program shows; the temperature is open to all.
 // The temperature is the RP2040's own.
 
 #include <array>
@@ -35,10 +36,11 @@ class SensorServices {
       return false;
     }
     const auto off = std::array{std::uint8_t{0u}};
-    auto added = Peripheral::add_service(0x181au);
+    auto added = Peripheral::allow_pairing(Peripheral::Pairing::Passkey);
+    added = Peripheral::add_service(0x181au) && added;
     temperature_ = Peripheral::add_characteristic(0x2a6eu, {.read = true, .notify = true}, hundredths(read_temp_x10()));
     added = Peripheral::add_service(0x1815u) && added;
-    light_ = Peripheral::add_characteristic(0x2a56u, {.read = true, .write = true}, off, on_led_write);
+    light_ = Peripheral::add_characteristic(0x2a56u, {.read = true, .write = true, .secure = true}, off, on_led_write);
 
     auto advertisement = rp2040::ble::AdvertisingData{};
     added = advertisement.add_flags() && added;
