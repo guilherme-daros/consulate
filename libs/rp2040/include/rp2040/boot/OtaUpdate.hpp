@@ -172,7 +172,6 @@ class OtaUpdater {
   // Checks the header and the relocation offsets, empties the target slot in the table, and erases it.
   [[nodiscard]] OtaStatus begin(std::span<const std::uint8_t, kSignedPrefixBytes> prefix,
                                 std::span<const std::uint32_t> relocs) noexcept {
-    abort();
     const auto header = parse_signed_header(prefix);
     if (!header.has_value()) {
       return OtaStatus::BadHeader;
@@ -212,6 +211,7 @@ class OtaUpdater {
     if (header->image_size > entry.size) {
       return OtaStatus::TooLarge;
     }
+    abort();  // not before: what is refused does not end another one
     auto next = store_.record();
     if (begin_rewrite(next, *target, false) != TableError::None) {
       return OtaStatus::SlotBusy;

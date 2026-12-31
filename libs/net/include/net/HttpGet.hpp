@@ -22,7 +22,7 @@
 //   ... in the main loop, besides Net::poll():
 //   http.update(now_us);
 //   const auto count = http.read(buffer, now_us);
-//   ... until http.finished(), or http.error()
+//   ... until http.finished(), or http.error(). Keep calling both: once the data comes, read() watches the time
 //
 // The server need not know about parts (python3 -m http.server does not): it then sends the file from its beginning,
 // and what comes before the part is dropped. There is no encryption, and no redirection is followed.
@@ -153,6 +153,8 @@ class HttpHead {
     std::optional<std::uint32_t> total{};  // of the file
   };
   [[nodiscard]] constexpr std::optional<Range> range() const noexcept { return range_; }
+  // With status 416, if the server says it.
+  [[nodiscard]] constexpr std::optional<std::uint32_t> file_size() const noexcept { return file_size_; }
 
  private:
   // Takes a number off the beginning of the text.
@@ -204,8 +206,9 @@ class HttpHead {
       return length_ && value.empty() && !is_cut;
     }
     if (is("content-range")) {
-      if (detail::starts_with(value, "bytes */")) {
-        return true;  // with status 416: there is no such part
+      if (take(value, "bytes */")) {  // with status 416: there is no such part
+        file_size_ = number(value);
+        return true;
       }
       auto range = Range{};
       const auto parsed = [&] {
@@ -234,6 +237,7 @@ class HttpHead {
   bool makes_sense_{true};
   std::optional<std::uint32_t> length_{};
   std::optional<Range> range_{};
+  std::optional<std::uint32_t> file_size_{};
 };
 
 struct LwipStack {
@@ -365,7 +369,7 @@ class HttpGet {
   [[nodiscard]] std::optional<NetError> network_error() const noexcept { return network_error_; }
   // 0 until the server has answered.
   [[nodiscard]] std::uint16_t status() const noexcept { return head_.status(); }
-  // The size of the whole file, once the server has said it.
+  // The size of the whole file, once the server has said it. Also if the part is not in it, which is an error.
   [[nodiscard]] std::optional<std::uint32_t> total() const noexcept { return total_; }
 
  private:
@@ -443,6 +447,9 @@ class HttpGet {
 
   void take_head() noexcept {
     if (head_.status() != 200u && head_.status() != 206u) {
+      if (head_.status() == 416u) {
+        total_ = head_.file_size();
+      }
       fail(HttpError::Refused);
       return;
     }
@@ -452,11 +459,11 @@ class HttpGet {
     }
     if (head_.status() == 206u) {
       const auto range = head_.range();
+      total_ = range ? range->total : std::nullopt;
       if (!range || range->first != first_ || range->last != first_ + (left_ - 1u)) {
         fail(HttpError::BadResponse);
         return;
       }
-      total_ = range->total;
     } else {
       total_ = head_.length();
       if (total_ && (*total_ < first_ || *total_ - first_ < left_)) {

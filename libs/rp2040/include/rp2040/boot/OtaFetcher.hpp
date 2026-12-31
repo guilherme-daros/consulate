@@ -36,6 +36,7 @@ enum class FetchEvent : std::uint8_t {
   UpToDate,      // the server has what runs
   FailedBefore,  // the server has what failed its trial here
   Changed,       // the file on the server is another one now: starting over in a moment
+  ChangedAgain,  // so it is again: the next look is an hour later
   Retrying,      // a try failed: the source has the reason, and retry_us() the time
   GaveUp,        // so did the last one: the next look is an hour later
   Refused,       // the updater did not take it: status() has the reason. The next look is an hour later
@@ -251,7 +252,7 @@ class OtaFetcher {
   // Once in each look: every time costs the slot an erase, and whoever is in between could do this without end.
   FetchEvent start_over(std::uint64_t now_us) noexcept {
     if (started_over_) {
-      return refuse(OtaStatus::BadHeader, now_us);
+      return end(FetchEvent::ChangedAgain, now_us);
     }
     started_over_ = true;
     source_.stop();

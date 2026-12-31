@@ -16,7 +16,7 @@ that `./scripts/rpimg inspect` prints; RAM is static data, without the stack.
 | `WifiApApp` | Wi-Fi as an access point, TCP/IP | 288,600 | 28.4 % | 38,136 |
 | `WifiStationApp` | Wi-Fi, TCP/IP | 299,356 | 29.5 % | 39,492 |
 | `BleTempSensorApp` | Bluetooth peripheral | 306,240 | 30.1 % | 8,752 |
-| `WifiOtaApp` | Wi-Fi, TCP/IP, updates | 314,232 | 30.9 % | 72,508 |
+| `WifiOtaApp` | Wi-Fi, TCP/IP, updates | 314,456 | 31.0 % | 72,508 |
 | `BleExplorerApp` | Bluetooth central | 317,000 | 31.2 % | 12,856 |
 | `WifiBleStationApp` | Wi-Fi, TCP/IP and Bluetooth | 357,364 | 35.2 % | 42,924 |
 
