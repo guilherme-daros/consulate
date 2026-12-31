@@ -28,7 +28,7 @@ enum class BtBusError : std::uint8_t {
   Timeout,    // the Bluetooth core did not start, or did not wake
   QueueFull,  // the chip has not taken what was sent before
   TooLong,    // the packet does not fit; one received is dropped
-  Corrupt,    // the ring buffers make no sense
+  Corrupt,    // the ring buffers make no sense, however often they are read
 };
 
 template <typename Chip>
@@ -37,6 +37,8 @@ class BtBus {
   static constexpr std::size_t kBlockSize = 64u;
   static constexpr std::uint32_t kRingSize = 0x1000u;
   static constexpr std::size_t kHeaderSize = 4u;  // length (3 bytes), packet type
+  // A read can come back corrupted while Wi-Fi is busy, so what makes no sense is read again, this often in all.
+  static constexpr unsigned kReadTries = 4u;
 
   static constexpr std::uint32_t kFirmwareBase = 0x19000000u;
   static constexpr std::uint32_t kPowerUpAddress = kFirmwareBase + 0x640894u;
@@ -129,22 +131,29 @@ class BtBus {
     if (const auto woken = wake(); !woken) {
       return std::unexpected(woken.error());
     }
-    const auto ring = indices();
-    if (!ring) {
-      return std::unexpected(ring.error());
-    }
-    const auto waiting = (ring->to_host_in - ring->to_host_out) & (kRingSize - 1u);
-    if (waiting == 0u) {
-      return Packet{};
-    }
     auto header = std::array<std::uint8_t, kHeaderSize>{};
-    auto offset = ring->to_host_out;
-    read_ring(offset, header, kHeaderSize);
-    const auto length = std::size_t{header[0]} | (std::size_t{header[1]} << 8u) | (std::size_t{header[2]} << 16u);
-    // Compared without padding first: a huge length must not overflow it.
-    if (waiting < kHeaderSize || length > waiting - kHeaderSize || padded(length) > waiting - kHeaderSize) {
-      release(ring->to_host_in);  // nothing after this can be trusted either
-      return std::unexpected(BtBusError::Corrupt);
+    auto offset = std::uint32_t{0u};
+    auto length = std::size_t{0u};
+    for (auto attempt = 1u;; ++attempt) {
+      const auto ring = indices();
+      if (!ring) {
+        return std::unexpected(ring.error());
+      }
+      const auto waiting = (ring->to_host_in - ring->to_host_out) & (kRingSize - 1u);
+      if (waiting == 0u) {
+        return Packet{};
+      }
+      offset = ring->to_host_out;
+      read_ring(offset, header, kHeaderSize);
+      length = std::size_t{header[0]} | (std::size_t{header[1]} << 8u) | (std::size_t{header[2]} << 16u);
+      // Compared without padding first: a huge length must not overflow it.
+      if (waiting >= kHeaderSize && length <= waiting - kHeaderSize && padded(length) <= waiting - kHeaderSize) {
+        break;
+      }
+      if (attempt == kReadTries) {
+        release(ring->to_host_in);  // nothing after this can be trusted either
+        return std::unexpected(BtBusError::Corrupt);
+      }
     }
     offset = (offset + kHeaderSize) & (kRingSize - 1u);
     if (length <= buffer.size()) {
@@ -272,16 +281,17 @@ class BtBus {
   }
 
   [[nodiscard]] std::expected<Indices, BtBusError> indices() noexcept {
-    auto bytes = std::array<std::uint8_t, 16>{};
-    chip_.read(ram_base_ + kIndices, bytes);
-    const auto view = std::span<const std::uint8_t>{bytes};
-    const auto result = Indices{word(view), word(view.subspan(4u)), word(view.subspan(8u)), word(view.subspan(12u))};
-    for (const auto index : {result.to_chip_in, result.to_chip_out, result.to_host_in, result.to_host_out}) {
-      if (index >= kRingSize || index % 4u != 0u) {
-        return std::unexpected(BtBusError::Corrupt);
+    for (auto attempt = 0u; attempt < kReadTries; ++attempt) {
+      auto bytes = std::array<std::uint8_t, 16>{};
+      chip_.read(ram_base_ + kIndices, bytes);
+      const auto view = std::span<const std::uint8_t>{bytes};
+      const auto result = Indices{word(view), word(view.subspan(4u)), word(view.subspan(8u)), word(view.subspan(12u))};
+      const auto all = std::array{result.to_chip_in, result.to_chip_out, result.to_host_in, result.to_host_out};
+      if (std::ranges::all_of(all, [](std::uint32_t index) { return index < kRingSize && index % 4u == 0u; })) {
+        return result;
       }
     }
-    return result;
+    return std::unexpected(BtBusError::Corrupt);
   }
 
   // `count` bytes of the ring to the host, from the word at `offset`.

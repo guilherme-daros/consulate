@@ -24,6 +24,8 @@ struct FakeChip {
   std::uint32_t delayed_ms = 0u;
   bool starts = true;
   bool bad_access = false;
+  unsigned bad_index_reads = 0u;  // how many reads of the indices, or of a ring, come back corrupted
+  unsigned bad_ring_reads = 0u;
 
   std::uint32_t read_reg(std::uint32_t address) {
     using Bus = rp2040::wifi::BtBus<FakeChip>;
@@ -50,6 +52,14 @@ struct FakeChip {
     check(address, data.size());
     for (auto& byte : data) {
       byte = memory[address++];
+    }
+    const auto first = address - static_cast<std::uint32_t>(data.size());
+    const auto indices = kRamBase + rp2040::wifi::BtBus<FakeChip>::kIndices;
+    const auto ring = kRamBase + rp2040::wifi::BtBus<FakeChip>::kToHostRing;
+    auto* left = first == indices ? &bad_index_reads : first >= ring && first < indices ? &bad_ring_reads : nullptr;
+    if (left != nullptr && *left != 0u) {
+      --*left;
+      std::ranges::fill(data, std::uint8_t{0xffu});
     }
   }
   void write(std::uint32_t address, std::span<const std::uint8_t> data) {
@@ -254,4 +264,30 @@ TEST_F(Rp2040BtBusTest, NoticesNonsenseInTheRing) {
   EXPECT_EQ(bus.receive(buffer)->length, 0u);
   chip.put_word(kIndices + 8u, Bus::kRingSize);
   EXPECT_EQ(bus.receive(buffer).error(), BtBusError::Corrupt);
+}
+
+TEST_F(Rp2040BtBusTest, ReadsAgainWhatCameBackCorrupted) {
+  start();
+  chip.bad_index_reads = Bus::kReadTries - 1u;
+  EXPECT_TRUE(bus.send(1u, counting(4u)));
+  EXPECT_EQ(chip.word(kIndices), 8u);
+
+  auto buffer = std::array<std::uint8_t, 64>{};
+  const auto payload = counting(8u);
+  from_chip(0u, 4u, payload);
+  chip.bad_index_reads = 1u;
+  chip.bad_ring_reads = Bus::kReadTries - 1u;
+  const auto packet = bus.receive(buffer);
+  ASSERT_TRUE(packet);
+  ASSERT_EQ(packet->length, payload.size());
+  EXPECT_TRUE(std::equal(payload.begin(), payload.end(), buffer.begin()));
+  EXPECT_EQ(chip.bad_ring_reads, 0u);
+}
+
+TEST_F(Rp2040BtBusTest, GivesUpOnIndicesThatStayCorrupted) {
+  start();
+  chip.bad_index_reads = Bus::kReadTries;
+  EXPECT_EQ(bus.send(1u, counting(4u)).error(), BtBusError::Corrupt);
+  EXPECT_EQ(chip.word(kIndices), 0u);
+  EXPECT_TRUE(bus.send(1u, counting(4u)));
 }
