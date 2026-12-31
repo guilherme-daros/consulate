@@ -70,6 +70,7 @@ add_executable(consulate-rp2040-tests
   rp2040/TestClocks.cpp
   rp2040/TestClockOutput.cpp
   rp2040/TestXipCache.cpp
+  rp2040/TestFlashDma.cpp
   rp2040/TestDividerInterp.cpp
   rp2040/TestSvdAndPeripherals.cpp
   rp2040/TestUsbDevice.cpp

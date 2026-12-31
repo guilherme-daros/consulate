@@ -302,7 +302,7 @@ class Clocks {
     using Ctrl = typename ClocksRegs::ClockSlice::Ctrl;
 
     // 1. Disable resus that may have been enabled by previous code.
-    clocks_.resus.ctrl.write_raw(0u);
+    disable_rescue();
 
     // 2. Start 12 MHz external crystal oscillator and wait for STABLE.
     start_xosc(kDefaultXoscHz, 1u, on_wait);
@@ -336,6 +336,49 @@ class Clocks {
 
     // 7. Start 1 MHz tick generator (12 MHz / 12 = 1 MHz) for TIMER & WATCHDOG.
     start_watchdog_tick(kDefaultXoscHz / 1'000'000u, on_wait);
+  }
+
+  // --- Rescue ("resus") ---
+  // If clk_sys stops, as when its PLL is turned off, the CPU stops with it and nothing can repair that. With the rescue
+  // on, the chip puts clk_sys on clk_ref then, and raises Irq::Clocks:
+  //
+  //   nvic.attach<hal::Irq::Clocks>([] { g_rescued = hal::Clocks{}.recover_from_rescue(); });
+  //   clocks.enable_rescue();
+  //
+  // The program goes on, slower. init_default_125mhz() brings the speed back, and turns the rescue off: turn it on
+  // again after that.
+
+  // `timeout` is how long clk_sys may stand still, in cycles of clk_ref (2 or more).
+  void enable_rescue(std::uint8_t timeout = 0xffu) const noexcept {
+    using Ctrl = typename ClocksRegs::Resus::Ctrl;
+    clocks_.inte.template set<typename ClocksRegs::Inte::ClkSysResus>();
+    clocks_.resus.ctrl.write(Ctrl::Timeout::value(timeout), Ctrl::Enable::value(true));
+  }
+
+  void disable_rescue() const noexcept {
+    clocks_.resus.ctrl.write_raw(0u);
+    clocks_.inte.template clear<typename ClocksRegs::Inte::ClkSysResus>();
+  }
+
+  // Acts as if clk_sys had stopped, to test the handler. Needs enable_rescue() first.
+  void force_rescue() const noexcept { clocks_.resus.ctrl.template set<typename ClocksRegs::Resus::Ctrl::Frce>(); }
+
+  [[nodiscard]] bool rescued() const noexcept {
+    return clocks_.resus.status.template read<typename ClocksRegs::Resus::Status::Resussed>();
+  }
+
+  // Call from the Clocks interrupt handler, or it is raised again at once. Leaves clk_sys on clk_ref by choice, instead
+  // of by force, with the rescue still on. False if there was nothing to recover from.
+  bool recover_from_rescue() const noexcept {
+    using Ctrl = typename ClocksRegs::Resus::Ctrl;
+    if (!rescued()) {
+      return false;
+    }
+    configure_clk_sys(ClkSysSrc::ClkRef);
+    clocks_.resus.ctrl.template clear<typename Ctrl::Frce>();
+    clocks_.resus.ctrl.template set<typename Ctrl::Clear>();
+    clocks_.resus.ctrl.template clear<typename Ctrl::Clear>();
+    return true;
   }
 
   // --- Live Hardware Frequency Computation (reads silicon registers directly) ---

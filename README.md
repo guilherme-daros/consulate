@@ -44,7 +44,7 @@ consulate/
 │   ├── {blink,pwm,async_blink}/Main.cpp
 │   ├── {usb_serial,uart,irq,adc,watchdog,rtc,multicore,i2c_bus_scan}/{BareMetalMain.cpp,PicoSdkMain.cpp}
 │   ├── {async_console,async_multicore,sensors,low_power,interp,counters,system,usb_hid,usb_msc_midi,usb_host_hid}/Main.cpp
-│   ├── core1_worker/Main.cpp  # self-checking, on UART0: functions for core 1, and holding it while the flash is off
+│   ├── {clock_rescue,core1_worker,flash_dma}/Main.cpp  # self-checking, on UART0 (core1_worker: functions for core 1, and holding it while the flash is off)
 │   ├── {dma,adc_dma,pio_blink,ws2812,i2s}/Main.cpp  # self-checking; wiring is described at the top of each
 │   ├── wifi_scan/Main.cpp     # Pico W only
 │   ├── wifi_station/Main.cpp  # Pico W only
