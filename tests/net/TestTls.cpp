@@ -18,14 +18,19 @@
 #include <vector>
 
 #include "TestCertificates.hpp"
-#include "mbedtls/ctr_drbg.h"
+#include "mbedtls/chachapoly.h"
 #include "mbedtls/entropy.h"
+#include "mbedtls/hmac_drbg.h"
 #include "mbedtls/pk.h"
 #include "mbedtls/ssl.h"
 #include "mbedtls/x509_crt.h"
 #include "net/Net.hpp"
 #include "net/Sockets.hpp"
 #include "net/Tls.hpp"
+
+// lwIP's own memory, whose header is not for the outside.
+extern "C" void* mem_malloc(std::uint16_t size);
+extern "C" void mem_free(void* memory);
 
 namespace {
 
@@ -46,6 +51,9 @@ net::Link::Receiver g_receiver = nullptr;
 std::vector<Bytes> g_sent;
 bool g_random_works = true;
 int g_allocations_left = -1;  // of the socket; no limit if negative
+// From the first to the last byte that the socket's mbedTLS has ever used.
+unsigned char* g_block_begin = nullptr;
+unsigned char* g_block_end = nullptr;
 
 constexpr auto kLink = net::Link{
     .address = []() noexcept { return kMac; },
@@ -138,10 +146,13 @@ constexpr auto kLastSecond = std::uint64_t{1'924'991'999u};
 struct ServerKind {
   std::span<const unsigned char> certificate{test_certificates::kEcServer};
   std::span<const unsigned char> key{test_certificates::kEcServerKey};
-  int cipher{0};  // 0 = the server's choice
+  int cipher{0};                           // 0 = the server's choice
+  std::span<const unsigned char> shown{};  // instead of `certificate`, if that is one that mbedTLS cannot use
 };
 
 constexpr auto kRsa = ServerKind{.certificate = test_certificates::kRsaServer, .key = test_certificates::kRsaServerKey};
+
+constexpr auto kChaCha = ServerKind{.cipher = MBEDTLS_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256};
 
 // While one exists, mbedTLS takes its memory from the PC and not from the TlsSocket's block. See
 // __wrap_mbedtls_calloc().
@@ -162,25 +173,52 @@ class Server {
     const auto memory = PcMemory{};
     mbedtls_ssl_init(&ssl);
     mbedtls_ssl_config_init(&config_);
-    mbedtls_ctr_drbg_init(&random_);
+    mbedtls_hmac_drbg_init(&random_);
     mbedtls_entropy_init(&entropy_);
     mbedtls_x509_crt_init(&certificate_);
     mbedtls_pk_init(&key_);
-    EXPECT_EQ(mbedtls_ctr_drbg_seed(&random_, mbedtls_entropy_func, &entropy_, nullptr, 0u), 0);
+    EXPECT_EQ(mbedtls_hmac_drbg_seed(&random_, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), mbedtls_entropy_func,
+                                     &entropy_, nullptr, 0u),
+              0);
     EXPECT_EQ(mbedtls_x509_crt_parse_der(&certificate_, kind.certificate.data(), kind.certificate.size()), 0);
     EXPECT_EQ(
-        mbedtls_pk_parse_key(&key_, kind.key.data(), kind.key.size(), nullptr, 0u, mbedtls_ctr_drbg_random, &random_),
+        mbedtls_pk_parse_key(&key_, kind.key.data(), kind.key.size(), nullptr, 0u, mbedtls_hmac_drbg_random, &random_),
         0);
     EXPECT_EQ(mbedtls_ssl_config_defaults(&config_, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_TRANSPORT_STREAM,
                                           MBEDTLS_SSL_PRESET_DEFAULT),
               0);
-    mbedtls_ssl_conf_rng(&config_, mbedtls_ctr_drbg_random, &random_);
+    mbedtls_ssl_conf_rng(&config_, mbedtls_hmac_drbg_random, &random_);
     ciphers_[0] = kind.cipher;
     if (kind.cipher != 0) {
       mbedtls_ssl_conf_ciphersuites(&config_, ciphers_.data());
     }
     EXPECT_EQ(mbedtls_ssl_conf_own_cert(&config_, &certificate_, &key_), 0);
+    own_raw_ = certificate_.raw;
+    if (!kind.shown.empty()) {
+      certificate_.raw.p = const_cast<unsigned char*>(kind.shown.data());
+      certificate_.raw.len = kind.shown.size();
+    }
+    mbedtls_ssl_conf_sni(
+        &config_,
+        [](void* self, mbedtls_ssl_context*, const unsigned char* name, std::size_t size) {
+          static_cast<Server*>(self)->asked_for.assign(reinterpret_cast<const char*>(name), size);
+          return 0;
+        },
+        this);
     EXPECT_EQ(mbedtls_ssl_setup(&ssl, &config_), 0);
+    mbedtls_ssl_set_export_keys_cb(
+        &ssl,
+        [](void* self, mbedtls_ssl_key_export_type, const unsigned char* secret, std::size_t size,
+           const unsigned char* client_random, const unsigned char* server_random, mbedtls_tls_prf_types prf) {
+          auto random = std::array<unsigned char, 64>{};
+          std::copy_n(server_random, 32, random.begin());
+          std::copy_n(client_random, 32, random.begin() + 32);
+          auto& keys = static_cast<Server*>(self)->keys_;
+          EXPECT_EQ(mbedtls_ssl_tls_prf(prf, secret, size, "key expansion", random.data(), random.size(), keys.data(),
+                                        keys.size()),
+                    0);
+        },
+        this);
     mbedtls_ssl_set_bio(
         &ssl, this,
         [](void* self, const unsigned char* data, std::size_t size) {
@@ -195,15 +233,18 @@ class Server {
         },
         [](void* self, unsigned char* data, std::size_t size) {
           const auto taken = static_cast<Server*>(self)->tcp.read(std::as_writable_bytes(std::span{data, size}));
+          auto& heard = static_cast<Server*>(self)->heard;
+          heard.insert(heard.end(), data, data + taken);
           return taken == 0u ? MBEDTLS_ERR_SSL_WANT_READ : static_cast<int>(taken);
         },
         nullptr);
   }
   ~Server() {
     const auto memory = PcMemory{};
+    certificate_.raw = own_raw_;
     mbedtls_ssl_free(&ssl);
     mbedtls_ssl_config_free(&config_);
-    mbedtls_ctr_drbg_free(&random_);
+    mbedtls_hmac_drbg_free(&random_);
     mbedtls_entropy_free(&entropy_);
     mbedtls_x509_crt_free(&certificate_);
     mbedtls_pk_free(&key_);
@@ -213,8 +254,12 @@ class Server {
 
   void update() {
     const auto memory = PcMemory{};
+    waiting.erase(waiting.begin(),
+                  waiting.begin() + static_cast<std::ptrdiff_t>(tcp.write(std::as_bytes(std::span{waiting}))));
+    tcp.flush();
     if (!done && tcp.connected()) {
       result = mbedtls_ssl_handshake(&ssl);
+      was_told_off = was_told_off || result == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE;
       done = result == 0;
       tcp.flush();
     }
@@ -233,6 +278,33 @@ class Server {
     return code > 0 ? static_cast<std::size_t>(code) : 0u;
   }
 
+  // Sends a record made by hand: larger than the socket's own mbedTLS would make it, or one that it would not send.
+  // Needs kChaCha, and send() does not work any more afterwards.
+  void send_record(std::uint8_t type, std::string_view text) {
+    auto head = std::array<std::uint8_t, 13>{};  // what is signed too: a number, the type, the version and the size
+    head[7] = ++sequence_;                       // 0 was the end of the handshake
+    head[8] = type;
+    head[9] = 3u;
+    head[10] = 3u;
+    head[11] = static_cast<std::uint8_t>(text.size() >> 8u);
+    head[12] = static_cast<std::uint8_t>(text.size());
+    auto nonce = std::array<std::uint8_t, 12>{};
+    std::copy_n(keys_.begin() + 76, 12, nonce.begin());
+    nonce[11] ^= sequence_;
+    const auto size = text.size() + 16u;
+    auto record = Bytes{type, 3u, 3u, static_cast<std::uint8_t>(size >> 8u), static_cast<std::uint8_t>(size)};
+    record.resize(5u + size);
+    auto cipher = mbedtls_chachapoly_context{};
+    mbedtls_chachapoly_init(&cipher);
+    EXPECT_EQ(mbedtls_chachapoly_setkey(&cipher, keys_.data() + 32), 0);
+    EXPECT_EQ(mbedtls_chachapoly_encrypt_and_tag(&cipher, text.size(), nonce.data(), head.data(), head.size(),
+                                                 reinterpret_cast<const unsigned char*>(text.data()),
+                                                 record.data() + 5u, record.data() + 5u + text.size()),
+              0);
+    mbedtls_chachapoly_free(&cipher);
+    waiting.insert(waiting.end(), record.begin(), record.end());
+  }
+
   void say_goodbye() {
     const auto memory = PcMemory{};
     EXPECT_EQ(mbedtls_ssl_close_notify(&ssl), 0);
@@ -243,13 +315,20 @@ class Server {
   bool done{false};
   bool deaf{false};
   bool tamper{false};
+  bool was_told_off{false};  // the client sent a fatal alert during the handshake
   int result{0};
   std::string text{};
+  std::string asked_for{};  // the name in the client's first message
+  Bytes heard{};            // all that came, as it was on the way
+  Bytes waiting{};          // to be sent as it is
 
  private:
   std::array<int, 2> ciphers_{};
+  std::array<std::uint8_t, 88> keys_{};  // of ChaCha20: the client's and the server's key, then their nonces
+  std::uint8_t sequence_{0u};
+  mbedtls_x509_buf own_raw_{};
   mbedtls_ssl_config config_{};
-  mbedtls_ctr_drbg_context random_{};
+  mbedtls_hmac_drbg_context random_{};
   mbedtls_entropy_context entropy_{};
   mbedtls_x509_crt certificate_{};
   mbedtls_pk_context key_{};
@@ -325,11 +404,33 @@ class TlsTest : public testing::Test {
   int slices{0};
 };
 
+constexpr auto kAlert = std::uint8_t{21u};
+constexpr auto kData = std::uint8_t{23u};
+
+std::string pattern(std::size_t size) {
+  auto text = std::string(size, '\0');
+  for (auto i = std::size_t{0u}; i < size; ++i) {
+    text[i] = static_cast<char>('a' + (i * 7u + i / 251u) % 26u);
+  }
+  return text;
+}
+
+// Of lwIP; to be given back with mem_free().
+std::vector<void*> take_all_memory() {
+  auto taken = std::vector<void*>{};
+  for (auto size = 4096u; size > 0u; size /= 2u) {
+    while (auto* const memory = mem_malloc(static_cast<std::uint16_t>(size))) {
+      taken.push_back(memory);
+    }
+  }
+  return taken;
+}
+
 constexpr auto kPeer = net::TlsPeer{.host = "board.test", .roots = kRoots};
 
 TEST_F(TlsTest, TalksToAServerItTrusts) {
-  for (const auto& kind : {ServerKind{}, kRsa, ServerKind{.cipher = MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
-                           ServerKind{.cipher = MBEDTLS_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256}}) {
+  for (const auto& kind :
+       {ServerKind{}, kRsa, ServerKind{.cipher = MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256}, kChaCha}) {
     connect(kPeer, kind);
     EXPECT_EQ(socket.state(), TlsSocket::State::Connecting);
     EXPECT_EQ(socket.write(bytes("too early")), 0u);
@@ -352,6 +453,7 @@ TEST_F(TlsTest, TalksToAServerItTrusts) {
 TEST_F(TlsTest, CalculatesInSlices) {
   connect(kPeer);
   ASSERT_TRUE(run_until([&] { return socket.connected(); }));
+  EXPECT_EQ(server->asked_for, "board.test");
   EXPECT_GT(slices, 65);  // 52 if each calculation is done at once
 }
 
@@ -366,8 +468,71 @@ TEST_F(TlsTest, SaysGoodbye) {
   EXPECT_EQ(server->text, "last words");
 }
 
+TEST_F(TlsTest, SendsAllThatItTookBeforeItCloses) {
+  for (const auto turns : {0, 1, 3}) {
+    for (const auto size : {100u, 1000u, 6000u}) {
+      connect(kPeer);
+      ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+      auto sent = std::string{};
+      for (auto i = 0; i < 80; ++i) {
+        const auto text = std::string(size, static_cast<char>('a' + i % 26));
+        sent += text.substr(0u, socket.write(bytes(text)));
+        run_until([] { return false; }, turns);
+      }
+      EXPECT_GT(sent.size(), 4000u);
+      socket.close();
+      EXPECT_FALSE(socket.error());
+      EXPECT_TRUE(run_until([&] { return server->result == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY; }))
+          << turns << " " << size;
+      EXPECT_EQ(server->text, sent);
+    }
+  }
+}
+
+TEST_F(TlsTest, SaysSoIfItCouldNotSendAll) {
+  connect(kPeer);
+  ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+  const auto taken = take_all_memory();
+  EXPECT_EQ(socket.write(bytes("lost")), 4u);
+  EXPECT_EQ(socket.write(bytes("not taken")), 0u);
+  socket.close();
+  EXPECT_EQ(socket.error(), TlsError::Cut);
+  std::ranges::for_each(taken, mem_free);
+}
+
+TEST_F(TlsTest, SendsLaterWhatLwipHadNoMemoryFor) {
+  connect(kPeer);
+  ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+  const auto taken = take_all_memory();
+  EXPECT_EQ(socket.write(bytes("late")), 4u);
+  std::ranges::for_each(taken, mem_free);
+  EXPECT_TRUE(run_until([&] { return server->text == "late"; }));
+}
+
+TEST_F(TlsTest, ClosesWhenItGoesOutOfScope) {
+  {
+    auto brief = TlsSocket{};
+    ASSERT_TRUE(brief.connect(kRouterAddress, kPort, kPeer));
+  }
+  connect(kPeer);
+  EXPECT_TRUE(run_until([&] { return socket.connected(); }));
+}
+
+TEST_F(TlsTest, LeavesNothingInItsMemory) {
+  connect(kPeer);
+  ASSERT_TRUE(run_until([&] { return socket.connected(); }));
+  const auto used = [] {
+    return std::ranges::any_of(std::span{g_block_begin, g_block_end}, [](auto byte) { return byte != 0u; });
+  };
+  ASSERT_GT(g_block_end - g_block_begin, 16'384);
+  EXPECT_TRUE(used());
+  socket.abort();
+  EXPECT_FALSE(used());
+}
+
 TEST_F(TlsTest, TrustsOnlyTheGivenRoots) {
   expect_error({.host = "board.test", .roots = kOtherRoots}, TlsError::Untrusted);
+  EXPECT_TRUE(run_until([&] { return server->was_told_off; }));
   expect_error({.host = "other.test", .roots = kOtherRoots}, TlsError::Untrusted);
   expect_error({.host = "board.test", .roots = kOtherRoots}, TlsError::Untrusted, kRsa);
   connect({.host = "board.test", .roots = kBothRoots});
@@ -380,7 +545,7 @@ TEST_F(TlsTest, ChecksTheName) {
   expect_error({.host = "board.test.example", .roots = kRoots}, TlsError::WrongName);
   expect_error({.host = "a.b.wild.test", .roots = kRoots}, TlsError::WrongName);
   expect_error({.host = "192.168.7.2", .roots = kRoots}, TlsError::WrongName);
-  for (const auto* host : {"BOARD.test", "a.wild.test", "192.168.7.1"}) {
+  for (const auto* host : {"BOARD.test", "board.test.", "a.wild.test", "192.168.7.1"}) {
     connect({.host = host, .roots = kRoots});
     EXPECT_TRUE(run_until([&] { return socket.connected(); })) << host;
     socket.abort();
@@ -412,6 +577,7 @@ TEST_F(TlsTest, NeedsRootsAndRandomNumbers) {
 
 TEST_F(TlsTest, RefusesWhatItCannotUse) {
   EXPECT_EQ(socket.connect(kRouterAddress, kPort, {.host = "", .roots = kRoots}).error(), NetError::InvalidArg);
+  EXPECT_EQ(socket.connect(kRouterAddress, kPort, {.host = ".", .roots = kRoots}).error(), NetError::InvalidArg);
   EXPECT_EQ(socket.connect(kRouterAddress, kPort, {.host = std::string(254u, 'a'), .roots = kRoots}).error(),
             NetError::InvalidArg);
   using namespace std::string_view_literals;
@@ -472,6 +638,61 @@ TEST_F(TlsTest, NoticesThatTheOtherSideDoesNotSpeakTls) {
   EXPECT_EQ(socket.error(), TlsError::Broken);
 }
 
+TEST_F(TlsTest, RefusesACertificateThatIsNotForServers) {
+  expect_error(kPeer, TlsError::Untrusted, {.shown = test_certificates::kEcClient});
+}
+
+TEST_F(TlsTest, SaysThatItDoesNotKnowASignature) {
+  expect_error(kPeer, TlsError::NoAgreement, {.shown = test_certificates::kPss});
+}
+
+TEST_F(TlsTest, SaysThatTheServerDoesNotWantTo) {
+  connect(kPeer);
+  ASSERT_TRUE(run_until([&] { return listener.accept(server->tcp) || server->tcp.connected(); }));
+  constexpr auto kGoodbye = std::array<std::uint8_t, 7>{21, 3, 3, 0, 2, 1, 0};
+  server->waiting.assign(kGoodbye.begin(), kGoodbye.end());
+  EXPECT_TRUE(run_until([&] { return socket.finished(); }));
+  EXPECT_EQ(socket.error(), TlsError::NoAgreement);
+}
+
+TEST_F(TlsTest, SaysThatTheServerGaveUpLater) {
+  connect(kPeer, kChaCha);
+  ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+  server->send_record(kAlert, "\x02\x14");  // fatal: a record did not check out
+  EXPECT_EQ(read(), "");
+  EXPECT_EQ(socket.error(), TlsError::Broken);
+}
+
+TEST_F(TlsTest, TakesEmptyRecords) {
+  connect(kPeer, kChaCha);
+  ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+  server->send_record(kData, "");
+  server->send_record(kData, "");
+  server->send_record(kData, "data");
+  server->send_record(kAlert, {"\x01\0", 2u});  // goodbye
+  EXPECT_EQ(read(), "data");
+  EXPECT_FALSE(socket.error());
+}
+
+TEST_F(TlsTest, TakesTheLargestRecords) {
+  connect(kPeer, kChaCha);
+  ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+  const auto sent = pattern(3u * 16'384u);
+  for (auto at = 0u; at < sent.size(); at += 16'384u) {
+    server->send_record(kData, std::string_view{sent}.substr(at, 16'384u));
+  }
+  EXPECT_EQ(read(sent.size()), sent);
+}
+
+// Without it, whoever can choose both sides' keys could join two connections: RFC 7627.
+TEST_F(TlsTest, AsksForTheExtendedMasterSecret) {
+  connect(kPeer);
+  ASSERT_TRUE(run_until([&] { return socket.connected(); }));
+  constexpr auto kExtension = std::array<std::uint8_t, 4>{0, 23, 0, 0};
+  const auto hello = std::span{server->heard}.first(5u + server->heard[4] + server->heard[3] * 256u);
+  EXPECT_FALSE(std::ranges::search(hello, kExtension).empty());
+}
+
 TEST_F(TlsTest, SaysThatThereIsNoCommonCipher) {
   // An elliptic-curve cipher, for a server with an RSA key.
   expect_error(kPeer, TlsError::NoAgreement,
@@ -496,13 +717,10 @@ TEST_F(TlsTest, SendsWhatItTookWithoutBeingAskedAgain) {
   EXPECT_EQ(server->text, sent);
 }
 
-TEST_F(TlsTest, CarriesFullRecordsBothWays) {
+TEST_F(TlsTest, CarriesMoreThanFitsBothWays) {
   connect(kPeer);
   ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
-  auto big = std::string(60'000u, '\0');
-  for (auto i = std::size_t{0u}; i < big.size(); ++i) {
-    big[i] = static_cast<char>('a' + (i * 7u + i / 251u) % 26u);
-  }
+  const auto big = pattern(60'000u);
 
   // More than fits anywhere: some is taken, none is lost.
   server->deaf = true;
@@ -520,7 +738,6 @@ TEST_F(TlsTest, CarriesFullRecordsBothWays) {
   });
   EXPECT_EQ(server->text, big);
 
-  // The server sends more in a record than the client could.
   auto left = std::string_view{big};
   auto received = std::string{};
   auto buffer = std::array<std::byte, 1000>{};
@@ -596,7 +813,12 @@ extern "C" void* __wrap_mbedtls_calloc(std::size_t count, std::size_t size) {
     return nullptr;
   }
   g_allocations_left -= g_allocations_left > 0 ? 1 : 0;
-  return __real_mbedtls_calloc(count, size);
+  auto* const memory = static_cast<unsigned char*>(__real_mbedtls_calloc(count, size));
+  if (memory != nullptr) {
+    g_block_begin = g_block_begin == nullptr ? memory : std::min(g_block_begin, memory);
+    g_block_end = std::max(g_block_end, memory + count * size);
+  }
+  return memory;
 }
 extern "C" void __wrap_mbedtls_free(void* memory) {
   PcMemory::users > 0 ? std::free(memory) : __real_mbedtls_free(memory);

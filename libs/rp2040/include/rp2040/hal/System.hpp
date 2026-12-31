@@ -1,7 +1,10 @@
 #ifndef CONSULATE_RP2040_HAL_SYSTEM_HPP
 #define CONSULATE_RP2040_HAL_SYSTEM_HPP
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <span>
 #include <type_traits>
 
 #include "rp2040/AtomicOps.hpp"
@@ -68,8 +71,9 @@ class System {
     };
   }
 
-  // 32 bits sampled from the ring oscillator, which must be running (it is after reset). Takes about 0.3 ms. Their
-  // statistical quality has not been measured, and this is NOT a cryptographic random number generator.
+  // 32 bits sampled from the ring oscillator, which must be running (it is after reset). Takes about 0.3 ms. They are
+  // not perfectly random (libs/rp2040/README.md has a measurement), and this is NOT a cryptographic random number
+  // generator.
   [[nodiscard]] std::uint32_t random_u32() const noexcept {
     auto value = std::uint32_t{0u};
     for (auto bit = 0u; bit < 32u; ++bit) {
@@ -83,6 +87,25 @@ class System {
       value = (value << 1u) | (sample ? 1u : 0u);
     }
     return value;
+  }
+
+  // Such bits, to seed a generator with. False if the oscillator is stuck, which is all that this notices: two equal
+  // numbers in a row come once in four billion times otherwise.
+  [[nodiscard]] bool random_bytes(std::span<std::uint8_t> out) const noexcept {
+    auto last = random_u32();
+    while (!out.empty()) {
+      const auto word = random_u32();
+      if (word == last) {
+        return false;
+      }
+      last = word;
+      const auto part = out.first(std::min(sizeof word, out.size()));
+      for (auto i = std::size_t{0u}; i < part.size(); ++i) {
+        part[i] = static_cast<std::uint8_t>(word >> (8u * i));
+      }
+      out = out.subspan(part.size());
+    }
+    return true;
   }
 
  private:

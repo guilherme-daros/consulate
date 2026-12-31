@@ -74,14 +74,6 @@ int strncmp(const char* lhs, const char* rhs, std::size_t n) {
   return 0;
 }
 
-int strcmp(const char* lhs, const char* rhs) {
-  while (*lhs != '\0' && *lhs == *rhs) {
-    ++lhs;
-    ++rhs;
-  }
-  return static_cast<int>(static_cast<unsigned char>(*lhs)) - static_cast<int>(static_cast<unsigned char>(*rhs));
-}
-
 char* strchr(const char* str, int ch) {
   for (;; ++str) {
     if (*str == static_cast<char>(ch)) {

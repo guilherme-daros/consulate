@@ -7,9 +7,9 @@
 
 #include "mbedtls/asn1.h"
 #include "mbedtls/cipher.h"
-#include "mbedtls/ctr_drbg.h"
 #include "mbedtls/ecp.h"
 #include "mbedtls/entropy.h"
+#include "mbedtls/hmac_drbg.h"
 #include "mbedtls/md.h"
 #include "mbedtls/memory_buffer_alloc.h"
 #include "mbedtls/pk.h"
@@ -31,12 +31,14 @@ namespace {
 // How much of a calculation on an elliptic curve is done at a time, in mbedTLS's unit.
 constexpr auto kOpsPerUpdate = 400u;
 
+constexpr auto kAlertSize = std::size_t{2u};
+
 struct Session {
   TlsSocket* owner{nullptr};
   std::optional<std::uint64_t> time{};
   mbedtls_ssl_context ssl{};
   mbedtls_ssl_config config{};
-  mbedtls_ctr_drbg_context random{};
+  mbedtls_hmac_drbg_context random{};
   mbedtls_entropy_context entropy{};
   mbedtls_x509_crt roots{};
   alignas(8) std::array<unsigned char, CONSULATE_TLS_MEMORY> memory{};
@@ -75,10 +77,15 @@ int check_dates(void*, mbedtls_x509_crt* certificate, int, std::uint32_t* flags)
   return 0;
 }
 
-[[nodiscard]] TlsError to_error(int code) noexcept {
+[[nodiscard]] TlsError to_error(int code, bool was_connected) noexcept {
   // Many errors are a sum: what was being done, and in the last seven bits why that failed.
   if (((-code) & 0x7f) == -MBEDTLS_ERR_MPI_ALLOC_FAILED || ((-code) & 0x7f) == -MBEDTLS_ERR_ASN1_ALLOC_FAILED) {
     return TlsError::NoMemory;
+  }
+  // A kind of signature that mbedTLS does not know, or that is not compiled in.
+  if (const auto what = -(-code & ~0x7f);
+      what == MBEDTLS_ERR_X509_UNKNOWN_SIG_ALG || what == MBEDTLS_ERR_X509_INVALID_ALG) {
+    return TlsError::NoAgreement;
   }
   switch (code) {
     case MBEDTLS_ERR_X509_CERT_VERIFY_FAILED: {
@@ -89,11 +96,17 @@ int check_dates(void*, mbedtls_x509_crt* certificate, int, std::uint32_t* flags)
       }
       return (flags & MBEDTLS_X509_BADCERT_CN_MISMATCH) != 0u ? TlsError::WrongName : TlsError::WrongTime;
     }
+    case MBEDTLS_ERR_SSL_BAD_CERTIFICATE:  // for example, one that is not for servers
+      return TlsError::Untrusted;
     case MBEDTLS_ERR_SSL_CONN_EOF:
       return TlsError::Cut;
     case MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE:
+      return was_connected ? TlsError::Broken : TlsError::NoAgreement;
+    case MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY:  // during the handshake
     case MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE:
     case MBEDTLS_ERR_SSL_BAD_PROTOCOL_VERSION:
+    case MBEDTLS_ERR_PK_UNKNOWN_PK_ALG:
+    case MBEDTLS_ERR_PK_UNKNOWN_NAMED_CURVE:
       return TlsError::NoAgreement;
     case MBEDTLS_ERR_SSL_ALLOC_FAILED:
     case MBEDTLS_ERR_X509_ALLOC_FAILED:
@@ -102,7 +115,7 @@ int check_dates(void*, mbedtls_x509_crt* certificate, int, std::uint32_t* flags)
     case MBEDTLS_ERR_MD_ALLOC_FAILED:
     case MBEDTLS_ERR_CIPHER_ALLOC_FAILED:
       return TlsError::NoMemory;
-    case MBEDTLS_ERR_CTR_DRBG_ENTROPY_SOURCE_FAILED:
+    case MBEDTLS_ERR_HMAC_DRBG_ENTROPY_SOURCE_FAILED:
       return TlsError::NoRandom;
     default:
       return TlsError::Broken;
@@ -139,7 +152,11 @@ struct TlsSocket::Io {
 std::expected<void, NetError> TlsSocket::connect(Ipv4Address address, std::uint16_t port,
                                                  const TlsPeer& peer) noexcept {
   auto host = std::array<char, 254>{};  // a name has 253 characters at most
-  if (peer.host.empty() || peer.host.size() >= host.size() || std::ranges::contains(peer.host, '\0')) {
+  auto name = peer.host;
+  if (name.ends_with('.')) {
+    name.remove_suffix(1u);  // the same name, which certificates have without it
+  }
+  if (name.empty() || name.size() >= host.size() || std::ranges::contains(name, '\0')) {
     return std::unexpected(NetError::InvalidArg);
   }
   if (g_session.owner != nullptr) {
@@ -148,7 +165,7 @@ std::expected<void, NetError> TlsSocket::connect(Ipv4Address address, std::uint1
   if (const auto connecting = tcp_.connect(address, port); !connecting) {
     return connecting;
   }
-  std::ranges::copy(peer.host, host.begin());
+  std::ranges::copy(name, host.begin());
   error_.reset();
   state_ = State::Connecting;
 
@@ -158,7 +175,7 @@ std::expected<void, NetError> TlsSocket::connect(Ipv4Address address, std::uint1
   mbedtls_memory_buffer_alloc_init(session.memory.data(), session.memory.size());
   mbedtls_ssl_init(&session.ssl);
   mbedtls_ssl_config_init(&session.config);
-  mbedtls_ctr_drbg_init(&session.random);
+  mbedtls_hmac_drbg_init(&session.random);
   mbedtls_entropy_init(&session.entropy);
   mbedtls_x509_crt_init(&session.roots);
   mbedtls_ecp_set_max_ops(kOpsPerUpdate);
@@ -170,12 +187,13 @@ std::expected<void, NetError> TlsSocket::connect(Ipv4Address address, std::uint1
     }
   }
   if (bad_roots != 0) {
-    const auto error = to_error(bad_roots) == TlsError::NoMemory ? TlsError::NoMemory : TlsError::BadRoots;
+    const auto error = to_error(bad_roots, false) == TlsError::NoMemory ? TlsError::NoMemory : TlsError::BadRoots;
     abort();
     error_ = error;
     return {};
   }
-  auto code = mbedtls_ctr_drbg_seed(&session.random, mbedtls_entropy_func, &session.entropy, nullptr, 0u);
+  auto code = mbedtls_hmac_drbg_seed(&session.random, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
+                                     mbedtls_entropy_func, &session.entropy, nullptr, 0u);
   if (code == 0) {
     code = mbedtls_ssl_config_defaults(&session.config, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
                                        MBEDTLS_SSL_PRESET_DEFAULT);
@@ -184,7 +202,7 @@ std::expected<void, NetError> TlsSocket::connect(Ipv4Address address, std::uint1
     mbedtls_ssl_conf_authmode(&session.config, MBEDTLS_SSL_VERIFY_REQUIRED);
     mbedtls_ssl_conf_ca_chain(&session.config, &session.roots, nullptr);
     mbedtls_ssl_conf_verify(&session.config, check_dates, nullptr);
-    mbedtls_ssl_conf_rng(&session.config, mbedtls_ctr_drbg_random, &session.random);
+    mbedtls_ssl_conf_rng(&session.config, mbedtls_hmac_drbg_random, &session.random);
     mbedtls_ssl_set_bio(&session.ssl, this, Io::send, Io::receive, nullptr);
     code = mbedtls_ssl_setup(&session.ssl, &session.config);
   }
@@ -218,14 +236,18 @@ void TlsSocket::update() noexcept {
 std::size_t TlsSocket::write(std::span<const std::byte> data) noexcept {
   auto taken = std::size_t{0u};
   while (state_ == State::Connected && taken < data.size() && mbedtls_ssl_flush_output(&g_session.ssl) == 0) {
-    const auto room = static_cast<std::size_t>(mbedtls_ssl_get_max_out_record_payload(&g_session.ssl));
-    const auto part = data.subspan(taken, std::min(room, data.size() - taken));
+    // Only what TCP takes at once, with the goodbye after it: close() could not wait for the rest.
+    const auto extra = static_cast<std::size_t>(mbedtls_ssl_get_record_expansion(&g_session.ssl));
+    const auto reserved = extra + extra + kAlertSize;
+    const auto room = tcp_.room();
+    if (room <= reserved) {
+      break;
+    }
+    const auto most = static_cast<std::size_t>(mbedtls_ssl_get_max_out_record_payload(&g_session.ssl));
+    const auto part = data.subspan(taken, std::min({most, room - reserved, data.size() - taken}));
     const auto code =
         mbedtls_ssl_write(&g_session.ssl, reinterpret_cast<const unsigned char*>(part.data()), part.size());
-    // With WANT_WRITE it is encrypted and kept, and goes out later.
-    if (code == MBEDTLS_ERR_SSL_CONN_EOF) {
-      break;  // read() sees it too, after what has arrived
-    }
+    // With WANT_WRITE, lwIP had no memory: it is encrypted and kept, and goes out later.
     if (code < 0 && code != MBEDTLS_ERR_SSL_WANT_WRITE) {
       fail(code);
       break;
@@ -245,17 +267,22 @@ std::size_t TlsSocket::read(std::span<std::byte> out) noexcept {
   }
   if (code == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
     close();
-  } else if (!is_unfinished(code)) {
-    fail(code == 0 ? MBEDTLS_ERR_SSL_CONN_EOF : code);
+  } else if (code == 0 && tcp_.finished()) {  // also 0 after two empty records, though more may come
+    fail(MBEDTLS_ERR_SSL_CONN_EOF);
+  } else if (code != 0 && !is_unfinished(code)) {
+    fail(code);
   }
   return 0u;
 }
 
 void TlsSocket::close() noexcept {
   if (state_ == State::Connected) {
+    if (mbedtls_ssl_flush_output(&g_session.ssl) != 0) {
+      error_ = TlsError::Cut;
+    }
     static_cast<void>(mbedtls_ssl_close_notify(&g_session.ssl));
   }
-  tcp_.close();
+  end();
   release();
 }
 
@@ -265,10 +292,18 @@ void TlsSocket::abort() noexcept {
 }
 
 void TlsSocket::fail(int code) noexcept {
-  const auto error = code == MBEDTLS_ERR_SSL_CONN_EOF && tcp_.error() ? TlsError::Network : to_error(code);
-  tcp_.close();  // after the alert that mbedTLS may have sent
+  const auto error = code == MBEDTLS_ERR_SSL_CONN_EOF && tcp_.error() ? TlsError::Network : to_error(code, connected());
+  end();  // after the alert that mbedTLS may have sent
   release();
   error_ = error;
+}
+
+// TcpSocket::close() drops what is queued if there is something to read.
+void TlsSocket::end() noexcept {
+  auto rest = std::array<std::byte, 64>{};
+  while (tcp_.read(rest) != 0u) {
+  }
+  tcp_.close();
 }
 
 void TlsSocket::release() noexcept {
@@ -279,7 +314,7 @@ void TlsSocket::release() noexcept {
   g_session.owner = nullptr;
   mbedtls_ssl_free(&g_session.ssl);
   mbedtls_ssl_config_free(&g_session.config);
-  mbedtls_ctr_drbg_free(&g_session.random);
+  mbedtls_hmac_drbg_free(&g_session.random);
   mbedtls_entropy_free(&g_session.entropy);
   mbedtls_x509_crt_free(&g_session.roots);
   mbedtls_memory_buffer_alloc_free();

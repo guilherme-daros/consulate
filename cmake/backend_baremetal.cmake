@@ -296,7 +296,7 @@ if(CONSULATE_BOARD STREQUAL "pico_w")
 endif()
 
 # Appends to OUT what a program with these of the options NETWORK, BLUETOOTH, BLE and TLS links: the protocols, and one of
-# the two libraries of the wireless chip. TLS goes with NETWORK.
+# the two libraries of the wireless chip. TLS needs NETWORK.
 function(consulate_wireless_libs OUT NETWORK BLUETOOTH BLE TLS)
   set(LIBS ${${OUT}})
   if(TLS)
@@ -328,6 +328,9 @@ endfunction()
 # Defines <BaseName>DemoBareMetal -> output/<BaseName>DemoBareMetal.uf2.
 function(add_rp2040_demo BASE_NAME)
   cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY;FAULT_REPORT;BOARD_LED;NETWORK;BLUETOOTH;BLE;TLS" "BAREMETAL;PICOSDK;IMAGE_LIMIT;USB_LIB" "SOURCES;PICO_LIBS" ${ARGN})
+  if(DEMO_TLS AND NOT DEMO_NETWORK)
+    message(FATAL_ERROR "add_rp2040_demo(${BASE_NAME}): TLS needs NETWORK")
+  endif()
   if((DEMO_BLUETOOTH OR DEMO_BLE) AND DEMO_BOARD_LED)
     message(FATAL_ERROR "add_rp2040_demo(${BASE_NAME}): BLUETOOTH and BLE have their own wireless library: no BOARD_LED")
   endif()
@@ -406,6 +409,9 @@ endfunction()
 # scripts/flash picks the slot from the image's reset vector.
 function(add_rp2040_bootloaded_app BASE_NAME)
   cmake_parse_arguments(APP "USB_STDIO;FAULT_REPORT;BOARD_LED;NETWORK;BLUETOOTH;BLE;TLS" "USB_LIB" "SOURCES" ${ARGN})
+  if(APP_TLS AND NOT APP_NETWORK)
+    message(FATAL_ERROR "add_rp2040_bootloaded_app(${BASE_NAME}): TLS needs NETWORK")
+  endif()
   if((APP_BLUETOOTH OR APP_BLE) AND APP_BOARD_LED)
     message(FATAL_ERROR "add_rp2040_bootloaded_app(${BASE_NAME}): BLUETOOTH and BLE have their own wireless library: no BOARD_LED")
   endif()

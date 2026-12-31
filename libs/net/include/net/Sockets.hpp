@@ -50,6 +50,8 @@ class TcpSocket {
 
   // Queues as much as there is room for and returns how much that was. Sent by flush(), or when it fills a packet.
   std::size_t write(std::span<const std::byte> data) noexcept;
+  // How much write() has room for now. It may still take less when lwIP's memory runs out.
+  [[nodiscard]] std::size_t room() const noexcept;
   void flush() noexcept;
 
   // Returns 0 if nothing has arrived. Data that came before the connection ended can still be read.
