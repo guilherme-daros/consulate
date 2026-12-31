@@ -114,10 +114,6 @@ struct Choices {
 
 wifi::ScanResults g_results;
 
-[[nodiscard]] constexpr bool can_join(wifi::Security security) noexcept {
-  return security != wifi::Security::Wep && security != wifi::Security::Wpa;
-}
-
 [[nodiscard]] Choices list_networks() {
   auto choices = Choices{};
   for (const auto& network : g_results.networks()) {  // strongest first
@@ -131,7 +127,7 @@ wifi::ScanResults g_results;
   for (auto i = std::size_t{0u}; i < choices.count; ++i) {
     const auto& network = *choices.networks[i];
     io::println(" {:>2}  {:<32}  {:>4}  {}{}", i + 1u, wifi::printable_ssid(network.ssid()).view(), network.rssi,
-                wifi::name(network.security), can_join(network.security) ? "" : " (not supported)");
+                wifi::name(network.security), wifi::can_join(network.security) ? "" : " (not supported)");
   }
   io::println(" {:>2}  another one, by its name", 0);
   return choices;
@@ -181,6 +177,7 @@ int main() {
   auto editor = shell::LineEditor<wifi::kMaxPasswordLength>{};
   auto ssid = std::array<char, wifi::kMaxPasswordLength>{};
   auto ssid_length = std::size_t{0u};
+  auto protection = wifi::Protection::Wpa2;
   auto choices = Choices{};
   auto needs_password = false;  // the list says so
   auto country = wifi::Country{};
@@ -321,13 +318,14 @@ int main() {
 
   const auto connect = [&](std::string_view password) {
     prompt = Prompt::None;
-    if (!station.connect({ssid.data(), ssid_length}, password, timer.now_us())) {
+    if (!station.connect({ssid.data(), ssid_length}, password, timer.now_us(), protection)) {
       io::println("A name has 1 to {} characters, a password {} to {}", wifi::kMaxSsidLength, wifi::kMinPasswordLength,
                   wifi::kMaxPasswordLength);
     }
   };
 
-  const auto ask_password = [&](std::string_view name) {
+  const auto ask_password = [&](std::string_view name, wifi::Protection needed) {
+    protection = needed;
     std::ranges::copy(name, ssid.begin());
     ssid_length = name.size();
     prompt = Prompt::Password;
@@ -346,12 +344,12 @@ int main() {
       return;
     }
     const auto& network = *choices.networks[*choice - 1u];
-    if (!can_join(network.security)) {
-      io::println("Only WPA2 and open networks can be joined");
+    if (!wifi::can_join(network.security)) {
+      io::println("Only WPA2, WPA3 and open networks can be joined");
       ask_choice();
       return;
     }
-    ask_password(network.ssid());
+    ask_password(network.ssid(), wifi::protection_for(network.security));
     if (network.security == wifi::Security::Open) {
       connect({});
     } else {
@@ -416,7 +414,7 @@ int main() {
     } else if (prompt == Prompt::Country) {
       set_country(line);
     } else {
-      ask_password(line);
+      ask_password(line, wifi::Protection::Wpa2);
       needs_password = false;
       io::print("Password (not shown, empty for an open network): ");
     }

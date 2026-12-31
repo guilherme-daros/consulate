@@ -42,6 +42,11 @@ struct Country {
   char second = 'X';
 };
 
+// How a password is proven to the access point. The two do not mix: a network that is WPA3 only refuses the first, and
+// one that is WPA2 only the second. There is no falling back from Wpa3, which would let a stranger ask for the weaker
+// one.
+enum class Protection : std::uint8_t { Wpa2, Wpa3 };
+
 enum class JoinStatus : std::uint8_t {
   Idle,     // not joined: never asked to, left, or the access point went away
   Joining,  // also while the chip tries to get back to a network it has lost
@@ -79,8 +84,9 @@ inline constexpr std::size_t kMaxSsidLength = 32u;
 
 // What Station asks of a radio. All of it returns without waiting for the network.
 template <typename T>
-concept StationRadio = requires(std::string_view text) {
-  { T::join(text, text) } noexcept -> std::same_as<std::expected<void, Error>>;  // the network's name, its password
+concept StationRadio = requires(std::string_view text, Protection protection) {
+  // The network's name, and its password: none for an open one, whatever the protection.
+  { T::join(text, text, protection) } noexcept -> std::same_as<std::expected<void, Error>>;
   { T::leave() } noexcept;
   { T::join_status() } noexcept -> std::same_as<JoinStatus>;
 };

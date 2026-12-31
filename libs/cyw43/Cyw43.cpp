@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include "cyw43/Cyw43.hpp"
+#include "wifi/Rsn.hpp"
 #if CYW43_ENABLE_BLUETOOTH  // the library with Bluetooth
 #include "cyw43/Bluetooth.hpp"
 #include "cyw43/BtBus.hpp"
@@ -59,6 +60,22 @@ std::uint32_t driver_country(wifi::Country country) noexcept {
   return static_cast<std::uint32_t>(CYW43_COUNTRY(country.first, country.second, 0));
 }
 
+// The elements of the beacon, which are behind the part of the chip's report that the driver describes. It has checked
+// that they are inside the report.
+std::span<const std::uint8_t> elements_of(const cyw43_ev_scan_result_t& found) noexcept {
+  constexpr auto kNetworkAt = std::size_t{12u};  // in the report: before it is what the reports have in common
+  constexpr auto kOffsetAt = std::size_t{116u};  // in the network, as is what they are given relative to
+  constexpr auto kSizeAt = std::size_t{120u};
+  constexpr auto kLongest = std::uint32_t{1500u};
+  const auto* const network = reinterpret_cast<const std::uint8_t*>(&found) + kNetworkAt;
+  auto offset = std::uint16_t{0u};
+  auto size = std::uint32_t{0u};
+  std::memcpy(&offset, network + kOffsetAt, sizeof(offset));
+  std::memcpy(&size, network + kSizeAt, sizeof(size));
+  return offset <= kLongest && size <= kLongest - offset ? std::span{network + offset, size}
+                                                         : std::span<const std::uint8_t>{};
+}
+
 // Runs inside poll() or any request, so it must not make a request itself.
 int on_scan_result(void* env, const cyw43_ev_scan_result_t* found) noexcept {
   auto network = wifi::Network{};
@@ -68,6 +85,9 @@ int on_scan_result(void* env, const cyw43_ev_scan_result_t* found) noexcept {
   network.channel = static_cast<std::uint8_t>(found->channel);
   network.rssi = found->rssi;
   network.security = cyw43::security_from_flags(found->auth_mode);
+  if (network.security == wifi::Security::Wpa2) {
+    network.security = wifi::security_from_elements(elements_of(*found)).value_or(network.security);
+  }
   static_cast<wifi::ScanResults*>(env)->add(network);
   return 0;
 }
@@ -331,7 +351,8 @@ std::expected<bool, wifi::Error> Cyw43::scan_finished() noexcept {
   return std::unexpected(wifi::Error::Timeout);
 }
 
-std::expected<void, wifi::Error> Cyw43::join(std::string_view ssid, std::string_view password) noexcept {
+std::expected<void, wifi::Error> Cyw43::join(std::string_view ssid, std::string_view password,
+                                             wifi::Protection protection) noexcept {
   if (!is_network(ssid, password)) {
     return std::unexpected(wifi::Error::InvalidArg);
   }
@@ -340,9 +361,10 @@ std::expected<void, wifi::Error> Cyw43::join(std::string_view ssid, std::string_
   }
   g_joined = false;
   g_no_answer = false;
+  const auto secured = protection == wifi::Protection::Wpa3 ? CYW43_AUTH_WPA3_SAE_AES_PSK : CYW43_AUTH_WPA2_MIXED_PSK;
   if (const auto result =
           cyw43_wifi_join(&cyw43_state, ssid.size(), bytes_of(ssid), password.size(), bytes_of(password),
-                          password.empty() ? CYW43_AUTH_OPEN : CYW43_AUTH_WPA2_MIXED_PSK, nullptr, CYW43_CHANNEL_NONE);
+                          password.empty() ? CYW43_AUTH_OPEN : secured, nullptr, CYW43_CHANNEL_NONE);
       result != 0) {
     return std::unexpected(to_error(result));
   }
