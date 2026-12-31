@@ -510,7 +510,7 @@ TEST(SlotTableStoreTest, ATornCellIsSkippedAndTheNewestValidRecordWins) {
 }
 
 TEST(SlotTableStoreTest, AnOldProgramThatWroteTheNewestRecordDoesNotMakeItForgetTheHighestVersion) {
-  auto flash = TestFlash{};
+  auto flash = PowerCutFlash{};
   auto store = SlotTableStore{flash};
   ASSERT_TRUE(store.load_or_format(kSlots));
   auto rec = store.record();

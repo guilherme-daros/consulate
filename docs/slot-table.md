@@ -174,7 +174,8 @@ slot table remembers the highest one that was ever `Confirmed`. A signed image b
 too, which writes it when it confirms, rolls back or takes an update. An old one writes zeros in place of the versions, and
 an old application takes any signed image.
 
-1. Install the new bootloader.
+1. Install the new bootloader. Through a debug probe this empties the slot table too, and the spare flash after it: OpenOCD
+   0.12 erases 64 KB at a time. Both applications have to be installed again then.
 2. Install the new application over the cable. If you can only send it over the air, send it twice: the first time the old
    application writes the table.
 3. Install it once more, so that the other slot does not hold the old application either: a rollback would start that.
