@@ -45,7 +45,10 @@ inline constexpr std::uintptr_t kSramEnd = 0x20042000u;
 // The Table reply: a fixed header and one entry per table slot.
 inline constexpr std::size_t kTableReplyHeaderBytes = 8u;
 inline constexpr std::size_t kTableReplyEntryBytes = 28u;
-inline constexpr std::size_t kTableReplyBytes = kTableReplyHeaderBytes + kTableMaxSlots * kTableReplyEntryBytes;
+inline constexpr std::size_t kTableReplyVersionBytes = 4u;  // per slot, and once more for the oldest allowed
+inline constexpr std::size_t kTableReplyBytes = kTableReplyHeaderBytes +
+                                                kTableMaxSlots * (kTableReplyEntryBytes + kTableReplyVersionBytes) +
+                                                kTableReplyVersionBytes;
 
 // Largest response payload (the Table reply or the fault report).
 inline constexpr std::size_t kMaxResponsePayloadSize =
@@ -66,9 +69,10 @@ enum class Command : std::uint8_t {
                   // [slot count, slot base, slot size] (u32 each); an index past the last slot is OutOfBounds.
 
   // Slot table commands (a bootloader built with a slot table; others answer UnknownCommand).
-  Table =
-      0x09u,  // reply: [active u8, fallback u8 (0xFF none), slot count u8, 0, seq u32] then per slot
-              // [state u8, boots_left u8, 0, 0, offset, size, image_size, image_crc, link_base, build_id (u32 each)]
+  Table = 0x09u,  // reply: [active u8, fallback u8 (0xFF none), slot count u8, 0, seq u32] then per slot
+                  // [state u8, boots_left u8, 0, 0, offset, size, image_size, image_crc, link_base, build_id (u32
+                  // each)]. With the payload [1] also the version of each slot's image and the oldest version that a
+                  // signed install may have (u32 each); a bootloader that knows no versions ignores the payload.
   Activate = 0x0Au,  // payload: [slot u8, trial u8]. A Written or Confirmed slot becomes the one to boot.
   Confirm = 0x0Bu,   // the active Trial slot becomes Confirmed
   Rollback = 0x0Cu,  // the Confirmed fallback becomes active again
@@ -107,6 +111,7 @@ enum class Status : std::uint8_t {
   TableFailed = 0x0Cu,  // the slot table could not be written
   NotSigned = 0x0Du,    // this bootloader only installs signed images (or a signed install is out of sequence)
   BadSignature = 0x0Eu,  // wrong key id, malformed header, or the signature does not verify
+  TooOld = 0x0Fu,        // a newer version has been confirmed, and this bootloader only installs signed images
 };
 
 // Validates the Cortex-M0+ initial vector table entries [MSP, Reset_Handler] of an app slot.
@@ -333,6 +338,7 @@ class UartBootloaderEngine {
     std::uint32_t auth_reloc_count = 0u;
     std::uint32_t auth_link_base = 0u;
     std::uint32_t auth_build_id = 0u;
+    std::uint32_t auth_app_version = 0u;
     std::uint32_t hashed_bytes = 0u;
     std::uint32_t hashed_relocs = 0u;
     std::uint32_t next_reloc_min = 0u;  // the next relocation offset must be at least this (strictly ascending)
@@ -582,6 +588,11 @@ class UartBootloaderEngine {
       send_response(ctx, Status::OutOfBounds, seq, {});
       return;
     }
+    // Without require_signed anything can be installed unsigned, so refusing an old image would protect nothing.
+    if (ctx.require_signed && ctx.table != nullptr && !is_new_enough(ctx.table->record(), header->app_version)) {
+      send_response(ctx, Status::TooOld, seq, {});
+      return;
+    }
     for (auto i = std::size_t{0u}; i < payload.size(); ++i) {
       ctx.auth_prefix[i] = payload[i];
     }
@@ -589,6 +600,7 @@ class UartBootloaderEngine {
     ctx.auth_reloc_count = relocs;
     ctx.auth_link_base = link_base;
     ctx.auth_build_id = header->build_id;
+    ctx.auth_app_version = header->app_version;
     ctx.hashed_bytes = 0u;
     ctx.hashed_relocs = 0u;
     ctx.next_reloc_min = 0u;
@@ -779,8 +791,9 @@ class UartBootloaderEngine {
     }
     if (ctx.table != nullptr) {
       auto next = ctx.table->record();
-      if (mark_written(next, static_cast<std::uint8_t>(ctx.target), size, actual_crc, link_base, build_id) ==
-              TableError::None &&
+      const auto app_version = ctx.auth == Context::Auth::Verified ? ctx.auth_app_version : 0u;
+      if (mark_written(next, static_cast<std::uint8_t>(ctx.target), size, actual_crc, link_base, build_id,
+                       app_version) == TableError::None &&
           !(next == ctx.table->record()) && !ctx.table->commit(next)) {
         send_response(ctx, Status::TableFailed, seq, {});
         return;
@@ -851,7 +864,7 @@ class UartBootloaderEngine {
     auto err = TableError::None;
     switch (cmd) {
       case Command::Table:
-        send_table(ctx, seq);
+        send_table(ctx, seq, payload.size() == 1u && payload[0] == 1u);
         return;
       case Command::Activate:
         if (payload.size() != 2u) {
@@ -886,7 +899,7 @@ class UartBootloaderEngine {
     send_response(ctx, Status::Ok, seq, {});
   }
 
-  static void send_table(Context& ctx, std::uint8_t seq) noexcept {
+  static void send_table(Context& ctx, std::uint8_t seq, bool with_versions) noexcept {
     const auto& rec = ctx.table->record();
     auto reply = std::array<std::uint8_t, kTableReplyBytes>{};
     reply[0] = rec.active;
@@ -905,9 +918,15 @@ class UartBootloaderEngine {
       write_u32_le(p + 20, slot.link_base);
       write_u32_le(p + 24, slot.build_id);
     }
-    send_response(
-        ctx, Status::Ok, seq,
-        std::span<const std::uint8_t>{reply.data(), kTableReplyHeaderBytes + rec.slot_count * kTableReplyEntryBytes});
+    auto size = kTableReplyHeaderBytes + rec.slot_count * kTableReplyEntryBytes;
+    if (with_versions) {
+      for (auto i = std::size_t{0u}; i < rec.slot_count; ++i, size += kTableReplyVersionBytes) {
+        write_u32_le(&reply[size], rec.slots[i].app_version);
+      }
+      write_u32_le(&reply[size], rec.min_version);
+      size += kTableReplyVersionBytes;
+    }
+    send_response(ctx, Status::Ok, seq, std::span<const std::uint8_t>{reply.data(), size});
   }
 
   struct RxTransitionTable {

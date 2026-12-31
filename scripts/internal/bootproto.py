@@ -45,6 +45,7 @@ STATUS_NAMES = {
     0x0C: "TableFailed",
     0x0D: "NotSigned",
     0x0E: "BadSignature",
+    0x0F: "TooOld",
 }
 
 STATUS_HINTS = {
@@ -54,6 +55,7 @@ STATUS_HINTS = {
     0x0C: "the bootloader could not write its slot table (flash fault?); power-cycle and retry",
     0x0D: "this bootloader only installs signed images: build one with rpimg build --key (or the install was out of order)",
     0x0E: "the signature is not valid for the key built into this bootloader (wrong key id, or the file was changed)",
+    0x0F: "a newer version has been confirmed on this board (see ./scripts/slot status): build with a higher --app-version",
 }
 
 

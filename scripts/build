@@ -196,7 +196,15 @@ def configure_picosdk(board="pico", build_type="Release"):
     run_step("Configure", cmd, "configure-pico")
 
 
-def configure_baremetal(board="pico", build_type="MinSizeRel", tinyusb_dir=None, cyw43_dir=None, lwip_dir=None):
+def app_version(text):
+    """A version that fits the image header; argparse names the option in the error."""
+    version = int(text)
+    if not 0 <= version < 2**32:
+        raise ValueError
+    return version
+
+
+def configure_baremetal(board="pico", build_type="MinSizeRel", tinyusb_dir=None, cyw43_dir=None, lwip_dir=None, app_version=0):
     os.makedirs(BAREMETAL_BUILD_DIR, exist_ok=True)
     toolchain = os.path.abspath(os.path.join("cmake", "toolchains", "rp2040.cmake"))
     cmd = (
@@ -205,6 +213,7 @@ def configure_baremetal(board="pico", build_type="MinSizeRel", tinyusb_dir=None,
         f' -DCMAKE_TOOLCHAIN_FILE="{toolchain}"'
         f" -DCMAKE_BUILD_TYPE={build_type}"
         f" -DCONSULATE_BOARD={board}"
+        f" -DCONSULATE_APP_VERSION={app_version}"
     )
     if tinyusb_dir:
         cmd += f' -DTINYUSB_DIR="{os.path.abspath(tinyusb_dir)}"'
@@ -276,6 +285,7 @@ def main():
     parser.add_argument("--tinyusb-dir", type=str, default=None, help="Optional local upstream TinyUSB checkout.")
     parser.add_argument("--cyw43-dir", type=str, default=None, help="Optional local upstream cyw43-driver checkout.")
     parser.add_argument("--lwip-dir", type=str, default=None, help="Optional local upstream lwIP checkout.")
+    parser.add_argument("--app-version", type=app_version, default=0, metavar="N", help="Version of the apps' .rpimg files (default 0): a board refuses updates below the highest version it has confirmed.")
     parser.add_argument("--compiler", type=str, default=None, help="Host C++ compiler (e.g. clang++, g++).")
     parser.add_argument(
         "-j",
@@ -322,6 +332,7 @@ def main():
             tinyusb_dir=args.tinyusb_dir,
             cyw43_dir=args.cyw43_dir,
             lwip_dir=args.lwip_dir,
+            app_version=args.app_version,
         )
         build(build_dir=BAREMETAL_BUILD_DIR, target=args.target, jobs=args.jobs)
         report_images("Bare-metal", "DemoBareMetal.uf2", extra_suffixes=(".rpimg",))

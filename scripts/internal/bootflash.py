@@ -78,6 +78,11 @@ def install(port: PosixSerial, image_path: Path, args, device: tuple[int, int, i
         if status == 0x02:
             log.phase("Signature").warn("not checked: this bootloader does not check signatures; installing the image unsigned")
             signed = False
+        else:
+            # Asked now for the answer only (an erase ends it): a wrong key or an old version must not cost the slot.
+            status, _ = send_command(port, CMD_SIGNED_BEGIN, seq, packed.raw_header[: rpimg.SIGNED_PREFIX])
+            check_ok(status, "SIGNED BEGIN")
+            seq = (seq + 1) & 0xFF
 
     erase_size = ((len(image) + sector_size - 1) // sector_size) * sector_size
     total_sectors = erase_size // sector_size

@@ -20,8 +20,8 @@ document where the work is described. For what is already built see
 | Check `demo/wifi_station` on a Pico W: why nothing reaches it from outside on a phone's hotspot, the message when the access point is too far away, and coming back after it was off (the rest is verified) | [../parity-roadmap.md](../parity-roadmap.md) (Phase 5.3) | partly done |
 | Run the whole USB stack and the Track 4 demos on a board: I2C/SPI slave and bus scan, sensor and display drivers, USB HID/MSC/MIDI, USB host, the `cafe:xxxx` IDs and the bootloader-skipping re-attach. The I2C bus scan with its own slave, USB HID and USB MSC/MIDI have passed on a board | [../parity-roadmap.md](../parity-roadmap.md) (Phases 3 and 4), [../usb-ids.md](../usb-ids.md) | partly done |
 | USB host known limits: a STALL on an interrupt endpoint is not reported, and a control-transfer error while a slot polls waits out a 50 ms deadline | [../parity-roadmap.md](../parity-roadmap.md) (Phase 4.2) | known limit |
-| OTA updates that the board fetches from a server by itself, with retries and a version policy (`demo/ota_wifi` takes them from `scripts/flash --host`) | [../slot-table.md](../slot-table.md) | not started |
-| Boot security limits: no anti-rollback version check, slots installed before signing was required stay bootable, signature verification time not measured on hardware | [../slot-table.md](../slot-table.md) | known limits |
+| OTA updates that the board fetches from a server by itself, with retries (`demo/ota_wifi` takes them from `scripts/flash --host`) | [../slot-table.md](../slot-table.md) | not started |
+| Boot security limits: slots installed before signing was required stay bootable, signature verification time not measured on hardware | [../slot-table.md](../slot-table.md) | known limits |
 | Measure the current drawn in each low-power mode (`demo/low_power` itself is verified on a board; needs a meter) | [../parity-roadmap.md](../parity-roadmap.md) (Phase 1.4) | not started |
 
 ## Background, not a plan

@@ -15,6 +15,11 @@ set(SCRIPTS_DIR "${CONSULATE_ROOT}/scripts")
 # real. Set a variable to the empty string to leave signing out (the bootloader without a key, the images unsigned).
 set(CONSULATE_SIGNING_KEY "${CONSULATE_ROOT}/scripts/keys/dev.key" CACHE FILEPATH
     "Ed25519 private key (see scripts/rpimg keygen) that signs the application .rpimg files; empty: unsigned")
+set(CONSULATE_APP_VERSION "0" CACHE STRING
+    "Version of the application .rpimg files, a whole number: a board refuses updates below the highest it has confirmed")
+if(NOT CONSULATE_APP_VERSION MATCHES "^[0-9]+$")
+  message(FATAL_ERROR "CONSULATE_APP_VERSION='${CONSULATE_APP_VERSION}' is not a whole number")
+endif()
 set(CONSULATE_BOOT_PUBLIC_KEY "${CONSULATE_ROOT}/libs/rp2040/boot/keys/dev.pub" CACHE FILEPATH
     "Ed25519 public key built into the bootloader; empty: the bootloader does not check signatures")
 option(CONSULATE_BOOT_REQUIRE_SIGNED "The bootloader refuses to install anything that is not signed with its key" OFF)
@@ -465,10 +470,10 @@ function(add_rp2040_bootloaded_app BASE_NAME)
 
   # The relocatable image: needs both builds, and stops the build if they differ by more than the slot distance.
   set(RPIMG_FILE "${UF2_OUTPUT_DIR}/${BASE_NAME}App.rpimg")
-  set(SIGN_ARGS "")
+  set(SIGN_ARGS --version "${CONSULATE_APP_VERSION}")
   set(SIGN_DEPS "")
   if(CONSULATE_SIGNING_KEY)
-    set(SIGN_ARGS --key "${CONSULATE_SIGNING_KEY}")
+    list(APPEND SIGN_ARGS --key "${CONSULATE_SIGNING_KEY}")
     set(SIGN_DEPS "${CONSULATE_SIGNING_KEY}" "${SCRIPTS_DIR}/internal/ed25519.py")
   endif()
   add_custom_command(

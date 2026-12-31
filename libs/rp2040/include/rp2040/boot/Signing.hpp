@@ -27,6 +27,7 @@ struct SignedHeader {
   std::uint32_t image_size = 0u;
   std::uint32_t link_base = 0u;
   std::uint32_t reloc_count = 0u;
+  std::uint32_t app_version = 0u;
   std::uint32_t build_id = 0u;
 };
 
@@ -43,8 +44,8 @@ struct SignedHeader {
   if (!magic || read_u16_le(&prefix[4]) != 1u || prefix[6] != 1u || prefix[7] != 1u) {
     return std::nullopt;
   }
-  return SignedHeader{read_u32_le(&prefix[8]), read_u32_le(&prefix[12]), read_u32_le(&prefix[16]),
-                      read_u32_le(&prefix[20]), read_u32_le(&prefix[28])};
+  return SignedHeader{read_u32_le(&prefix[8]),  read_u32_le(&prefix[12]), read_u32_le(&prefix[16]),
+                      read_u32_le(&prefix[20]), read_u32_le(&prefix[24]), read_u32_le(&prefix[28])};
 }
 
 }  // namespace rp2040::boot

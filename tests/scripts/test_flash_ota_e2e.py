@@ -41,10 +41,10 @@ def program(base: int, size: int = 6000) -> bytes:
     return struct.pack(f"<{len(words)}I", *words)
 
 
-def signed(image, seed=SEED, sign_digest=None):
+def signed(image, seed=SEED, sign_digest=None, version=0):
     key_id = rpimg.key_id_of(rpimg.ed25519.public_key(seed))
     return rpimg.pack_rpimg(
-        image, build_id=0xABCD, key_id=key_id, sign=lambda digest: rpimg.ed25519.sign(seed, sign_digest or digest)
+        image, app_version=version, build_id=0xABCD, key_id=key_id, sign=lambda digest: rpimg.ed25519.sign(seed, sign_digest or digest)
     )
 
 
@@ -108,6 +108,14 @@ class FlashOverOta(Simulated):
     def test_no_trial_confirms_at_once(self):
         self.push(self.write("app.rpimg", signed(self.image)), "--no-trial")
         self.assertEqual(self.table()["B"][0], "confirmed")
+
+    def test_an_older_version_than_the_confirmed_one_is_refused_and_the_same_is_not(self):
+        self.push(self.write("v5.rpimg", signed(self.image, version=5)), "--no-trial")
+        before = self.table()
+        refused = self.push(self.write("v4.rpimg", signed(self.image, version=4)), ok=False)
+        self.assertIn("TooOld", refused.stderr)
+        self.assertIn("--app-version", refused.stderr)
+        self.assertEqual(self.table(), before)
 
     def test_a_second_push_works_after_the_first_was_refused(self):
         forged = self.write("forged.rpimg", signed(self.image, sign_digest=bytes(32)))
