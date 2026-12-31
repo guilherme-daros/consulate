@@ -230,11 +230,15 @@ int main() {
       std::ranges::copy(line, name.begin());
       name_size = line.size();
       prompt = Prompt::Password;
-      io::print("Password (not shown, empty for an open network): ");
+      io::print("Password (not shown{}): ", protection == wifi::Protection::Wpa3 ? "" : ", empty for an open network");
       return;
     }
     prompt = Prompt::None;
     io::println();
+    if (line.empty() && protection == wifi::Protection::Wpa3) {
+      io::println("An open network is not WPA3");
+      return;
+    }
     const auto typed = demo::NetworkCredentials::from({name.data(), name_size}, line, protection);
     if (!typed || !station.connect(typed->name(), typed->password(), timer.now_us(), typed->protection())) {
       io::println("A name has 1 to {} characters, a password {} to {}", wifi::kMaxSsidLength, wifi::kMinPasswordLength,

@@ -85,3 +85,19 @@ TEST(WifiScanTest, NamesCannotSendEscapeSequences) {
   constexpr auto kLongest = std::string_view{"0123456789abcdef0123456789abcdef"};
   EXPECT_EQ(wifi::printable_ssid(network(1u, 0, kLongest).ssid()).view(), kLongest);
 }
+
+TEST(WifiScanTest, JoinsWithWpa3WhereAnAccessPointTakesNothingElse) {
+  using wifi::Protection;
+  auto results = ScanResults{};
+  const auto add = [&](std::uint8_t id, std::int16_t rssi, std::string_view ssid, Security security) {
+    auto found = network(id, rssi, ssid);
+    found.security = security;
+    results.add(found);
+  };
+  add(1u, -40, "home", Security::Wpa2);  // stronger, and perhaps a stranger's
+  add(2u, -70, "home", Security::Wpa3);
+  add(3u, -50, "cafe", Security::Wpa2Wpa3);
+  EXPECT_EQ(results.protection_for("home"), Protection::Wpa3);
+  EXPECT_EQ(results.protection_for("cafe"), Protection::Wpa2);
+  EXPECT_EQ(results.protection_for("hidden"), Protection::Wpa2);
+}

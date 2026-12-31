@@ -22,7 +22,7 @@ enum class Security : std::uint8_t {
   Wpa2,
   Wpa2Wpa3,  // either
   Wpa3,
-  Other,  // wants more than a password, such as a user name
+  Other,  // nothing that StationRadio::join() can do, such as a user name and a password
 };
 
 [[nodiscard]] constexpr const char* name(Security security) noexcept {
@@ -50,10 +50,6 @@ enum class Security : std::uint8_t {
 // Whether a network can be joined with what StationRadio::join() takes.
 [[nodiscard]] constexpr bool can_join(Security security) noexcept {
   return security != Security::Wep && security != Security::Wpa && security != Security::Other;
-}
-// The one to join it with. WPA2 where there is a choice.
-[[nodiscard]] constexpr Protection protection_for(Security security) noexcept {
-  return security == Security::Wpa3 ? Protection::Wpa3 : Protection::Wpa2;
 }
 
 struct Network {
@@ -127,6 +123,16 @@ class ScanResults {
   }
 
   [[nodiscard]] constexpr std::span<const Network> networks() const noexcept { return {items_.data(), count_}; }
+  // What to join the network of this name with: WPA2 where there is a choice, as that is known to work, and WPA3 if any
+  // of its access points takes nothing else, as the others may be a stranger's. Nobody vouches for a scan, so whoever
+  // needs WPA3 for certain has to ask for it.
+  [[nodiscard]] constexpr Protection protection_for(std::string_view ssid) const noexcept {
+    return std::ranges::any_of(
+               networks(),
+               [&](const Network& network) { return network.ssid() == ssid && network.security == Security::Wpa3; })
+               ? Protection::Wpa3
+               : Protection::Wpa2;
+  }
   // More access points were heard than fit.
   [[nodiscard]] constexpr bool truncated() const noexcept { return truncated_; }
 

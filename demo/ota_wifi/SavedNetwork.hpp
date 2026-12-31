@@ -52,7 +52,7 @@ class NetworkCredentials {
 };
 
 // One flash page: magic u32 | name size u8, with the highest bit set for WPA3 | password size u8 | name (32) | password
-// (63) | CRC32 of all before it.
+// (63) | CRC32 of all before it. Versions before WPA3 find no network in one that has that bit, and stay off it.
 template <typename Flash>
 class SavedNetwork {
  public:

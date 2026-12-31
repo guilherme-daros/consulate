@@ -88,6 +88,16 @@ TEST_F(WifiStationTest, SaysThatTheNetworkIsMissingAlsoIfTheTimeEndsWhileItAsksA
   EXPECT_EQ(station.failure(), JoinStatus::Failed);
 }
 
+TEST_F(WifiStationTest, DoesNotCallANetworkMissingThatDroppedIt) {
+  ASSERT_TRUE(station.connect("home", "password", 0u));
+  station.update(0u);
+  FakeRadio::status = JoinStatus::NetworkNotFound;
+  station.update(1u);  // asks again
+  FakeRadio::status = JoinStatus::Idle;
+  station.update(2u);
+  EXPECT_EQ(station.failure(), JoinStatus::Failed);
+}
+
 TEST_F(WifiStationTest, KeepsToWpa3WhenItTriesAgain) {
   ASSERT_TRUE(station.connect("home", "password", 0u, wifi::Protection::Wpa3));
   station.update(0u);

@@ -34,9 +34,8 @@ Bytes beacon(std::initializer_list<std::uint8_t> ways, std::uint8_t ciphers = 1u
 
 TEST(RsnTest, TellsWpa2FromWpa3) {
   EXPECT_EQ(security_from_elements(beacon({2u})), Security::Wpa2);
-  EXPECT_EQ(security_from_elements(beacon({6u})), Security::Wpa2);
   EXPECT_EQ(security_from_elements(beacon({2u, 8u})), Security::Wpa2Wpa3);
-  EXPECT_EQ(security_from_elements(beacon({8u, 6u})), Security::Wpa2Wpa3);
+  EXPECT_EQ(security_from_elements(beacon({8u, 6u})), Security::Wpa3);
   EXPECT_EQ(security_from_elements(beacon({8u})), Security::Wpa3);
   EXPECT_EQ(security_from_elements(beacon({8u}, 2u)), Security::Wpa3);
 }
@@ -44,6 +43,7 @@ TEST(RsnTest, TellsWpa2FromWpa3) {
 TEST(RsnTest, WhatWantsMoreThanAPasswordIsSomethingElse) {
   EXPECT_EQ(security_from_elements(beacon({1u})), Security::Other);   // a server that knows the users
   EXPECT_EQ(security_from_elements(beacon({18u})), Security::Other);  // encrypted, and open to all
+  EXPECT_EQ(security_from_elements(beacon({6u})), Security::Other);   // a shared key, but not as WPA2 had it
   EXPECT_EQ(security_from_elements(beacon({})), Security::Other);
   auto of_a_vendor = beacon({8u});
   of_a_vendor[8 + 14] = 0x50u;
@@ -66,7 +66,9 @@ TEST(RsnTest, DamagedElementsAreNotReadPastTheirEnd) {
   for (auto length = std::uint8_t{0u}; length < 22u; ++length) {  // up to the ways
     auto shorter = good;
     shorter[7] = length;
-    EXPECT_EQ(security_from_elements(shorter), std::nullopt) << int{length};
+    const auto may_end_here = length == 2u || length == 6u || length == 12u;  // and then needs a server for the users
+    EXPECT_EQ(security_from_elements(shorter), may_end_here ? std::optional{Security::Other} : std::nullopt)
+        << int{length};
   }
   for (const auto count : {8u + 6u, 8u + 7u, 8u + 12u, 8u + 13u}) {
     auto many = good;
@@ -75,11 +77,8 @@ TEST(RsnTest, DamagedElementsAreNotReadPastTheirEnd) {
   }
 }
 
-TEST(RsnTest, SaysWhatCanBeJoinedAndHow) {
-  using wifi::Protection;
+TEST(RsnTest, SaysWhatCanBeJoined) {
   static_assert(can_join(Security::Open) && can_join(Security::WpaWpa2) && can_join(Security::Wpa2Wpa3));
   static_assert(!can_join(Security::Wep) && !can_join(Security::Wpa) && !can_join(Security::Other));
-  static_assert(can_join(Security::Wpa3) && protection_for(Security::Wpa3) == Protection::Wpa3);
-  static_assert(protection_for(Security::Wpa2) == Protection::Wpa2);
-  static_assert(protection_for(Security::Wpa2Wpa3) == Protection::Wpa2);
+  static_assert(can_join(Security::Wpa2) && can_join(Security::Wpa3));
 }

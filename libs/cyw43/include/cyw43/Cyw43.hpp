@@ -11,6 +11,7 @@
 #include "drivers/Concepts.hpp"
 #include "net/Link.hpp"
 #include "wifi/Radio.hpp"
+#include "wifi/Rsn.hpp"
 #include "wifi/ScanResults.hpp"
 
 // The CYW43439 wireless chip, driven by the upstream cyw43-driver (libs/cyw43/). Link
@@ -128,7 +129,7 @@ inline constexpr auto kAccessPointLink = net::Link{
     .poll = Cyw43::poll,
 };
 
-// The driver's flags for a network: 1 needs a key, 2 announces WPA, 4 announces WPA2 or later. wifi/Rsn.hpp has which.
+// The driver's flags for a network: 1 needs a key, 2 announces WPA, 4 announces WPA2 or later.
 [[nodiscard]] constexpr wifi::Security security_from_flags(std::uint32_t flags) noexcept {
   switch (flags & 6u) {
     case 6u:
@@ -140,6 +141,16 @@ inline constexpr auto kAccessPointLink = net::Link{
     default:
       return (flags & 1u) != 0u ? wifi::Security::Wep : wifi::Security::Open;
   }
+}
+// The same with the elements of the beacon, which say what "or later" is, and if a password is enough.
+[[nodiscard]] constexpr wifi::Security security_of(std::uint8_t flags,
+                                                   std::span<const std::uint8_t> elements) noexcept {
+  const auto roughly = security_from_flags(flags);
+  if (roughly != wifi::Security::Wpa2 && roughly != wifi::Security::WpaWpa2) {
+    return roughly;
+  }
+  const auto exactly = wifi::security_from_elements(elements).value_or(roughly);
+  return roughly == wifi::Security::Wpa2 || exactly == wifi::Security::Other ? exactly : roughly;
 }
 
 // One of the chip's GPIOs as a drivers::OutputPin. init_output() starts the chip. OutputPin has no way to report that

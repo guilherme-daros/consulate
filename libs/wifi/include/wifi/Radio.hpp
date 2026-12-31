@@ -43,8 +43,7 @@ struct Country {
 };
 
 // How a password is proven to the access point. The two do not mix: a network that is WPA3 only refuses the first, and
-// one that is WPA2 only the second. There is no falling back from Wpa3, which would let a stranger ask for the weaker
-// one.
+// one that is WPA2 only the second. A radio must not fall back from Wpa3, or a stranger could ask for the weaker one.
 enum class Protection : std::uint8_t { Wpa2, Wpa3 };
 
 enum class JoinStatus : std::uint8_t {

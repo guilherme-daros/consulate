@@ -30,12 +30,19 @@ namespace wifi {
       elements = elements.subspan(2u + rest.size());
       continue;
     }
-    // Version, the cipher for broadcasts, a list of ciphers, a list of ways to prove who one is.
+    // Version, the cipher for broadcasts, a list of ciphers, a list of ways to prove who one is. It may end after any
+    // of them, and without the last list it means a server that knows the users.
+    if (rest.size() == 2u || rest.size() == 6u) {
+      return Security::Other;
+    }
     if (rest.size() < 8u) {
       return std::nullopt;
     }
     rest = rest.subspan(6u);
     const auto ciphers = static_cast<std::size_t>(rest[0] | (rest[1] << 8u)) * kSuiteSize;
+    if (rest.size() == 2u + ciphers) {
+      return Security::Other;
+    }
     if (rest.size() < 2u + ciphers + 2u) {
       return std::nullopt;
     }
@@ -50,8 +57,8 @@ namespace wifi {
     for (auto way = std::size_t{0u}; way < ways; ++way) {
       const auto suite = rest.subspan(way * kSuiteSize, kSuiteSize);
       if (std::ranges::equal(suite.first(3u), kOwner)) {
-        wpa2 = wpa2 || suite[3] == 2u || suite[3] == 6u;  // a shared key, with SHA-1 or SHA-256
-        wpa3 = wpa3 || suite[3] == 8u;                    // SAE
+        wpa2 = wpa2 || suite[3] == 2u;  // a shared key. There is one with SHA-256 too (6), which radios may not know
+        wpa3 = wpa3 || suite[3] == 8u;  // SAE
       }
     }
     if (wpa2) {
