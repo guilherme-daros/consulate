@@ -343,6 +343,9 @@ extern "C" unsigned int consulate_lwip_rand(void) {
 }
 
 TEST_F(NetTest, AsksForNothingUntilJoined) {
+  const auto served = Net::serve(kLink, "pico");
+  ASSERT_FALSE(served);
+  EXPECT_EQ(served.error(), NetError::Busy);  // it has been started the other way
   run(5000u, true);
   EXPECT_TRUE(g_sent.empty());
   EXPECT_FALSE(Net::config());

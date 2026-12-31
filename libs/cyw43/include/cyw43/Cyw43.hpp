@@ -58,7 +58,8 @@ struct Cyw43 {
   static void wait(std::uint32_t max_us) noexcept;
 
   // Turns the radio on as a station. Takes a quarter of a second the first time, and then does nothing: the country
-  // stays the one given first, until stop(). The chip does not say if it knows the country.
+  // stays the one given first, here or to start_access_point(), until nothing uses the radio any more. The chip does
+  // not say if it knows the country.
   [[nodiscard]] static std::expected<void, wifi::Error> enable_station(wifi::Country country = {}) noexcept;
   // On after enable_station(): the radio sleeps between the access point's beacons when little happens, so what others
   // send arrives later. Off suits a server, for more current.
@@ -77,10 +78,10 @@ struct Cyw43 {
   static void leave() noexcept;
   [[nodiscard]] static wifi::JoinStatus join_status() noexcept;
 
-  // Makes a network of its own, open if `password` is empty and otherwise WPA2, on a channel from 1 to 11. Neither text
-  // is kept. While it runs this is refused as Busy. It may run next to a joined network, on whose channel it is then,
-  // but net::Net serves only one of the two. The country is that of the first of this and enable_station(). A failure
-  // that the chip does not report otherwise is NoResponse.
+  // Makes a network of its own, on a channel from 1 to 11: open if `password` is empty, and otherwise for devices with
+  // WPA2, or WPA with AES. Neither text is kept. While it runs this is refused as Busy, and it is NoResponse if the
+  // chip does not say afterwards that the network is up and protected as asked. net::Net serves either this network or
+  // a joined one. That the chip can do both at once has not been tried.
   static constexpr std::uint8_t kLastChannel = 11u;
   [[nodiscard]] static std::expected<void, wifi::Error> start_access_point(std::string_view ssid,
                                                                            std::string_view password,

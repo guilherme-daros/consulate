@@ -79,12 +79,13 @@ enum class NetError : std::uint8_t {
 }
 
 struct Net {
-  // Once the interface runs; does nothing after it has worked. `hostname` is what the network's router shows. It must
-  // end in a zero, and both must outlive the program.
+  // Once the interface runs; does nothing after it has worked, and Busy after serve() has. `hostname` is what the
+  // network's router shows. It must end in a zero, and both must outlive the program.
   [[nodiscard]] static std::expected<void, NetError> start(const Link& link, const char* hostname) noexcept;
 
   // In place of start(), for a network of the board's own, such as a radio's access point: the board has `address`,
-  // with the netmask 255.255.255.0, for as long as the link is up. The others get theirs from net/DhcpServer.hpp.
+  // with the netmask 255.255.255.0, for as long as the link is up. The others get theirs from net/DhcpServer.hpp. Does
+  // nothing after it has worked, and Busy after start() has. InvalidArg if no device can have that address.
   [[nodiscard]] static std::expected<void, NetError> serve(const Link& link, const char* hostname,
                                                            Ipv4Address address = {{192u, 168u, 4u, 1u}}) noexcept;
 

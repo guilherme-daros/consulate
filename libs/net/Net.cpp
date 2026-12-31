@@ -128,7 +128,7 @@ std::expected<void, NetError> set_up(const Link& link, const char* hostname) noe
 
 std::expected<void, NetError> Net::start(const Link& link, const char* hostname) noexcept {
   if (g_link != nullptr) {
-    return {};
+    return g_serves ? std::expected<void, NetError>{std::unexpected(NetError::Busy)} : std::expected<void, NetError>{};
   }
   if (const auto ready = set_up(link, hostname); !ready) {
     return ready;
@@ -139,8 +139,11 @@ std::expected<void, NetError> Net::start(const Link& link, const char* hostname)
 }
 
 std::expected<void, NetError> Net::serve(const Link& link, const char* hostname, Ipv4Address address) noexcept {
+  if (address.octets[0] == 0u || address.octets[3] == 0u || address.octets[3] == 255u) {
+    return std::unexpected(NetError::InvalidArg);
+  }
   if (g_link != nullptr) {
-    return {};
+    return g_serves ? std::expected<void, NetError>{} : std::expected<void, NetError>{std::unexpected(NetError::Busy)};
   }
   if (const auto ready = set_up(link, hostname); !ready) {
     return ready;
