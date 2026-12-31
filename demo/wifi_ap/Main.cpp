@@ -1,6 +1,7 @@
 // A Wi-Fi network of the board's own, on a Pico W (scripts/build --baremetal --board pico_w): it gives addresses to the
 // phones and computers that join, and serves them a page that switches the LED. No router is needed, and none is there:
-// the network leads nowhere else.
+// the network leads nowhere else. A phone may ask whether to stay on it, or load the page over its mobile data until
+// told to.
 //   [s] says the network's name and password, and who is there
 //
 // The console is USB and UART0 (GP0 TX, GP1 RX, 115200 8N1), both at once. The password is a new one at every start. It
@@ -9,9 +10,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <string_view>
 
-#include "../ota_wifi/TwoConsoles.hpp"
+#include "../common/TwoConsoles.hpp"
 #include "../wifi_station/LedPage.hpp"
 #include "consulate/io/Commands.hpp"
 #include "consulate/io/EdgeDetector.hpp"
@@ -140,7 +142,7 @@ int main() {
         io::println("The LED is {}", lit ? "on" : "off");
       }
       if (const auto active = dhcp.active(now); active != known) {
-        io::println("{} devices have an address", active);
+        io::println("Devices with an address: {}", active);
         known = active;
       }
     }

@@ -20,10 +20,10 @@
 #include <optional>
 #include <string_view>
 
+#include "../common/TwoConsoles.hpp"
 #include "BootPublicKey.hpp"  // generated from CONSULATE_BOOT_PUBLIC_KEY by CMake
 #include "OtaServer.hpp"
 #include "SavedNetwork.hpp"
-#include "TwoConsoles.hpp"
 #include "consulate/io/Commands.hpp"
 #include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"

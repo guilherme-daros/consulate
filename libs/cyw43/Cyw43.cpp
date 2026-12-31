@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -180,6 +181,11 @@ void __real_cyw43_cb_process_async_event(void* cb_data, const cyw43_async_event_
 
 void __wrap_cyw43_cb_process_async_event(void* cb_data, const cyw43_async_event_t* event) {
   g_poll_wanted = true;  // it may come during a request, after the loop has looked at what this changes
+  // The driver takes those of the access point for the joined network's: a phone that leaves would end that. All it
+  // needs of them is whether there is a link.
+  if (event->interface == CYW43_ITF_AP && event->event_type != CYW43_EV_LINK) {
+    return;
+  }
   if (event->event_type == CYW43_EV_AUTH) {
     g_no_answer = event->status == CYW43_STATUS_NO_ACK || event->status == CYW43_STATUS_TIMEOUT;
   }
@@ -205,7 +211,7 @@ void cyw43_cb_tcpip_set_link_down(cyw43_t*, int itf) {
 
 void cyw43_cb_process_ethernet(void*, int itf, std::size_t len, const std::uint8_t* buf) {
   g_poll_wanted = true;  // the same
-  const auto receiver = itf == CYW43_ITF_AP ? g_access_point_receiver : g_receiver;
+  const auto receiver = itf == CYW43_ITF_AP ? g_access_point_receiver : itf == CYW43_ITF_STA ? g_receiver : nullptr;
   if (receiver != nullptr) {
     receiver({buf, len});
   }
@@ -392,10 +398,27 @@ std::expected<void, wifi::Error> send(int itf, std::span<const std::uint8_t> fra
   return {};
 }
 
-// What the chip says. The driver reports no failure to start the access point.
-bool access_point_is_up() noexcept {
-  auto name = std::array<std::uint8_t, 8>{'b', 's', 's', 0u, CYW43_ITF_AP, 0u, 0u, 0u};
-  return cyw43_ioctl(&cyw43_state, CYW43_IOCTL_GET_VAR, name.size(), name.data(), CYW43_ITF_STA) == 0 && name[0] == 1u;
+// One of the chip's settings for the access point: the driver has no function for them, and reports no failure to set
+// one.
+std::optional<std::uint32_t> access_point_setting(std::string_view name) noexcept {
+  auto buffer = std::array<std::uint8_t, 32>{};
+  std::ranges::copy(name, buffer.begin());
+  buffer[name.size() + 1u] = CYW43_ITF_AP;  // behind the name and its zero, in four bytes
+  if (cyw43_ioctl(&cyw43_state, CYW43_IOCTL_GET_VAR, name.size() + 5u, buffer.data(), CYW43_ITF_STA) != 0) {
+    return std::nullopt;
+  }
+  auto value = std::uint32_t{0u};
+  std::memcpy(&value, buffer.data(), sizeof(value));
+  return value;
+}
+
+// The driver leaves this as it was when it makes an open network after a protected one.
+void forget_access_point_protection() noexcept {
+  constexpr auto kName = std::string_view{"bsscfg:wpa_auth"};
+  auto buffer = std::array<std::uint8_t, kName.size() + 1u + 8u>{};
+  std::ranges::copy(kName, buffer.begin());
+  buffer[kName.size() + 1u] = CYW43_ITF_AP;
+  static_cast<void>(cyw43_ioctl(&cyw43_state, CYW43_IOCTL_SET_VAR, buffer.size(), buffer.data(), CYW43_ITF_STA));
 }
 
 }  // namespace
@@ -429,7 +452,13 @@ std::expected<void, wifi::Error> Cyw43::start_access_point(std::string_view ssid
   if (!access_point_runs()) {
     return std::unexpected(wifi::Error::NoResponse);
   }
-  if (!access_point_is_up()) {
+  // The first says how frames are encrypted, the second how a device proves that it knows the password.
+  const auto as_asked = std::ranges::all_of(std::array<std::string_view, 2>{"bsscfg:wsec", "bsscfg:wpa_auth"},
+                                            [&](std::string_view name) {
+                                              const auto value = access_point_setting(name);
+                                              return value && (*value == 0u) == password.empty();
+                                            });
+  if (access_point_setting("bss") != 1u || !as_asked) {
     stop_access_point();
     return std::unexpected(wifi::Error::NoResponse);
   }
@@ -439,6 +468,7 @@ std::expected<void, wifi::Error> Cyw43::start_access_point(std::string_view ssid
 void Cyw43::stop_access_point() noexcept {
   if (access_point_runs()) {
     cyw43_wifi_set_up(&cyw43_state, CYW43_ITF_AP, false, 0u);
+    forget_access_point_protection();
   }
 }
 
@@ -448,16 +478,17 @@ std::expected<std::size_t, wifi::Error> Cyw43::access_point_clients() noexcept {
   if (!access_point_runs()) {
     return std::unexpected(wifi::Error::NotStarted);
   }
-  constexpr auto kMost = std::size_t{8u};
-  auto addresses = std::array<std::uint8_t, 6u * kMost>{};
-  auto count = static_cast<int>(kMost);
-  cyw43_wifi_ap_get_stas(&cyw43_state, &count, addresses.data());
-  // It reports no failure, but leaves both as they are then.
-  if (count == static_cast<int>(kMost) &&
-      std::ranges::all_of(addresses, [](std::uint8_t byte) { return byte == 0u; })) {
-    return std::unexpected(wifi::Error::Timeout);
+  // Not by the driver's function, which asks for the most that can join first, and reports a failure as nobody.
+  constexpr auto kGetDevices = std::uint32_t{159u << 1u};  // WLC_GET_ASSOCLIST
+  constexpr auto kMost = std::uint32_t{8u};
+  auto buffer = std::array<std::uint8_t, 4u + 6u * kMost>{kMost};
+  if (const auto result = cyw43_ioctl(&cyw43_state, kGetDevices, buffer.size(), buffer.data(), CYW43_ITF_AP);
+      result != 0) {
+    return std::unexpected(to_error(result));
   }
-  return static_cast<std::size_t>(count);
+  auto count = std::uint32_t{0u};
+  std::memcpy(&count, buffer.data(), sizeof(count));
+  return std::min(count, kMost);
 }
 
 std::array<std::uint8_t, 6> Cyw43::mac_address() noexcept {
