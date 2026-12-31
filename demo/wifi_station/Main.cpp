@@ -52,6 +52,8 @@ struct Serial {
   static void write_all(std::string_view text) noexcept { uart().puts(text); }
   static void poll() noexcept {}
   [[nodiscard]] static bool connected() noexcept { return true; }
+  // At least so many.
+  [[nodiscard]] static std::uint32_t available() noexcept { return uart().is_readable() ? 1u : 0u; }
   [[nodiscard]] static std::optional<std::uint8_t> read_byte() noexcept {
     if (!uart().is_readable()) {
       return std::nullopt;
@@ -550,7 +552,9 @@ int main() {
       shown_state = station.state();
     }
     const auto before = timer.now_us();
-    cyw43::Cyw43::wait(1000u);
+    if (usb.available() == 0u) {  // one character is read each time
+      cyw43::Cyw43::wait(1000u);
+    }
     slept_us += timer.now_us() - before;
   }
 }

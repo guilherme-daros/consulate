@@ -391,7 +391,7 @@ int main() {
     if (auto& uart = Console::uart(); uart.is_readable()) {
       take(Source::Uart, uart.read_frame_blocking().data);
     }
-    if (!Console::uart().is_readable()) {  // it holds 32 characters, and one is read each time
+    if (!Console::uart().is_readable() && usb.available() == 0u) {  // one character is read each time
       cyw43::Cyw43::wait(1000u);
     }
   }

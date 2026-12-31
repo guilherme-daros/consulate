@@ -43,21 +43,27 @@ class OtaServer {
       was_busy_ = false;
       heard_us_ = now_us;
     }
+    // All that is there, as the main loop sleeps after this: a frame of the image is longer than the buffer.
     auto bytes = std::array<std::byte, 512>{};
-    const auto arrived = std::span{bytes}.first(receiver_.installed() ? 0u : socket_.read(bytes));
-    for (auto i = std::size_t{0u}; i < arrived.size(); ++i) {
-      const auto reply = receiver_.feed(std::to_integer<std::uint8_t>(arrived[i]));
-      if (!reply) {
-        continue;
+    while (!receiver_.installed() && !was_busy_) {
+      const auto arrived = std::span{bytes}.first(socket_.read(bytes));
+      if (arrived.empty()) {
+        break;
       }
-      if (i + 1u != arrived.size()) {
-        drop();
-        return;
+      for (auto i = std::size_t{0u}; i < arrived.size(); ++i) {
+        const auto reply = receiver_.feed(std::to_integer<std::uint8_t>(arrived[i]));
+        if (!reply) {
+          continue;
+        }
+        if (i + 1u != arrived.size()) {
+          drop();
+          return;
+        }
+        const auto data = std::array{static_cast<std::byte>(*reply)};
+        socket_.write(data);
+        socket_.flush();
+        was_busy_ = true;
       }
-      const auto data = std::array{static_cast<std::byte>(*reply)};
-      socket_.write(data);
-      socket_.flush();
-      was_busy_ = true;
     }
     if (socket_.finished()) {
       socket_.close();

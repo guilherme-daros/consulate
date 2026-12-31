@@ -186,3 +186,22 @@ TEST(Rp2040GspiTest, DataLineSelectsTheModeAtPowerUpAndIsTheInterruptLater) {
   mmio::simulate_hw_state(board.sio.gpio_in, 1u << 24u);
   EXPECT_TRUE(board.bus.irq_line());
 }
+
+TEST(Rp2040GspiTest, SleepsUntilTheDataLineIsHigh) {
+  auto board = Board{};
+  auto timer_regs = rp2040::regs::svd::Timer<SimOps>{};
+  auto nvic_regs = rp2040::regs::svd::Nvic<SimOps>{};
+  auto timer = rp2040::hal::Timer<SimOps>{timer_regs};
+  auto alarm = rp2040::hal::TimerAlarm<3, SimOps>{timer};
+  const auto nvic = rp2040::hal::Nvic<SimOps>{nvic_regs};
+  auto sleeps = 0;
+  const auto wfi = [&] {
+    ++sleeps;
+    EXPECT_EQ(board.io.proc0_irq_ctrl.inte[3].read(), 0x2u);  // GP24, the data line
+  };
+  board.bus.wait_irq(alarm, nvic, 500u, wfi);
+  EXPECT_EQ(sleeps, 1);
+  mmio::simulate_hw_state(board.sio.gpio_in, 1u << 24u);
+  board.bus.wait_irq(alarm, nvic, 500u, wfi);
+  EXPECT_EQ(sleeps, 1);
+}
