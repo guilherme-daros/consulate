@@ -14,6 +14,7 @@
 #include "rp2040/hal/Gspi.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
+#include "rp2040/hal/TimerAlarm.hpp"
 #include "rp2040/regs/types/Resets.hpp"
 
 extern "C" {
@@ -184,6 +185,12 @@ void cyw43_hal_pin_config(cyw43_hal_pin_obj_t pin, std::uint32_t, std::uint32_t,
 int cyw43_hal_pin_read(cyw43_hal_pin_obj_t) { return port().bus.irq_line() ? 1 : 0; }
 void cyw43_hal_pin_low(cyw43_hal_pin_obj_t) { port().power.set_low(); }
 void cyw43_hal_pin_high(cyw43_hal_pin_obj_t) { port().power.set_high(); }
+
+void cyw43_hal_wait_host_wake(std::uint32_t max_us) {
+  auto timer = rp2040::hal::Timer{};
+  auto alarm = rp2040::hal::TimerAlarm<Wiring::kAlarm>{timer};
+  port().bus.wait_irq(alarm, max_us);
+}
 
 std::uint32_t cyw43_hal_ticks_us(void) { return rp2040::hal::Timer{}.now_us_32(); }
 std::uint32_t cyw43_hal_ticks_ms(void) { return static_cast<std::uint32_t>(rp2040::hal::Timer{}.now_us() / 1000u); }

@@ -31,7 +31,8 @@ static_assert(CYW43_NUM_GPIOS == cyw43::Cyw43::kGpioCount);
 
 bool g_started = false;
 bool g_joined = false;
-bool g_no_answer = false;  // to the last join
+bool g_no_answer = false;    // to the last join
+bool g_poll_wanted = false;  // by the driver, for work that no report of the chip will bring
 std::uint32_t g_scan_started_us = 0u;
 cyw43::Cyw43::FrameReceiver g_receiver = nullptr;
 
@@ -150,8 +151,8 @@ void cyw43_bluetooth_hci_process(void) {}
 
 void cyw43_hal_get_mac(int, std::uint8_t buf[6]) { std::memcpy(buf, cyw43_state.mac, 6u); }
 
-// Nothing runs in the background: the work waits for Cyw43::poll().
-void cyw43_schedule_internal_poll_dispatch(void (*)(void)) {}
+// Nothing runs in the background: the work waits for Cyw43::poll(), and Cyw43::wait() does not make it wait longer.
+void cyw43_schedule_internal_poll_dispatch(void (*)(void)) { g_poll_wanted = true; }
 
 // --- The driver's events on their way to it (--wrap, see README.md), as it does not keep them ---
 
@@ -248,7 +249,14 @@ std::expected<bool, wifi::Error> Cyw43::read_gpio(unsigned gpio) noexcept {
 
 void Cyw43::poll() noexcept {
   if (g_started && cyw43_poll != nullptr) {
+    g_poll_wanted = false;
     cyw43_poll();
+  }
+}
+
+void Cyw43::wait(std::uint32_t max_us) noexcept {
+  if (g_started && !g_poll_wanted) {
+    cyw43_hal_wait_host_wake(max_us);
   }
 }
 
