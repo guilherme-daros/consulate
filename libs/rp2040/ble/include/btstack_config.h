@@ -7,7 +7,7 @@
 #define ENABLE_LE_PERIPHERAL
 #define HAVE_EMBEDDED_TIME_MS
 
-// An LE data packet with its 4 bytes of L2CAP header: the longest that Bluetooth::send() takes is 4 more than this.
+// An LE data packet, L2CAP header included. With its 4 bytes of ACL header it must fit Bluetooth::send() (checked).
 #define HCI_ACL_PAYLOAD_SIZE 251
 #define HCI_ACL_CHUNK_SIZE_ALIGNMENT 4
 
