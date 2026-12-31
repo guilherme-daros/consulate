@@ -182,6 +182,36 @@ TEST(Rp2040ClocksTest, MeasuringADeadClockCanGiveUp) {
   EXPECT_EQ(hw.clocks.fc0.src.read<SimClocksRegs::FreqCounter::Src::Value>(), rp2040::hal::Fc0Src::ClkRef);
 }
 
+// --- Rescue ---
+
+TEST(Rp2040ClocksTest, ARescuedClockIsPutOnTheCrystalByChoiceAndTheRescueStaysOn) {
+  using Ctrl = SimClocksRegs::Resus::Ctrl;
+  MockClockTree hw;
+  auto clk = hw.hal();
+  clk.init_default_125mhz([&] { hw.step_hardware(); });
+  clk.enable_rescue(20u);
+  EXPECT_EQ(hw.clocks.inte.read(), 1u);
+  EXPECT_EQ(hw.clocks.resus.ctrl.read(), 0x114u);  // enabled, 20 cycles
+
+  EXPECT_FALSE(clk.recover_from_rescue());
+  const auto sys_src = [&] {
+    return hw.clocks.slice(rp2040::regs::ClockId::Sys).ctrl.read<SimClocksRegs::ClockSlice::Ctrl::Src>();
+  };
+  EXPECT_EQ(sys_src(), 1u);  // still the PLL
+
+  clk.force_rescue();
+  EXPECT_TRUE(hw.clocks.resus.ctrl.read<Ctrl::Frce>());
+  mmio::simulate_hw_state(hw.clocks.resus.status, 1u);
+  mmio::simulate_hw_state(hw.clocks.slice(rp2040::regs::ClockId::Sys).selected, 1u);  // what the rescue does
+  EXPECT_TRUE(clk.recover_from_rescue());
+  EXPECT_EQ(sys_src(), 0u);
+  EXPECT_EQ(hw.clocks.resus.ctrl.read(), 0x114u);  // neither forced nor being cleared any more
+
+  clk.disable_rescue();
+  EXPECT_EQ(hw.clocks.resus.ctrl.read(), 0u);
+  EXPECT_EQ(hw.clocks.inte.read(), 0u);
+}
+
 // --- Low power ---
 
 namespace {

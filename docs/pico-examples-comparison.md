@@ -38,8 +38,8 @@ This document tracks how `consulate`'s standalone bare-metal C++23 RP2040 librar
 | `dma` | `hal::DmaChannel<0..11>` (DREQ, chaining, both IRQ lines, address rings, auto-abort), `hal::DmaSniffer`, `demo/dma` (`channel_irq`, `control_blocks`, `sniff_crc`) | DMA pacing timers |
 | `pio` | `hal::PioBlock` (with jump relocation), `hal::PioStateMachine`, `scripts/pioasm` + `cmake/pioasm.cmake`, I2S (`hal::I2s`), `demo/pio_blink`, `demo/ws2812` | the other examples (`uart_tx`, `uart_rx`, `quadrature_encoder`, `logic_analyser`, `spi`, `i2c`) |
 | `adc` | Single-shot reads, temp sensor, FIFO, free-running capture by DMA with round robin (`demo/adc_dma`) | `microphone_adc` as its own example |
-| `clocks` | Full 125 MHz bring-up, `PLL_SYS`/`PLL_USB`, `CLK_PERI`/`USB`/`ADC`/`RTC`, `FC0`, `CLK_GPOUT0..3` on pins (`hal::ClockOutput<Pin>`, `demo/counters`) | `CLK_SYS_RESUS` handler (`hello_resus`) |
-| `flash` | Bootrom `erase`/`program` + `boot2` Quad XIP re-entry, cache counters, flush and invalidate (`hal::XipCache`, `demo/counters`) | `xip_stream`, `ssi_dma` |
+| `clocks` | Full 125 MHz bring-up, `PLL_SYS`/`PLL_USB`, `CLK_PERI`/`USB`/`ADC`/`RTC`, `FC0`, `CLK_GPOUT0..3` on pins (`hal::ClockOutput<Pin>`, `demo/counters`), recovery from a stopped `clk_sys` (`Clocks::enable_rescue`, `demo/clock_rescue`) | None |
+| `flash` | Bootrom `erase`/`program` + `boot2` Quad XIP re-entry, cache counters, flush and invalidate (`hal::XipCache`, `demo/counters`), DMA copies in the background and at full speed (`hal::FlashStream`, `hal::read_flash_bulk`, `demo/flash_dma`) | None |
 | `usb` | Full-Speed USB Device (CDC, HID, MSC, MIDI, Composite) + Full/Low-Speed USB Host (HID + Hub) | Optional CDC/MSC Host class wrappers, Dual PIO-USB (`usb/dual`) |
 | `multicore` | Core launch, FIFO mailbox, IRQs, spinlocks, `hal::CoreLockout` (pauses Core 1 for flash writes), `hal::CoreRunner` (the runner queue), `demo/core1_worker` (verified on a Pico W) | None |
 | `spi` / `i2c` | Master + Slave modes, `I2cSlaveMemEngine`, `Bme280`, `Ina219`, `Mpu6050`, `Ssd1306`, `Max7219`, `Lcd1602` | Optional extra sensor/display drivers (`lis3dh`, `st7789`) |
