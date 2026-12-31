@@ -116,3 +116,26 @@ TEST_F(Rp2040BlePairingTest, RefusesAPeerThatCannotTakeThePasskey) {
   ASSERT_EQ(response.size(), 1u);
   EXPECT_EQ(response[0][0], kPairingFailed);
 }
+
+// BTstack would work the key out from what is sent here, with no pairing before it. Its bit 4 says "authenticated".
+TEST_F(Rp2040BlePairingTest, GivesNoKeyToAStrangerWhoAsksAsAfterLegacyPairing) {
+  g_commands.clear();
+  ask_for_key(0x1234u, {0x1fu, 0u, 0u, 0u, 0u, 0u, 0u, 0u});
+  run();
+  EXPECT_EQ(command(0x201au), nullptr);  // no key
+  EXPECT_NE(command(0x201bu), nullptr);  // refused
+}
+
+// The root keys that BTstack has when nobody gives it others are 30..3f and 90..9f.
+TEST_F(Rp2040BlePairingTest, MakesKeysOfItsOwnAtEachStart) {
+  auto defaults = 0;
+  for (const auto& [opcode, parameters] : g_all_commands) {
+    if (opcode == 0x2017u && parameters.size() >= 16u) {  // LE Encrypt: the key, last byte first
+      defaults += (parameters[0] == 0x9fu && parameters[15] == 0x90u) ? 1 : 0;
+      defaults += (parameters[0] == 0x3fu && parameters[15] == 0x30u) ? 1 : 0;
+    }
+  }
+  EXPECT_NE(std::ranges::find(g_all_commands, 0x2017u, [](const auto& entry) { return entry.first; }),
+            g_all_commands.end());
+  EXPECT_EQ(defaults, 0);
+}

@@ -33,6 +33,7 @@ constexpr auto kHandle = std::uint16_t{0x0040u};
 std::uint32_t g_now_ms = 1000u;
 std::deque<std::pair<HciPacket, Bytes>> g_to_host;
 std::vector<std::pair<std::uint16_t, Bytes>> g_commands;
+std::vector<std::pair<std::uint16_t, Bytes>> g_all_commands;  // never cleared by a test
 std::vector<Bytes> g_att_sent;
 std::vector<Bytes> g_written;
 bool g_silent = false;  // the controller answers nothing
@@ -81,6 +82,13 @@ Bytes answer(std::uint16_t opcode) {
 void connect() {
   event(0x3eu, {0x01u, 0u, 0x40u, 0x00u, 0x01u, 0x00u, 1u, 2u, 3u, 4u, 5u, 6u, 0x18u, 0u, 0u, 0u, 0x48u, 0u, 0u});
 }
+// The request for a key that a central sends to encrypt, with the diversifier and the number of legacy pairing.
+[[maybe_unused]] void ask_for_key(std::uint16_t ediv, const Bytes& rand) {
+  auto parameters = Bytes{0x05u, 0x40u, 0x00u};
+  append(parameters, rand);
+  append(parameters, le16(ediv));
+  event(0x3eu, parameters);
+}
 void disconnect() { event(0x05u, {0u, 0x40u, 0x00u, 0x13u}); }
 
 // A request from the phone, on L2CAP channel 4 (ATT) or 6 (pairing).
@@ -103,6 +111,7 @@ std::expected<void, Cyw43Error> Bluetooth::send(HciPacket type, std::span<const 
   if (type == HciPacket::Command) {
     const auto opcode = static_cast<std::uint16_t>(packet[0] | (packet[1] << 8u));
     g_commands.emplace_back(opcode, Bytes{packet.begin() + 3, packet.end()});
+    g_all_commands.push_back(g_commands.back());
     if (opcode != 0x0c35u && !g_silent) {  // "completed packets" has no answer
       auto parameters = Bytes{1u};
       append(parameters, le16(opcode));
@@ -155,6 +164,11 @@ std::uint16_t handle_of(std::uint16_t uuid) {
   const auto response = ask(pdu);
   return response.size() >= 4u && response[0] == 0x09u ? static_cast<std::uint16_t>(response[2] | (response[3] << 8u))
                                                        : std::uint16_t{0u};
+}
+
+const Bytes* command(std::uint16_t opcode) {
+  const auto found = std::ranges::find(g_commands, opcode, [](const auto& entry) { return entry.first; });
+  return found == g_commands.end() ? nullptr : &found->second;
 }
 
 }  // namespace

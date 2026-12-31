@@ -12,11 +12,13 @@ extern "C" {
 #include "ble/att_db.h"
 #include "ble/att_db_util.h"
 #include "ble/att_server.h"
+#include "ble/le_device_db.h"
 #include "ble/sm.h"
 #include "bluetooth_gatt.h"
 #include "btstack_event.h"
 #include "btstack_memory.h"
 #include "btstack_run_loop_base.h"
+#include "btstack_tlv.h"
 #include "gap.h"
 #include "hci.h"
 #include "l2cap.h"
@@ -47,6 +49,7 @@ Peripheral::State g_state = Peripheral::State::Off;
 bool g_initialised = false;
 bool g_started = false;
 bool g_has_service = false;
+bool g_has_secure = false;
 Peripheral::Pairing g_pairing = Peripheral::Pairing::Refused;
 std::optional<std::uint32_t> g_passkey;
 btstack_packet_callback_registration_t g_sm_events{};
@@ -168,6 +171,49 @@ const btstack_chipset_t kChipset = {
     .set_baudrate_command = nullptr,
     .set_bd_addr_command = set_address_command,
 };
+
+// --- Keys and bonds ---
+
+// BTstack derives keys of its own from two root keys, ER and IR. It makes random ones at each start if it has a store
+// to ask for them; without one it uses constants that anyone can read in its source, from which a stranger can work out
+// a key that encrypts a link without pairing. This store keeps nothing: the bonds do not outlast a reset either.
+int no_tag(void*, std::uint32_t, std::uint8_t*, std::uint32_t) { return 0; }
+int keep_nothing(void*, std::uint32_t, const std::uint8_t*, std::uint32_t) { return 0; }
+void delete_nothing(void*, std::uint32_t) {}
+const btstack_tlv_t kNoStore = {.get_tag = no_tag, .store_tag = keep_nothing, .delete_tag = delete_nothing};
+
+std::array<std::uint32_t, MAX_NR_LE_DEVICE_DB_ENTRIES> g_bonded_at{};  // the order in which the bonds were made
+std::uint32_t g_bonds_made = 0u;
+
+// After a pairing: at most one bond for an address, and a place free for the next one, as BTstack drops it otherwise.
+void tidy_bonds(hci_con_handle_t connection) noexcept {
+  const auto latest = sm_le_device_index(connection);
+  if (latest < 0) {
+    return;
+  }
+  auto type = int{};
+  bd_addr_t address;
+  le_device_db_info(latest, &type, address, nullptr);
+  g_bonded_at[static_cast<std::size_t>(latest)] = ++g_bonds_made;
+
+  auto oldest = -1;
+  for (auto i = 0; i < le_device_db_max_count(); ++i) {
+    auto other_type = int{};
+    bd_addr_t other;
+    le_device_db_info(i, &other_type, other, nullptr);
+    if (i == latest || other_type == BD_ADDR_TYPE_UNKNOWN) {
+      continue;
+    }
+    if (other_type == type && std::ranges::equal(other, address)) {
+      le_device_db_remove(i);
+    } else if (oldest < 0 || g_bonded_at[static_cast<std::size_t>(i)] < g_bonded_at[static_cast<std::size_t>(oldest)]) {
+      oldest = i;
+    }
+  }
+  if (le_device_db_count() == le_device_db_max_count() && oldest >= 0) {
+    le_device_db_remove(oldest);
+  }
+}
 
 // --- GATT ---
 
@@ -293,6 +339,9 @@ void on_event(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint1
       break;
     case SM_EVENT_PAIRING_COMPLETE:
       g_passkey.reset();
+      if (sm_event_pairing_complete_get_status(packet) == ERROR_CODE_SUCCESS) {
+        tidy_bonds(sm_event_pairing_complete_get_handle(packet));
+      }
       break;
     default:
       break;
@@ -323,6 +372,9 @@ std::expected<void, wifi::Cyw43Error> Peripheral::init(std::string_view name) no
   // No pairing until allow_pairing(): a request is refused at once.
   sm_set_accepted_stk_generation_methods(0u);
   sm_set_secure_connections_only_mode(true);
+  // Only a key from the bond table is answered with, not one rebuilt from what the other side sends.
+  sm_allow_ltk_reconstruction_without_le_device_db_entry(0);
+  btstack_tlv_set_instance(&kNoStore, nullptr);
 
   att_db_util_init();
   static_cast<void>(att_db_util_add_service_uuid16(ORG_BLUETOOTH_SERVICE_GENERIC_ACCESS));
@@ -339,7 +391,7 @@ std::expected<void, wifi::Cyw43Error> Peripheral::init(std::string_view name) no
 }
 
 bool Peripheral::allow_pairing(Pairing pairing) noexcept {
-  if (!g_initialised || g_started) {
+  if (!g_initialised || g_started || g_has_secure) {
     return false;
   }
   g_pairing = pairing;
@@ -389,8 +441,9 @@ std::optional<Peripheral::Characteristic> Peripheral::add_characteristic(std::ui
   }
   auto security = std::uint8_t{ATT_SECURITY_NONE};
   if (access.secure) {
-    security = g_pairing == Pairing::Passkey ? ATT_SECURITY_AUTHENTICATED : ATT_SECURITY_ENCRYPTED;
+    security = g_pairing == Pairing::Passkey ? ATT_SECURITY_AUTHENTICATED_SC : ATT_SECURITY_ENCRYPTED;
   }
+  g_has_secure = g_has_secure || access.secure;
   auto& slot = g_values[g_count];
   std::ranges::copy(value, slot.bytes.begin());
   slot.length = static_cast<std::uint16_t>(value.size());
