@@ -36,6 +36,7 @@ constexpr auto kDns = std::array<std::uint8_t, 4>{9, 9, 9, 9};
 std::uint32_t g_now_ms = 1000u;
 bool g_radio_on = false;
 bool g_up = false;
+int g_link_polls = 0;
 rp2040::net::Link::Receiver g_receiver = nullptr;
 std::vector<Bytes> g_sent;
 
@@ -48,7 +49,7 @@ constexpr auto kLink = rp2040::net::Link{
           return true;
         },
     .set_receiver = [](rp2040::net::Link::Receiver receiver) noexcept { g_receiver = receiver; },
-    .poll = []() noexcept {},
+    .poll = []() noexcept { ++g_link_polls; },
 };
 
 void put(Bytes& out, std::initializer_list<int> bytes) {
@@ -310,6 +311,7 @@ class Rp2040NetTest : public testing::Test {
     if (!g_radio_on) {  // once, as lwIP cannot be stopped
       EXPECT_EQ(Net::start(kLink, "consulate").error(), NetError::NoInterface);
       Net::poll();  // does nothing yet
+      EXPECT_EQ(g_link_polls, 0);
       g_radio_on = true;
     }
     ASSERT_TRUE(Net::start(kLink, "consulate"));
@@ -593,6 +595,12 @@ TEST_F(Rp2040NetTest, UdpSendsAndReceives) {
   EXPECT_TRUE(socket.receive(buffer));
   EXPECT_TRUE(socket.receive(buffer));
   EXPECT_FALSE(socket.receive(buffer));
+}
+
+TEST_F(Rp2040NetTest, PollsTheLink) {
+  g_link_polls = 0;
+  Net::poll();
+  EXPECT_EQ(g_link_polls, 1);
 }
 
 TEST_F(Rp2040NetTest, LooksNamesUp) {

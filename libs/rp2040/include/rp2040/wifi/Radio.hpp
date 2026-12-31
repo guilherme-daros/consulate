@@ -36,7 +36,6 @@ enum class Error : std::uint8_t {
 }
 
 // Two capital letters (ISO 3166-1): which channels may be used, and how. XX is what is allowed everywhere.
-// The chip does not say if it knows a code.
 struct Country {
   char first = 'X';
   char second = 'X';

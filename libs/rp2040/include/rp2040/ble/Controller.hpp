@@ -22,7 +22,7 @@ enum class HciPacket : std::uint8_t {
 };
 
 enum class HciError : std::uint8_t {
-  Busy,     // earlier packets have not been taken yet: try again
+  Busy,     // no room for the packet, even after the wait that send() makes
   TooLong,  // for the controller to take, or for the buffer it should go to; the packet is lost
   Failed,   // the controller does not run, or cannot be reached
 };
@@ -35,6 +35,8 @@ struct HciReceived {
 // All of it is called from the main loop only, and calls nothing back.
 struct Controller {
   Address (*address)() noexcept;  // the public address it is to have
+  // Peripheral and Central call it again at once when it is Busy, a thousand times and without poll(), and then fail
+  // for good. So where another task makes the room, this waits for it: some milliseconds each time, not for ever.
   std::expected<void, HciError> (*send)(HciPacket type, std::span<const std::uint8_t> packet) noexcept;
   std::expected<HciReceived, HciError> (*receive)(std::span<std::uint8_t> buffer) noexcept;
   void (*poll)() noexcept;

@@ -37,6 +37,7 @@ std::vector<std::pair<std::uint16_t, Bytes>> g_commands;
 std::vector<std::pair<std::uint16_t, Bytes>> g_all_commands;  // never cleared by a test
 std::vector<Bytes> g_att_sent;
 std::vector<Bytes> g_written;
+int g_controller_polls = 0;
 bool g_silent = false;                              // the controller answers nothing
 void (*g_poll)(std::uint32_t) = &Peripheral::poll;  // of the role under test
 
@@ -140,7 +141,7 @@ constexpr auto kController = rp2040::ble::Controller{
     .address = []() noexcept { return rp2040::ble::Address{0x28, 0xcd, 0xc1, 0x01, 0x02, 0x04}; },
     .send = controller_send,
     .receive = controller_receive,
-    .poll = []() noexcept {},
+    .poll = []() noexcept { ++g_controller_polls; },
     .max_send_length = 259u,
     .set_address_command = 0xfc01u,
 };
