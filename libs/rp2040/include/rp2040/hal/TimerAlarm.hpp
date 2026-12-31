@@ -37,6 +37,7 @@ class TimerAlarm {
 
   // Unmasks the alarm interrupt at the timer. The NVIC line (irq()) is enabled separately.
   void enable() noexcept { timer_.template enable_alarm_irq<AlarmNum>(); }
+  void disable() noexcept { timer_.template disable_alarm_irq<AlarmNum>(); }
 
   [[nodiscard]] std::uint64_t now_us() const noexcept { return timer_.now_us(); }
 

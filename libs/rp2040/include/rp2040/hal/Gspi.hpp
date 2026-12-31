@@ -158,10 +158,12 @@ class Gspi {
 
   // The device's interrupt request, active high. Means something only between transfers.
   [[nodiscard]] bool irq_line() const noexcept { return data_.read_in(); }
+
   // Sleeps until it comes, or as PinWait.hpp says. Transfers use the same line, so nothing may start one meanwhile.
-  template <unsigned AlarmNum>
-  void wait_irq(TimerAlarm<AlarmNum, AtomicOps>& alarm, std::uint32_t max_us) noexcept {
-    wait_for_high(data_, alarm, Nvic<AtomicOps>{}, max_us);
+  template <unsigned AlarmNum, typename WfiFn = low_power_detail::WaitForInterrupt>
+  void wait_irq(TimerAlarm<AlarmNum, AtomicOps>& alarm, const Nvic<AtomicOps>& nvic, std::uint32_t max_us,
+                WfiFn&& wfi = {}) noexcept {
+    wait_for_high(data_, alarm, nvic, max_us, wfi);
   }
 
  private:

@@ -32,7 +32,7 @@ static_assert(CYW43_NUM_GPIOS == cyw43::Cyw43::kGpioCount);
 bool g_started = false;
 bool g_joined = false;
 bool g_no_answer = false;    // to the last join
-bool g_poll_wanted = false;  // by the driver, for work that no report of the chip will bring
+bool g_poll_wanted = false;  // there is work that no report of the chip will bring
 std::uint32_t g_scan_started_us = 0u;
 cyw43::Cyw43::FrameReceiver g_receiver = nullptr;
 
@@ -159,6 +159,7 @@ void cyw43_schedule_internal_poll_dispatch(void (*)(void)) { g_poll_wanted = tru
 void __real_cyw43_cb_process_async_event(void* cb_data, const cyw43_async_event_t* event);
 
 void __wrap_cyw43_cb_process_async_event(void* cb_data, const cyw43_async_event_t* event) {
+  g_poll_wanted = true;  // it may come during a request, after the loop has looked at what this changes
   if (event->event_type == CYW43_EV_AUTH) {
     g_no_answer = event->status == CYW43_STATUS_NO_ACK || event->status == CYW43_STATUS_TIMEOUT;
   }
@@ -183,6 +184,7 @@ void cyw43_cb_tcpip_set_link_down(cyw43_t*, int itf) {
 }
 
 void cyw43_cb_process_ethernet(void*, int itf, std::size_t len, const std::uint8_t* buf) {
+  g_poll_wanted = true;  // the same
   if (itf == CYW43_ITF_STA && g_receiver != nullptr) {
     g_receiver({buf, len});
   }

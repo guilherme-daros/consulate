@@ -189,7 +189,7 @@ void cyw43_hal_pin_high(cyw43_hal_pin_obj_t) { port().power.set_high(); }
 void cyw43_hal_wait_host_wake(std::uint32_t max_us) {
   auto timer = rp2040::hal::Timer{};
   auto alarm = rp2040::hal::TimerAlarm<Wiring::kAlarm>{timer};
-  port().bus.wait_irq(alarm, max_us);
+  port().bus.wait_irq(alarm, rp2040::hal::Nvic{}, max_us);
 }
 
 std::uint32_t cyw43_hal_ticks_us(void) { return rp2040::hal::Timer{}.now_us_32(); }
