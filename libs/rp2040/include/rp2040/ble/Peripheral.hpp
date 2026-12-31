@@ -27,7 +27,8 @@
 // - Everything runs inside poll(), from one core: never call it from an interrupt handler.
 // - Anyone in range may connect. A characteristic is open to all of them unless its Access says `secure`, which takes
 //   an encrypted link: allow_pairing() says how the other side gets one. Pairing is LE Secure Connections only.
-// - Bonds are kept in RAM: after a reset, the other side has to forget the device and pair again.
+// - Bonds are kept in RAM, the last four: after a reset, the other side has to forget the device and pair again.
+// - Without a passkey, a stranger can claim the address of a bonded device, pair, and take its bond's place.
 
 namespace rp2040::ble {
 
@@ -69,7 +70,8 @@ struct Peripheral {
   // Starts the chip's Bluetooth side and sets the stack up; `name` is the Device Name. Once.
   [[nodiscard]] static std::expected<void, wifi::Cyw43Error> init(std::string_view name) noexcept;
 
-  // Between init() and start(), and before the secure characteristics. Without it pairing is refused.
+  // Between init() and start(), and before the secure characteristics, after which it is false. Without it pairing is
+  // refused.
   [[nodiscard]] static bool allow_pairing(Pairing pairing) noexcept;
 
   // Between init() and start(). Characteristics belong to the service added last. UUIDs are the 16-bit ones that the

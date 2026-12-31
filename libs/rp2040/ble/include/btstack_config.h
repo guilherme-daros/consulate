@@ -26,7 +26,7 @@
 #define MAX_NR_HCI_CONNECTIONS 1
 #define MAX_NR_SM_LOOKUP_ENTRIES 3
 #define MAX_NR_WHITELIST_ENTRIES 1
-#define MAX_NR_LE_DEVICE_DB_ENTRIES 4
+#define MAX_NR_LE_DEVICE_DB_ENTRIES 5  // four bonds, and a place for the next
 #define MAX_ATT_DB_SIZE 512
 
 #endif

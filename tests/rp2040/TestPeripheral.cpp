@@ -40,11 +40,6 @@ class Rp2040BlePeripheralTest : public testing::Test {
   static inline std::optional<Peripheral::Characteristic> light;
 };
 
-const Bytes* command(std::uint16_t opcode) {
-  const auto found = std::ranges::find(g_commands, opcode, [](const auto& entry) { return entry.first; });
-  return found == g_commands.end() ? nullptr : &found->second;
-}
-
 }  // namespace
 
 TEST_F(Rp2040BlePeripheralTest, GivesTheChipItsAddressAndAdvertises) {
