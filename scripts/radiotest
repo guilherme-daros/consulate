@@ -428,6 +428,23 @@ def check_wifi(board: Board, ble: WindowsBle | None) -> str:
     return detail
 
 
+NOT_FORGOTTEN = "it did NOT FORGET the network: the password is still in its flash. Open its console and press f"
+
+
+def forget_network(board: Board, console: Console) -> bool:
+    """Keeps asking, as the board may be starting; one that does not answer is restarted."""
+    for attempt in range(12):
+        if attempt == 5:
+            swd.reset_board(board.args, quiet=True)
+        start = len(console.text)
+        console.port.write_all(b"\x03")  # out of a prompt
+        time.sleep(0.05)
+        console.port.write_all(b"f")
+        if console.wait(r"^Forgotten", 5.0, start):
+            return True
+    return False
+
+
 def check_ota(board: Board, ble: WindowsBle | None) -> str:
     name, password = board.args.wifi, board.args.password
     ready = r"^Ready: \./scripts/flash --host (\d+\.\d+\.\d+\.\d+) .*\n"
@@ -459,8 +476,11 @@ def check_ota(board: Board, ble: WindowsBle | None) -> str:
                    "the update did not confirm itself; the console said:\n" + console.hide(console.text[start:])[-600:])
             after = re.findall(r"^Running from slot ([AB]), on trial", console.text[start:], re.M)
             expect(bool(after) and after[0] != before, f"it does not run from the other slot (it was {before}, now {after})")
-        finally:
-            console.ask("\x03f", r"^Forgotten", 15.0, "it did NOT FORGET the network: the password is still in its flash")
+        except BaseException as exc:
+            if not forget_network(board, console):
+                raise Failed(f"{exc}\n{NOT_FORGOTTEN}") from exc
+            raise
+        expect(forget_network(board, console), NOT_FORGOTTEN)
     return f"slot {before} to {after[0]} in {took:.0f} s, back on the network by itself, confirmed"
 
 

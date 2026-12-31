@@ -40,6 +40,16 @@ class RadioTest(unittest.TestCase):
         self.assertIn("led-read-1", radiotest.client_problem(good_client() | {"again.led-read-1": "00"}))
         self.assertIn("again", radiotest.client_problem(good_client() | {"again.notifications": "0"}))
 
+    def test_the_network_is_forgotten_even_if_the_board_has_to_be_restarted(self):
+        console = mock.Mock(text="")
+        with mock.patch.object(radiotest.time, "sleep"), mock.patch.object(radiotest.swd, "reset_board") as reset:
+            console.wait.side_effect = [None] * 6 + [mock.Mock()]
+            self.assertTrue(radiotest.forget_network(mock.Mock(), console))
+            reset.assert_called_once()
+            console.wait.side_effect = None
+            console.wait.return_value = None
+            self.assertFalse(radiotest.forget_network(mock.Mock(), console))
+
     def test_the_nearest_device_with_the_service_is_the_pc(self):
         listing = (
             "3 device(s)\n   0  00:11:22:33:44:01   -40  Phone [180a]\n   1  00:11:22:33:44:02   -90  Gadget [c0d0]\n"

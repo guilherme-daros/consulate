@@ -13,6 +13,7 @@
 //
 // The LED flashes once every 2.4 s when running from slot A, twice from slot B, and is on while an update comes in.
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -44,7 +45,8 @@ namespace {
 
 using Usb = rp2040::usb::UsbSerial;
 
-// What is printed goes to both consoles; USB drops it while no terminal is there.
+// What is printed goes to both consoles. USB drops it while no terminal is there, or if one is open and does not read:
+// nobody may be near this board, and updates must go on.
 struct Console {
   static constexpr std::string_view kLineEnding = "\r\n";
 
@@ -55,7 +57,29 @@ struct Console {
   }
   static void write(std::string_view text) noexcept {
     uart().puts(text);
-    Usb::write_all(text);
+    write_usb(text);
+  }
+
+ private:
+  static constexpr std::uint64_t kPatienceUs = 100'000u;
+
+  static void write_usb(std::string_view text) noexcept {
+    static auto stuck = false;
+    const auto timer = rp2040::hal::Timer{};
+    auto moved_us = timer.now_us();
+    while (!text.empty() && Usb::connected()) {
+      const auto written = Usb::write(text);
+      text.remove_prefix(written);
+      Usb::flush();
+      Usb::poll();
+      if (written != 0u) {
+        stuck = false;
+        moved_us = timer.now_us();
+      } else if (stuck || timer.now_us() - moved_us > kPatienceUs) {
+        stuck = true;
+        return;
+      }
+    }
   }
 };
 
@@ -71,9 +95,12 @@ namespace boot = rp2040::boot;
 
 namespace {
 
-constexpr std::size_t kMaxRelocs = 4096u;           // offsets kept for the updater, as in demo/ota
-constexpr std::uint64_t kSettleUs = 500'000u;       // what arrives as a USB terminal opens is not typed
-constexpr std::uint64_t kRebootDelayUs = 300'000u;  // the last reply needs to reach the host first
+constexpr std::size_t kMaxRelocs = 4096u;         // offsets kept for the updater, as in demo/ota
+constexpr std::uint64_t kSettleUs = 500'000u;     // what arrives as a USB terminal opens is not typed
+constexpr std::uint64_t kPromptUs = 60'000'000u;  // then nobody is typing any more
+// The host closes the connection once it has the last reply. One that got lost is sent again after a second or two.
+constexpr std::uint64_t kLastReplyUs = 5'000'000u;
+constexpr std::uint64_t kClosingUs = 100'000u;
 
 using Flash = rp2040::hal::Flash;
 using Updater = boot::OtaUpdater<Flash>;
@@ -102,6 +129,7 @@ RunningSlot running_slot() noexcept {
 }
 
 enum class Prompt : std::uint8_t { None, Name, Password };
+enum class Source : std::uint8_t { Usb, Uart };
 
 }  // namespace
 
@@ -136,13 +164,17 @@ int main() {
   auto must_save = false;  // the credentials were typed, and have not been seen to work
 
   auto prompt = Prompt::None;
+  auto typing = Source::Usb;  // the console that the prompt belongs to; the other one waits
+  auto typed_us = std::uint64_t{0u};
   auto editor = shell::LineEditor<demo::NetworkCredentials::kMaxPassword>{};
   auto name = std::array<char, demo::NetworkCredentials::kMaxPassword>{};
   auto name_size = std::size_t{0u};
   auto shown_state = Station::State::Off;
   auto shown_address = std::optional<net::Ipv4Address>{};
   auto was_receiving = false;
-  auto reboot_at = std::optional<std::uint64_t>{};
+  auto told_no_server = false;
+  auto installed_us = std::optional<std::uint64_t>{};
+  auto closed_us = std::optional<std::uint64_t>{};
 
   const auto print_status = [&] {
     if (slot.number) {
@@ -246,7 +278,12 @@ int main() {
     must_save = true;
   };
 
-  const auto take = [&](std::uint8_t byte) {
+  const auto take = [&](Source source, std::uint8_t byte) {
+    if (prompt != Prompt::None && source != typing) {
+      return;
+    }
+    typing = source;
+    typed_us = timer.now_us();
     if (prompt != Prompt::None) {
       feed_prompt(byte);
     } else {
@@ -271,7 +308,8 @@ int main() {
 
     if (const auto config = net::Net::config()) {
       if (!server.started()) {
-        if (const auto started = server.start(); !started) {
+        if (const auto started = server.start(); !started && !told_no_server) {
+          told_no_server = true;
           io::println("Cannot take updates: {}", net::name(started.error()));
         }
       }
@@ -297,11 +335,14 @@ int main() {
       }
     }
     const auto now = timer.now_us();
-    if (receiver.installed() && !reboot_at) {
+    if (receiver.installed() && !installed_us) {
       io::println("Installed: restarting into it");
-      reboot_at = now + kRebootDelayUs;
+      installed_us = now;
     }
-    if (reboot_at && now >= *reboot_at) {
+    if (installed_us && !closed_us && (!server.serving() || now - *installed_us > kLastReplyUs)) {
+      closed_us = now;
+    }
+    if (closed_us && now - *closed_us > kClosingUs) {
       rp2040::hal::Watchdog{}.reboot(50u);  // once: every call starts the 50 ms anew
       while (true) {
         usb.poll();
@@ -327,20 +368,26 @@ int main() {
     const auto connected = usb.connected();
     if (terminal.update(connected) == io::Edge::Rising) {
       greet_at = now + kSettleUs;
+      if (typing == Source::Usb) {
+        prompt = Prompt::None;  // of the terminal before
+      }
+    }
+    if (prompt != Prompt::None && now - typed_us > kPromptUs) {
+      prompt = Prompt::None;
+      io::println();
     }
     if (!connected || greet_at != 0u) {
       while (usb.read_byte()) {
       }
     } else if (const auto byte = usb.read_byte()) {
-      take(*byte);
+      take(Source::Usb, *byte);
     }
-    if (connected && greet_at != 0u && now >= greet_at) {
+    if (connected && greet_at != 0u && now >= greet_at && prompt == Prompt::None) {
       greet_at = 0u;
-      prompt = Prompt::None;
       greet();
     }
     if (auto& uart = Console::uart(); uart.is_readable()) {
-      take(uart.read_frame_blocking().data);
+      take(Source::Uart, uart.read_frame_blocking().data);
     }
   }
 }

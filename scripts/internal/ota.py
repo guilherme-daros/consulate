@@ -7,6 +7,7 @@ relocation offsets, the image in 512-byte pieces, then the signature. The image 
 import struct
 import time
 
+import netport
 from ui import ToolError, log
 import ui
 
@@ -45,9 +46,11 @@ def expect_ok(port, what: str, tag: str, payload: bytes = b"", timeout: float = 
     try:
         status = exchange(port, tag, payload, timeout)
     except TimeoutError:
-        raise ToolError(
-            f"no reply from the board for {what}", "it may have reset or the cable come loose: reconnect and try again"
-        )
+        raise ToolError(f"no reply from the board for {what}", port.NO_REPLY_HINT)
+    check(status, what)
+
+
+def check(status: int, what: str) -> None:
     if status != 0:
         name, hint = STATUS_NAMES.get(status, (f"status 0x{status:02x}", ""))
         raise ToolError(f"{what} was refused by the device: {name}", hint)
@@ -98,6 +101,14 @@ def push(port, parsed, trial: bool) -> None:
         step.ok(f"{log.value(ui.format_size(len(image)))}  {log.bar(1, 1)} 100%  " + log.dim(f"{speed:.1f} KB/s"))
 
     with log.phase("Signature", "checking on the device (a few seconds)") as step:
-        expect_ok(port, "the signature", "F", header.signature + bytes([1 if trial else 0]), timeout=30.0)
+        payload = header.signature + bytes([1 if trial else 0])
+        try:
+            status = exchange(port, "F", payload, timeout=30.0)
+        except (TimeoutError, netport.ConnectionLost):
+            raise ToolError(
+                "the board did not say whether it installed the image",
+                "it may have, and be running it now: look at its console before trying again",
+            ) from None
+        check(status, "the signature")
         mode = " as a " + log.paint("trial", "yellow") if trial else ""
         step.ok(f"Ed25519, key {log.value(f'0x{header.key_id:08x}')}; installed{mode}")

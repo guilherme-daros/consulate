@@ -32,6 +32,7 @@ consulate/
 │   └── pioasm.cmake
 ├── docs/
 │   ├── architecture.md
+│   ├── app-size.md            # how much of a slot the applications take, the wireless ones above all
 │   ├── compile-times.md      # what the typed registers and <chrono> cost to compile
 │   ├── shell.md
 │   ├── parity-roadmap.md
@@ -237,4 +238,4 @@ A failure goes to stderr and says what to do next; the step that failed is marke
 
 USB vendor/product IDs of the demos (development placeholders, `cafe:xxxx`): [docs/usb-ids.md](docs/usb-ids.md).
 
-See [docs/architecture.md](docs/architecture.md) for design details on the hybrid `requires` + `static_assert` safety model and hardware/host backend separation, [docs/pico-examples-comparison.md](docs/pico-examples-comparison.md) for current `pico-examples` coverage, and [docs/parity-roadmap.md](docs/parity-roadmap.md) for the phased plan to reach full RP2040 & Pico W parity. Larger agreed-but-unstarted work is listed in [docs/planned-work/](docs/planned-work/README.md). What the typed registers and the standard headers cost at compile time: [docs/compile-times.md](docs/compile-times.md).
+See [docs/architecture.md](docs/architecture.md) for design details on the hybrid `requires` + `static_assert` safety model and hardware/host backend separation, [docs/pico-examples-comparison.md](docs/pico-examples-comparison.md) for current `pico-examples` coverage, and [docs/parity-roadmap.md](docs/parity-roadmap.md) for the phased plan to reach full RP2040 & Pico W parity. Larger agreed-but-unstarted work is listed in [docs/planned-work/](docs/planned-work/README.md). What the typed registers and the standard headers cost at compile time: [docs/compile-times.md](docs/compile-times.md). How much of a slot the applications take, and why the wireless ones take so much: [docs/app-size.md](docs/app-size.md).

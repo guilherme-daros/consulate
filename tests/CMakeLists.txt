@@ -110,7 +110,7 @@ enable_language(C)
 include("${PROJECT_SOURCE_DIR}/cmake/lwip.cmake")
 consulate_add_lwip(consulate-net-host)
 add_executable(consulate-net-tests net/TestNet.cpp)
-target_link_libraries(consulate-net-tests PRIVATE consulate-net-host gtest_main)
+target_link_libraries(consulate-net-tests PRIVATE consulate-net-host consulate::rp2040 gtest_main)
 target_compile_options(consulate-net-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-net-tests)
 
