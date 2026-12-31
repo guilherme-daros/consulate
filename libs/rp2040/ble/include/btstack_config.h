@@ -1,0 +1,28 @@
+#ifndef CONSULATE_BTSTACK_CONFIG_H
+#define CONSULATE_BTSTACK_CONFIG_H
+
+// BTstack as Peripheral.cpp uses it: LE only, one connection, no heap, no logging, no pairing data kept in flash.
+
+#define ENABLE_BLE
+#define ENABLE_LE_PERIPHERAL
+#define HAVE_EMBEDDED_TIME_MS
+
+// An LE data packet with its 4 bytes of L2CAP header: the longest that Bluetooth::send() takes is 4 more than this.
+#define HCI_ACL_PAYLOAD_SIZE 251
+#define HCI_ACL_CHUNK_SIZE_ALIGNMENT 4
+
+// The chip shares its bus with the host's reads, so it may send only as much as the host has room for.
+#define ENABLE_HCI_CONTROLLER_TO_HOST_FLOW_CONTROL
+#define HCI_HOST_ACL_PACKET_LEN HCI_ACL_PAYLOAD_SIZE
+#define HCI_HOST_ACL_PACKET_NUM 3
+#define HCI_HOST_SCO_PACKET_LEN 0
+#define HCI_HOST_SCO_PACKET_NUM 0
+#define MAX_NR_CONTROLLER_ACL_BUFFERS 3
+
+#define MAX_NR_HCI_CONNECTIONS 1
+#define MAX_NR_SM_LOOKUP_ENTRIES 3
+#define MAX_NR_WHITELIST_ENTRIES 1
+#define MAX_NR_LE_DEVICE_DB_ENTRIES 4
+#define MAX_ATT_DB_SIZE 512
+
+#endif

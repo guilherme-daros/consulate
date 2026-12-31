@@ -106,6 +106,15 @@ target_link_libraries(consulate-net-tests PRIVATE consulate-net-host gtest_main)
 target_compile_options(consulate-net-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-net-tests)
 
+# The real BTstack with the firmware's configuration, on a controller that the test plays.
+include("${PROJECT_SOURCE_DIR}/cmake/btstack.cmake")
+consulate_add_btstack(consulate-ble-host)
+target_link_libraries(consulate-ble-host PUBLIC consulate::rp2040)
+add_executable(consulate-ble-tests rp2040/TestPeripheral.cpp)
+target_link_libraries(consulate-ble-tests PRIVATE consulate-ble-host gtest_main)
+target_compile_options(consulate-ble-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+gtest_discover_tests(consulate-ble-tests)
+
 # --- Compile-fail tests verifying requires constraints and static_asserts ---
 function(add_compile_fail_test NAME SOURCE DEFINE EXPECTED_REGEX)
   # A test of a chip-independent library sees that library only.
