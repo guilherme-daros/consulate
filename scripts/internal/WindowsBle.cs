@@ -1,14 +1,15 @@
 // The other side of the Bluetooth checks of scripts/radiotest, on the Bluetooth of a Windows PC. radiotest compiles it
 // with the C# compiler that comes with Windows (C# 5), so there is nothing to install.
 //
+//   WindowsBle probe    says whether this PC has Bluetooth: "bluetooth on", or why not
 //   WindowsBle client   uses demo/ble_temp_sensor: connects, pairs with the passkey, connects again
 //   WindowsBle server   is a device for demo/ble_explorer, until a line or the end of the input comes
 //
 // It prints one "key value" for a line. The client reads the passkey that the board shows from its input; the server
-// prints the one that the board is to be told. Both undo their pairing in Windows.
+// prints the one that the board is to be told. Both undo their pairing in Windows, also when their input ends early.
 
 using System;
-using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Threading;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.Advertisement;
@@ -20,9 +21,12 @@ using Windows.Storage.Streams;
 public static class Program {
   const string kBoardName = "consulate";
 
+  static volatile bool g_cancelled;  // the input has ended: nobody waits for the result any more
+
   static T Wait<T>(IAsyncOperation<T> operation) {
     var end = DateTime.Now.AddSeconds(40);
     while (operation.Status == AsyncStatus.Started) {
+      if (g_cancelled) throw new Exception("stopped");
       if (DateTime.Now > end) throw new Exception("Windows did not finish in 40 s");
       Thread.Sleep(10);
     }
@@ -49,6 +53,7 @@ public static class Program {
   public static int Main(string[] arguments) {
     var result = 1;
     try {
+      if (arguments.Length == 1 && arguments[0] == "probe") result = Probe();
       if (arguments.Length == 1 && arguments[0] == "client") result = Client();
       if (arguments.Length == 1 && arguments[0] == "server") result = Server();
     } catch (Exception e) {
@@ -58,7 +63,27 @@ public static class Program {
     return result;
   }
 
+  static int Probe() {
+    var adapter = Wait(BluetoothAdapter.GetDefaultAsync());
+    if (adapter == null) {
+      Say("bluetooth", "missing");
+    } else if (!adapter.IsLowEnergySupported || !adapter.IsCentralRoleSupported || !adapter.IsPeripheralRoleSupported) {
+      Say("bluetooth", "without Low Energy, or not for both roles");
+    } else {
+      Say("bluetooth", Wait(adapter.GetRadioAsync()).State.ToString().ToLowerInvariant());
+    }
+    return 0;
+  }
+
   // --- client ---
+
+  static readonly BlockingCollection<string> g_passkeys = new BlockingCollection<string>();
+
+  static void ReadPasskeys() {
+    for (var line = Console.ReadLine(); line != null; line = Console.ReadLine()) g_passkeys.Add(line.Trim());
+    g_cancelled = true;
+    g_passkeys.CompleteAdding();
+  }
 
   static ulong FindBoard() {
     var address = 0ul;
@@ -83,6 +108,7 @@ public static class Program {
   }
 
   static int Client() {
+    new Thread(ReadPasskeys).Start();
     var address = FindBoard();
     Unpair(address);  // of an earlier run: the board forgets its side with every reset
     try {
@@ -90,6 +116,7 @@ public static class Program {
       Thread.Sleep(5000);  // for Windows to let go of the connection
       UseBoard(address, "again", false);
     } finally {
+      g_cancelled = false;
       Unpair(address);
     }
     return 0;
@@ -112,7 +139,10 @@ public static class Program {
       if (pair) {
         Say(round + ".led-before-pairing", Wait(light.ReadValueAsync(BluetoothCacheMode.Uncached)).Status);
         var custom = device.DeviceInformation.Pairing.Custom;
-        custom.PairingRequested += (s, a) => { a.Accept((Console.ReadLine() ?? "").Trim()); };
+        custom.PairingRequested += (s, a) => {
+          string passkey;
+          if (g_passkeys.TryTake(out passkey, 30000)) a.Accept(passkey);
+        };
         Say(round + ".pairing", Wait(custom.PairAsync(DevicePairingKinds.ProvidePin,
                                                       DevicePairingProtectionLevel.EncryptionAndAuthentication)).Status);
       }
@@ -133,7 +163,7 @@ public static class Program {
     GC.WaitForPendingFinalizers();
   }
 
-  // --- server: service fff0, with fff1 to read and subscribe to, fff2 to write, and fff3 to read once paired ---
+  // --- server: service c0d0, with c0d1 to read and subscribe to, c0d2 to write, and c0d3 to read once paired ---
 
   static BluetoothLEDevice g_peer;
   static readonly object g_peer_lock = new object();
@@ -180,16 +210,16 @@ public static class Program {
   }
 
   static int Server() {
-    var created = Wait(GattServiceProvider.CreateAsync(Uuid(0xfff0)));
+    var created = Wait(GattServiceProvider.CreateAsync(Uuid(0xc0d0)));
     if (created.Error != BluetoothError.Success) throw new Exception("Windows cannot be a Bluetooth device: " + created.Error);
     var provider = created.ServiceProvider;
     var open = GattProtectionLevel.Plain;
-    var value = Add(provider.Service, 0xfff1, GattCharacteristicProperties.Read | GattCharacteristicProperties.Notify, open);
-    var input = Add(provider.Service, 0xfff2, GattCharacteristicProperties.Write, open);
-    var secret = Add(provider.Service, 0xfff3, GattCharacteristicProperties.Read,
+    var value = Add(provider.Service, 0xc0d1, GattCharacteristicProperties.Read | GattCharacteristicProperties.Notify, open);
+    var input = Add(provider.Service, 0xc0d2, GattCharacteristicProperties.Write, open);
+    var secret = Add(provider.Service, 0xc0d3, GattCharacteristicProperties.Read,
                      GattProtectionLevel.EncryptionAndAuthenticationRequired);
-    Answer(value, "fff1", new byte[] { 0x12, 0x34 }, ExpectPairing);
-    Answer(secret, "fff3", new byte[] { 0x33 }, null);
+    Answer(value, "c0d1", new byte[] { 0x12, 0x34 }, ExpectPairing);
+    Answer(secret, "c0d3", new byte[] { 0x33 }, null);
     input.WriteRequested += (s, a) => {
       var deferral = a.GetDeferral();
       var request = Wait(a.GetRequestAsync());
@@ -200,17 +230,20 @@ public static class Program {
     var parameters = new GattServiceProviderAdvertisingParameters();
     parameters.IsConnectable = true;
     parameters.IsDiscoverable = true;
-    provider.StartAdvertising(parameters);
-    Say("advertising", "yes");
-    var stop = new ManualResetEvent(false);
-    new Thread(() => { Console.ReadLine(); stop.Set(); }).Start();
-    for (var i = 0; i < 180 && !stop.WaitOne(1000); ++i) {
-      if (value.SubscribedClients.Count > 0) Wait(value.NotifyValueAsync(Bytes((byte)i)));
-    }
-    provider.StopAdvertising();
-    if (g_peer != null) {
-      var pairing = Wait(DeviceInformation.CreateFromIdAsync(g_peer.DeviceId)).Pairing;
-      if (pairing.IsPaired) Say("unpaired", Wait(pairing.UnpairAsync()).Status);
+    try {
+      provider.StartAdvertising(parameters);
+      Say("advertising", "yes");
+      var stop = new ManualResetEvent(false);
+      new Thread(() => { Console.ReadLine(); stop.Set(); }).Start();
+      for (var i = 0; i < 180 && !stop.WaitOne(1000); ++i) {
+        if (value.SubscribedClients.Count > 0) Wait(value.NotifyValueAsync(Bytes((byte)i)));
+      }
+    } finally {
+      provider.StopAdvertising();
+      if (g_peer != null) {
+        var pairing = Wait(DeviceInformation.CreateFromIdAsync(g_peer.DeviceId)).Pairing;
+        if (pairing.IsPaired) Say("unpaired", Wait(pairing.UnpairAsync()).Status);
+      }
     }
     return 0;
   }
