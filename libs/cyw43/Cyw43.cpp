@@ -11,7 +11,6 @@
 #include <string_view>
 
 #include "cyw43/Cyw43.hpp"
-#include "wifi/Rsn.hpp"
 #if CYW43_ENABLE_BLUETOOTH  // the library with Bluetooth
 #include "cyw43/Bluetooth.hpp"
 #include "cyw43/BtBus.hpp"
@@ -34,6 +33,7 @@ static_assert(CYW43_NUM_GPIOS == cyw43::Cyw43::kGpioCount);
 bool g_started = false;
 bool g_joined = false;
 bool g_no_answer = false;    // to the last join
+bool g_wants_wpa3 = false;   // the last join
 bool g_poll_wanted = false;  // there is work that no report of the chip will bring
 std::uint32_t g_scan_started_us = 0u;
 cyw43::Cyw43::FrameReceiver g_receiver = nullptr;
@@ -60,13 +60,16 @@ std::uint32_t driver_country(wifi::Country country) noexcept {
   return static_cast<std::uint32_t>(CYW43_COUNTRY(country.first, country.second, 0));
 }
 
-// The elements of the beacon, which are behind the part of the chip's report that the driver describes. It has checked
-// that they are inside the report.
+// The elements of the beacon, which are behind the part of the chip's report that the driver describes in its header.
+// The offsets are those of cyw43_scan_result_internal_t in cyw43_ll.c. The limit is what keeps this inside the driver's
+// buffer of 2048 bytes, where the network starts at byte 104: the driver compares both only with what the report says
+// of itself. Beacons are shorter.
 std::span<const std::uint8_t> elements_of(const cyw43_ev_scan_result_t& found) noexcept {
   constexpr auto kNetworkAt = std::size_t{12u};  // in the report: before it is what the reports have in common
   constexpr auto kOffsetAt = std::size_t{116u};  // in the network, as is what they are given relative to
   constexpr auto kSizeAt = std::size_t{120u};
   constexpr auto kLongest = std::uint32_t{1500u};
+  static_assert(offsetof(cyw43_ev_scan_result_t, bssid) == kNetworkAt + 8u);
   const auto* const network = reinterpret_cast<const std::uint8_t*>(&found) + kNetworkAt;
   auto offset = std::uint16_t{0u};
   auto size = std::uint32_t{0u};
@@ -84,10 +87,7 @@ int on_scan_result(void* env, const cyw43_ev_scan_result_t* found) noexcept {
   std::memcpy(network.bssid.data(), found->bssid, network.bssid.size());
   network.channel = static_cast<std::uint8_t>(found->channel);
   network.rssi = found->rssi;
-  network.security = cyw43::security_from_flags(found->auth_mode);
-  if (network.security == wifi::Security::Wpa2) {
-    network.security = wifi::security_from_elements(elements_of(*found)).value_or(network.security);
-  }
+  network.security = cyw43::security_of(found->auth_mode, elements_of(*found));
   static_cast<wifi::ScanResults*>(env)->add(network);
   return 0;
 }
@@ -204,6 +204,11 @@ void __wrap_cyw43_cb_process_async_event(void* cb_data, const cyw43_async_event_
   // The driver takes those of the access point for the joined network's: a phone that leaves could end that. All it
   // needs of them is whether there is a link.
   if (event->interface == CYW43_ITF_AP && event->event_type != CYW43_EV_LINK) {
+    return;
+  }
+  // An access point of that name has another protection. The driver would ask for the oldest one now. Without that, the
+  // chip finds another access point or the join fails.
+  if (g_wants_wpa3 && event->event_type == CYW43_EV_PRUNE) {
     return;
   }
   if (event->event_type == CYW43_EV_AUTH) {
@@ -361,7 +366,8 @@ std::expected<void, wifi::Error> Cyw43::join(std::string_view ssid, std::string_
   }
   g_joined = false;
   g_no_answer = false;
-  const auto secured = protection == wifi::Protection::Wpa3 ? CYW43_AUTH_WPA3_SAE_AES_PSK : CYW43_AUTH_WPA2_MIXED_PSK;
+  g_wants_wpa3 = !password.empty() && protection == wifi::Protection::Wpa3;
+  const auto secured = g_wants_wpa3 ? CYW43_AUTH_WPA3_SAE_AES_PSK : CYW43_AUTH_WPA2_MIXED_PSK;
   if (const auto result =
           cyw43_wifi_join(&cyw43_state, ssid.size(), bytes_of(ssid), password.size(), bytes_of(password),
                           password.empty() ? CYW43_AUTH_OPEN : secured, nullptr, CYW43_CHANNEL_NONE);

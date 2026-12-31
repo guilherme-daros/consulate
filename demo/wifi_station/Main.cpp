@@ -324,8 +324,8 @@ int main() {
     }
   };
 
-  const auto ask_password = [&](std::string_view name, wifi::Protection needed) {
-    protection = needed;
+  const auto ask_password = [&](std::string_view name) {
+    protection = g_results.protection_for(name);
     std::ranges::copy(name, ssid.begin());
     ssid_length = name.size();
     prompt = Prompt::Password;
@@ -349,7 +349,7 @@ int main() {
       ask_choice();
       return;
     }
-    ask_password(network.ssid(), wifi::protection_for(network.security));
+    ask_password(network.ssid());
     if (network.security == wifi::Security::Open) {
       connect({});
     } else {
@@ -414,7 +414,7 @@ int main() {
     } else if (prompt == Prompt::Country) {
       set_country(line);
     } else {
-      ask_password(line, wifi::Protection::Wpa2);
+      ask_password(line);
       needs_password = false;
       io::print("Password (not shown, empty for an open network): ");
     }

@@ -42,7 +42,8 @@ TEST(SavedNetworkTest, KeepsHowToJoin) {
   ASSERT_TRUE(saved.save(NetworkCredentials::from(name, "password", wifi::Protection::Wpa3).value()));
   EXPECT_EQ(saved.load().value().protection(), wifi::Protection::Wpa3);
   EXPECT_EQ(saved.load().value().name(), name);
-  ASSERT_TRUE(saved.save(network(name, "password")));  // not the same as before
+  EXPECT_EQ(flash.read_view(Saved::kOffset, 5u)[4], 0x80u | 32u);  // too long for the versions before
+  ASSERT_TRUE(saved.save(network(name, "password")));              // not the same as before
   EXPECT_EQ(saved.load().value().protection(), wifi::Protection::Wpa2);
 }
 

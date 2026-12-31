@@ -38,7 +38,8 @@ class Station {
   static constexpr std::uint64_t kLeaveDelayUs = 500'000u;
 
   // An empty password is for an open network, and there `protection` means nothing. Both texts are copied, as they are
-  // needed to join again. InvalidArg if either has a length that cannot be; the station then goes on as it was.
+  // needed to join again. InvalidArg if either has a length that cannot be; the station then goes on as it was. WPA3
+  // would allow shorter and longer passwords than WPA2, but such a network cannot be joined.
   [[nodiscard]] std::expected<void, Error> connect(std::string_view ssid, std::string_view password,
                                                    std::uint64_t now_us,
                                                    Protection protection = Protection::Wpa2) noexcept {
@@ -155,10 +156,13 @@ class Station {
       };
       constexpr auto forget_failure = [](const Tick& ev) noexcept { ev.station.failure_ = JoinStatus::Idle; };
       constexpr auto give_up = [](const Tick& ev) noexcept {
+        // The time may be over while it is asked once more. The radio may have found it by then, but does not say so.
+        const auto is_missing = ev.status == JoinStatus::Joining && ev.station.missed_;
         const auto says_why = ev.status != JoinStatus::Idle && ev.status != JoinStatus::Joining;
-        // The time may be over while it is asked once more.
-        const auto otherwise = ev.station.missed_ ? JoinStatus::NetworkNotFound : JoinStatus::Failed;
-        ev.station.give_up(says_why ? ev.status : otherwise, ev.now_us);
+        ev.station.give_up(is_missing ? JoinStatus::NetworkNotFound
+                           : says_why ? ev.status
+                                      : JoinStatus::Failed,
+                           ev.now_us);
       };
       constexpr auto give_up_refused = [](const Refused& ev) noexcept {
         ev.station.give_up(JoinStatus::Failed, ev.now_us);
