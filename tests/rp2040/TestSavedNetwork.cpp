@@ -35,6 +35,30 @@ TEST(SavedNetworkTest, KeepsTheLongestAndAnOpenOne) {
   EXPECT_EQ(saved.load().value().password(), "");
 }
 
+TEST(SavedNetworkTest, KeepsHowToJoin) {
+  auto flash = TestFlash{};
+  auto saved = Saved{flash};
+  const auto name = std::string(32u, 'n');
+  ASSERT_TRUE(saved.save(NetworkCredentials::from(name, "password", wifi::Protection::Wpa3).value()));
+  EXPECT_EQ(saved.load().value().protection(), wifi::Protection::Wpa3);
+  EXPECT_EQ(saved.load().value().name(), name);
+  ASSERT_TRUE(saved.save(network(name, "password")));  // not the same as before
+  EXPECT_EQ(saved.load().value().protection(), wifi::Protection::Wpa2);
+}
+
+// So that an update does not lose the network of a board: this is what the versions before WPA3 wrote.
+TEST(SavedNetworkTest, ReadsWhatEarlierVersionsSaved) {
+  auto page = std::array<std::uint8_t, rp2040::hal::kFlashPageSize>{'W', 'I', 'F', 'I', 4u, 8u, 'H', 'o', 'm', 'e'};
+  std::ranges::copy(std::string_view{"password"}, page.begin() + 38);
+  rp2040::boot::write_u32_le(&page[101], rp2040::boot::crc32(std::span{page}.first(101u)));
+  auto flash = TestFlash{};
+  ASSERT_TRUE(flash.program(Saved::kOffset, page));
+  const auto loaded = Saved{flash}.load().value();
+  EXPECT_EQ(loaded.name(), "Home");
+  EXPECT_EQ(loaded.password(), "password");
+  EXPECT_EQ(loaded.protection(), wifi::Protection::Wpa2);
+}
+
 TEST(SavedNetworkTest, RefusesWhatDoesNotFit) {
   EXPECT_FALSE(NetworkCredentials::from("", "password"));
   EXPECT_FALSE(NetworkCredentials::from(std::string(33u, 'n'), "password"));

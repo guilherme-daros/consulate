@@ -102,6 +102,7 @@ gtest_discover_tests(consulate-rp2040-tests)
 add_executable(consulate-radio-tests
   wifi/TestWifiScan.cpp
   wifi/TestWifiStation.cpp
+  wifi/TestRsn.cpp
   ble/TestBleAdvertiser.cpp
   cyw43/TestBtBus.cpp
   cyw43/TestCyw43.cpp

@@ -133,6 +133,7 @@ int main() {
   auto editor = shell::LineEditor<demo::NetworkCredentials::kMaxPassword>{};
   auto name = std::array<char, demo::NetworkCredentials::kMaxPassword>{};
   auto name_size = std::size_t{0u};
+  auto protection = wifi::Protection::Wpa2;
   auto shown_state = Station::State::Off;
   auto shown_address = std::optional<net::Ipv4Address>{};
   auto was_receiving = false;
@@ -177,13 +178,15 @@ int main() {
     }
   };
 
+  const auto ask_name = [&](wifi::Protection needed) {
+    protection = needed;
+    prompt = Prompt::Name;
+    editor.reset();
+    io::print("Network name (Enter to go back): ");
+  };
   auto commands = io::CommandTable{
-      io::Command{"j", "join a network",
-                  [&] {
-                    prompt = Prompt::Name;
-                    editor.reset();
-                    io::print("Network name (Enter to go back): ");
-                  }},
+      io::Command{"j", "join a network", [&] { ask_name(wifi::Protection::Wpa2); }},
+      io::Command{"3", "join one that takes WPA3 only", [&] { ask_name(wifi::Protection::Wpa3); }},
       io::Command{"f", "leave the network and forget it",
                   [&] {
                     station.disconnect();
@@ -232,8 +235,8 @@ int main() {
     }
     prompt = Prompt::None;
     io::println();
-    const auto typed = demo::NetworkCredentials::from({name.data(), name_size}, line);
-    if (!typed || !station.connect(typed->name(), typed->password(), timer.now_us())) {
+    const auto typed = demo::NetworkCredentials::from({name.data(), name_size}, line, protection);
+    if (!typed || !station.connect(typed->name(), typed->password(), timer.now_us(), typed->protection())) {
       io::println("A name has 1 to {} characters, a password {} to {}", wifi::kMaxSsidLength, wifi::kMinPasswordLength,
                   wifi::kMaxPasswordLength);
       return;
@@ -257,7 +260,8 @@ int main() {
 
   greet();
   if (radio && credentials) {
-    static_cast<void>(station.connect(credentials->name(), credentials->password(), timer.now_us()));
+    static_cast<void>(
+        station.connect(credentials->name(), credentials->password(), timer.now_us(), credentials->protection()));
   }
 
   auto terminal = io::EdgeDetector{};

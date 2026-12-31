@@ -37,10 +37,11 @@ class Station {
   // For the radio to finish leaving: a late report of that would look like the next join failing.
   static constexpr std::uint64_t kLeaveDelayUs = 500'000u;
 
-  // An empty password is for an open network. Both are copied, as they are needed to join again. InvalidArg if either
-  // has a length that cannot be; the station then goes on as it was.
+  // An empty password is for an open network, and there `protection` means nothing. Both texts are copied, as they are
+  // needed to join again. InvalidArg if either has a length that cannot be; the station then goes on as it was.
   [[nodiscard]] std::expected<void, Error> connect(std::string_view ssid, std::string_view password,
-                                                   std::uint64_t now_us) noexcept {
+                                                   std::uint64_t now_us,
+                                                   Protection protection = Protection::Wpa2) noexcept {
     if (ssid.empty() || ssid.size() > ssid_.size() ||
         (!password.empty() && (password.size() < kMinPasswordLength || password.size() > password_.size()))) {
       return std::unexpected(Error::InvalidArg);
@@ -49,6 +50,7 @@ class Station {
     ssid_length_ = ssid.size();
     std::ranges::copy(password, password_.begin());
     password_length_ = password.size();
+    protection_ = protection;
     failure_ = JoinStatus::Idle;
     machine_.process_event(Connect{*this, now_us});
     return {};
@@ -144,13 +146,19 @@ class Station {
       constexpr auto leave = []() noexcept { Radio::leave(); };
       constexpr auto ask = [](const Tick& ev) noexcept {
         ev.station.deadline_us_ = ev.now_us + kJoinTimeoutUs;
+        ev.station.missed_ = false;
         ev.station.ask();
       };
-      constexpr auto ask_again = [](const Tick& ev) noexcept { ev.station.ask(); };
+      constexpr auto ask_again = [](const Tick& ev) noexcept {
+        ev.station.missed_ = true;
+        ev.station.ask();
+      };
       constexpr auto forget_failure = [](const Tick& ev) noexcept { ev.station.failure_ = JoinStatus::Idle; };
       constexpr auto give_up = [](const Tick& ev) noexcept {
         const auto says_why = ev.status != JoinStatus::Idle && ev.status != JoinStatus::Joining;
-        ev.station.give_up(says_why ? ev.status : JoinStatus::Failed, ev.now_us);
+        // The time may be over while it is asked once more.
+        const auto otherwise = ev.station.missed_ ? JoinStatus::NetworkNotFound : JoinStatus::Failed;
+        ev.station.give_up(says_why ? ev.status : otherwise, ev.now_us);
       };
       constexpr auto give_up_refused = [](const Refused& ev) noexcept {
         ev.station.give_up(JoinStatus::Failed, ev.now_us);
@@ -185,7 +193,7 @@ class Station {
   };
 
   // The transition that asks is not over yet, so update() tells the machine of a refusal.
-  void ask() noexcept { refused_ = !Radio::join(ssid(), {password_.data(), password_length_}); }
+  void ask() noexcept { refused_ = !Radio::join(ssid(), {password_.data(), password_length_}, protection_); }
 
   void give_up(JoinStatus why, std::uint64_t now_us) noexcept {
     failure_ = why;
@@ -197,9 +205,11 @@ class Station {
   std::array<char, kMaxPasswordLength> password_{};
   std::size_t ssid_length_{0u};
   std::size_t password_length_{0u};
+  Protection protection_{Protection::Wpa2};
   std::uint64_t deadline_us_{0u};
   JoinStatus failure_{JoinStatus::Idle};
   bool refused_{false};
+  bool missed_{false};  // the radio has not found the network, in this try
   boost::sml::sm<TransitionTable> machine_{};
 };
 

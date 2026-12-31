@@ -71,9 +71,10 @@ struct Cyw43 {
   // False while a scan runs. Timeout if it has not ended after 10 seconds; it is given up then.
   [[nodiscard]] static std::expected<bool, wifi::Error> scan_finished() noexcept;
 
-  // Starts joining a network, open if `password` is empty and otherwise WPA2 (a network that is WPA3 or WPA only cannot
-  // be joined). The outcome shows in join_status() while poll() is called. Neither text is kept.
-  [[nodiscard]] static std::expected<void, wifi::Error> join(std::string_view ssid, std::string_view password) noexcept;
+  // Starts joining a network, open if `password` is empty. One that is WPA only cannot be joined. The outcome shows in
+  // join_status() while poll() is called. Neither text is kept.
+  [[nodiscard]] static std::expected<void, wifi::Error> join(
+      std::string_view ssid, std::string_view password, wifi::Protection protection = wifi::Protection::Wpa2) noexcept;
   // Its effect may come a moment later, so give poll() some time before the next join().
   static void leave() noexcept;
   [[nodiscard]] static wifi::JoinStatus join_status() noexcept;
@@ -127,7 +128,7 @@ inline constexpr auto kAccessPointLink = net::Link{
     .poll = Cyw43::poll,
 };
 
-// The driver's flags for a network: 1 needs a key, 2 announces WPA, 4 announces WPA2 or later.
+// The driver's flags for a network: 1 needs a key, 2 announces WPA, 4 announces WPA2 or later. wifi/Rsn.hpp has which.
 [[nodiscard]] constexpr wifi::Security security_from_flags(std::uint32_t flags) noexcept {
   switch (flags & 6u) {
     case 6u:

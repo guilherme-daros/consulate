@@ -19,7 +19,10 @@ enum class Security : std::uint8_t {
   Wep,
   Wpa,
   WpaWpa2,  // either
-  Wpa2,     // or WPA3: not every radio tells them apart
+  Wpa2,
+  Wpa2Wpa3,  // either
+  Wpa3,
+  Other,  // wants more than a password, such as a user name
 };
 
 [[nodiscard]] constexpr const char* name(Security security) noexcept {
@@ -33,9 +36,24 @@ enum class Security : std::uint8_t {
     case Security::WpaWpa2:
       return "WPA/WPA2";
     case Security::Wpa2:
+      return "WPA2";
+    case Security::Wpa2Wpa3:
       return "WPA2/3";
+    case Security::Wpa3:
+      return "WPA3";
+    case Security::Other:
+      return "other";
   }
   return "unknown";
+}
+
+// Whether a network can be joined with what StationRadio::join() takes.
+[[nodiscard]] constexpr bool can_join(Security security) noexcept {
+  return security != Security::Wep && security != Security::Wpa && security != Security::Other;
+}
+// The one to join it with. WPA2 where there is a choice.
+[[nodiscard]] constexpr Protection protection_for(Security security) noexcept {
+  return security == Security::Wpa3 ? Protection::Wpa3 : Protection::Wpa2;
 }
 
 struct Network {

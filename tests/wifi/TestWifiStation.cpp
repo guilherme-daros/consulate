@@ -18,8 +18,10 @@ struct FakeRadio {
   static inline bool takes_join = true;
   static inline std::vector<std::string> calls;
 
-  static std::expected<void, Error> join(std::string_view ssid, std::string_view password) noexcept {
-    calls.push_back("join " + std::string{ssid} + "/" + std::string{password});
+  static std::expected<void, Error> join(std::string_view ssid, std::string_view password,
+                                         wifi::Protection protection) noexcept {
+    calls.push_back("join " + std::string{ssid} + "/" + std::string{password} +
+                    (protection == wifi::Protection::Wpa3 ? " WPA3" : ""));
     if (!takes_join) {
       return std::unexpected(Error::Timeout);
     }
@@ -70,6 +72,33 @@ TEST_F(WifiStationTest, JoinsAtOnceAndStays) {
   station.update(Station::kJoinTimeoutUs * 2u);
   EXPECT_EQ(station.state(), State::Joined);
   EXPECT_EQ(FakeRadio::calls, (Calls{"join home/password"}));
+}
+
+TEST_F(WifiStationTest, SaysThatTheNetworkIsMissingAlsoIfTheTimeEndsWhileItAsksAgain) {
+  ASSERT_TRUE(station.connect("home", "password", 0u));
+  station.update(0u);
+  FakeRadio::status = JoinStatus::NetworkNotFound;
+  station.update(1u);  // asks again
+  ASSERT_EQ(FakeRadio::status, JoinStatus::Joining);
+  station.update(Station::kJoinTimeoutUs);
+  EXPECT_EQ(station.failure(), JoinStatus::NetworkNotFound);
+
+  station.update(Station::kJoinTimeoutUs + Station::kRetryDelayUs);  // the next try finds it, and gets no further
+  station.update(2u * Station::kJoinTimeoutUs + Station::kRetryDelayUs);
+  EXPECT_EQ(station.failure(), JoinStatus::Failed);
+}
+
+TEST_F(WifiStationTest, KeepsToWpa3WhenItTriesAgain) {
+  ASSERT_TRUE(station.connect("home", "password", 0u, wifi::Protection::Wpa3));
+  station.update(0u);
+  FakeRadio::status = JoinStatus::Failed;
+  station.update(1u);
+  station.update(1u + Station::kRetryDelayUs);
+  EXPECT_EQ(FakeRadio::calls, (Calls{"join home/password WPA3", "leave", "join home/password WPA3"}));
+
+  ASSERT_TRUE(station.connect("cafe", "password", 0u));  // and the next network starts anew
+  station.update(Station::kLeaveDelayUs);
+  EXPECT_EQ(FakeRadio::calls.back(), "join cafe/password");
 }
 
 TEST_F(WifiStationTest, SaysWhyItFailedAndTriesAgainLater) {
