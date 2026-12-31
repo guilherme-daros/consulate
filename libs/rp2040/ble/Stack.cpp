@@ -160,9 +160,9 @@ const btstack_tlv_t kNoStore = {.get_tag = no_tag, .store_tag = keep_nothing, .d
 std::array<std::uint32_t, MAX_NR_LE_DEVICE_DB_ENTRIES> g_bonded_at{};  // the order in which the bonds were made
 std::uint32_t g_bonds_made = 0u;
 
-// After a pairing: at most one bond for an address, and a place free for the next one, as BTstack drops it otherwise.
 }  // namespace
 
+// After a pairing: at most one bond for an address, and a place free for the next one, as BTstack drops it otherwise.
 void tidy_bonds(hci_con_handle_t connection) noexcept {
   const auto latest = sm_le_device_index(connection);
   if (latest < 0) {

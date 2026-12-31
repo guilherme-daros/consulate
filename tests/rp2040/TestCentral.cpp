@@ -12,6 +12,7 @@ using Phase = Central::State;
 
 std::vector<std::pair<std::size_t, Bytes>> g_values;
 Bytes g_requests;  // the opcode of each ATT request that the device got
+bool g_refuses_discovery = false;
 
 void on_value(std::size_t n, std::span<const std::uint8_t> value) noexcept {
   g_values.emplace_back(n, Bytes{value.begin(), value.end()});
@@ -46,6 +47,9 @@ Bytes serve(const Bytes& pdu) {
     case 0x02u:  // exchange MTU
       return {0x03u, 23u, 0u};
     case 0x10u:  // the services
+      if (g_refuses_discovery) {
+        return {0x01u, opcode, 1u, 0u, 0x0eu};
+      }
       if (first <= 1u) {
         return {0x11u, 6u, 1u, 0u, 4u, 0u, 0x1au, 0x18u, 5u, 0u, 7u, 0u, 0x15u, 0x18u};
       }
@@ -109,6 +113,7 @@ class Rp2040BleCentralTest : public testing::Test {
     g_commands.clear();
     g_requests.clear();
     g_values.clear();
+    g_refuses_discovery = false;
   }
   void TearDown() override {
     if (Central::state() == Phase::Connected) {
@@ -245,6 +250,57 @@ TEST_F(Rp2040BleCentralTest, AsksToPairWithSecureConnectionsAndAKeyboard) {
   EXPECT_EQ(g_att_sent[0].at(3) & 0x0du, 0x0du);
   EXPECT_FALSE(Central::passkey_wanted());
   EXPECT_FALSE(Central::enter_passkey(123456u));
+}
+
+TEST_F(Rp2040BleCentralTest, DisconnectsADeviceThatDoesNotListItsServices) {
+  g_refuses_discovery = true;
+  ASSERT_TRUE(Central::connect(found()));
+  run();
+  connected();
+  exchange();
+
+  EXPECT_NE(command(0x0406u), nullptr);
+  EXPECT_NE(Central::state(), Phase::Connected);
+  disconnect();
+  run();
+}
+
+TEST_F(Rp2040BleCentralTest, DisconnectsAfterARequestThatNobodyAnswered) {
+  connect_to_it();
+  ASSERT_TRUE(Central::read(0u));
+  run();
+  g_commands.clear();
+  g_now_ms += 30'000u;
+  run();
+
+  EXPECT_EQ(Central::error(), 0x7fu);
+  EXPECT_NE(command(0x0406u), nullptr);
+  disconnect();
+  run();
+}
+
+TEST_F(Rp2040BleCentralTest, DisconnectsAfterAPairingThatNobodyAnswered) {
+  connect_to_it();
+  ASSERT_TRUE(Central::pair());
+  run();
+  g_commands.clear();
+  g_now_ms += 30'000u;
+  run();
+
+  EXPECT_FALSE(Central::pairing());
+  EXPECT_NE(command(0x0406u), nullptr);
+  disconnect();
+  run();
+}
+
+TEST_F(Rp2040BleCentralTest, DoesNotPairBecauseTheDeviceAsks) {
+  connect_to_it();
+  g_att_sent.clear();
+  request({0x0bu, 0x0du}, 6u);  // a security request
+  run();
+
+  EXPECT_TRUE(g_att_sent.empty());
+  EXPECT_FALSE(Central::passkey_wanted());
 }
 
 TEST_F(Rp2040BleCentralTest, GivesUpOnADeviceThatDoesNotAnswer) {
