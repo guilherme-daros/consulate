@@ -31,7 +31,7 @@ TABLES = {
     "libs/wifi/include/wifi/Station.hpp": ("Station", 4, ["Off"], 13, 1),
     "libs/ble/include/ble/Advertiser.hpp": ("AdvertiserTransitionTable", 9, ["Off"], 9, 6),
     "libs/ble/Peripheral.cpp": ("PeripheralMachine", 4, ["Off"], 4, 2),
-    "libs/ble/Central.cpp": ("CentralMachine", 13, ["Off", "NoRequest", "NotPairing"], 25, 6),
+    "libs/ble/Central.cpp": ("CentralMachine", 14, ["Off", "NoRequest", "NotPairing"], 28, 7),
 }
 
 TRICKY = """

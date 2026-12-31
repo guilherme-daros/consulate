@@ -83,6 +83,7 @@ add_executable(consulate-rp2040-tests
   rp2040/TestOtaUpdate.cpp
   rp2040/TestOtaReceiver.cpp
   rp2040/TestSavedNetwork.cpp
+  rp2040/TestSavedRecord.cpp
   rp2040/TestSigning.cpp
   rp2040/TestSlotTable.cpp
   rp2040/TestWatchdogAndRtc.cpp
@@ -129,6 +130,10 @@ add_executable(consulate-ble-pairing-tests ble/TestPairing.cpp)
 target_link_libraries(consulate-ble-pairing-tests PRIVATE consulate-ble-host gtest_main)
 target_compile_options(consulate-ble-pairing-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-ble-pairing-tests)
+add_executable(consulate-ble-bonds-tests ble/TestBonds.cpp)
+target_link_libraries(consulate-ble-bonds-tests PRIVATE consulate-ble-host gtest_main)
+target_compile_options(consulate-ble-bonds-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+gtest_discover_tests(consulate-ble-bonds-tests)
 add_executable(consulate-ble-central-tests ble/TestCentral.cpp)
 target_link_libraries(consulate-ble-central-tests PRIVATE consulate-ble-host gtest_main)
 target_compile_options(consulate-ble-central-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)

@@ -7,6 +7,7 @@
 #include <span>
 #include <string_view>
 
+#include "ble/BondStorage.hpp"
 #include "ble/Controller.hpp"
 #include "ble/Pairing.hpp"
 
@@ -27,7 +28,9 @@
 // - Everything runs inside poll(), from one core: never call it from an interrupt handler.
 // - Anyone in range may connect. A characteristic is open to all of them unless its Access says `secure`, which takes
 //   an encrypted link: allow_pairing() says how the other side gets one. Pairing is LE Secure Connections only.
-// - Bonds are kept in RAM, the last four: after a reset, the other side has to forget the device and pair again.
+// - The last four bonds are kept, in RAM, or with keep_bonds() where a reset leaves them. Without keep_bonds(), the
+//   other side has to forget the device after a reset and pair again.
+// - A subscription ends with the connection, also that of a bonded device.
 // - Without a passkey, a stranger can claim the address of a bonded device, pair, and take its bond's place.
 
 namespace ble {
@@ -68,6 +71,13 @@ struct Peripheral {
   // Between init() and start(), and before the secure characteristics, after which it is false. Without it pairing is
   // refused.
   [[nodiscard]] static bool allow_pairing(Pairing pairing) noexcept;
+
+  // Between init() and start(). Keeps the bonds in `storage`, which must outlive the program, and start() takes up
+  // those that are in it. Not those that were made without a passkey, if allow_pairing() wants one now.
+  [[nodiscard]] static bool keep_bonds(const BondStorage& storage) noexcept;
+  // After start(). A connection that is there stays as it is until it ends.
+  static void forget_bonds() noexcept;
+  [[nodiscard]] static std::size_t bond_count() noexcept;
 
   // Between init() and start(). Characteristics belong to the service added last. UUIDs are the 16-bit ones that the
   // Bluetooth SIG assigns. False, or nothing, if there is no room or the arguments make no sense.

@@ -6,7 +6,9 @@
 //   r <n>          read characteristic n
 //   w <n> <hex>    write it, e.g. w 3 01
 //   n <n>          have its changes sent here
-//   pair           pair; then type in the six digits that the other side shows
+//   pair           pair; then type in the six digits that the other side shows. A device that has paired is
+//                  remembered, also after a reset: the next connection is encrypted without them
+//   forget         forget the devices that have paired
 //   d              disconnect
 
 #include <algorithm>
@@ -16,6 +18,8 @@
 #include <optional>
 #include <span>
 #include <string_view>
+
+#include "../ble_temp_sensor/SavedBonds.hpp"
 
 #include "ble/Central.hpp"
 #include "consulate/io/Format.hpp"
@@ -159,7 +163,7 @@ void print_value(std::size_t characteristic, std::span<const std::uint8_t> value
   io::println();
 }
 
-void help() noexcept { io::println("Commands: scan, c <n>, r <n>, w <n> <hex>, n <n>, pair, d"); }
+void help() noexcept { io::println("Commands: scan, c <n>, r <n>, w <n> <hex>, n <n>, pair, forget, d"); }
 
 struct Explorer {
   std::uint32_t scan_started_ms = 0u;
@@ -181,6 +185,9 @@ struct Explorer {
       Central::disconnect();
     } else if (command == "pair") {
       report(Central::pair());
+    } else if (command == "forget") {
+      Central::forget_bonds();
+      io::println("Forgotten");
     } else if (command == "c") {
       const auto n = number(word(line));
       report(n && *n < Central::devices().size() && Central::connect(Central::devices()[*n]));
@@ -232,7 +239,7 @@ int main() {
   const auto radio = cyw43::Bluetooth::start();
   Central::on_value(print_value);
   if (!radio || !Central::init(cyw43::kController, "consulate-explorer") ||
-      !Central::allow_pairing(ble::Pairing::Passkey) || !Central::start()) {
+      !Central::allow_pairing(ble::Pairing::Passkey) || !Central::keep_bonds(demo::kSavedBonds) || !Central::start()) {
     io::println("Bluetooth did not start: {}", radio ? "no reason known" : wifi::name(radio.error()));
     while (true) {
     }
@@ -259,6 +266,9 @@ int main() {
         io::println("Connecting");
       } else if (state == State::Connected) {
         print_characteristics();
+        if (Central::encrypted()) {
+          io::println("Encrypted");  // with a device that has paired before
+        }
         was_busy = false;  // the end of the discovery is not a request's
       } else if (state == State::Failed) {
         io::println("Bluetooth failed: reset the board");
