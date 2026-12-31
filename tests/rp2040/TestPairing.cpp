@@ -31,7 +31,12 @@ Bytes public_key() {
 class Rp2040BlePairingTest : public testing::Test {
  protected:
   static void SetUpTestSuite() {
-    ASSERT_TRUE(Peripheral::init(kController, "pico"));
+    static constexpr auto kWithAddress = [] {
+      auto controller = kController;
+      controller.set_address_command = 0u;
+      return controller;
+    }();
+    ASSERT_TRUE(Peripheral::init(kWithAddress, "pico"));
     ASSERT_FALSE(Peripheral::add_characteristic(0x2a6eu, {.read = true}, Bytes{}));  // no service yet
     ASSERT_TRUE(Peripheral::add_service(0x1815u));
     ASSERT_FALSE(Peripheral::add_characteristic(0x2a56u, {.read = true, .secure = true}, Bytes{}));  // no pairing
@@ -43,6 +48,7 @@ class Rp2040BlePairingTest : public testing::Test {
     ASSERT_TRUE(Peripheral::start(Bytes{2u, 1u, 6u}));
     run();
     ASSERT_EQ(Peripheral::state(), State::Advertising);
+    ASSERT_TRUE(std::ranges::none_of(g_all_commands, [](const auto& sent) { return sent.first == 0xfc01u; }));
     ASSERT_FALSE(Peripheral::allow_pairing(Peripheral::Pairing::Refused));
   }
   void SetUp() override {

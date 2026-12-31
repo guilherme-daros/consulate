@@ -22,6 +22,7 @@ struct FakeHci {
   static inline std::vector<Bytes> sent;
   static inline std::deque<Bytes> events;
   static inline bool broken = false;
+  static inline int polls = 0;
   static inline int busy = 0;  // sends to refuse
 
   static std::expected<void, HciError> send(HciPacket type, std::span<const std::uint8_t> packet) noexcept {
@@ -57,7 +58,7 @@ constexpr auto kController = rp2040::ble::Controller{
     .address = []() noexcept { return kAddress; },
     .send = FakeHci::send,
     .receive = FakeHci::receive,
-    .poll = []() noexcept {},
+    .poll = []() noexcept { ++FakeHci::polls; },
     .max_send_length = 259u,
     .set_address_command = kSetAddress,
 };
@@ -123,6 +124,15 @@ TEST_F(Rp2040BleAdvertiserTest, SetsTheControllerUpOneCommandAtATime) {
   EXPECT_EQ(FakeHci::sent[2], data);
   EXPECT_EQ(FakeHci::sent[3], (Bytes{0x0au, 0x20u, 1u, 1u}));
   EXPECT_EQ(advertiser.state(), State::Advertising);
+}
+
+TEST_F(Rp2040BleAdvertiserTest, PollsTheControllerWhileItRuns) {
+  FakeHci::polls = 0;
+  advertiser.update(now);
+  EXPECT_EQ(FakeHci::polls, 0);
+  advertiser.start(Bytes{2u, 1u, 6u});
+  advertiser.update(now);
+  EXPECT_EQ(FakeHci::polls, 1);
 }
 
 TEST_F(Rp2040BleAdvertiserTest, SetsNoAddressOnAChipThatHasItsOwn) {

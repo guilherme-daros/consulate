@@ -100,7 +100,13 @@ class Rp2040BleCentralTest : public testing::Test {
  protected:
   static void SetUpTestSuite() {
     g_poll = &Central::poll;
-    ASSERT_TRUE(Central::init(kController, "pico"));
+    static constexpr auto kTooShort = [] {
+      auto controller = kController;
+      controller.max_send_length = 254u;  // one less than BTstack's longest
+      return controller;
+    }();
+    ASSERT_FALSE(Central::init(kTooShort, "pico"));
+    ASSERT_TRUE(Central::init(kController, "pico"));  // the refusal has left nothing behind
     Central::on_value(on_value);
     ASSERT_TRUE(Central::allow_pairing(Pairing::Passkey));
     ASSERT_TRUE(Central::start());

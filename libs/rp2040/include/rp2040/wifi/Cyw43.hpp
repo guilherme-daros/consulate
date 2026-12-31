@@ -51,7 +51,7 @@ struct Cyw43 {
   static void poll() noexcept;
 
   // Turns the radio on as a station. Takes a quarter of a second the first time, and then does nothing: the country
-  // stays the one given first, until stop().
+  // stays the one given first, until stop(). The chip does not say if it knows the country.
   [[nodiscard]] static std::expected<void, Error> enable_station(Country country = {}) noexcept;
   // On after enable_station(): the radio sleeps between the access point's beacons when little happens, so what others
   // send arrives later. Off suits a server, for more current.

@@ -33,6 +33,8 @@ struct Bluetooth {
   [[nodiscard]] static ble::Address address() noexcept;
 };
 
+static_assert(Bluetooth::kMaxSendLength >= 255u, "too short for ble::Peripheral and ble::Central");
+
 // For ble::Advertiser, ble::Peripheral and ble::Central, once Bluetooth::start() has worked.
 inline constexpr auto kCyw43Controller = ble::Controller{
     .address = Bluetooth::address,

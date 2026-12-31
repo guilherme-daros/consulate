@@ -16,7 +16,7 @@
 //   station.connect("name", "password", timer.now_us());
 //   while (true) {
 //     station.update(timer.now_us());
-//     Cyw43::poll();  // or Net::poll(), which calls it
+//     Cyw43::poll();  // or Net::poll(), which calls it once Net::start() has worked
 //   }
 
 namespace rp2040::wifi {
@@ -33,7 +33,7 @@ class Station {
 
   static constexpr std::uint64_t kJoinTimeoutUs = 20'000'000u;
   static constexpr std::uint64_t kRetryDelayUs = 5'000'000u;
-  // For the chip to finish leaving: its report of that would look like the next join failing.
+  // For the radio to finish leaving: a late report of that would look like the next join failing.
   static constexpr std::uint64_t kLeaveDelayUs = 500'000u;
 
   // An empty password is for an open network. Both are copied, as they are needed to join again. InvalidArg if either
@@ -85,7 +85,8 @@ class Station {
           state_ = State::Joined;
           failure_ = JoinStatus::Idle;
         } else if (status == JoinStatus::NetworkNotFound && now_us < deadline_us_) {
-          // The chip often misses a network that is there, so one such answer says little: ask again.
+          // A radio can miss a network that is there (the CYW43439 often does): one such answer says little, so ask
+          // again.
           ask(now_us);
         } else if (status != JoinStatus::Joining) {
           give_up(status == JoinStatus::Idle ? JoinStatus::Failed : status, now_us);

@@ -14,11 +14,13 @@
 #define ENABLE_LE_SECURE_CONNECTIONS
 #define ENABLE_MICRO_ECC_FOR_LE_SECURE_CONNECTIONS
 
-// An LE data packet, L2CAP header included. With its 4 bytes of ACL header it must fit Bluetooth::send() (checked).
+// An LE data packet, L2CAP header included. With its 4 bytes of ACL header it must fit
+// Controller::max_send_length (stack::init() checks).
 #define HCI_ACL_PAYLOAD_SIZE 251
 #define HCI_ACL_CHUNK_SIZE_ALIGNMENT 4
 
-// The chip shares its bus with the host's reads, so it may send only as much as the host has room for.
+// The controller may send only as much as the host has room for: one that shares its bus with the host's reads would
+// otherwise be in its own way.
 #define ENABLE_HCI_CONTROLLER_TO_HOST_FLOW_CONTROL
 #define HCI_HOST_ACL_PACKET_LEN HCI_ACL_PAYLOAD_SIZE
 #define HCI_HOST_ACL_PACKET_NUM 3

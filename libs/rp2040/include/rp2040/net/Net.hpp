@@ -83,8 +83,8 @@ struct Net {
   // end in a zero, and both must outlive the program.
   [[nodiscard]] static std::expected<void, NetError> start(const Link& link, const char* hostname) noexcept;
 
-  // Moves frames and runs lwIP's timers. Call it from the main loop as often as possible; it calls the link's
-  // poll() too.
+  // Moves frames and runs lwIP's timers. Call it from the main loop as often as possible; once start() has
+  // worked it calls the link's poll() too, and before that it does nothing.
   static void poll() noexcept;
 
   // Nothing until the network has given an address, and again once it is left.

@@ -91,6 +91,12 @@ TEST_F(Rp2040BlePeripheralTest, TellsTheProgramWhatIsWritten) {
   EXPECT_EQ(g_written.size(), 1u);
 }
 
+TEST_F(Rp2040BlePeripheralTest, PollsTheController) {
+  g_controller_polls = 0;
+  Peripheral::poll(++g_now_ms);
+  EXPECT_EQ(g_controller_polls, 1);
+}
+
 TEST_F(Rp2040BlePeripheralTest, TakesNothingMoreOnceItRuns) {
   EXPECT_FALSE(Peripheral::add_service(0x180fu));
   EXPECT_FALSE(Peripheral::add_characteristic(0x2a19u, {.read = true}, Bytes{1u}));
