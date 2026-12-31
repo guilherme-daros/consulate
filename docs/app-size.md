@@ -9,14 +9,14 @@ that `./scripts/rpimg inspect` prints; RAM is static data, without the stack.
 | Application | What it uses | Flash (bytes) | Of a slot | RAM (bytes) |
 | --- | --- | ---: | ---: | ---: |
 | `UsbSerialApp` | USB, no wireless chip | 16,300 | 1.6 % | 2,920 |
-| `OtaApp` | USB, updates | 23,508 | 2.3 % | 20,584 |
+| `OtaApp` | USB, updates | 23,652 | 2.3 % | 20,584 |
 | `BlinkApp` | the on-board LED | 236,288 | 23.3 % | 2,852 |
 | `WifiScanApp` | Wi-Fi, no TCP/IP | 252,360 | 24.8 % | 6,604 |
 | `BleBeaconApp` | Bluetooth, advertising only | 260,528 | 25.6 % | 4,156 |
 | `WifiApApp` | Wi-Fi as an access point, TCP/IP | 288,600 | 28.4 % | 38,136 |
 | `WifiStationApp` | Wi-Fi, TCP/IP | 299,356 | 29.5 % | 39,492 |
 | `BleTempSensorApp` | Bluetooth peripheral | 306,240 | 30.1 % | 8,752 |
-| `WifiOtaApp` | Wi-Fi, TCP/IP, updates | 313,328 | 30.8 % | 72,508 |
+| `WifiOtaApp` | Wi-Fi, TCP/IP, updates | 314,232 | 30.9 % | 72,508 |
 | `BleExplorerApp` | Bluetooth central | 317,000 | 31.2 % | 12,856 |
 | `WifiBleStationApp` | Wi-Fi, TCP/IP and Bluetooth | 357,364 | 35.2 % | 42,924 |
 
@@ -49,7 +49,7 @@ The parts that only updates need (server, receiver, signature check, slot table,
 The last two are the difference to `BlinkApp` and `UsbSerialApp`, so they include the console of `WifiOtaApp`.
 
 Fetching them from a server (`OtaFetcher` and `net::HttpGet`, with their part of the console) is another 11 KB or so, and
-17 KB of RAM: it has relocation offsets of its own.
+17 KB of RAM: it has relocation offsets of its own, as an update from the PC may begin in the middle.
 
 In RAM updates from the PC take about 17 KB, 16 KB of it for relocation offsets: `kMaxRelocs` in `demo/ota_wifi/Main.cpp`,
 four bytes each. An image with more than that is refused, so it limits what can be sent next, not what runs now. The

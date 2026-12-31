@@ -194,6 +194,8 @@ const char* event_name(FetchEvent event) {
       return "up-to-date";
     case FetchEvent::FailedBefore:
       return "failed-before";
+    case FetchEvent::Changed:
+      return "changed";
     case FetchEvent::Retrying:
       return "retrying";
     case FetchEvent::GaveUp:

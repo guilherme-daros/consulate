@@ -16,7 +16,7 @@
 
 // Fetching a part of a file from a web server, by HTTP and without waiting:
 //
-//   auto http = net::HttpGet{};
+//   auto http = net::HttpGet<net::LwipStack>{};
 //   http.set_url("http://192.168.0.10:8000/app.rpimg");  // the text must live as long as it is used
 //   http.start(160u, 4096u, now_us);  // from byte 160
 //   ... in the main loop, besides Net::poll():
@@ -30,12 +30,16 @@
 namespace net {
 
 namespace detail {
-// substr() and find() need a C++ library with exceptions, or a C library. `at` and `size` have to fit.
+// substr(), find() and starts_with() need a C++ library with exceptions, or a C library, with some compilers. `at` and
+// `size` have to fit.
 [[nodiscard]] constexpr std::string_view part(std::string_view text, std::size_t at, std::size_t size) noexcept {
   return {text.data() + at, size};
 }
 [[nodiscard]] constexpr std::string_view from(std::string_view text, std::size_t at) noexcept {
   return part(text, at, text.size() - at);
+}
+[[nodiscard]] constexpr bool starts_with(std::string_view text, std::string_view beginning) noexcept {
+  return text.size() >= beginning.size() && std::ranges::equal(part(text, 0u, beginning.size()), beginning);
 }
 // Where the first `ch` is: the size of the text if nowhere.
 [[nodiscard]] constexpr std::size_t find(std::string_view text, char ch) noexcept {
@@ -53,7 +57,7 @@ struct HttpUrl {
 [[nodiscard]] constexpr std::optional<HttpUrl> parse_http_url(std::string_view url) noexcept {
   constexpr auto kScheme = std::string_view{"http://"};
   const auto is_odd = [](char ch) { return ch <= ' ' || ch > '~' || ch == '#' || ch == '@' || ch == '['; };
-  if (!url.starts_with(kScheme) || std::ranges::any_of(url, is_odd)) {
+  if (!detail::starts_with(url, kScheme) || std::ranges::any_of(url, is_odd)) {
     return std::nullopt;
   }
   url.remove_prefix(kScheme.size());
@@ -80,7 +84,7 @@ struct HttpUrl {
 enum class HttpError : std::uint8_t {
   BadUrl,
   Network,      // network_error() says what
-  TooSlow,      // nothing came for a while
+  TooSlow,      // nothing came for a while, or the whole took too long
   Refused,      // the server's answer is not the file: status() says what
   BadResponse,  // nothing that this understands, or another part than asked for
   Cut,          // the connection ended before all had come
@@ -93,7 +97,7 @@ enum class HttpError : std::uint8_t {
     case HttpError::Network:
       return "network error";
     case HttpError::TooSlow:
-      return "the server stopped answering";
+      return "the server is too slow";
     case HttpError::Refused:
       return "the server does not give the file";
     case HttpError::BadResponse:
@@ -134,10 +138,13 @@ class HttpHead {
     if (line.empty()) {
       return Progress::Done;
     }
-    return take_field(line, is_cut) ? Progress::More : Progress::Bad;
+    makes_sense_ = take_field(line, is_cut) && makes_sense_;
+    return Progress::More;
   }
 
   [[nodiscard]] constexpr std::uint16_t status() const noexcept { return status_; }
+  // False if a line about the data could not be understood. That does not matter if the status is a refusal.
+  [[nodiscard]] constexpr bool makes_sense() const noexcept { return makes_sense_; }
   // What the server says about the size of what follows, and with status 206 about where in the file it is.
   [[nodiscard]] constexpr std::optional<std::uint32_t> length() const noexcept { return length_; }
   struct Range {
@@ -159,7 +166,7 @@ class HttpHead {
     return value;
   }
   [[nodiscard]] static constexpr bool take(std::string_view& text, std::string_view expected) noexcept {
-    if (!text.starts_with(expected)) {
+    if (!detail::starts_with(text, expected)) {
       return false;
     }
     text.remove_prefix(expected.size());
@@ -197,7 +204,7 @@ class HttpHead {
       return length_ && value.empty() && !is_cut;
     }
     if (is("content-range")) {
-      if (value.starts_with("bytes */")) {
+      if (detail::starts_with(value, "bytes */")) {
         return true;  // with status 416: there is no such part
       }
       auto range = Range{};
@@ -224,6 +231,7 @@ class HttpHead {
   std::size_t line_size_{0u};
   std::size_t size_{0u};
   std::uint16_t status_{0u};
+  bool makes_sense_{true};
   std::optional<std::uint32_t> length_{};
   std::optional<Range> range_{};
 };
@@ -234,10 +242,11 @@ struct LwipStack {
   static auto lookup_result() noexcept { return Net::lookup_result(); }
 };
 
-template <typename Stack = LwipStack>
+template <typename Stack>
 class HttpGet {
  public:
-  static constexpr std::uint64_t kSilenceUs = 20'000'000u;  // so long may nothing come, looking the name up included
+  static constexpr std::uint64_t kSilenceUs = 20'000'000u;   // so long may nothing come, looking the name up included
+  static constexpr std::uint64_t kLongestUs = 600'000'000u;  // and so long may all of it take
   static constexpr std::size_t kMaxUrl = 255u;
 
   HttpGet() noexcept = default;
@@ -261,6 +270,7 @@ class HttpGet {
     head_ = HttpHead{};
     total_.reset();
     network_error_.reset();
+    started_us_ = now_us;
     moved_us_ = now_us;
     if (url_.host.empty() || count == 0u || count - 1u > ~first) {
       fail(HttpError::BadUrl);
@@ -309,8 +319,8 @@ class HttpGet {
       default:
         break;
     }
-    if (is_running() && now_us - moved_us_ > kSilenceUs) {
-      fail(HttpError::TooSlow);
+    if (is_running() && state_ != State::Body) {  // read() sees to that: something may have arrived
+      check_time(now_us);
     }
   }
 
@@ -338,6 +348,8 @@ class HttpGet {
       state_ = State::Finished;
     } else if (socket_.finished()) {
       fail(HttpError::Cut);
+    } else {
+      check_time(now_us);
     }
     return size;
   }
@@ -361,6 +373,11 @@ class HttpGet {
 
   [[nodiscard]] bool is_running() const noexcept { return state_ != State::Idle && state_ != State::Finished; }
 
+  void check_time(std::uint64_t now_us) noexcept {
+    if (now_us - moved_us_ > kSilenceUs || now_us - started_us_ > kLongestUs) {
+      fail(HttpError::TooSlow);
+    }
+  }
   void enter(State state, std::uint64_t now_us) noexcept {
     state_ = state;
     moved_us_ = now_us;
@@ -412,7 +429,9 @@ class HttpGet {
         fail(HttpError::BadResponse);
         return;
       }
-      if (progress == HttpHead::Progress::Done) {
+      if (progress == HttpHead::Progress::Done && head_.status() < 200u) {
+        head_ = HttpHead{};  // "100 Continue": the answer is still to come
+      } else if (progress == HttpHead::Progress::Done) {
         take_head();
         return;
       }
@@ -423,6 +442,14 @@ class HttpGet {
   }
 
   void take_head() noexcept {
+    if (head_.status() != 200u && head_.status() != 206u) {
+      fail(HttpError::Refused);
+      return;
+    }
+    if (!head_.makes_sense()) {
+      fail(HttpError::BadResponse);
+      return;
+    }
     if (head_.status() == 206u) {
       const auto range = head_.range();
       if (!range || range->first != first_ || range->last != first_ + (left_ - 1u)) {
@@ -430,16 +457,13 @@ class HttpGet {
         return;
       }
       total_ = range->total;
-    } else if (head_.status() == 200u) {
+    } else {
       total_ = head_.length();
       if (total_ && (*total_ < first_ || *total_ - first_ < left_)) {
         fail(HttpError::BadResponse);
         return;
       }
       skip_ = first_;
-    } else {
-      fail(HttpError::Refused);
-      return;
     }
     state_ = State::Body;
   }
@@ -454,6 +478,7 @@ class HttpGet {
   std::uint32_t first_{0u};
   std::uint32_t left_{0u};
   std::uint32_t skip_{0u};
+  std::uint64_t started_us_{0u};
   std::uint64_t moved_us_{0u};
   std::array<char, kMaxUrl + 160u> request_{};
   std::size_t request_size_{0u};

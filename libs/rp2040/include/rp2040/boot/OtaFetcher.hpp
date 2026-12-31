@@ -22,8 +22,8 @@
 //   void stop();
 //
 // A connection that fails is tried again after 5 seconds, then after twice as long each time, up to 5 minutes. The
-// image goes on where it stopped. After eight tries in a row that brought nothing it waits for the next look, an hour
-// later.
+// image goes on where it stopped. After eight tries in a row that brought less than a sixteenth of it, the next look is
+// an hour later. If the size of the file on the server changes in the middle, it starts over, once.
 //
 // The server decides what runs: any image that is signed, and is another one by its build id, is installed. It
 // does not take one that failed its trial here, for as long as the slot table remembers that, nor one of an older
@@ -35,6 +35,7 @@ enum class FetchEvent : std::uint8_t {
   None,
   UpToDate,      // the server has what runs
   FailedBefore,  // the server has what failed its trial here
+  Changed,       // the file on the server is another one now: starting over in a moment
   Retrying,      // a try failed: the source has the reason, and retry_us() the time
   GaveUp,        // so did the last one: the next look is an hour later
   Refused,       // the updater did not take it: status() has the reason. The next look is an hour later
@@ -74,7 +75,7 @@ class OtaFetcher {
   }
 
   // Call it from the main loop while there is a network. It blocks for seconds when an update begins, to erase the
-  // slot, and for one second at its end. The first call looks for an update.
+  // slot, and for about three seconds at its end. The first call looks for an update.
   FetchEvent update(std::uint64_t now_us) noexcept {
     if (stage_ == Stage::Image && !owns_update()) {
       return end(FetchEvent::Overtaken, now_us);
@@ -87,6 +88,7 @@ class OtaFetcher {
       if (stage_ == Stage::Idle) {
         stage_ = Stage::Header;
         tries_ = 0u;
+        started_over_ = false;
       }
       ask(now_us);
       return FetchEvent::None;
@@ -95,6 +97,9 @@ class OtaFetcher {
       return FetchEvent::None;
     }
     source_.update(now_us);
+    if (stage_ != Stage::Header && source_.total() && *source_.total() != file_size(header_)) {
+      return start_over(now_us);
+    }
     auto chunk = std::array<std::byte, 512>{};
     const auto size = source_.read(chunk, now_us);
     const auto data = std::span{reinterpret_cast<const std::uint8_t*>(chunk.data()), size};
@@ -112,6 +117,8 @@ class OtaFetcher {
     return FetchEvent::None;
   }
 
+  // Something is being asked for right now.
+  [[nodiscard]] bool looking() const noexcept { return stage_ != Stage::Idle && !waiting_; }
   // An image is on its way into the slot, or waits for the rest of it.
   [[nodiscard]] bool receiving() const noexcept { return stage_ == Stage::Image; }
   [[nodiscard]] OtaStatus status() const noexcept { return status_; }
@@ -126,6 +133,11 @@ class OtaFetcher {
 
   [[nodiscard]] bool owns_update() const noexcept {
     return stage_ == Stage::Image && updater_.busy() && updater_.session() == session_;
+  }
+
+  // The three parts of the file. The numbers of the header have to be sane.
+  [[nodiscard]] static std::uint32_t file_size(const SignedHeader& header) noexcept {
+    return kHeaderBytes + header.image_size + header.reloc_count * 4u;
   }
 
   void wait_until(std::uint64_t due_us) noexcept {
@@ -149,11 +161,15 @@ class OtaFetcher {
       default:
         break;
     }
+    brought_ = 0u;
   }
 
   [[nodiscard]] OtaStatus take(std::span<const std::uint8_t> data) noexcept {
     if (stage_ == Stage::Image) {
-      tries_ = 0u;  // it gets on
+      brought_ += static_cast<std::uint32_t>(data.size());
+      if (brought_ >= header_.image_size / 16u) {
+        tries_ = 0u;  // it gets on
+      }
       return updater_.write(data);
     }
     for (const auto byte : data) {
@@ -182,7 +198,7 @@ class OtaFetcher {
       if (header->reloc_count > relocs_.size()) {
         return refuse(OtaStatus::BadRelocs, now_us);
       }
-      if (source_.total() && *source_.total() != kHeaderBytes + header->image_size + header->reloc_count * 4u) {
+      if (source_.total() && *source_.total() != file_size(*header)) {
         return refuse(OtaStatus::BadHeader, now_us);
       }
       switch (updater_.known(*header)) {
@@ -232,6 +248,21 @@ class OtaFetcher {
     return FetchEvent::Retrying;
   }
 
+  // Once in each look: every time costs the slot an erase, and whoever is in between could do this without end.
+  FetchEvent start_over(std::uint64_t now_us) noexcept {
+    if (started_over_) {
+      return refuse(OtaStatus::BadHeader, now_us);
+    }
+    started_over_ = true;
+    source_.stop();
+    if (owns_update()) {
+      updater_.abort();
+    }
+    stage_ = Stage::Header;
+    wait_until(now_us + kFirstDelayUs);
+    return FetchEvent::Changed;
+  }
+
   FetchEvent refuse(OtaStatus status, std::uint64_t now_us) noexcept {
     status_ = status;
     return end(FetchEvent::Refused, now_us);
@@ -257,6 +288,8 @@ class OtaFetcher {
   std::uint64_t due_us_{0u};
   std::uint64_t delay_us_{0u};
   std::uint32_t tries_{0u};
+  std::uint32_t brought_{0u};  // of the image, by this try
+  bool started_over_{false};
   std::uint32_t session_{0u};
   OtaStatus status_{OtaStatus::Ok};
   SignedHeader header_{};

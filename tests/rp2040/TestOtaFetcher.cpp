@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "rp2040/boot/OtaFetcher.hpp"
+#include "rp2040/boot/OtaReceiver.hpp"
 #include "rp2040/hal/Flash.hpp"
 
 namespace {
@@ -212,17 +213,103 @@ TEST_F(OtaFetcherTest, WaitsLongerEachTimeAndGivesUpForAnHour) {
 }
 
 TEST_F(OtaFetcherTest, ASlowServerIsNotGivenUpWhileItGetsOn) {
-  source.step = 20u;
-  source.breaks_after = 160u + kRelocBytes + 20u;
+  constexpr auto kEnough = kImage / 16u;
+  source.breaks_after = 160u + kRelocBytes + kEnough;
   auto retries = 0;
   auto event = next();
   for (; event == FetchEvent::Retrying; event = next(Fetcher::kFirstDelayUs)) {
     EXPECT_EQ(fetcher.retry_us(), Fetcher::kFirstDelayUs);
-    source.breaks_after = 20u;
+    source.breaks_after = kEnough;
     ++retries;
   }
   EXPECT_EQ(event, FetchEvent::Installed);
   EXPECT_GT(retries, static_cast<int>(Fetcher::kMaxTries));
+}
+
+TEST_F(OtaFetcherTest, AFewBytesAtATimeAreNotEnough) {
+  source.breaks_after = 160u + kRelocBytes + 1u;
+  auto events = std::vector<FetchEvent>{next()};
+  while (events.back() == FetchEvent::Retrying && events.size() < 100u) {
+    source.breaks_after = 1u;
+    events.push_back(next(Fetcher::kLongestDelayUs));
+  }
+  EXPECT_EQ(events.back(), FetchEvent::GaveUp);
+  EXPECT_EQ(events.size(), Fetcher::kMaxTries);
+}
+
+TEST_F(OtaFetcherTest, StartsOverOnceIfTheFileChanges) {
+  const auto good = source.file;
+  source.breaks_after = 160u + kRelocBytes + 333u;
+  EXPECT_EQ(next(), FetchEvent::Retrying);
+  source.file.push_back(0u);
+  EXPECT_EQ(next(Fetcher::kFirstDelayUs), FetchEvent::Changed);
+  EXPECT_FALSE(updater.busy());
+  source.file = good;
+  EXPECT_EQ(next(Fetcher::kFirstDelayUs - 1u), FetchEvent::None);
+  source.breaks_after = 160u + 5u;  // among the offsets
+  EXPECT_EQ(next(1u), FetchEvent::Retrying);
+  EXPECT_EQ(source.asked[4], (std::pair{0u, 160u}));
+  source.file.push_back(0u);
+  EXPECT_EQ(next(Fetcher::kLongestDelayUs), FetchEvent::Refused);
+  EXPECT_EQ(fetcher.status(), OtaStatus::BadHeader);
+  source.file = good;
+  EXPECT_EQ(next(Fetcher::kPeriodUs - 1u), FetchEvent::None);
+
+  source.breaks_after = 160u + kRelocBytes + 333u;
+  EXPECT_EQ(next(1u), FetchEvent::Retrying);
+  source.file.push_back(0u);
+  EXPECT_EQ(next(Fetcher::kLongestDelayUs), FetchEvent::Changed);  // the next look may again
+  source.file = good;
+  EXPECT_EQ(next(Fetcher::kFirstDelayUs), FetchEvent::Installed);
+}
+
+TEST_F(OtaFetcherTest, AnotherConnectionDisturbsItOnlyWithAnUpdateOfItsOwn) {
+  auto receiver = OtaReceiver<Updater, 16u>{updater};
+  const auto tell = [&](char tag, std::span<const std::uint8_t> payload = {}) {
+    auto reply = std::optional<std::uint8_t>{};
+    for (const auto byte : {static_cast<std::uint8_t>(tag), static_cast<std::uint8_t>(payload.size() & 0xffu),
+                            static_cast<std::uint8_t>(payload.size() >> 8u)}) {
+      reply = receiver.feed(byte);
+    }
+    for (const auto byte : payload) {
+      reply = receiver.feed(byte);
+    }
+    return static_cast<OtaStatus>(reply.value_or(0xffu));
+  };
+  source.breaks_after = 160u + kRelocBytes + 333u;
+  EXPECT_EQ(next(), FetchEvent::Retrying);
+  EXPECT_EQ(tell('A'), OtaStatus::Ok);
+  EXPECT_EQ(tell('W', std::array<std::uint8_t, 4>{}), OtaStatus::BadState);
+  EXPECT_EQ(tell('F', std::array<std::uint8_t, 65>{}), OtaStatus::BadState);
+  EXPECT_EQ(tell('P', kFixturePrefix), OtaStatus::Ok);
+  receiver.abort();
+  EXPECT_EQ(updater.received(), 333u);
+  EXPECT_EQ(next(Fetcher::kFirstDelayUs), FetchEvent::Installed);
+}
+
+TEST_F(OtaFetcherTest, AnotherUpdateThatWasBrokenOffIsNoticedToo) {
+  source.breaks_after = 160u + kRelocBytes + 333u;
+  EXPECT_EQ(next(), FetchEvent::Retrying);
+  updater.abort();
+  EXPECT_EQ(next(), FetchEvent::Overtaken);
+}
+
+TEST_F(OtaFetcherTest, SaysWhetherItIsLooking) {
+  EXPECT_FALSE(fetcher.looking());
+  EXPECT_EQ(fetcher.update(now), FetchEvent::None);
+  EXPECT_TRUE(fetcher.looking());
+  source.refusals = 1;
+  source.breaks_after = 10u;
+  EXPECT_EQ(next(), FetchEvent::Retrying);
+  EXPECT_FALSE(fetcher.looking());
+  EXPECT_EQ(next(Fetcher::kFirstDelayUs), FetchEvent::Retrying);
+}
+
+TEST_F(OtaFetcherTest, AnImageWithoutOffsetsIsAskedForDirectly) {
+  source.file[20] = source.file[21] = source.file[22] = source.file[23] = 0u;
+  source.file.resize(160u + kImage);
+  EXPECT_EQ(next(), FetchEvent::Refused);  // it was signed with them
+  EXPECT_EQ(source.asked, (Asked{{0u, 160u}, {160u, kImage}}));
 }
 
 TEST_F(OtaFetcherTest, GivingUpEndsTheUpdate) {
