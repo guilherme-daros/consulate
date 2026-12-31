@@ -177,19 +177,8 @@ class Ina219 {
 
     // Detect brownout/POR wiping CALIBRATION (CURRENT and POWER stay 0 despite non-zero shunt).
     if (*raw_current == 0u && *raw_power == 0u && *raw_shunt != 0u) {
-      const auto cal_on_chip = detail::i2c_read_reg_be16(bus_, addr_, kRegCalibration);
-      if (!cal_on_chip.has_value()) {
-        return std::unexpected(to_sensor_error(cal_on_chip.error()));
-      }
-      if (*cal_on_chip == 0u) {
-        if (const auto res = detail::i2c_write_reg_be16(bus_, addr_, kRegConfig, config_reg_); !res.has_value()) {
-          return std::unexpected(to_sensor_error(res.error()));
-        }
-        if (const auto res = detail::i2c_write_reg_be16(bus_, addr_, kRegCalibration, calibration_reg_);
-            !res.has_value()) {
-          return std::unexpected(to_sensor_error(res.error()));
-        }
-        return std::unexpected(SensorError::NotReady);
+      if (const auto res = restore_calibration(); !res.has_value()) {
+        return std::unexpected(res.error());
       }
     }
 
@@ -229,6 +218,24 @@ class Ina219 {
 
   static constexpr auto kBusOvfMask = std::uint16_t{0x0001u};
   static constexpr auto kBusCnvrMask = std::uint16_t{0x0002u};
+
+  // Writes the settings again if the chip has lost them, which is NotReady: the next conversion is the first good one.
+  [[nodiscard]] std::expected<void, SensorError> restore_calibration() noexcept {
+    const auto cal_on_chip = detail::i2c_read_reg_be16(bus_, addr_, kRegCalibration);
+    if (!cal_on_chip.has_value()) {
+      return std::unexpected(to_sensor_error(cal_on_chip.error()));
+    }
+    if (*cal_on_chip != 0u) {
+      return {};
+    }
+    if (const auto res = detail::i2c_write_reg_be16(bus_, addr_, kRegConfig, config_reg_); !res.has_value()) {
+      return std::unexpected(to_sensor_error(res.error()));
+    }
+    if (const auto res = detail::i2c_write_reg_be16(bus_, addr_, kRegCalibration, calibration_reg_); !res.has_value()) {
+      return std::unexpected(to_sensor_error(res.error()));
+    }
+    return std::unexpected(SensorError::NotReady);
+  }
 
   BusT& bus_;
   std::uint8_t addr_ = kDefaultAddr;

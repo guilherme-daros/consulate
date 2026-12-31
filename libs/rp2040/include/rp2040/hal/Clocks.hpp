@@ -588,6 +588,27 @@ class Clocks {
     pll.pwr.template set<typename Pwr::Pd, typename Pwr::Dsmpd, typename Pwr::Postdivpd, typename Pwr::Vcopd>();
   }
 
+  // Turns a glitchless mux and waits until it has switched.
+  template <typename WaitFn>
+  static void select_source(typename ClocksRegs::ClockSlice& slice, std::uint32_t src, WaitFn& on_wait) noexcept {
+    slice.ctrl.modify(ClocksRegs::ClockSlice::Ctrl::Src::value(src));
+    while ((slice.selected.read() & (1u << src)) == 0u) {
+      on_wait();
+    }
+  }
+
+  // Stops a clock without a glitchless mux cleanly, before its aux mux changes.
+  static void stop_slice(ClockId id, typename ClocksRegs::ClockSlice& slice) noexcept {
+    using Enable = typename ClocksRegs::ClockSlice::Ctrl::Enable;
+    const bool was_running = slice.ctrl.template read<Enable>();
+    slice.ctrl.template clear<Enable>();
+    if (was_running) {
+      // The stop takes effect in the generated clock's domain: wait at least 3 of its cycles (pico-sdk does the
+      // same). clk_rtc is the slow one: 3 cycles at 46875 Hz are 8000 cycles at 125 MHz.
+      detail::spin(id == ClockId::Rtc ? 8192u : 64u);
+    }
+  }
+
   template <typename WaitFn>
   void configure_slice(ClockId id, std::uint32_t src, std::uint32_t auxsrc, std::uint32_t div_24_8,
                        WaitFn&& on_wait) const noexcept {
@@ -600,30 +621,17 @@ class Clocks {
       slice.div.write_raw(div_24_8);
     }
 
-    if (detail::has_glitchless_mux(id) && src == 1u) {
+    if (!detail::has_glitchless_mux(id)) {
+      stop_slice(id, slice);
+    } else if (src == 1u) {
       // Switch away from aux before changing aux mux so no glitch propagates.
-      slice.ctrl.modify(Ctrl::Src::value(0u));
-      while ((slice.selected.read() & 1u) == 0u) {
-        on_wait();
-      }
-    } else if (!detail::has_glitchless_mux(id)) {
-      // Stop non-glitchless clock cleanly before changing aux mux.
-      const bool was_running = slice.ctrl.template read<typename Ctrl::Enable>();
-      slice.ctrl.template clear<typename Ctrl::Enable>();
-      if (was_running) {
-        // The stop takes effect in the generated clock's domain: wait at least 3 of its cycles (pico-sdk does the
-        // same). clk_rtc is the slow one: 3 cycles at 46875 Hz are 8000 cycles at 125 MHz.
-        detail::spin(id == ClockId::Rtc ? 8192u : 64u);
-      }
+      select_source(slice, 0u, on_wait);
     }
 
     slice.ctrl.modify(Ctrl::Auxsrc::value(auxsrc));
 
     if (detail::has_glitchless_mux(id)) {
-      slice.ctrl.modify(Ctrl::Src::value(src));
-      while ((slice.selected.read() & (1u << src)) == 0u) {
-        on_wait();
-      }
+      select_source(slice, src, on_wait);
     } else {
       slice.ctrl.template set<typename Ctrl::Enable>();
     }

@@ -275,22 +275,17 @@ class Spi {
     constexpr std::size_t kFifoDepth = 8u;
     std::size_t rx_remaining = len;
     std::size_t tx_remaining = len;
-    std::size_t tx_idx = 0u;
-    std::size_t rx_idx = 0u;
 
     while (rx_remaining > 0u || tx_remaining > 0u) {
       bool progressed = false;
       if (tx_remaining > 0u && is_writable() && (rx_remaining - tx_remaining) < kFifoDepth) {
-        const std::uint8_t out_byte = (tx_idx < tx.size()) ? std::to_integer<std::uint8_t>(tx[tx_idx++]) : 0xffu;
-        regs_.sspdr.write_raw(out_byte);
+        regs_.sspdr.write_raw(byte_to_send(tx, len - tx_remaining));
         --tx_remaining;
         progressed = true;
       }
       if (rx_remaining > 0u && is_readable()) {
         const auto in_byte = static_cast<std::byte>(regs_.sspdr.read() & 0xffu);
-        if (rx_idx < rx.size()) {
-          rx[rx_idx++] = in_byte;
-        }
+        keep_received(rx, len - rx_remaining, in_byte);
         --rx_remaining;
         progressed = true;
       }
@@ -318,6 +313,17 @@ class Spi {
   [[nodiscard]] const Regs& regs() const noexcept { return regs_; }
 
  private:
+  // Without data to send the line stays high; without room for what comes in it is dropped.
+  [[nodiscard]] static std::uint8_t byte_to_send(std::span<const std::byte> tx, std::size_t index) noexcept {
+    return index < tx.size() ? std::to_integer<std::uint8_t>(tx[index]) : std::uint8_t{0xffu};
+  }
+
+  static void keep_received(std::span<std::byte> rx, std::size_t index, std::byte value) noexcept {
+    if (index < rx.size()) {
+      rx[index] = value;
+    }
+  }
+
   template <unsigned SckPin, unsigned TxPin, unsigned RxPin>
   static void mux_pins(GpioPin<SckPin, AtomicOps>& sck, GpioPin<TxPin, AtomicOps>& tx,
                        GpioPin<RxPin, AtomicOps>& rx) noexcept {

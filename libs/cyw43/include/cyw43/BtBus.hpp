@@ -191,6 +191,26 @@ class BtBus {
            (std::uint32_t{bytes[3]} << 24u);
   }
 
+  // Does what one record of the firmware says; false if it makes no sense. `upper` is added to the address of data.
+  [[nodiscard]] bool load_record(std::uint8_t type, std::uint32_t address, std::span<const std::uint8_t> data,
+                                 std::uint32_t& upper) noexcept {
+    if (type == kData) {
+      write_unaligned(kFirmwareBase + upper + address, data);
+      return true;
+    }
+    if ((type == kExtendedAddress || type == kSegmentAddress) && data.size() == 2u) {
+      const auto high = (std::uint32_t{data[0]} << 8u) | data[1];
+      upper = type == kExtendedAddress ? high << 16u : high << 4u;
+      return true;
+    }
+    if (type == kLinearAddress && data.size() == 4u) {
+      upper =
+          (std::uint32_t{data[0]} << 24u) | (std::uint32_t{data[1]} << 16u) | (std::uint32_t{data[2]} << 8u) | data[3];
+      return true;
+    }
+    return false;
+  }
+
   [[nodiscard]] std::expected<void, BtBusError> load(std::span<const std::uint8_t> firmware) noexcept {
     const auto bad = std::unexpected(BtBusError::BadFirmware);
     // Length of the version string with its zero, the string, and a count of records.
@@ -217,15 +237,7 @@ class BtBus {
       }
       const auto data = rest.first(count);
       rest = rest.subspan(count);
-      if (type == kData) {
-        write_unaligned(kFirmwareBase + upper + address, data);
-      } else if ((type == kExtendedAddress || type == kSegmentAddress) && count == 2u) {
-        const auto high = (std::uint32_t{data[0]} << 8u) | data[1];
-        upper = type == kExtendedAddress ? high << 16u : high << 4u;
-      } else if (type == kLinearAddress && count == 4u) {
-        upper = (std::uint32_t{data[0]} << 24u) | (std::uint32_t{data[1]} << 16u) | (std::uint32_t{data[2]} << 8u) |
-                data[3];
-      } else {
+      if (!load_record(type, address, data, upper)) {
         return bad;
       }
     }

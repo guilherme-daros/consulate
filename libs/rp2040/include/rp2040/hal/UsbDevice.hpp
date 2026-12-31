@@ -346,26 +346,7 @@ class UsbDeviceController {
 
     // 1. Start-Of-Frame (RP2040-E15 deferred Bulk IN kick + optional user SOF callback).
     if ((status & UsbRegs::Ints::DevSof::shifted_mask) != 0u) {
-      bool keep_sof_alive = false;
-      e15_last_sof_us_ = timer_.timerawl.read();
-
-      for (std::size_t i = 0u; i < kUsbMaxEndpoints; ++i) {
-        auto& ep = endpoints_[i][static_cast<std::size_t>(UsbDirection::In)];
-        if (ep.transfer_type == UsbTransferType::Bulk && ep.active) {
-          keep_sof_alive = true;
-          if (ep.pending) {
-            ep.pending = false;
-            start_next_buffer(ep);
-          }
-        }
-      }
-
-      if (!keep_sof_alive && !sof_user_enabled_) {
-        usb_.inte.template clear<typename UsbRegs::Inte::DevSof>();
-      }
-
-      const std::uint32_t frame_num = usb_.sof_rd.template read<typename UsbRegs::SofRd::Count>();
-      sink.on_sof(frame_num);
+      handle_sof(sink);
     }
 
     // 2. Buffer completion interrupts (processed BEFORE SETUP so transfers finish in bus order).
@@ -419,6 +400,37 @@ class UsbDeviceController {
   }
 
  private:
+  // Starts the Bulk IN transfer of `ep` that was put off until this frame. False if it is not in one.
+  bool kick_bulk_in(UsbEndpointState& ep) noexcept {
+    if (ep.transfer_type != UsbTransferType::Bulk || !ep.active) {
+      return false;
+    }
+    if (ep.pending) {
+      ep.pending = false;
+      start_next_buffer(ep);
+    }
+    return true;
+  }
+
+  template <typename EventSink>
+  void handle_sof(EventSink& sink) noexcept {
+    bool keep_sof_alive = false;
+    e15_last_sof_us_ = timer_.timerawl.read();
+
+    for (std::size_t i = 0u; i < kUsbMaxEndpoints; ++i) {
+      if (kick_bulk_in(endpoints_[i][static_cast<std::size_t>(UsbDirection::In)])) {
+        keep_sof_alive = true;
+      }
+    }
+
+    if (!keep_sof_alive && !sof_user_enabled_) {
+      usb_.inte.template clear<typename UsbRegs::Inte::DevSof>();
+    }
+
+    const std::uint32_t frame_num = usb_.sof_rd.template read<typename UsbRegs::SofRd::Count>();
+    sink.on_sof(frame_num);
+  }
+
   [[nodiscard]] UsbEndpointState& endpoint(std::uint8_t ep_addr) noexcept {
     const std::uint8_t num = detail::usb_ep_num(ep_addr);
     const std::size_t dir = static_cast<std::size_t>(detail::usb_ep_dir(ep_addr));

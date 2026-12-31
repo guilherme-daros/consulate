@@ -216,82 +216,166 @@ constexpr std::size_t find_char(std::string_view sv, char ch) noexcept {
   return std::string_view::npos;
 }
 
-constexpr bool parse_spec(std::string_view raw, FormatSpec& spec) noexcept {
-  std::size_t i = 0u;
-  const std::size_t n = raw.size();
+// The character at `i`, or '\0' past the end.
+constexpr char char_at(std::string_view sv, std::size_t i) noexcept { return i < sv.size() ? sv[i] : '\0'; }
 
-  // Optional [fill] align
-  if (i + 1u < n && is_align(raw[i + 1u])) {
+// Moves `i` past `ch` if it is the next character.
+constexpr bool take_char(std::string_view sv, std::size_t& i, char ch) noexcept {
+  if (i >= sv.size() || sv[i] != ch) {
+    return false;
+  }
+  ++i;
+  return true;
+}
+
+// Reads the digits at `i` as a number of up to 1024.
+constexpr bool parse_number(std::string_view raw, std::size_t& i, std::uint16_t& number) noexcept {
+  std::uint32_t value = 0u;
+  for (; i < raw.size() && is_digit(raw[i]); ++i) {
+    value = value * 10u + static_cast<std::uint32_t>(raw[i] - '0');
+    if (value > 1024u) {
+      return false;
+    }
+  }
+  number = static_cast<std::uint16_t>(value);
+  return true;
+}
+
+// Optional [fill] align
+constexpr bool parse_align(std::string_view raw, std::size_t& i, FormatSpec& spec) noexcept {
+  if (is_align(char_at(raw, i + 1u))) {
     if (raw[i] == '{' || raw[i] == '}') {
       return false;
     }
     spec.fill = raw[i];
     spec.align = raw[i + 1u];
     i += 2u;
-  } else if (i < n && is_align(raw[i])) {
+  } else if (is_align(char_at(raw, i))) {
     spec.align = raw[i];
     ++i;
   }
+  return true;
+}
+
+// Optional width
+constexpr bool parse_width(std::string_view raw, std::size_t& i, FormatSpec& spec) noexcept {
+  if (!is_digit(char_at(raw, i))) {
+    return true;
+  }
+  return raw[i] != '0' && parse_number(raw, i, spec.width);
+}
+
+// Optional '.' precision
+constexpr bool parse_precision(std::string_view raw, std::size_t& i, FormatSpec& spec) noexcept {
+  if (!take_char(raw, i, '.')) {
+    return true;
+  }
+  if (!is_digit(char_at(raw, i))) {
+    return false;
+  }
+  spec.has_precision = true;
+  return parse_number(raw, i, spec.precision);
+}
+
+constexpr bool parse_spec(std::string_view raw, FormatSpec& spec) noexcept {
+  std::size_t i = 0u;
+  if (!parse_align(raw, i, spec)) {
+    return false;
+  }
 
   // Optional sign
-  if (i < n && (raw[i] == '+' || raw[i] == '-' || raw[i] == ' ')) {
-    spec.sign = raw[i];
+  if (const char sign = char_at(raw, i); sign == '+' || sign == '-' || sign == ' ') {
+    spec.sign = sign;
     ++i;
   }
 
   // Optional '#'
-  if (i < n && raw[i] == '#') {
+  if (take_char(raw, i, '#')) {
     spec.alt_form = true;
-    ++i;
   }
 
   // Optional '0' (zero-pad)
-  if (i < n && raw[i] == '0') {
+  if (take_char(raw, i, '0')) {
     spec.zero_pad = true;
-    ++i;
   }
 
-  // Optional width
-  if (i < n && is_digit(raw[i])) {
-    if (raw[i] == '0') {
-      return false;
-    }
-    std::uint32_t w = 0u;
-    while (i < n && is_digit(raw[i])) {
-      w = w * 10u + static_cast<std::uint32_t>(raw[i] - '0');
-      if (w > 1024u) {
-        return false;
-      }
-      ++i;
-    }
-    spec.width = static_cast<std::uint16_t>(w);
-  }
-
-  // Optional '.' precision
-  if (i < n && raw[i] == '.') {
-    ++i;
-    if (i >= n || !is_digit(raw[i])) {
-      return false;
-    }
-    spec.has_precision = true;
-    std::uint32_t p = 0u;
-    while (i < n && is_digit(raw[i])) {
-      p = p * 10u + static_cast<std::uint32_t>(raw[i] - '0');
-      if (p > 1024u) {
-        return false;
-      }
-      ++i;
-    }
-    spec.precision = static_cast<std::uint16_t>(p);
+  if (!parse_width(raw, i, spec) || !parse_precision(raw, i, spec)) {
+    return false;
   }
 
   // Optional single presentation type character
-  if (i < n) {
+  if (i < raw.size()) {
     spec.type = raw[i];
     ++i;
   }
 
-  return i == n;
+  return i == raw.size();
+}
+
+// The two halves of a replacement field, "[arg-id][:spec]".
+struct FieldParts {
+  std::string_view id;
+  std::string_view spec;
+};
+
+constexpr FieldParts split_field(std::string_view field) noexcept {
+  const std::size_t colon = find_char(field, ':');
+  if (colon == std::string_view::npos) {
+    return {field, {}};
+  }
+  return {slice(field, 0u, colon), slice_from(field, colon + 1u)};
+}
+
+// True for the "{{" and "}}" that stand for one brace.
+constexpr bool is_escaped_brace(std::string_view fmt, std::size_t i) noexcept {
+  return (fmt[i] == '{' || fmt[i] == '}') && i + 1u < fmt.size() && fmt[i + 1u] == fmt[i];
+}
+
+consteval void reject_precision(const FormatSpec& spec) {
+  if (spec.has_precision) {
+    format_error_precision_not_allowed();
+  }
+}
+
+consteval void reject_alternate_form(const FormatSpec& spec) {
+  if (spec.alt_form) {
+    format_error_alternate_form_not_allowed();
+  }
+}
+
+consteval void reject_sign(const FormatSpec& spec) {
+  if (spec.sign != '-') {
+    format_error_sign_not_allowed();
+  }
+}
+
+consteval void reject_zero_pad(const FormatSpec& spec) {
+  if (spec.zero_pad) {
+    format_error_zero_pad_not_allowed();
+  }
+}
+
+// Text takes none of the options of a number.
+consteval void reject_number_options(const FormatSpec& spec) {
+  reject_alternate_form(spec);
+  reject_sign(spec);
+  reject_zero_pad(spec);
+}
+
+consteval void require_type(const FormatSpec& spec, char type) {
+  if (spec.type != '\0' && spec.type != type) {
+    format_error_invalid_type_specifier();
+  }
+}
+
+// Integers, bool and char: all print as a number in any base, and as text with `text_type`.
+consteval void validate_integer_spec(const FormatSpec& spec, char text_type, bool text_by_default) {
+  reject_precision(spec);
+  if (spec.type == text_type || (text_by_default && spec.type == '\0')) {
+    reject_number_options(spec);
+  } else if (spec.type != '\0' && find_char("dxXbBo", spec.type) == std::string_view::npos) {
+    format_error_invalid_type_specifier();
+  }
 }
 
 template <typename T>
@@ -303,122 +387,22 @@ consteval void validate_arg_spec(const FormatSpec& spec) {
       format_error_custom_formatter_rejected_spec();
     }
   } else if constexpr (IntLike<U>) {
-    if (spec.has_precision) {
-      format_error_precision_not_allowed();
-    }
-    switch (spec.type) {
-      case '\0':
-      case 'd':
-      case 'x':
-      case 'X':
-      case 'b':
-      case 'B':
-      case 'o':
-        break;
-      case 'c':
-        if (spec.alt_form) {
-          format_error_alternate_form_not_allowed();
-        }
-        if (spec.sign != '-') {
-          format_error_sign_not_allowed();
-        }
-        if (spec.zero_pad) {
-          format_error_zero_pad_not_allowed();
-        }
-        break;
-      default:
-        format_error_invalid_type_specifier();
-        break;
-    }
+    validate_integer_spec(spec, 'c', false);
   } else if constexpr (std::same_as<U, bool>) {
-    if (spec.has_precision) {
-      format_error_precision_not_allowed();
-    }
-    switch (spec.type) {
-      case '\0':
-      case 's':
-        if (spec.alt_form) {
-          format_error_alternate_form_not_allowed();
-        }
-        if (spec.sign != '-') {
-          format_error_sign_not_allowed();
-        }
-        if (spec.zero_pad) {
-          format_error_zero_pad_not_allowed();
-        }
-        break;
-      case 'd':
-      case 'x':
-      case 'X':
-      case 'b':
-      case 'B':
-      case 'o':
-        break;
-      default:
-        format_error_invalid_type_specifier();
-        break;
-    }
+    validate_integer_spec(spec, 's', true);
   } else if constexpr (std::same_as<U, char>) {
-    if (spec.has_precision) {
-      format_error_precision_not_allowed();
-    }
-    switch (spec.type) {
-      case '\0':
-      case 'c':
-        if (spec.alt_form) {
-          format_error_alternate_form_not_allowed();
-        }
-        if (spec.sign != '-') {
-          format_error_sign_not_allowed();
-        }
-        if (spec.zero_pad) {
-          format_error_zero_pad_not_allowed();
-        }
-        break;
-      case 'd':
-      case 'x':
-      case 'X':
-      case 'b':
-      case 'B':
-      case 'o':
-        break;
-      default:
-        format_error_invalid_type_specifier();
-        break;
-    }
+    validate_integer_spec(spec, 'c', true);
   } else if constexpr (StringLike<U>) {
-    if (spec.alt_form) {
-      format_error_alternate_form_not_allowed();
-    }
-    if (spec.sign != '-') {
-      format_error_sign_not_allowed();
-    }
-    if (spec.zero_pad) {
-      format_error_zero_pad_not_allowed();
-    }
-    if (spec.type != '\0' && spec.type != 's') {
-      format_error_invalid_type_specifier();
-    }
+    reject_number_options(spec);
+    require_type(spec, 's');
   } else if constexpr (PointerLike<U>) {
-    if (spec.has_precision) {
-      format_error_precision_not_allowed();
-    }
-    if (spec.alt_form) {
-      format_error_alternate_form_not_allowed();
-    }
-    if (spec.sign != '-') {
-      format_error_sign_not_allowed();
-    }
-    if (spec.type != '\0' && spec.type != 'p') {
-      format_error_invalid_type_specifier();
-    }
+    reject_precision(spec);
+    reject_alternate_form(spec);
+    reject_sign(spec);
+    require_type(spec, 'p');
   } else if constexpr (std::floating_point<U> || kIsFixed<U>) {
-    if (spec.alt_form) {
-      format_error_alternate_form_not_allowed();
-    }
-    if (spec.type != '\0' && spec.type != 'f') {
-      format_error_invalid_type_specifier();
-    }
+    reject_alternate_form(spec);
+    require_type(spec, 'f');
   } else {
     static_assert(Formattable<U>, "Argument type is not formattable; specialize consulate::io::Formatter<T>");
   }
@@ -430,92 +414,96 @@ consteval void validate_arg_at(std::size_t index, const FormatSpec& spec) {
   ((cur++ == index ? (validate_arg_spec<Args>(spec), 0) : 0), ...);
 }
 
-template <typename... Args>
-consteval void validate_format_string(std::string_view fmt) {
-  constexpr std::size_t kArgCount = sizeof...(Args);
+// Which argument each field takes, and whether the string numbers them itself.
+struct ArgIds {
+  std::size_t count;
+  std::size_t next_auto = 0u;
   bool used_auto = false;
   bool used_manual = false;
-  std::size_t next_auto = 0u;
 
-  std::size_t i = 0u;
-  while (i < fmt.size()) {
-    if (fmt[i] == '{') {
-      if (i + 1u < fmt.size() && fmt[i + 1u] == '{') {
-        i += 2u;
-        continue;
-      }
-      ++i;
+  consteval std::size_t take_next() {
+    if (used_manual) {
+      format_error_mixed_indexing();
+    }
+    used_auto = true;
+    if (next_auto >= count) {
+      format_error_too_few_arguments();
+    }
+    return next_auto++;
+  }
 
-      // Find matching '}'
-      const std::size_t field_start = i;
-      while (i < fmt.size() && fmt[i] != '}') {
-        if (fmt[i] == '{') {
-          format_error_unclosed_brace();
-        }
-        ++i;
-      }
-      if (i >= fmt.size()) {
-        format_error_unclosed_brace();
-      }
-      const std::string_view field = slice(fmt, field_start, i - field_start);
-      ++i;  // skip '}'
-
-      // Split optional arg-id and ':spec'
-      const std::size_t colon = find_char(field, ':');
-      const std::string_view id_part = (colon == std::string_view::npos) ? field : slice(field, 0u, colon);
-      const std::string_view spec_part =
-          (colon == std::string_view::npos) ? std::string_view{} : slice_from(field, colon + 1u);
-
-      std::size_t arg_index = 0u;
-      if (id_part.empty()) {
-        if (used_manual) {
-          format_error_mixed_indexing();
-        }
-        used_auto = true;
-        if (next_auto >= kArgCount) {
-          format_error_too_few_arguments();
-        }
-        arg_index = next_auto++;
-      } else {
-        if (used_auto) {
-          format_error_mixed_indexing();
-        }
-        used_manual = true;
-        std::size_t parsed = 0u;
-        for (char c : id_part) {
-          if (!is_digit(c)) {
-            format_error_invalid_format_spec();
-          }
-          parsed = parsed * 10u + static_cast<std::size_t>(c - '0');
-        }
-        if (parsed >= kArgCount) {
-          format_error_argument_index_out_of_range();
-        }
-        arg_index = parsed;
-      }
-
-      FormatSpec spec{};
-      if (!parse_spec(spec_part, spec)) {
+  consteval std::size_t take(std::string_view id) {
+    if (id.empty()) {
+      return take_next();
+    }
+    if (used_auto) {
+      format_error_mixed_indexing();
+    }
+    used_manual = true;
+    std::size_t index = 0u;
+    for (const char c : id) {
+      if (!is_digit(c)) {
         format_error_invalid_format_spec();
       }
-      validate_arg_at<Args...>(arg_index, spec);
+      index = index * 10u + static_cast<std::size_t>(c - '0');
+    }
+    if (index >= count) {
+      format_error_argument_index_out_of_range();
+    }
+    return index;
+  }
+
+  consteval void check_all_used() const {
+    const std::size_t used = used_manual ? count : next_auto;
+    if (used < count) {
+      format_error_too_many_arguments();
+    }
+  }
+};
+
+// The index of the '}' that ends the field starting at `i`.
+consteval std::size_t require_field_end(std::string_view fmt, std::size_t i) {
+  while (i < fmt.size() && fmt[i] != '}') {
+    if (fmt[i] == '{') {
+      format_error_unclosed_brace();
+    }
+    ++i;
+  }
+  if (i >= fmt.size()) {
+    format_error_unclosed_brace();
+  }
+  return i;
+}
+
+template <typename... Args>
+consteval void validate_field(std::string_view field, ArgIds& ids) {
+  const FieldParts parts = split_field(field);
+  const std::size_t arg_index = ids.take(parts.id);
+  FormatSpec spec{};
+  if (!parse_spec(parts.spec, spec)) {
+    format_error_invalid_format_spec();
+  }
+  validate_arg_at<Args...>(arg_index, spec);
+}
+
+template <typename... Args>
+consteval void validate_format_string(std::string_view fmt) {
+  ArgIds ids{.count = sizeof...(Args)};
+  std::size_t i = 0u;
+  while (i < fmt.size()) {
+    if (is_escaped_brace(fmt, i)) {
+      i += 2u;
+    } else if (fmt[i] == '{') {
+      const std::size_t end = require_field_end(fmt, i + 1u);
+      validate_field<Args...>(slice(fmt, i + 1u, end - i - 1u), ids);
+      i = end + 1u;
     } else if (fmt[i] == '}') {
-      if (i + 1u < fmt.size() && fmt[i + 1u] == '}') {
-        i += 2u;
-        continue;
-      }
       format_error_stray_closing_brace();
     } else {
       ++i;
     }
   }
-
-  if (used_auto && next_auto < kArgCount) {
-    format_error_too_many_arguments();
-  }
-  if (!used_auto && !used_manual && kArgCount > 0u) {
-    format_error_too_many_arguments();
-  }
+  ids.check_all_used();
 }
 
 // --- Runtime formatting helpers ---
@@ -670,38 +658,28 @@ inline constexpr std::uint32_t pow10_u32(std::uint8_t exp) noexcept {
   return res;
 }
 
-template <std::uint8_t Decimals>
-void format_fixed_impl(std::int32_t scaled, const FormatSpec& spec, OutputStream out) noexcept {
-  const bool neg = scaled < 0;
-  const std::uint32_t mag = neg ? (static_cast<std::uint32_t>(-(scaled + 1)) + 1u) : static_cast<std::uint32_t>(scaled);
-  constexpr std::uint32_t kScale = pow10_u32(Decimals);
-  std::uint32_t whole = mag / kScale;
-  std::uint32_t frac = mag % kScale;
-
-  const std::uint8_t out_dec =
-      spec.has_precision ? static_cast<std::uint8_t>(spec.precision <= 9u ? spec.precision : 9u) : Decimals;
-
-  // Adjust fractional precision (with half-up rounding if reducing decimals).
-  if (out_dec < Decimals) {
-    const std::uint32_t div = pow10_u32(static_cast<std::uint8_t>(Decimals - out_dec));
-    const std::uint32_t rem = frac % div;
-    frac /= div;
-    if (rem * 2u >= div) {
-      ++frac;
-      const std::uint32_t limit = pow10_u32(out_dec);
-      if (frac >= limit) {
-        frac = 0u;
-        ++whole;
-      }
-    }
-  } else if (out_dec > Decimals) {
-    frac *= pow10_u32(static_cast<std::uint8_t>(out_dec - Decimals));
+// '\0' if none is to be printed.
+constexpr char sign_char_for(bool negative, const FormatSpec& spec) noexcept {
+  if (negative) {
+    return '-';
   }
+  return (spec.sign == '+' || spec.sign == ' ') ? spec.sign : '\0';
+}
 
-  std::array<char, 24> buf{};
+// The number of decimals to print: at most 9, as the fraction is kept in 32 bits.
+constexpr std::uint8_t decimals_for(const FormatSpec& spec, std::uint8_t by_default) noexcept {
+  if (!spec.has_precision) {
+    return by_default;
+  }
+  return static_cast<std::uint8_t>(spec.precision <= 9u ? spec.precision : 9u);
+}
+
+// Writes "whole.frac" to the end of `buf` and returns it.
+template <typename Uint>
+std::string_view write_decimal(std::span<char> buf, Uint whole, std::uint32_t frac, std::uint8_t decimals) noexcept {
   std::size_t pos = buf.size();
-  if (out_dec > 0u) {
-    for (std::uint8_t d = 0u; d < out_dec; ++d) {
+  if (decimals > 0u) {
+    for (std::uint8_t d = 0u; d < decimals; ++d) {
       buf[--pos] = static_cast<char>('0' + (frac % 10u));
       frac /= 10u;
     }
@@ -711,15 +689,44 @@ void format_fixed_impl(std::int32_t scaled, const FormatSpec& spec, OutputStream
     buf[--pos] = static_cast<char>('0' + (whole % 10u));
     whole /= 10u;
   } while (whole != 0u);
+  return std::string_view(&buf[pos], buf.size() - pos);
+}
 
-  char sign_char = '\0';
-  if (neg) {
-    sign_char = '-';
-  } else if (spec.sign == '+' || spec.sign == ' ') {
-    sign_char = spec.sign;
+// Changes the decimals of a fraction, with half-up rounding (which may carry into `whole`) if there are fewer.
+inline void rescale_fraction(std::uint32_t& whole, std::uint32_t& frac, std::uint8_t from, std::uint8_t to) noexcept {
+  if (to >= from) {
+    frac *= pow10_u32(static_cast<std::uint8_t>(to - from));
+    return;
   }
+  const std::uint32_t div = pow10_u32(static_cast<std::uint8_t>(from - to));
+  const std::uint32_t rem = frac % div;
+  frac /= div;
+  if (rem * 2u < div) {
+    return;
+  }
+  ++frac;
+  if (frac >= pow10_u32(to)) {
+    frac = 0u;
+    ++whole;
+  }
+}
+
+template <std::uint8_t Decimals>
+void format_fixed_impl(std::int32_t scaled, const FormatSpec& spec, OutputStream out) noexcept {
+  const bool neg = scaled < 0;
+  const std::uint32_t mag = neg ? (static_cast<std::uint32_t>(-(scaled + 1)) + 1u) : static_cast<std::uint32_t>(scaled);
+  constexpr std::uint32_t kScale = pow10_u32(Decimals);
+  std::uint32_t whole = mag / kScale;
+  std::uint32_t frac = mag % kScale;
+
+  const std::uint8_t out_dec = decimals_for(spec, Decimals);
+  rescale_fraction(whole, frac, Decimals, out_dec);
+
+  std::array<char, 24> buf{};
+  const std::string_view body = write_decimal(std::span<char>(buf), whole, frac, out_dec);
+  const char sign_char = sign_char_for(neg, spec);
   const std::string_view prefix = (sign_char != '\0') ? std::string_view(&sign_char, 1u) : std::string_view{};
-  write_padded(out, prefix, std::string_view(&buf[pos], buf.size() - pos), spec, '>');
+  write_padded(out, prefix, body, spec, '>');
 }
 
 // IEEE-754 fixed-point double formatter (instantiated only if float/double is passed).
@@ -729,12 +736,7 @@ inline void format_double_impl(double value, const FormatSpec& spec, OutputStrea
   const std::uint32_t exp = static_cast<std::uint32_t>((bits >> 52u) & 0x7ffu);
   const std::uint64_t mant = bits & 0x000f'ffff'ffff'ffffULL;
 
-  char sign_char = '\0';
-  if (neg) {
-    sign_char = '-';
-  } else if (spec.sign == '+' || spec.sign == ' ') {
-    sign_char = spec.sign;
-  }
+  const char sign_char = sign_char_for(neg, spec);
   const std::string_view prefix = (sign_char != '\0') ? std::string_view(&sign_char, 1u) : std::string_view{};
 
   if (exp == 0x7ffu) {
@@ -746,8 +748,7 @@ inline void format_double_impl(double value, const FormatSpec& spec, OutputStrea
   }
 
   const double abs_val = neg ? -value : value;
-  const std::uint8_t prec =
-      spec.has_precision ? static_cast<std::uint8_t>(spec.precision <= 9u ? spec.precision : 9u) : 6u;
+  const std::uint8_t prec = decimals_for(spec, 6u);
   const std::uint32_t scale = pow10_u32(prec);
 
   // Clamp very large magnitudes safely to uint64_t range.
@@ -766,20 +767,7 @@ inline void format_double_impl(double value, const FormatSpec& spec, OutputStrea
   }
 
   std::array<char, 36> buf{};
-  std::size_t pos = buf.size();
-  if (prec > 0u) {
-    for (std::uint8_t d = 0u; d < prec; ++d) {
-      buf[--pos] = static_cast<char>('0' + (frac % 10u));
-      frac /= 10u;
-    }
-    buf[--pos] = '.';
-  }
-  do {
-    buf[--pos] = static_cast<char>('0' + (whole % 10u));
-    whole /= 10u;
-  } while (whole != 0u);
-
-  write_padded(out, prefix, std::string_view(&buf[pos], buf.size() - pos), spec, '>');
+  write_padded(out, prefix, write_decimal(std::span<char>(buf), whole, frac, prec), spec, '>');
 }
 
 // Type-erased stack descriptor for a single argument.
@@ -792,6 +780,23 @@ struct FormatArg {
   void format(const FormatSpec& spec, OutputStream out) const noexcept { fn(ptr, spec, out); }
 };
 
+template <IntLike U>
+void format_integer_arg(U value, const FormatSpec& spec, OutputStream out) noexcept {
+  using Uint = std::conditional_t<sizeof(U) <= 4u, std::uint32_t, std::uint64_t>;
+  if constexpr (std::is_signed_v<U>) {
+    const auto v = static_cast<std::make_signed_t<Uint>>(value);
+    const bool neg = v < 0;
+    const Uint mag = neg ? (static_cast<Uint>(-(v + 1)) + 1u) : static_cast<Uint>(v);
+    format_integer_impl<Uint>(mag, neg, spec, out);
+  } else {
+    format_integer_impl<Uint>(static_cast<Uint>(value), false, spec, out);
+  }
+}
+
+constexpr std::string_view text_or_null(const char* text) noexcept {
+  return text != nullptr ? std::string_view(text) : std::string_view("(null)");
+}
+
 template <typename T>
 void format_arg_thunk(const void* ptr, const FormatSpec& spec, OutputStream out) noexcept {
   using U = std::remove_cvref_t<T>;
@@ -800,25 +805,7 @@ void format_arg_thunk(const void* ptr, const FormatSpec& spec, OutputStream out)
   if constexpr (CustomFormattable<U>) {
     Formatter<U>::format(value, spec, out);
   } else if constexpr (IntLike<U>) {
-    if constexpr (std::is_signed_v<U>) {
-      if constexpr (sizeof(U) <= 4u) {
-        const auto v = static_cast<std::int32_t>(value);
-        const bool neg = v < 0;
-        const std::uint32_t mag = neg ? (static_cast<std::uint32_t>(-(v + 1)) + 1u) : static_cast<std::uint32_t>(v);
-        format_integer_impl<std::uint32_t>(mag, neg, spec, out);
-      } else {
-        const auto v = static_cast<std::int64_t>(value);
-        const bool neg = v < 0;
-        const std::uint64_t mag = neg ? (static_cast<std::uint64_t>(-(v + 1)) + 1u) : static_cast<std::uint64_t>(v);
-        format_integer_impl<std::uint64_t>(mag, neg, spec, out);
-      }
-    } else {
-      if constexpr (sizeof(U) <= 4u) {
-        format_integer_impl<std::uint32_t>(static_cast<std::uint32_t>(value), false, spec, out);
-      } else {
-        format_integer_impl<std::uint64_t>(static_cast<std::uint64_t>(value), false, spec, out);
-      }
-    }
+    format_integer_arg<U>(value, spec, out);
   } else if constexpr (std::same_as<U, bool>) {
     format_bool_impl(value, spec, out);
   } else if constexpr (std::same_as<U, char>) {
@@ -828,7 +815,7 @@ void format_arg_thunk(const void* ptr, const FormatSpec& spec, OutputStream out)
   } else if constexpr (IsCharArray<U>::value) {
     format_string_impl(std::string_view(value), spec, out);
   } else if constexpr (std::same_as<U, const char*> || std::same_as<U, char*>) {
-    format_string_impl(value != nullptr ? std::string_view(value) : std::string_view("(null)"), spec, out);
+    format_string_impl(text_or_null(value), spec, out);
   } else if constexpr (std::same_as<U, std::nullptr_t>) {
     format_pointer_impl(0u, spec, out);
   } else if constexpr (PointerLike<U>) {
@@ -846,6 +833,26 @@ FormatArg make_format_arg(const T& value) noexcept {
   return FormatArg{static_cast<const void*>(&value), &format_arg_thunk<T>};
 }
 
+// Prints the argument that a replacement field (the text between the braces) stands for.
+inline void print_field(OutputStream out, std::string_view field, std::span<const FormatArg> args,
+                        std::size_t& next_auto) noexcept {
+  const FieldParts parts = split_field(field);
+  std::size_t arg_index = 0u;
+  if (parts.id.empty()) {
+    arg_index = next_auto++;
+  } else {
+    for (const char c : parts.id) {
+      arg_index = arg_index * 10u + static_cast<std::size_t>(c - '0');
+    }
+  }
+
+  FormatSpec spec{};
+  (void)parse_spec(parts.spec, spec);
+  if (arg_index < args.size()) {
+    args[arg_index].format(spec, out);
+  }
+}
+
 // Single shared runtime format parser & emitter (zero per-call-site template bloat).
 inline void vprint(OutputStream out, std::string_view fmt, std::span<const FormatArg> args) noexcept {
   std::size_t next_auto = 0u;
@@ -853,57 +860,26 @@ inline void vprint(OutputStream out, std::string_view fmt, std::span<const Forma
   std::size_t i = 0u;
 
   while (i < fmt.size()) {
-    if (fmt[i] == '{') {
-      if (i > literal_start) {
-        out.write(slice(fmt, literal_start, i - literal_start));
-      }
-      if (i + 1u < fmt.size() && fmt[i + 1u] == '{') {
-        out.write_char('{');
-        i += 2u;
-        literal_start = i;
-        continue;
-      }
-
+    const bool escaped = is_escaped_brace(fmt, i);
+    if (!escaped && fmt[i] != '{') {
       ++i;
-      const std::size_t field_start = i;
-      while (i < fmt.size() && fmt[i] != '}') {
-        ++i;
-      }
-      const std::string_view field = slice(fmt, field_start, i - field_start);
-      if (i < fmt.size()) {
-        ++i;  // skip '}'
-      }
-      literal_start = i;
-
-      const std::size_t colon = find_char(field, ':');
-      const std::string_view id_part = (colon == std::string_view::npos) ? field : slice(field, 0u, colon);
-      const std::string_view spec_part =
-          (colon == std::string_view::npos) ? std::string_view{} : slice_from(field, colon + 1u);
-
-      std::size_t arg_index = 0u;
-      if (id_part.empty()) {
-        arg_index = next_auto++;
-      } else {
-        for (char c : id_part) {
-          arg_index = arg_index * 10u + static_cast<std::size_t>(c - '0');
-        }
-      }
-
-      FormatSpec spec{};
-      (void)parse_spec(spec_part, spec);
-      if (arg_index < args.size()) {
-        args[arg_index].format(spec, out);
-      }
-    } else if (fmt[i] == '}' && i + 1u < fmt.size() && fmt[i + 1u] == '}') {
-      if (i > literal_start) {
-        out.write(slice(fmt, literal_start, i - literal_start));
-      }
-      out.write_char('}');
-      i += 2u;
-      literal_start = i;
-    } else {
-      ++i;
+      continue;
     }
+
+    if (i > literal_start) {
+      out.write(slice(fmt, literal_start, i - literal_start));
+    }
+    if (escaped) {
+      out.write_char(fmt[i]);
+      i += 2u;
+    } else {
+      const std::string_view rest = slice_from(fmt, i + 1u);
+      const std::size_t close = find_char(rest, '}');
+      const std::string_view field = close == std::string_view::npos ? rest : slice(rest, 0u, close);
+      print_field(out, field, args, next_auto);
+      i += field.size() + 2u;  // both braces
+    }
+    literal_start = i;
   }
 
   if (literal_start < fmt.size()) {

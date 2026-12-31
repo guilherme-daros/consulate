@@ -269,56 +269,16 @@ class I2c {
   template <typename WaitFn = void (*)()>
   [[nodiscard]] std::expected<std::size_t, drivers::BusError> write(std::uint8_t addr7, std::span<const std::byte> data,
                                                                     WaitFn&& on_wait) noexcept {
-    if (!is_enabled()) {
-      return std::unexpected(drivers::BusError::NotEnabled);
+    if (const auto err = begin_transfer(addr7, data.empty(), on_wait)) {
+      return std::unexpected(*err);
     }
-    if (addr7 >= 0x80u || data.empty()) {
-      return std::unexpected(drivers::BusError::InvalidArg);
+    if (const auto err = send_bytes(data, true, on_wait)) {
+      return std::unexpected(*err);
     }
-
-    if (!prepare_target(addr7, on_wait)) {
-      return std::unexpected(abort_on_timeout());
+    if (const auto err = wait_for_tx_empty(on_wait)) {
+      return std::unexpected(*err);
     }
-
-    using Cmd = typename Regs::IcDataCmd;
-    using RawIntr = typename Regs::IcRawIntrStat;
-    using Status = typename Regs::IcStatus;
-
-    for (auto i = std::size_t{0u}; i < data.size(); ++i) {
-      while (!regs_.ic_status.template read<typename Status::Tfnf>()) {
-        if (const auto err = check_abort()) {
-          return std::unexpected(*err);
-        }
-        if (!wait_step(on_wait)) {
-          return std::unexpected(abort_on_timeout());
-        }
-      }
-      if (const auto err = check_abort()) {
-        return std::unexpected(*err);
-      }
-      const auto is_last = (i + 1u == data.size());
-      regs_.ic_data_cmd.write(Cmd::Dat::value(std::to_integer<std::uint8_t>(data[i])), Cmd::Cmd::value(false),
-                              Cmd::Stop::value(is_last));
-    }
-
-    // Wait for TX FIFO to drain or TX_ABRT
-    while (!regs_.ic_raw_intr_stat.template read<typename RawIntr::TxEmpty>()) {
-      if (const auto err = check_abort()) {
-        return std::unexpected(*err);
-      }
-      if (!wait_step(on_wait)) {
-        return std::unexpected(abort_on_timeout());
-      }
-    }
-    while (regs_.ic_status.template read<typename Status::MstActivity>()) {
-      if (const auto err = check_abort()) {
-        return std::unexpected(*err);
-      }
-      if (!wait_step(on_wait)) {
-        return std::unexpected(abort_on_timeout());
-      }
-    }
-    if (const auto err = check_abort()) {
+    if (const auto err = wait_for_status<typename Regs::IcStatus::MstActivity, false>(on_wait)) {
       return std::unexpected(*err);
     }
     return data.size();
@@ -332,57 +292,13 @@ class I2c {
   template <typename WaitFn = void (*)()>
   [[nodiscard]] std::expected<std::size_t, drivers::BusError> read(std::uint8_t addr7, std::span<std::byte> dst,
                                                                    WaitFn&& on_wait) noexcept {
-    if (!is_enabled()) {
-      return std::unexpected(drivers::BusError::NotEnabled);
+    if (const auto err = begin_transfer(addr7, dst.empty(), on_wait)) {
+      return std::unexpected(*err);
     }
-    if (addr7 >= 0x80u || dst.empty()) {
-      return std::unexpected(drivers::BusError::InvalidArg);
+    if (const auto err = receive_bytes(dst, false, on_wait)) {
+      return std::unexpected(*err);
     }
-
-    if (!prepare_target(addr7, on_wait)) {
-      return std::unexpected(abort_on_timeout());
-    }
-
-    using Cmd = typename Regs::IcDataCmd;
-    using Status = typename Regs::IcStatus;
-
-    for (auto i = std::size_t{0u}; i < dst.size(); ++i) {
-      while (!regs_.ic_status.template read<typename Status::Tfnf>()) {
-        if (const auto err = check_abort()) {
-          return std::unexpected(*err);
-        }
-        if (!wait_step(on_wait)) {
-          return std::unexpected(abort_on_timeout());
-        }
-      }
-      if (const auto err = check_abort()) {
-        return std::unexpected(*err);
-      }
-      const auto is_last = (i + 1u == dst.size());
-      regs_.ic_data_cmd.write(Cmd::Cmd::value(true), Cmd::Stop::value(is_last));
-
-      while (!regs_.ic_status.template read<typename Status::Rfne>()) {
-        if (const auto err = check_abort()) {
-          return std::unexpected(*err);
-        }
-        if (!wait_step(on_wait)) {
-          return std::unexpected(abort_on_timeout());
-        }
-      }
-      if (const auto err = check_abort()) {
-        return std::unexpected(*err);
-      }
-      dst[i] = static_cast<std::byte>(regs_.ic_data_cmd.read() & 0xffu);
-    }
-    while (regs_.ic_status.template read<typename Status::MstActivity>()) {
-      if (const auto err = check_abort()) {
-        return std::unexpected(*err);
-      }
-      if (!wait_step(on_wait)) {
-        return std::unexpected(abort_on_timeout());
-      }
-    }
-    if (const auto err = check_abort()) {
+    if (const auto err = wait_for_status<typename Regs::IcStatus::MstActivity, false>(on_wait)) {
       return std::unexpected(*err);
     }
     return dst.size();
@@ -398,74 +314,16 @@ class I2c {
                                                                          std::span<const std::byte> tx,
                                                                          std::span<std::byte> rx,
                                                                          WaitFn&& on_wait) noexcept {
-    if (!is_enabled()) {
-      return std::unexpected(drivers::BusError::NotEnabled);
+    if (const auto err = begin_transfer(addr7, tx.empty() || rx.empty(), on_wait)) {
+      return std::unexpected(*err);
     }
-    if (addr7 >= 0x80u || tx.empty() || rx.empty()) {
-      return std::unexpected(drivers::BusError::InvalidArg);
+    if (const auto err = send_bytes(tx, false, on_wait)) {
+      return std::unexpected(*err);
     }
-
-    if (!prepare_target(addr7, on_wait)) {
-      return std::unexpected(abort_on_timeout());
+    if (const auto err = receive_bytes(rx, true, on_wait)) {
+      return std::unexpected(*err);
     }
-
-    using Cmd = typename Regs::IcDataCmd;
-    using Status = typename Regs::IcStatus;
-
-    for (auto i = std::size_t{0u}; i < tx.size(); ++i) {
-      while (!regs_.ic_status.template read<typename Status::Tfnf>()) {
-        if (const auto err = check_abort()) {
-          return std::unexpected(*err);
-        }
-        if (!wait_step(on_wait)) {
-          return std::unexpected(abort_on_timeout());
-        }
-      }
-      if (const auto err = check_abort()) {
-        return std::unexpected(*err);
-      }
-      regs_.ic_data_cmd.write(Cmd::Dat::value(std::to_integer<std::uint8_t>(tx[i])), Cmd::Cmd::value(false),
-                              Cmd::Stop::value(false), Cmd::Restart::value(false));
-    }
-
-    for (auto i = std::size_t{0u}; i < rx.size(); ++i) {
-      while (!regs_.ic_status.template read<typename Status::Tfnf>()) {
-        if (const auto err = check_abort()) {
-          return std::unexpected(*err);
-        }
-        if (!wait_step(on_wait)) {
-          return std::unexpected(abort_on_timeout());
-        }
-      }
-      if (const auto err = check_abort()) {
-        return std::unexpected(*err);
-      }
-      const auto is_first = (i == 0u);
-      const auto is_last = (i + 1u == rx.size());
-      regs_.ic_data_cmd.write(Cmd::Cmd::value(true), Cmd::Restart::value(is_first), Cmd::Stop::value(is_last));
-
-      while (!regs_.ic_status.template read<typename Status::Rfne>()) {
-        if (const auto err = check_abort()) {
-          return std::unexpected(*err);
-        }
-        if (!wait_step(on_wait)) {
-          return std::unexpected(abort_on_timeout());
-        }
-      }
-      if (const auto err = check_abort()) {
-        return std::unexpected(*err);
-      }
-      rx[i] = static_cast<std::byte>(regs_.ic_data_cmd.read() & 0xffu);
-    }
-    while (regs_.ic_status.template read<typename Status::MstActivity>()) {
-      if (const auto err = check_abort()) {
-        return std::unexpected(*err);
-      }
-      if (!wait_step(on_wait)) {
-        return std::unexpected(abort_on_timeout());
-      }
-    }
-    if (const auto err = check_abort()) {
+    if (const auto err = wait_for_status<typename Regs::IcStatus::MstActivity, false>(on_wait)) {
       return std::unexpected(*err);
     }
     return rx.size();
@@ -599,6 +457,83 @@ class I2c {
     const auto res = check_abort_result();
     if (!res.has_value()) {
       return res.error();
+    }
+    return std::nullopt;
+  }
+
+  // The steps of a transfer. Each returns what ended it early, if anything did.
+
+  template <typename WaitFn>
+  [[nodiscard]] std::optional<drivers::BusError> begin_transfer(std::uint8_t addr7, bool nothing_to_do,
+                                                                WaitFn& on_wait) noexcept {
+    if (!is_enabled()) {
+      return drivers::BusError::NotEnabled;
+    }
+    if (addr7 >= 0x80u || nothing_to_do) {
+      return drivers::BusError::InvalidArg;
+    }
+    if (!prepare_target(addr7, on_wait)) {
+      return abort_on_timeout();
+    }
+    return std::nullopt;
+  }
+
+  template <typename ReadyFn, typename WaitFn>
+  [[nodiscard]] std::optional<drivers::BusError> wait_until(ReadyFn ready, WaitFn& on_wait) noexcept {
+    while (!ready()) {
+      if (const auto err = check_abort()) {
+        return err;
+      }
+      if (!wait_step(on_wait)) {
+        return abort_on_timeout();
+      }
+    }
+    return check_abort();
+  }
+
+  template <typename Flag, bool Value = true, typename WaitFn>
+  [[nodiscard]] std::optional<drivers::BusError> wait_for_status(WaitFn& on_wait) noexcept {
+    return wait_until([this] { return regs_.ic_status.template read<Flag>() == Value; }, on_wait);
+  }
+
+  template <typename WaitFn>
+  [[nodiscard]] std::optional<drivers::BusError> wait_for_tx_empty(WaitFn& on_wait) noexcept {
+    using TxEmpty = typename Regs::IcRawIntrStat::TxEmpty;
+    return wait_until([this] { return regs_.ic_raw_intr_stat.template read<TxEmpty>(); }, on_wait);
+  }
+
+  template <typename WaitFn>
+  [[nodiscard]] std::optional<drivers::BusError> send_bytes(std::span<const std::byte> data, bool then_stop,
+                                                            WaitFn& on_wait) noexcept {
+    using Cmd = typename Regs::IcDataCmd;
+    for (auto i = std::size_t{0u}; i < data.size(); ++i) {
+      if (const auto err = wait_for_status<typename Regs::IcStatus::Tfnf>(on_wait)) {
+        return err;
+      }
+      const auto is_last = (i + 1u == data.size());
+      regs_.ic_data_cmd.write(Cmd::Dat::value(std::to_integer<std::uint8_t>(data[i])), Cmd::Cmd::value(false),
+                              Cmd::Stop::value(then_stop && is_last));
+    }
+    return std::nullopt;
+  }
+
+  // The last byte is followed by a STOP.
+  template <typename WaitFn>
+  [[nodiscard]] std::optional<drivers::BusError> receive_bytes(std::span<std::byte> dst, bool restart_first,
+                                                               WaitFn& on_wait) noexcept {
+    using Cmd = typename Regs::IcDataCmd;
+    for (auto i = std::size_t{0u}; i < dst.size(); ++i) {
+      if (const auto err = wait_for_status<typename Regs::IcStatus::Tfnf>(on_wait)) {
+        return err;
+      }
+      const auto is_first = (i == 0u);
+      const auto is_last = (i + 1u == dst.size());
+      regs_.ic_data_cmd.write(Cmd::Cmd::value(true), Cmd::Restart::value(restart_first && is_first),
+                              Cmd::Stop::value(is_last));
+      if (const auto err = wait_for_status<typename Regs::IcStatus::Rfne>(on_wait)) {
+        return err;
+      }
+      dst[i] = static_cast<std::byte>(regs_.ic_data_cmd.read() & 0xffu);
     }
     return std::nullopt;
   }

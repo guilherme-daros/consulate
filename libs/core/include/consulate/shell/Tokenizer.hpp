@@ -137,37 +137,30 @@ class ScratchWriter {
   std::size_t size_ = 0u;
 };
 
+// The name at the start of `text`; empty if it does not start with one.
+[[nodiscard]] constexpr std::string_view leading_name(std::string_view text) noexcept {
+  auto length = std::size_t{0u};
+  while (length < text.size() && is_name_char(text[length])) {
+    ++length;
+  }
+  return slice(text, 0u, length);
+}
+
 // Parses a variable reference starting just after the '$' at line[pos]. On success appends its value to `out`,
 // advances `pos` past the reference and returns None. A '$' that does not start a reference is appended literally.
 [[nodiscard]] inline TokenizeError expand_variable(std::string_view line, std::size_t& pos, ScratchWriter& out,
                                                    const VarResolver& resolver) noexcept {
-  auto name = std::string_view{};
-  if (pos < line.size() && line[pos] == '{') {
-    const auto close = find_char(line, '}', pos + 1u);
-    if (close == kNotFound) {
-      return TokenizeError::BadVariable;
-    }
-    name = slice(line, pos + 1u, close - pos - 1u);
-    if (name.empty()) {
-      return TokenizeError::BadVariable;
-    }
-    for (const char ch : name) {
-      if (!is_name_char(ch)) {
-        return TokenizeError::BadVariable;
-      }
-    }
-    pos = close + 1u;
-  } else {
-    auto end = pos;
-    while (end < line.size() && is_name_char(line[end])) {
-      ++end;
-    }
-    if (end == pos) {
-      return out.put('$') ? TokenizeError::None : TokenizeError::ScratchFull;
-    }
-    name = slice(line, pos, end - pos);
-    pos = end;
+  const auto braced = pos < line.size() && line[pos] == '{';
+  const auto start = braced ? pos + 1u : pos;
+  const auto name = leading_name(slice(line, start, line.size() - start));
+  const auto end = start + name.size();
+  if (braced && (name.empty() || end >= line.size() || line[end] != '}')) {
+    return TokenizeError::BadVariable;
   }
+  if (name.empty()) {
+    return out.put('$') ? TokenizeError::None : TokenizeError::ScratchFull;
+  }
+  pos = braced ? end + 1u : end;
 
   const auto value = resolver.lookup(name);
   if (value.has_value() && !out.put(*value)) {
@@ -176,6 +169,142 @@ class ScratchWriter {
   return TokenizeError::None;
 }
 
+// One run of tokenize().
+class LineSplitter {
+ public:
+  LineSplitter(std::string_view line, std::span<char> scratch, std::span<std::string_view> tokens,
+               const VarResolver& resolver) noexcept
+      : line_(line), out_(scratch), tokens_(tokens), resolver_(resolver) {}
+
+  [[nodiscard]] TokenizeResult run() noexcept {
+    auto result = TokenizeResult{};
+    while (result.error == TokenizeError::None && pos_ < line_.size() && !in_comment_) {
+      result.error = step();
+    }
+    if (result.error == TokenizeError::None) {
+      result.open = in_comment_ || in_token_;
+      result.error = finish_token();
+    }
+    result.count = count_;
+    return result;
+  }
+
+ private:
+  // Takes a blank, the start of a comment, or a piece of a word: a quoted part, an escape, a variable or a character.
+  [[nodiscard]] TokenizeError step() noexcept {
+    const char ch = line_[pos_];
+    if (is_blank(ch)) {
+      ++pos_;
+      return finish_token();
+    }
+    if (ch == '#' && !in_token_) {
+      in_comment_ = true;  // to the end of the line
+      return TokenizeError::None;
+    }
+
+    begin_token();
+    ++pos_;
+    switch (ch) {
+      case '\'':
+        return take_single_quoted();
+      case '"':
+        return take_double_quoted();
+      case '\\':
+        return take_escaped();
+      case '$':
+        return expand_variable(line_, pos_, out_, resolver_);
+      default:
+        return put(ch);
+    }
+  }
+
+  void begin_token() noexcept {
+    if (!in_token_) {
+      in_token_ = true;
+      token_quoted_ = false;
+      token_start_ = out_.size();
+    }
+  }
+
+  // Closes the token being built (if any) and stores its view.
+  [[nodiscard]] TokenizeError finish_token() noexcept {
+    if (!in_token_) {
+      return TokenizeError::None;
+    }
+    if (out_.size() == token_start_ && !token_quoted_) {
+      in_token_ = false;  // nothing but an expansion that came out empty: the word vanishes
+      return TokenizeError::None;
+    }
+    if (count_ >= tokens_.size()) {
+      return TokenizeError::TooManyTokens;
+    }
+    tokens_[count_++] = std::string_view{out_.data() + token_start_, out_.size() - token_start_};
+    in_token_ = false;
+    return TokenizeError::None;
+  }
+
+  // The rest are called with `pos_` just after the character that chose them.
+
+  [[nodiscard]] TokenizeError take_single_quoted() noexcept {
+    token_quoted_ = true;
+    const auto close = find_char(line_, '\'', pos_);
+    if (close == kNotFound) {
+      return TokenizeError::UnterminatedQuote;
+    }
+    const auto text = slice(line_, pos_, close - pos_);
+    pos_ = close + 1u;
+    return out_.put(text) ? TokenizeError::None : TokenizeError::ScratchFull;
+  }
+
+  [[nodiscard]] TokenizeError take_double_quoted() noexcept {
+    token_quoted_ = true;
+    while (pos_ < line_.size()) {
+      const char ch = line_[pos_++];
+      if (ch == '"') {
+        return TokenizeError::None;
+      }
+      if (const auto error = take_inside_quotes(ch); error != TokenizeError::None) {
+        return error;
+      }
+    }
+    return TokenizeError::UnterminatedQuote;
+  }
+
+  [[nodiscard]] TokenizeError take_inside_quotes(char ch) noexcept {
+    if (ch == '$') {
+      return expand_variable(line_, pos_, out_, resolver_);
+    }
+    // A backslash only escapes what would otherwise mean something here.
+    if (ch == '\\' && pos_ < line_.size() && (line_[pos_] == '"' || line_[pos_] == '\\' || line_[pos_] == '$')) {
+      return put(line_[pos_++]);
+    }
+    return put(ch);
+  }
+
+  [[nodiscard]] TokenizeError take_escaped() noexcept {
+    token_quoted_ = true;
+    if (pos_ >= line_.size()) {
+      return TokenizeError::TrailingEscape;
+    }
+    return put(line_[pos_++]);
+  }
+
+  [[nodiscard]] TokenizeError put(char ch) noexcept {
+    return out_.put(ch) ? TokenizeError::None : TokenizeError::ScratchFull;
+  }
+
+  std::string_view line_;
+  ScratchWriter out_;
+  std::span<std::string_view> tokens_;
+  const VarResolver& resolver_;
+  std::size_t pos_ = 0u;
+  std::size_t count_ = 0u;
+  std::size_t token_start_ = 0u;
+  bool in_comment_ = false;
+  bool in_token_ = false;
+  bool token_quoted_ = false;  // the token contains a quote or an escape, so an empty result is a real argument
+};
+
 }  // namespace detail
 
 // Splits `line` into tokens. Token text is stored in `scratch`; `tokens[i]` views into it. On error the tokens that
@@ -183,132 +312,7 @@ class ScratchWriter {
 [[nodiscard]] inline TokenizeResult tokenize(std::string_view line, std::span<char> scratch,
                                              std::span<std::string_view> tokens,
                                              const VarResolver& resolver = {}) noexcept {
-  auto out = detail::ScratchWriter{scratch};
-  auto result = TokenizeResult{};
-
-  auto in_token = false;
-  auto token_quoted = false;  // the token contains a quote or an escape, so an empty result is a real argument
-  auto token_start = std::size_t{0u};
-
-  // Closes the token being built (if any) and stores its view. Returns false when `tokens` is full.
-  const auto finish_token = [&]() noexcept {
-    if (!in_token) {
-      return true;
-    }
-    if (out.size() == token_start && !token_quoted) {
-      in_token = false;  // nothing but an expansion that came out empty: the word vanishes
-      return true;
-    }
-    if (result.count >= tokens.size()) {
-      return false;
-    }
-    tokens[result.count++] = std::string_view{out.data() + token_start, out.size() - token_start};
-    in_token = false;
-    return true;
-  };
-
-  const auto begin_token = [&]() noexcept {
-    if (!in_token) {
-      in_token = true;
-      token_quoted = false;
-      token_start = out.size();
-    }
-  };
-
-  const auto fail = [&](TokenizeError error) noexcept {
-    result.error = error;
-    return result;
-  };
-
-  auto pos = std::size_t{0u};
-  while (pos < line.size()) {
-    const char ch = line[pos];
-
-    if (detail::is_blank(ch)) {
-      if (!finish_token()) {
-        return fail(TokenizeError::TooManyTokens);
-      }
-      ++pos;
-      continue;
-    }
-
-    if (ch == '#' && !in_token) {
-      result.open = true;
-      break;  // comment to end of line
-    }
-
-    begin_token();
-
-    if (ch == '\'' || ch == '"' || ch == '\\') {
-      token_quoted = true;
-    }
-
-    if (ch == '\'') {
-      const auto close = detail::find_char(line, '\'', pos + 1u);
-      if (close == detail::kNotFound) {
-        return fail(TokenizeError::UnterminatedQuote);
-      }
-      if (!out.put(detail::slice(line, pos + 1u, close - pos - 1u))) {
-        return fail(TokenizeError::ScratchFull);
-      }
-      pos = close + 1u;
-    } else if (ch == '"') {
-      ++pos;
-      auto closed = false;
-      while (pos < line.size()) {
-        const char inner = line[pos];
-        if (inner == '"') {
-          closed = true;
-          ++pos;
-          break;
-        }
-        if (inner == '\\' && pos + 1u < line.size() &&
-            (line[pos + 1u] == '"' || line[pos + 1u] == '\\' || line[pos + 1u] == '$')) {
-          if (!out.put(line[pos + 1u])) {
-            return fail(TokenizeError::ScratchFull);
-          }
-          pos += 2u;
-        } else if (inner == '$') {
-          ++pos;
-          if (const auto error = detail::expand_variable(line, pos, out, resolver); error != TokenizeError::None) {
-            return fail(error);
-          }
-        } else {
-          if (!out.put(inner)) {
-            return fail(TokenizeError::ScratchFull);
-          }
-          ++pos;
-        }
-      }
-      if (!closed) {
-        return fail(TokenizeError::UnterminatedQuote);
-      }
-    } else if (ch == '\\') {
-      if (pos + 1u >= line.size()) {
-        return fail(TokenizeError::TrailingEscape);
-      }
-      if (!out.put(line[pos + 1u])) {
-        return fail(TokenizeError::ScratchFull);
-      }
-      pos += 2u;
-    } else if (ch == '$') {
-      ++pos;
-      if (const auto error = detail::expand_variable(line, pos, out, resolver); error != TokenizeError::None) {
-        return fail(error);
-      }
-    } else {
-      if (!out.put(ch)) {
-        return fail(TokenizeError::ScratchFull);
-      }
-      ++pos;
-    }
-  }
-
-  result.open = result.open || in_token;
-  if (!finish_token()) {
-    return fail(TokenizeError::TooManyTokens);
-  }
-  return result;
+  return detail::LineSplitter{line, scratch, tokens, resolver}.run();
 }
 
 }  // namespace consulate::shell

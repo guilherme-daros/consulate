@@ -685,78 +685,105 @@ class UartBootloaderEngine {
       return;
     }
     const auto rel_offset = read_u32_le(&payload[0]);
-    const auto chunk_len = payload.size() - 4u;
+    const auto data = payload.subspan(4u);
+    auto status = admit_write(ctx, rel_offset, data.size(), relocate);
+    if (status == Status::Ok) {
+      status = program_page(ctx, rel_offset, data, relocate);
+      if (status != Status::Ok) {
+        ctx.auth = Context::Auth::None;
+      }
+    }
+    send_response(ctx, status, seq, {});
+  }
+
+  // Ok if a Write there can go ahead: inside the slot, part of a signed install if it has to be, and the slot Empty.
+  [[nodiscard]] static Status admit_write(Context& ctx, std::uint32_t rel_offset, std::size_t chunk_len,
+                                          bool relocate) noexcept {
     if ((rel_offset & (hal::kFlashPageSize - 1u)) != 0u) {
-      send_response(ctx, Status::InvalidAlignment, seq, {});
-      return;
+      return Status::InvalidAlignment;
     }
     if (rel_offset > ctx.app_max_size || hal::kFlashPageSize > (ctx.app_max_size - rel_offset)) {
-      send_response(ctx, Status::OutOfBounds, seq, {});
-      return;
+      return Status::OutOfBounds;
     }
     if (ctx.require_signed && ctx.auth != Context::Auth::Hashing) {
       ctx.auth = Context::Auth::None;
-      send_response(ctx, Status::NotSigned, seq, {});
-      return;
+      return Status::NotSigned;
     }
     if (ctx.auth == Context::Auth::Verified) {
       ctx.auth = Context::Auth::None;  // more data after the signature was checked: it no longer vouches for the slot
     }
     if (ctx.auth == Context::Auth::Hashing && !auth_accepts_write(ctx, rel_offset, chunk_len, relocate)) {
       ctx.auth = Context::Auth::None;
-      send_response(ctx, Status::BadState, seq, {});
-      return;
+      return Status::BadState;
     }
-    if (ctx.table != nullptr) {
-      // Programming over a slot that holds an image would AND the new bits into it while the table still calls it
-      // Written / Confirmed: the slot becomes Empty first (a normal install erases first, so this is already so).
-      auto next = ctx.table->record();
-      if (const auto err = begin_rewrite(next, static_cast<std::uint8_t>(ctx.target), false); err != TableError::None) {
-        send_response(ctx, map_table_error(err), seq, {});
-        return;
-      }
-      if (!(next == ctx.table->record()) && !ctx.table->commit(next)) {
-        send_response(ctx, Status::TableFailed, seq, {});
-        return;
-      }
-    }
+    return empty_target(ctx);
+  }
 
+  // Programming over a slot that holds an image would AND the new bits into it while the table still calls it
+  // Written / Confirmed: the slot becomes Empty first (a normal install erases first, so this is already so).
+  [[nodiscard]] static Status empty_target(Context& ctx) noexcept {
+    if (ctx.table == nullptr) {
+      return Status::Ok;
+    }
+    auto next = ctx.table->record();
+    if (const auto err = begin_rewrite(next, static_cast<std::uint8_t>(ctx.target), false); err != TableError::None) {
+      return map_table_error(err);
+    }
+    if (!(next == ctx.table->record()) && !ctx.table->commit(next)) {
+      return Status::TableFailed;
+    }
+    return Status::Ok;
+  }
+
+  [[nodiscard]] static Status program_page(Context& ctx, std::uint32_t rel_offset, std::span<const std::uint8_t> data,
+                                           bool relocate) noexcept {
     // Copy into an SRAM page buffer padded with 0xFF (unprogrammed NOR flash state).
     auto page = std::array<std::uint8_t, hal::kFlashPageSize>{};
     page.fill(0xFFu);
-    for (std::size_t i = 0u; i < chunk_len; ++i) {
-      page[i] = payload[4u + i];
+    for (std::size_t i = 0u; i < data.size(); ++i) {
+      page[i] = data[i];
     }
 
     if (relocate) {
       const auto delta = static_cast<std::uint32_t>(hal::kFlashXipBase + ctx.app_offset) - ctx.reloc_link_base;
-      if (!relocate_page(std::span{page}.first(chunk_len), {ctx.relocs.data(), ctx.reloc_count}, delta)) {
-        ctx.auth = Context::Auth::None;
-        send_response(ctx, Status::InvalidAlignment, seq, {});
-        return;
+      if (!relocate_page(std::span{page}.first(data.size()), {ctx.relocs.data(), ctx.reloc_count}, delta)) {
+        return Status::InvalidAlignment;
       }
     }
     if (ctx.auth == Context::Auth::Hashing) {
-      hash_write(ctx, rel_offset, payload.subspan(4u), relocate);
+      hash_write(ctx, rel_offset, data, relocate);
     }
 
     const auto res = ctx.flash.program(ctx.app_offset + rel_offset, page);
     if (!res) {
-      ctx.auth = Context::Auth::None;
-      send_response(ctx, map_flash_error(res.error()), seq, {});
-      return;
+      return map_flash_error(res.error());
     }
     if (ctx.auth == Context::Auth::Hashing) {
       // Programming only clears bits: over a page that was not erased the flash holds (old AND new), which is not what
       // was signed. Read the page back so the slot provably holds exactly the signed (relocated) bytes.
-      const auto stored = ctx.flash.read_view(ctx.app_offset + rel_offset, chunk_len);
-      if (stored.size() != chunk_len || !std::equal(stored.begin(), stored.end(), page.begin())) {
-        ctx.auth = Context::Auth::None;
-        send_response(ctx, Status::FlashFailed, seq, {});
-        return;
+      const auto stored = ctx.flash.read_view(ctx.app_offset + rel_offset, data.size());
+      if (stored.size() != data.size() || !std::equal(stored.begin(), stored.end(), page.begin())) {
+        return Status::FlashFailed;
       }
     }
-    send_response(ctx, Status::Ok, seq, {});
+    return Status::Ok;
+  }
+
+  // Records the image in the slot table, if there is one. False if the table could not be written.
+  [[nodiscard]] static bool remember_written(Context& ctx, std::uint32_t size, std::uint32_t crc,
+                                             std::uint32_t link_base, std::uint32_t build_id) noexcept {
+    if (ctx.table == nullptr) {
+      return true;
+    }
+    auto next = ctx.table->record();
+    // Verifying an image that is Written already does not make it another one.
+    const auto& now = next.slots[ctx.target];
+    const auto same = now.state == SlotState::Written && now.image_size == size && now.image_crc == crc;
+    const auto is_signed = ctx.auth == Context::Auth::Verified;
+    const auto app_version = is_signed ? ctx.auth_app_version : same ? now.app_version : 0u;
+    const auto marked =
+        mark_written(next, static_cast<std::uint8_t>(ctx.target), size, crc, link_base, build_id, app_version);
+    return marked != TableError::None || next == ctx.table->record() || ctx.table->commit(next);
   }
 
   static void handle_verify(Context& ctx, std::uint8_t seq, std::span<const std::uint8_t> payload) noexcept {
@@ -795,19 +822,9 @@ class UartBootloaderEngine {
       send_response(ctx, Status::CrcMismatch, seq, crc_reply);
       return;
     }
-    if (ctx.table != nullptr) {
-      auto next = ctx.table->record();
-      // Verifying an image that is Written already does not make it another one.
-      const auto& now = next.slots[ctx.target];
-      const auto same = now.state == SlotState::Written && now.image_size == size && now.image_crc == actual_crc;
-      const auto is_signed = ctx.auth == Context::Auth::Verified;
-      const auto app_version = is_signed ? ctx.auth_app_version : same ? now.app_version : 0u;
-      if (mark_written(next, static_cast<std::uint8_t>(ctx.target), size, actual_crc, link_base, build_id,
-                       app_version) == TableError::None &&
-          !(next == ctx.table->record()) && !ctx.table->commit(next)) {
-        send_response(ctx, Status::TableFailed, seq, {});
-        return;
-      }
+    if (!remember_written(ctx, size, actual_crc, link_base, build_id)) {
+      send_response(ctx, Status::TableFailed, seq, {});
+      return;
     }
     send_response(ctx, Status::Ok, seq, crc_reply);
   }

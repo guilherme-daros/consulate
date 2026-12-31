@@ -115,6 +115,37 @@ template <std::size_t N>
   return out;
 }
 
+struct Program {
+  const PioProgram* source;  // all but its instructions
+  std::uint8_t entry;
+  std::array<std::uint16_t, 16> instructions{};
+};
+
+template <std::size_t N>
+[[nodiscard]] constexpr Program make_program(const PioProgram& source, unsigned entry,
+                                             const std::array<std::uint16_t, N>& code, unsigned slot) noexcept {
+  auto program = Program{.source = &source, .entry = static_cast<std::uint8_t>(entry)};
+  const auto sized = with_slot_bits(code, slot);
+  for (auto i = std::size_t{0}; i < N; ++i) {
+    program.instructions[i] = sized[i];
+  }
+  return program;
+}
+
+[[nodiscard]] constexpr Program select_program(I2sDirection direction, unsigned slot) noexcept {
+  switch (direction) {
+    case I2sDirection::Transmit:
+      return make_program(pio_programs::kI2sTx, pio_programs::i2s_tx::kEntryPoint, pio_programs::kI2sTxInstructions,
+                          slot);
+    case I2sDirection::Receive:
+      return make_program(pio_programs::kI2sRx, pio_programs::i2s_rx::kEntryPoint, pio_programs::kI2sRxInstructions,
+                          slot);
+    default:
+      return make_program(pio_programs::kI2sDuplex, pio_programs::i2s_duplex::kEntryPoint,
+                          pio_programs::kI2sDuplexInstructions, slot);
+  }
+}
+
 }  // namespace i2s_detail
 
 // DoutPin is data to the codec, DinPin data from it. BCLK is BclkPin and LRCLK the pin after it. Uses DMA channels
@@ -171,24 +202,9 @@ class I2s {
     initialised_ = false;
     cfg_ = cfg;
 
-    const auto slot = cfg.bits == 16u ? 16u : 32u;
-    const auto* source = &pio_programs::kI2sDuplex;
-    auto entry = pio_programs::i2s_duplex::kEntryPoint;
-    auto code = std::array<std::uint16_t, 16>{};
-    if (cfg.direction == I2sDirection::Duplex) {
-      code = i2s_detail::with_slot_bits(pio_programs::kI2sDuplexInstructions, slot);
-    } else {
-      const auto transmit = cfg.direction == I2sDirection::Transmit;
-      source = transmit ? &pio_programs::kI2sTx : &pio_programs::kI2sRx;
-      entry = transmit ? pio_programs::i2s_tx::kEntryPoint : pio_programs::i2s_rx::kEntryPoint;
-      const auto shorter = i2s_detail::with_slot_bits(
-          transmit ? pio_programs::kI2sTxInstructions : pio_programs::kI2sRxInstructions, slot);
-      for (auto i = std::size_t{0}; i < shorter.size(); ++i) {
-        code[i] = shorter[i];
-      }
-    }
-    auto program = *source;
-    program.instructions = std::span{code}.first(source->instructions.size());
+    const auto code = i2s_detail::select_program(cfg.direction, cfg.bits == 16u ? 16u : 32u);
+    auto program = *code.source;
+    program.instructions = std::span{code.instructions}.first(code.source->instructions.size());
     if (const auto loaded = block_.load_program(program, offset); !loaded) {
       return std::unexpected(loaded.error());
     }
@@ -204,7 +220,7 @@ class I2s {
     sm_cfg.shift_in_right = false;
     sm_cfg.autopull = transmits();
     sm_cfg.autopush = receives();  // thresholds of 0 mean 32 bits
-    start_pc_ = static_cast<std::uint8_t>(offset + entry);
+    start_pc_ = static_cast<std::uint8_t>(offset + code.entry);
     sm_cfg_ = sm_cfg;
 
     sm_.configure(sm_cfg_, start_pc_);
@@ -357,19 +373,29 @@ class I2s {
     second.template clear_irq<1>();
   }
 
+  // On the interrupt line in use.
+  template <typename Chan>
+  [[nodiscard]] bool irq_pending(Chan& channel) const noexcept {
+    return cfg_.irq_line == 0u ? channel.template irq_pending<0>() : channel.template irq_pending<1>();
+  }
+
+  template <typename Chan>
+  void clear_irq(Chan& channel) const noexcept {
+    cfg_.irq_line == 0u ? channel.template clear_irq<0>() : channel.template clear_irq<1>();
+  }
+
   template <typename First, typename Second>
   bool handle(First& first, Second& second) noexcept {
-    const auto line0 = cfg_.irq_line == 0u;
-    const auto done0 = line0 ? first.template irq_pending<0>() : first.template irq_pending<1>();
-    const auto done1 = line0 ? second.template irq_pending<0>() : second.template irq_pending<1>();
+    const auto done0 = irq_pending(first);
+    const auto done1 = irq_pending(second);
     if (!done0 && !done1) {
       return false;
     }
     if (done0) {
-      line0 ? first.template clear_irq<0>() : first.template clear_irq<1>();
+      clear_irq(first);
     }
     if (done1) {
-      line0 ? second.template clear_irq<0>() : second.template clear_irq<1>();
+      clear_irq(second);
     }
     // Both done means a whole block went by unnoticed; the usable one is the one not being transferred now.
     const unsigned half = (done0 && done1) ? (first.is_busy() ? 1u : 0u) : (done1 ? 1u : 0u);

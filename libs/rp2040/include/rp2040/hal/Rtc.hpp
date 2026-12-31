@@ -55,29 +55,17 @@ struct RtcAlarm {
   std::optional<std::uint8_t> min{};
   std::optional<std::uint8_t> sec{};
 
+  // True for a wildcard too.
+  template <typename T>
+  [[nodiscard]] static constexpr bool in_field(std::optional<T> value, unsigned lowest, unsigned highest) noexcept {
+    return !value || (*value >= lowest && *value <= highest);
+  }
+
   [[nodiscard]] constexpr bool is_valid() const noexcept {
-    if (year && *year > 4095u) {
-      return false;
-    }
-    if (month && (*month < 1u || *month > 12u)) {
-      return false;
-    }
-    if (day && (*day < 1u || *day > 31u)) {
-      return false;
-    }
-    if (dotw && *dotw > 6u) {
-      return false;
-    }
-    if (hour && *hour > 23u) {
-      return false;
-    }
-    if (min && *min > 59u) {
-      return false;
-    }
-    if (sec && *sec > 59u) {
-      return false;
-    }
-    return year || month || day || dotw || hour || min || sec;
+    const auto in_range = in_field(year, 0u, 4095u) && in_field(month, 1u, 12u) && in_field(day, 1u, 31u) &&
+                          in_field(dotw, 0u, 6u) && in_field(hour, 0u, 23u) && in_field(min, 0u, 59u) &&
+                          in_field(sec, 0u, 59u);
+    return in_range && (year || month || day || dotw || hour || min || sec);
   }
 
   [[nodiscard]] constexpr bool repeats() const noexcept {

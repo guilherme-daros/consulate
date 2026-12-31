@@ -348,24 +348,46 @@ void on_gatt(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint16
   }
 }
 
+// The device in the list, added if it is new; nullptr if there is no room.
+[[nodiscard]] Central::Device* find_or_add_device(const std::array<std::uint8_t, 6>& address, bool random) noexcept {
+  for (auto& known : std::span{g_devices}.first(g_device_count)) {
+    if (known.address == address && known.random_address == random) {
+      return &known;
+    }
+  }
+  if (g_device_count == g_devices.size()) {
+    return nullptr;
+  }
+  auto& device = g_devices[g_device_count++];
+  device = {};
+  device.address = address;
+  device.random_address = random;
+  return &device;
+}
+
+void set_name(Central::Device& device, std::span<const std::uint8_t> name) noexcept {
+  const auto length = std::min(name.size(), device.name_chars.size());
+  std::copy_n(name.begin(), length, device.name_chars.begin());
+  device.name_length = static_cast<std::uint8_t>(length);
+}
+
+// `uuids` has 16-bit ones, least significant byte first.
+void add_services(Central::Device& device, std::span<const std::uint8_t> uuids) noexcept {
+  for (auto i = std::size_t{0u}; i + 1u < uuids.size(); i += 2u) {
+    const auto service = static_cast<std::uint16_t>(uuids[i] | (uuids[i + 1u] << 8u));
+    if (!device.offers(service) && device.service_count < device.services.size()) {
+      device.services[device.service_count++] = service;
+    }
+  }
+}
+
 void on_advertisement(const std::uint8_t* packet) noexcept {
   auto address = std::array<std::uint8_t, 6>{};
   gap_event_advertising_report_get_address(packet, address.data());
   const auto random = gap_event_advertising_report_get_address_type(packet) != 0u;
-  auto* device = static_cast<Central::Device*>(nullptr);
-  for (auto& known : std::span{g_devices}.first(g_device_count)) {
-    if (known.address == address && known.random_address == random) {
-      device = &known;
-    }
-  }
+  auto* const device = find_or_add_device(address, random);
   if (device == nullptr) {
-    if (g_device_count == g_devices.size()) {
-      return;
-    }
-    device = &g_devices[g_device_count++];
-    *device = {};
-    device->address = address;
-    device->random_address = random;
+    return;
   }
   device->rssi = gap_event_advertising_report_get_rssi(packet);
 
@@ -378,17 +400,10 @@ void on_advertisement(const std::uint8_t* packet) noexcept {
     const auto data = std::span{ad_iterator_get_data(&context), ad_iterator_get_data_len(&context)};
     if (kind == BLUETOOTH_DATA_TYPE_COMPLETE_LOCAL_NAME ||
         (kind == BLUETOOTH_DATA_TYPE_SHORTENED_LOCAL_NAME && device->name_length == 0u)) {
-      const auto length = std::min(data.size(), device->name_chars.size());
-      std::copy_n(data.begin(), length, device->name_chars.begin());
-      device->name_length = static_cast<std::uint8_t>(length);
+      set_name(*device, data);
     } else if (kind == BLUETOOTH_DATA_TYPE_COMPLETE_LIST_OF_16_BIT_SERVICE_CLASS_UUIDS ||
                kind == BLUETOOTH_DATA_TYPE_INCOMPLETE_LIST_OF_16_BIT_SERVICE_CLASS_UUIDS) {
-      for (auto i = std::size_t{0u}; i + 1u < data.size(); i += 2u) {
-        const auto service = static_cast<std::uint16_t>(data[i] | (data[i + 1u] << 8u));
-        if (!device->offers(service) && device->service_count < device->services.size()) {
-          device->services[device->service_count++] = service;
-        }
-      }
+      add_services(*device, data);
     }
   }
 }
@@ -398,6 +413,20 @@ void on_connect_timeout(btstack_timer_source_t*) {
     static_cast<void>(gap_connect_cancel());
   } else {
     g_machine.process_event(Machine::NotReencrypted{});
+  }
+}
+
+void on_connection_complete(const std::uint8_t* packet) {
+  if (hci_subevent_le_connection_complete_get_status(packet) != ERROR_CODE_SUCCESS) {
+    g_machine.process_event(Machine::NotOpened{});  // cancelled, or refused
+    return;
+  }
+  const auto connection = hci_subevent_le_connection_complete_get_connection_handle(packet);
+  g_machine.process_event(Machine::Opened{connection});
+  // The security manager heard of the connection first, and may have looked for the bond already.
+  if (const auto lookup = sm_identity_resolving_state(connection);
+      lookup == IRK_LOOKUP_SUCCEEDED || lookup == IRK_LOOKUP_FAILED) {
+    g_machine.process_event(Machine::Identified{lookup == IRK_LOOKUP_SUCCEEDED});
   }
 }
 
@@ -417,19 +446,8 @@ void on_event(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint1
       }
       break;
     case HCI_EVENT_LE_META:
-      if (hci_event_le_meta_get_subevent_code(packet) != HCI_SUBEVENT_LE_CONNECTION_COMPLETE) {
-        break;
-      }
-      if (hci_subevent_le_connection_complete_get_status(packet) == ERROR_CODE_SUCCESS) {
-        const auto connection = hci_subevent_le_connection_complete_get_connection_handle(packet);
-        g_machine.process_event(Machine::Opened{connection});
-        // The security manager heard of the connection first, and may have looked for the bond already.
-        if (const auto lookup = sm_identity_resolving_state(connection);
-            lookup == IRK_LOOKUP_SUCCEEDED || lookup == IRK_LOOKUP_FAILED) {
-          g_machine.process_event(Machine::Identified{lookup == IRK_LOOKUP_SUCCEEDED});
-        }
-      } else {
-        g_machine.process_event(Machine::NotOpened{});  // cancelled, or refused
+      if (hci_event_le_meta_get_subevent_code(packet) == HCI_SUBEVENT_LE_CONNECTION_COMPLETE) {
+        on_connection_complete(packet);
       }
       break;
     case HCI_EVENT_DISCONNECTION_COMPLETE:
