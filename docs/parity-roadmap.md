@@ -89,15 +89,15 @@ Finish the remaining hardware capabilities on peripherals whose base HALs alread
   - Extend `PioStateMachine` with `exec(uint16_t instr)`, `set_consecutive_pindirs(pin, count, is_out)`, `set_pins()`, `set_fifo_join(None | TxOnly | RxOnly)`, `tx_fifo_addr()`/`rx_fifo_addr()`, and `dreq_tx()`/`dreq_rx()`.
 - **Deliverables:** Expanded `hal/Pio.hpp`, `cmake/pioasm.cmake`, unit tests, `demo/pio_blink/` and `demo/ws2812/`.
 
-### 2.4 PWM Input Capture, Clocks Extras & Flash Cache/Stream (`hal/Pwm.hpp`, `hal/ClockOutput.hpp`, `hal/XipCache.hpp`)
+### 2.4 PWM Input Capture, Clocks Extras & Flash Cache/Stream (`hal/Pwm.hpp`, `hal/ClockOutput.hpp`, `hal/Clocks.hpp`, `hal/XipCache.hpp`, `hal/FlashDma.hpp`)
 
 > **Status:** `hal::PwmInput`, `hal::ClockOutput` and `hal::XipCache` (counters, flush, invalidate) are in, with `demo/counters`, which checks itself (verified on a Pico). So are `Clocks::enable_rescue()` (`hello_resus`) with `demo/clock_rescue`, and `hal::FlashStream` (`xip_stream`) and `hal::read_flash_bulk` (`ssi_dma`) with `demo/flash_dma`; both check themselves (verified on a Pico W).
 
 - **Covers:** `pwm/measure_duty_cycle`, `clocks/hello_gpout`, `clocks/hello_resus`, `flash/cache_perfctr`, `flash/xip_stream`, `flash/ssi_dma`
 - **Implementation:**
   - `PwmSlice::set_div_mode(FreeRunning | BHigh | BRising | BFalling)` for hardware duty-cycle/frequency measurement on channel B.
-  - `Clocks::configure_gpout<0..3>(aux, div)` and `Clocks::enable_resus(...)`.
-  - `XipCache` helper on `regs::svd::XipCtrl` (`ctr_hit()`, `ctr_acc()`, `reset_counters()`, `start_stream()` for `XIP_STREAM` DMA).
+  - `hal::ClockOutput<Pin>` and `Clocks::enable_rescue(timeout)`.
+  - `XipCache` helper on `regs::svd::XipCtrl` (`counts()`, `reset_counters()`, flush and invalidate), and `FlashStream` / `read_flash_bulk` for the copies by DMA.
 
 ### 2.5 I2S Audio over PIO (`hal/I2s.hpp`) — ✅ implemented, self-checks verified on a Pico (not with a codec)
 

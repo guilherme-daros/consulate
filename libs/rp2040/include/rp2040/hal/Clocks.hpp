@@ -301,7 +301,8 @@ class Clocks {
   void init_default_125mhz(WaitFn&& on_wait = {}) const noexcept {
     using Ctrl = typename ClocksRegs::ClockSlice::Ctrl;
 
-    // 1. Disable resus that may have been enabled by previous code.
+    // 1. End a rescue, which would keep clk_sys away from the PLL, and turn off what previous code may have turned on.
+    recover_from_rescue();
     disable_rescue();
 
     // 2. Start 12 MHz external crystal oscillator and wait for STABLE.
@@ -342,13 +343,19 @@ class Clocks {
   // If clk_sys stops, as when its PLL is turned off, the CPU stops with it and nothing can repair that. With the rescue
   // on, the chip puts clk_sys on clk_ref then, and raises Irq::Clocks:
   //
-  //   nvic.attach<hal::Irq::Clocks>([] { g_rescued = hal::Clocks{}.recover_from_rescue(); });
+  //   nvic.attach<hal::Irq::Clocks>([] {
+  //     if (hal::Clocks{}.recover_from_rescue()) {
+  //       g_rescued = true;
+  //     }
+  //   });
   //   clocks.enable_rescue();
   //
   // The program goes on, slower. init_default_125mhz() brings the speed back, and turns the rescue off: turn it on
   // again after that.
 
-  // `timeout` is how long clk_sys may stand still, in cycles of clk_ref (2 or more).
+  // `timeout` is how long clk_sys may stand still, in cycles of clk_ref. It has to be at least twice clk_ref divided by
+  // the slowest clk_sys that the program uses, or a healthy clock is taken for a stopped one: 2 if clk_sys is never
+  // slower than clk_ref, 24 for 1 MHz with clk_ref at 12 MHz.
   void enable_rescue(std::uint8_t timeout = 0xffu) const noexcept {
     using Ctrl = typename ClocksRegs::Resus::Ctrl;
     clocks_.inte.template set<typename ClocksRegs::Inte::ClkSysResus>();

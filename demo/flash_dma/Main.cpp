@@ -95,9 +95,17 @@ void check_stream(const hal::Timer<>& timer) {
   check("the program went on meanwhile", turns > 10u);
 
   // Part of the way, and then again from the start: nothing of the first may turn up in the second.
+  g_copy.fill(kNothing);
+  auto other = hal::FlashStream<1>{};
+  auto channel = hal::DmaChannel<2>{};
   started = stream.start(data_offset() + 4u, g_copy).has_value();
-  stream.stop();
-  check("it can be stopped", started && !stream.busy());
+  const auto second = other.start(data_offset(), g_copy);
+  const auto bulk = hal::read_flash_bulk(channel, data_offset(), g_copy);
+  const auto went_on = stream.busy();
+  stream.stop();  // nothing is printed before this: that would take longer than the stream
+  constexpr auto kBusy = std::unexpected{hal::FlashReadError::Busy};
+  check("a second one is refused, and a bulk read", started && went_on && second == kBusy && bulk == kBusy);
+  check("it can be stopped", !stream.busy() && g_copy.back() == kNothing);
   g_copy.fill(kNothing);
   started = stream.start(data_offset(), std::span{g_copy}.first(100u)).has_value();
   while (stream.busy()) {
@@ -117,12 +125,18 @@ void check_bulk(const hal::Timer<>& timer) {
   g_copy.fill(kNothing);
   const auto one = hal::read_flash_bulk(dma, data_offset(), std::span{g_copy}.first(1u));
   check("one word too", one.has_value() && copied(1u));
-  check("past the end is refused",
-        hal::read_flash_bulk(dma, hal::kFlashSizeBytes - 4u, g_copy) == std::unexpected(hal::FlashError::OutOfBounds));
+  auto stream = hal::FlashStream<1>{};
+  const auto streaming = stream.start(data_offset() + 4u, g_copy).has_value();
+  stream.stop();
+  g_copy.fill(kNothing);
+  const auto after = hal::read_flash_bulk(dma, data_offset(), g_copy);
+  check("and right after a stream is stopped", streaming && after.has_value() && copied(kWords));
+  check("past the end is refused", hal::read_flash_bulk(dma, hal::kFlashSizeBytes - 4u, g_copy) ==
+                                       std::unexpected(hal::FlashReadError::OutOfBounds));
 }
 
-// In RAM with all it calls, as code in flash would use the cache too. True if a word that was in the cache still is
-// after a copy, which did not use the cache itself.
+// Everything between the two readings of the counters is in RAM, as code in flash would use the cache too. True if a
+// word that was in the cache still is after a copy, which did not use the cache itself.
 template <typename Copy>
 [[nodiscard]] bool leaves_the_cache_alone(Copy&& copy) {
   const auto* word = reinterpret_cast<const volatile std::uint32_t*>(kData.data());

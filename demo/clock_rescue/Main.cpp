@@ -52,7 +52,7 @@ void check(std::string_view what, bool ok) {
   io::println("  {} {}", what, ok ? "ok" : "FAIL");
 }
 
-std::uint32_t volatile g_rescues = 0u;
+volatile std::uint32_t g_rescues = 0u;
 
 void on_clocks_irq() {
   if (hal::Clocks<>{}.recover_from_rescue()) {
