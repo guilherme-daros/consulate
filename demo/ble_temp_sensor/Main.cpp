@@ -24,6 +24,7 @@ struct Console {
 
   static void write(std::string_view text) noexcept {
     static auto uart = rp2040::board::pico_w::Uart0{};
+    [[maybe_unused]] static const auto baud = uart.init({.baudrate = 115200u});  // once
     uart.puts(text);
   }
 };

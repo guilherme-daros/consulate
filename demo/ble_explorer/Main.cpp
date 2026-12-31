@@ -31,6 +31,7 @@ struct Console {
 
   static auto& uart() noexcept {
     static auto instance = rp2040::board::pico_w::Uart0{};
+    [[maybe_unused]] static const auto baud = instance.init({.baudrate = 115200u, .rx_pull_up = true});  // once
     return instance;
   }
   static void write(std::string_view text) noexcept { uart().puts(text); }
