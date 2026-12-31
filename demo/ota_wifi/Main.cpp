@@ -366,10 +366,12 @@ int main() {
     }
 
     const auto connected = usb.connected();
-    if (terminal.update(connected) == io::Edge::Rising) {
-      greet_at = now + kSettleUs;
+    if (const auto edge = terminal.update(connected); edge != io::Edge::None) {
       if (typing == Source::Usb) {
-        prompt = Prompt::None;  // of the terminal before
+        prompt = Prompt::None;  // of a terminal that is gone
+      }
+      if (edge == io::Edge::Rising) {
+        greet_at = now + kSettleUs;
       }
     }
     if (prompt != Prompt::None && now - typed_us > kPromptUs) {
