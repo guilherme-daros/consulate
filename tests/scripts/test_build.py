@@ -128,6 +128,10 @@ class Build(unittest.TestCase):
         self.assertEqual(build.default_jobs(2, 64_000), 1)
         self.assertEqual(build.default_jobs(16, None), 14)
 
+    def test_only_the_cpus_that_it_may_use_count(self):
+        with mock.patch.object(os, "sched_getaffinity", return_value={0, 1}, create=True):
+            self.assertEqual(build.usable_cpus(), 2)
+
     def test_the_default_comes_from_the_machine_and_ci_uses_it_all(self):
         def chosen(memory_mb, **env):
             meminfo = f"MemTotal: 99999999 kB\nMemAvailable:   {memory_mb * 1024} kB\n"
