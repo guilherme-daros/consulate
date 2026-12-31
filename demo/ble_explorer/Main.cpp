@@ -171,8 +171,11 @@ struct Explorer {
     if (const auto passkey = number(command); passkey && Central::passkey_wanted()) {
       report(Central::enter_passkey(*passkey));
     } else if (command == "scan") {
-      scan_started_ms = now_ms;
-      report(Central::scan());
+      const auto started = Central::scan();
+      if (started) {
+        scan_started_ms = now_ms;
+      }
+      report(started);
     } else if (command == "d") {
       Central::disconnect();
     } else if (command == "pair") {
@@ -203,7 +206,11 @@ struct Explorer {
         bytes[i / 2u] = static_cast<std::uint8_t>((*high << 4u) | *low);
       }
     }
-    report(ok && Central::write(*n, std::span{bytes}.first(hex.size() / 2u)));
+    const auto accepted = ok && Central::write(*n, std::span{bytes}.first(hex.size() / 2u));
+    report(accepted);
+    if (accepted && !Central::busy()) {
+      io::println("Sent");  // a write that the other side does not answer
+    }
   }
 
   static void report(bool accepted) noexcept {

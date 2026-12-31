@@ -7,6 +7,7 @@
 #define ENABLE_BLE
 #define ENABLE_LE_PERIPHERAL
 #define ENABLE_LE_CENTRAL
+#define ENABLE_EXPLICIT_PAIRING_ON_SECURITY_REQUEST  // the program starts pairing, not the other side
 #define HAVE_EMBEDDED_TIME_MS
 
 // LE Secure Connections, with its elliptic curve in software (BTstack's copy of micro-ecc).

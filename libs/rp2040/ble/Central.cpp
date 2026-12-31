@@ -47,7 +47,7 @@ std::size_t g_characteristic_count = 0u;
 bool g_truncated = false;
 
 Request g_request = Request::None;
-std::size_t g_target = 0u;  // the characteristic of a read
+std::size_t g_target = 0u;  // the characteristic of the last read
 std::uint8_t g_error = 0u;
 std::array<std::uint8_t, Central::kMaxWriteLength> g_written{};  // BTstack keeps the pointer
 gatt_client_notification_t g_notifications{};
@@ -75,15 +75,18 @@ void forget_connection() noexcept {
   g_passkey_wanted = false;
 }
 
+// Ends the connection; the state follows when the controller says that it has ended.
+void give_up() noexcept { static_cast<void>(gap_disconnect(g_connection)); }
+
 // The next service's characteristics, or done.
 void discover_next() noexcept {
-  while (g_service < g_service_count) {
+  if (g_service < g_service_count) {
     g_request = Request::Characteristics;
-    if (gatt_client_discover_characteristics_for_service(on_gatt, g_connection, &g_services[g_service]) ==
+    if (gatt_client_discover_characteristics_for_service(on_gatt, g_connection, &g_services[g_service]) !=
         ERROR_CODE_SUCCESS) {
-      return;
+      give_up();
     }
-    ++g_service;
+    return;
   }
   g_request = Request::None;
   g_state = State::Connected;
@@ -106,14 +109,16 @@ void deliver(std::uint16_t handle, const std::uint8_t* value, std::uint16_t leng
 void on_complete(std::uint8_t status) noexcept {
   const auto done = g_request;
   g_request = Request::None;
-  if (done == Request::Services) {
-    g_service = 0u;
-    discover_next();
-  } else if (done == Request::Characteristics) {
-    ++g_service;
-    discover_next();
-  } else {
+  const auto discovering = done == Request::Services || done == Request::Characteristics;
+  if (!discovering) {
     g_error = status;
+  }
+  // After a request that nobody answered, ATT allows no other on this connection.
+  if (status == ATT_ERROR_TIMEOUT || (discovering && status != ATT_ERROR_SUCCESS)) {
+    give_up();
+  } else if (discovering) {
+    g_service = done == Request::Services ? 0u : g_service + 1u;
+    discover_next();
   }
 }
 
@@ -145,8 +150,10 @@ void on_gatt(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint16
       }
       break;
     case GATT_EVENT_CHARACTERISTIC_VALUE_QUERY_RESULT:
-      deliver(g_handles[g_target].value_handle, gatt_event_characteristic_value_query_result_get_value(packet),
-              gatt_event_characteristic_value_query_result_get_value_length(packet));
+      if (g_on_value != nullptr) {
+        g_on_value(g_target, {gatt_event_characteristic_value_query_result_get_value(packet),
+                              gatt_event_characteristic_value_query_result_get_value_length(packet)});
+      }
       break;
     case GATT_EVENT_NOTIFICATION:
       deliver(gatt_event_notification_get_value_handle(packet), gatt_event_notification_get_value(packet),
@@ -192,7 +199,8 @@ void on_advertisement(const std::uint8_t* packet) noexcept {
        ad_iterator_has_more(&context); ad_iterator_next(&context)) {
     const auto kind = ad_iterator_get_data_type(&context);
     const auto data = std::span{ad_iterator_get_data(&context), ad_iterator_get_data_len(&context)};
-    if (kind == BLUETOOTH_DATA_TYPE_COMPLETE_LOCAL_NAME || kind == BLUETOOTH_DATA_TYPE_SHORTENED_LOCAL_NAME) {
+    if (kind == BLUETOOTH_DATA_TYPE_COMPLETE_LOCAL_NAME ||
+        (kind == BLUETOOTH_DATA_TYPE_SHORTENED_LOCAL_NAME && device->name_length == 0u)) {
       const auto length = std::min(data.size(), device->name_chars.size());
       std::copy_n(data.begin(), length, device->name_chars.begin());
       device->name_length = static_cast<std::uint8_t>(length);
@@ -243,7 +251,7 @@ void on_event(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint1
       g_state = State::Discovering;
       g_request = Request::Services;
       if (gatt_client_discover_primary_services(on_gatt, g_connection) != ERROR_CODE_SUCCESS) {
-        static_cast<void>(gap_disconnect(g_connection));
+        give_up();
       }
       break;
     case HCI_EVENT_DISCONNECTION_COMPLETE:
@@ -265,6 +273,9 @@ void on_event(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint1
     case SM_EVENT_PAIRING_COMPLETE:
       if (sm_event_pairing_complete_get_status(packet) == ERROR_CODE_SUCCESS) {
         stack::tidy_bonds(sm_event_pairing_complete_get_handle(packet));
+      }
+      if (sm_event_pairing_complete_get_status(packet) == ERROR_CODE_CONNECTION_TIMEOUT) {
+        give_up();  // the security manager takes nothing more on this connection
       }
       [[fallthrough]];
     case SM_EVENT_REENCRYPTION_COMPLETE:
@@ -401,7 +412,7 @@ std::span<const Central::Characteristic> Central::characteristics() noexcept {
   return std::span{g_characteristics}.first(complete ? g_characteristic_count : 0u);
 }
 
-bool Central::truncated() noexcept { return !characteristics().empty() && g_truncated; }
+bool Central::truncated() noexcept { return state() == State::Connected && g_truncated; }
 
 bool Central::read(std::size_t n) noexcept {
   if (!may_request(n) || !g_characteristics[n].read) {
@@ -443,7 +454,8 @@ bool Central::busy() noexcept { return !stack::failed() && g_request != Request:
 std::uint8_t Central::error() noexcept { return g_error; }
 
 bool Central::pair() noexcept {
-  if (stack::failed() || g_pairing == Pairing::Refused || g_connection == HCI_CON_HANDLE_INVALID || g_pairing_running) {
+  if (stack::failed() || g_pairing == Pairing::Refused || g_connection == HCI_CON_HANDLE_INVALID || g_pairing_running ||
+      encrypted()) {
     return false;
   }
   g_pairing_running = true;

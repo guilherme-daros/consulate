@@ -29,6 +29,8 @@
 // - A device's name and address are what it says they are. Pairing with a passkey is what tells who it is.
 // - The first kMaxServices services and kMaxCharacteristics characteristics are listed; truncated() says if there are
 //   more.
+// - A device that asks for pairing is not answered: pair() is what starts it.
+// - A device that fails to list its services, or leaves a request unanswered for 30 seconds, is disconnected.
 // - Bonds are kept in RAM.
 
 namespace rp2040::ble {
@@ -99,14 +101,14 @@ struct Central {
   [[nodiscard]] static bool truncated() noexcept;  // the device has more than characteristics() lists
 
   // Requests, on characteristics()[n]. False if one is running, or the characteristic does not allow it.
-  [[nodiscard]] static bool read(std::size_t n) noexcept;  // the value goes to on_value()
+  [[nodiscard]] static bool read(std::size_t n) noexcept;  // up to 22 bytes, to on_value()
   [[nodiscard]] static bool write(std::size_t n, std::span<const std::uint8_t> value) noexcept;
   [[nodiscard]] static bool subscribe(std::size_t n) noexcept;  // values go to on_value()
   [[nodiscard]] static bool busy() noexcept;
   // How the last request ended: 0 if it went well, otherwise the ATT error. 0x05 and 0x0f ask for pairing.
   [[nodiscard]] static std::uint8_t error() noexcept;
 
-  // Asks the device to pair, or to encrypt again if it is bonded already.
+  // Asks the device to pair, or to encrypt again if it is bonded already. False on a link that is encrypted.
   [[nodiscard]] static bool pair() noexcept;
   [[nodiscard]] static bool pairing() noexcept;  // under way
   // While the other side shows a passkey that is wanted here.
