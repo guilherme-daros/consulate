@@ -79,7 +79,8 @@ def install(port: PosixSerial, image_path: Path, args, device: tuple[int, int, i
             log.phase("Signature").warn("not checked: this bootloader does not check signatures; installing the image unsigned")
             signed = False
         else:
-            # Asked now for the answer only (an erase ends it): a wrong key or an old version must not cost the slot.
+            # Only a check, so that a wrong key or an old version does not cost the image in the slot: the erase below
+            # ends this session, and SignedBegin is sent again after it.
             status, _ = send_command(port, CMD_SIGNED_BEGIN, seq, packed.raw_header[: rpimg.SIGNED_PREFIX])
             check_ok(status, "SIGNED BEGIN")
             seq = (seq + 1) & 0xFF

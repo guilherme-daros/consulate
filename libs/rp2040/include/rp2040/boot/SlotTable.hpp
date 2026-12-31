@@ -25,10 +25,10 @@
 // Rollback: a trial slot that is not confirmed within `boots_left` boots, or whose image is invalid, is marked Bad and
 //           the previous Confirmed slot (`fallback`) becomes active again. Nothing is copied: both images stay in
 //           place, flipping `active` is a single table record.
-// Versions: once an image of version N is Confirmed, nothing below N is installed any more (`min_version`), so that an
-// old
-//           image with a known hole cannot be brought back with its good signature. Rollback is not held to that: the
-//           way back from an update is an older image.
+// Versions: the highest version that was ever Confirmed is kept (`min_version`), so that an old image with a known
+//           hole cannot be brought back with its good signature. OtaUpdater refuses signed images below it, and so does
+//           a bootloader that requires signatures; the functions here only keep the number. Rollback is not checked:
+//           the way back from an update is an older image.
 //
 // The table is a journal of 128-byte records in two 4 KB sectors. The newest record with a valid CRC wins. A record is
 // appended in the next blank 128-byte cell; when a sector is full the other one is erased and continues the journal.
@@ -92,10 +92,10 @@ enum class TableError : std::uint8_t {
 
 // ---- Record encoding ---------------------------------------------------------------------------------------------
 
-// Layout (little-endian): magic u32 | seq u32 | version u8 | slot_count u8 | active u8 | fallback u8 | min_version u32
-// | slots (32 bytes each: offset, size, image_size, image_crc, link_base, build_id u32, state u8, boots_left u8, pad
-// u16, app_version u32) | CRC32 of everything before it in the last four bytes. A bootloader from before the versions
-// writes zeros in their place, so it forgets them.
+// Layout (little-endian): magic u32 | seq u32 | version u8 | slot_count u8 | active u8 | fallback u8 |
+// min_version u32 | slots (32 bytes each: offset, size, image_size, image_crc, link_base, build_id u32, state u8,
+// boots_left u8, pad u16, app_version u32) | CRC32 of everything before it in the last four bytes.
+// A bootloader or an application from before the versions writes zeros in their place. load() repairs what it can.
 inline constexpr std::size_t kSlotEntryBytes = 32u;
 inline constexpr std::size_t kSlotsOffset = 16u;
 inline constexpr std::size_t kRecordCrcOffset = kRecordSize - 4u;
@@ -397,10 +397,12 @@ class SlotTableStore {
   explicit SlotTableStore(FlashBackend& flash, std::uint32_t offset = kTableOffset) noexcept
       : flash_(flash), offset_(offset) {}
 
-  // Reads the newest valid record. False if there is none (blank or damaged table).
+  // Reads the newest valid record. False if there is none (blank or damaged table). The highest version is the highest
+  // of all records that are still there: an older program that wrote the newest one did not know about it.
   [[nodiscard]] bool load() noexcept {
     valid_ = false;
     last_seq_ = 0u;
+    auto min_version = std::uint32_t{0u};
     auto best_sector = std::uint32_t{0u};
     auto best_index = std::uint32_t{0u};
     for (auto sector = std::uint32_t{0u}; sector < kTableSectors; ++sector) {
@@ -415,11 +417,15 @@ class SlotTableStore {
         if (decoded.has_value() && decoded->seq > last_seq_) {
           last_seq_ = decoded->seq;
         }
+        if (decoded.has_value() && decoded->min_version > min_version) {
+          min_version = decoded->min_version;
+        }
       }
     }
     if (!valid_) {
       return false;
     }
+    record_.min_version = min_version;
     // Continue after the newest record, skipping a torn cell if there is one.
     sector_ = best_sector;
     next_ = kRecordsPerSector;

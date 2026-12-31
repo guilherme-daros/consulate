@@ -167,6 +167,14 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     return 1 if failed else 0
 
 
+def u32(text: str) -> int:
+    """A number that fits a header field, for argparse."""
+    value = int(text, 0)
+    if not 0 <= value < 2**32:
+        raise ValueError
+    return value
+
+
 def cmd_build(args: argparse.Namespace) -> int:
     """Turns one application, linked for two different slots, into a relocatable .rpimg. Every word that differs by exactly
     the distance between the slots is an address that has to move with the image; any other difference is an error. The
@@ -232,8 +240,8 @@ def main() -> None:
     build.add_argument("elf_a", help="the application linked for one slot")
     build.add_argument("elf_b", help="the same application linked for the other slot")
     build.add_argument("-o", "--output", required=True, help="the .rpimg to write")
-    build.add_argument("--version", type=lambda v: int(v, 0), default=0, help="application version (u32)")
-    build.add_argument("--build-id", type=lambda v: int(v, 0), default=None, help="build id (u32, default: image CRC32)")
+    build.add_argument("--version", type=u32, default=0, help="application version (u32)")
+    build.add_argument("--build-id", type=u32, default=None, help="build id (u32, default: image CRC32)")
     build.add_argument("--key", type=Path, help="sign with this Ed25519 private key file (see keygen)")
     build.set_defaults(run=cmd_build)
 

@@ -119,23 +119,43 @@ TEST(OtaUpdate, WithoutTrialTheNewImageIsConfirmedAtOnce) {
   EXPECT_EQ(device.table().slots[1].state, SlotState::Confirmed);
 }
 
+void set_min_version(Device& device, std::uint32_t version) {
+  auto next = device.store->record();
+  next.min_version = version;
+  ASSERT_TRUE(device.store->commit(next));
+}
+
+TEST(OtaUpdate, TheConfirmedVersionCanBeInstalledAgain) {
+  auto device = Device{};
+  set_min_version(device, kFixtureAppVersion);
+  auto updater = make_updater(device);
+  auto job = Update{};
+  ASSERT_EQ(job.begin(updater), OtaStatus::Ok);
+  ASSERT_EQ(job.stream(updater, 256), OtaStatus::Ok);
+  EXPECT_EQ(job.finish(updater), OtaStatus::Ok);
+}
+
 TEST(OtaUpdate, AnImageOlderThanTheConfirmedVersionIsRefusedBeforeAnythingIsErased) {
-  for (const auto min_version : {kFixtureAppVersion, kFixtureAppVersion + 1u}) {
-    auto device = Device{};
-    auto next = device.store->record();
-    next.min_version = min_version;
-    ASSERT_TRUE(device.store->commit(next));
-    const auto before = device.table();
-    auto updater = make_updater(device);
-    auto job = Update{};
-    if (min_version == kFixtureAppVersion) {
-      EXPECT_EQ(job.begin(updater), OtaStatus::Ok);  // the same version again is fine
-      continue;
-    }
-    EXPECT_EQ(job.begin(updater), OtaStatus::TooOld);
-    EXPECT_FALSE(updater.busy());
-    EXPECT_EQ(device.table(), before);
-  }
+  auto device = Device{};
+  set_min_version(device, kFixtureAppVersion + 1u);
+  const auto before = device.table();
+  auto updater = make_updater(device);
+  auto job = Update{};
+  EXPECT_EQ(job.begin(updater), OtaStatus::TooOld);
+  EXPECT_FALSE(updater.busy());
+  EXPECT_EQ(device.table(), before);
+}
+
+TEST(OtaUpdate, AVersionConfirmedWhileTheUpdateArrivesCounts) {
+  auto device = Device{};
+  auto updater = make_updater(device);
+  auto job = Update{};
+  ASSERT_EQ(job.begin(updater), OtaStatus::Ok);
+  ASSERT_EQ(job.stream(updater, 256), OtaStatus::Ok);
+  static_cast<void>(device.table());  // the updater has written it since
+  set_min_version(device, kFixtureAppVersion + 1u);
+  EXPECT_EQ(job.finish(updater), OtaStatus::TooOld);
+  EXPECT_EQ(device.table().active, 0u);
 }
 
 TEST(OtaUpdate, AnUpdateRunningFromSlotBGoesToSlotA) {

@@ -17,8 +17,8 @@ set(CONSULATE_SIGNING_KEY "${CONSULATE_ROOT}/scripts/keys/dev.key" CACHE FILEPAT
     "Ed25519 private key (see scripts/rpimg keygen) that signs the application .rpimg files; empty: unsigned")
 set(CONSULATE_APP_VERSION "0" CACHE STRING
     "Version of the application .rpimg files, a whole number: a board refuses updates below the highest it has confirmed")
-if(NOT CONSULATE_APP_VERSION MATCHES "^[0-9]+$")
-  message(FATAL_ERROR "CONSULATE_APP_VERSION='${CONSULATE_APP_VERSION}' is not a whole number")
+if(NOT CONSULATE_APP_VERSION MATCHES "^(0|[1-9][0-9]*)$" OR CONSULATE_APP_VERSION GREATER 4294967295)
+  message(FATAL_ERROR "CONSULATE_APP_VERSION='${CONSULATE_APP_VERSION}' is not a whole number from 0 to 4294967295")
 endif()
 set(CONSULATE_BOOT_PUBLIC_KEY "${CONSULATE_ROOT}/libs/rp2040/boot/keys/dev.pub" CACHE FILEPATH
     "Ed25519 public key built into the bootloader; empty: the bootloader does not check signatures")
