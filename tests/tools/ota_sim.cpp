@@ -2,23 +2,31 @@
 // scripts/flash can be tested end to end on the host (tests/scripts/test_flash_ota_e2e.py). Prints the terminal's
 // path on the first line. The device "runs" slot A (confirmed, with an image of its own) and trusts the public key in
 // OTA_SIM_KEY (64 hex digits).
+// With OTA_SIM_TCP set, what demo/ota_wifi runs instead: the same behind demo::OtaServer, on a free port of 127.0.0.1,
+// which is then the first line. Its value is how many ms of silence the server allows.
 //   SIGUSR1: print the slot table as lines "TABLE <slot> <state> <crc> <size> active|-" followed by "END"
 // An installed update is reported as "INSTALLED" (the real device resets then; here the table can be inspected).
+#include <arpa/inet.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <sys/prctl.h>
+#include <sys/socket.h>
 #include <termios.h>
 #include <unistd.h>
 
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <optional>
+#include <span>
+#include <utility>
 
+#include "../../demo/ota_wifi/OtaServer.hpp"
 #include "rp2040/boot/OtaReceiver.hpp"
 
 namespace {
@@ -46,6 +54,100 @@ const char* state_name(SlotState state) {
   return "?";
 }
 
+// net::TcpSocket and net::TcpListener on this PC's sockets: what OtaServer uses of them.
+class PcSocket {
+ public:
+  void adopt(int fd) {
+    fd_ = fd;
+    ended_ = false;
+  }
+  std::size_t write(std::span<const std::byte> data) {
+    const auto sent = ::send(fd_, data.data(), data.size(), MSG_NOSIGNAL);
+    return sent > 0 ? static_cast<std::size_t>(sent) : 0u;
+  }
+  void flush() {}
+  std::size_t read(std::span<std::byte> out) {
+    const auto got = ::recv(fd_, out.data(), out.size(), MSG_DONTWAIT);
+    ended_ = got == 0 || (got < 0 && errno != EAGAIN);
+    return got > 0 ? static_cast<std::size_t>(got) : 0u;
+  }
+  [[nodiscard]] bool finished() const { return ended_; }
+  void close() { ::close(std::exchange(fd_, -1)); }
+  void abort() { close(); }
+
+ private:
+  int fd_{-1};
+  bool ended_{false};
+};
+
+class PcListener {
+ public:
+  bool listen(std::uint16_t) {
+    fd_ = ::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    auto address = sockaddr_in{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    auto size = socklen_t{sizeof(address)};
+    if (::bind(fd_, reinterpret_cast<sockaddr*>(&address), size) != 0 || ::listen(fd_, 2) != 0 ||
+        ::getsockname(fd_, reinterpret_cast<sockaddr*>(&address), &size) != 0) {
+      return false;
+    }
+    std::printf("127.0.0.1:%u\n", static_cast<unsigned>(ntohs(address.sin_port)));
+    std::fflush(stdout);
+    return true;
+  }
+  [[nodiscard]] bool listening() const { return fd_ >= 0; }
+  bool accept(PcSocket& socket) {
+    const auto fd = ::accept(fd_, nullptr, nullptr);
+    if (fd >= 0) {
+      socket.adopt(fd);
+    }
+    return fd >= 0;
+  }
+
+ private:
+  int fd_{-1};
+};
+
+void dump_table(SimFlash& flash) {
+  auto reader = SlotTableStore<SimFlash>{flash};
+  if (reader.load()) {
+    const auto& rec = reader.record();
+    for (auto i = std::uint8_t{0}; i < rec.slot_count; ++i) {
+      std::printf("TABLE %c %s 0x%08x %u %s\n", 'A' + i, state_name(rec.slots[i].state), rec.slots[i].image_crc,
+                  rec.slots[i].image_size, rec.active == i ? "active" : "-");
+    }
+  }
+  std::printf("END\n");
+  std::fflush(stdout);
+}
+
+int serve_tcp(Receiver& receiver, SimFlash& flash, std::uint64_t silence_ms) {
+  using Server = demo::OtaServer<Receiver, PcListener, PcSocket>;
+  auto server = Server{receiver};
+  if (!server.start()) {
+    return 1;
+  }
+  const auto started = std::chrono::steady_clock::now();
+  auto announced = false;
+  while (true) {
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+    const auto now_us = std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
+    // The clock runs faster instead of the limit being shorter.
+    server.update(static_cast<std::uint64_t>(now_us) * (Server::kSilenceUs / 1000u) / silence_ms);
+    if (receiver.installed() && !announced) {
+      announced = true;
+      std::printf("INSTALLED\n");
+      std::fflush(stdout);
+    }
+    if (g_dump != 0) {
+      g_dump = 0;
+      dump_table(flash);
+    }
+    ::usleep(100);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -60,18 +162,6 @@ int main() {
     key[i] = static_cast<std::uint8_t>(std::strtoul(pair, nullptr, 16));
   }
 
-  const auto fd = ::posix_openpt(O_RDWR | O_NOCTTY);
-  if (fd < 0 || grantpt(fd) != 0 || unlockpt(fd) != 0) {
-    return 1;
-  }
-  auto tio = termios{};
-  tcgetattr(fd, &tio);
-  cfmakeraw(&tio);
-  tcsetattr(fd, TCSANOW, &tio);
-  const auto slave = ::open(ptsname(fd), O_RDWR | O_NOCTTY);  // kept open so the master never sees a hangup
-  (void)slave;
-  std::printf("%s\n", ptsname(fd));
-  std::fflush(stdout);
   signal(SIGUSR1, [](int) { g_dump = 1; });
 
   auto flash = SimFlash{};
@@ -87,6 +177,22 @@ int main() {
   const auto running = static_cast<std::uint32_t>(rp2040::hal::kFlashXipBase) + kDefaultSlots[0].offset + 0x100u;
   auto updater = Updater{flash, key, running};
   auto receiver = Receiver{updater};
+  if (const auto* const silence_ms = std::getenv("OTA_SIM_TCP")) {
+    return serve_tcp(receiver, flash, std::strtoull(silence_ms, nullptr, 10));
+  }
+
+  const auto fd = ::posix_openpt(O_RDWR | O_NOCTTY);
+  if (fd < 0 || grantpt(fd) != 0 || unlockpt(fd) != 0) {
+    return 1;
+  }
+  auto tio = termios{};
+  tcgetattr(fd, &tio);
+  cfmakeraw(&tio);
+  tcsetattr(fd, TCSANOW, &tio);
+  const auto slave = ::open(ptsname(fd), O_RDWR | O_NOCTTY);  // kept open so the master never sees a hangup
+  (void)slave;
+  std::printf("%s\n", ptsname(fd));
+  std::fflush(stdout);
 
   auto last_byte = std::chrono::steady_clock::now();
   auto announced = false;
@@ -112,16 +218,7 @@ int main() {
     }
     if (g_dump != 0) {
       g_dump = 0;
-      auto reader = SlotTableStore<SimFlash>{flash};
-      if (reader.load()) {
-        const auto& rec = reader.record();
-        for (auto i = std::uint8_t{0}; i < rec.slot_count; ++i) {
-          std::printf("TABLE %c %s 0x%08x %u %s\n", 'A' + i, state_name(rec.slots[i].state), rec.slots[i].image_crc,
-                      rec.slots[i].image_size, rec.active == i ? "active" : "-");
-        }
-      }
-      std::printf("END\n");
-      std::fflush(stdout);
+      dump_table(flash);
     }
   }
 }

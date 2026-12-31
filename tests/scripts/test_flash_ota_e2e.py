@@ -1,12 +1,15 @@
-"""scripts/flash against the real OTA receiver and updater (tests/tools/ota_sim.cpp) over a pseudo-terminal."""
+"""scripts/flash against the real OTA receiver and updater (tests/tools/ota_sim.cpp), over a pseudo-terminal and TCP."""
 
+import contextlib
 import os
 import re
 import signal
+import socket
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zlib
 from pathlib import Path
@@ -16,6 +19,7 @@ os.environ["NO_COLOR"] = "1"
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "internal"))
+import netport  # noqa: E402
 import rpimg  # noqa: E402
 
 FLASH = ROOT / "scripts" / "flash"
@@ -43,16 +47,18 @@ def signed(image, seed=SEED, sign_digest=None):
     )
 
 
-class FlashOverOta(unittest.TestCase):
+class Simulated(unittest.TestCase):
+    TCP: dict[str, str] = {}
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.sim = subprocess.Popen(
-            [str(SIM)], stdout=subprocess.PIPE, text=True, bufsize=1, env={**os.environ, "OTA_SIM_KEY": PUBLIC.hex()}
+            [str(SIM)], stdout=subprocess.PIPE, text=True, bufsize=1, env={**os.environ, "OTA_SIM_KEY": PUBLIC.hex(), **self.TCP}
         )
         self.addCleanup(self.stop_sim)
         self.port = self.sim.stdout.readline().strip()
-        self.assertTrue(self.port.startswith("/dev/"), self.port)
+        self.assertTrue(self.port.startswith("127.0.0.1:" if self.TCP else "/dev/"), self.port)
         self.image = rpimg.build_image((BASE_A, program(BASE_A)), (BASE_B, program(BASE_B)))
         self.crc_b = zlib.crc32(program(BASE_B)) & 0xFFFFFFFF
 
@@ -68,7 +74,7 @@ class FlashOverOta(unittest.TestCase):
 
     def push(self, path, *args, ok=True):
         result = subprocess.run(
-            [sys.executable, str(FLASH), self.port, str(path), *args], capture_output=True, text=True, timeout=120
+            [sys.executable, str(FLASH), *(["--host"] if self.TCP else []), self.port, str(path), *args], capture_output=True, text=True, timeout=120
         )
         if ok:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -87,6 +93,8 @@ class FlashOverOta(unittest.TestCase):
             if m:
                 rows[m.group(1)] = (m.group(2), int(m.group(3), 16), int(m.group(4)), m.group(5) == "active")
 
+
+class FlashOverOta(Simulated):
     def test_a_signed_image_installs_into_the_other_slot_as_a_trial(self):
         result = self.push(self.write("app.rpimg", signed(self.image)))
         self.assertIn("installed as a trial", result.stdout)
@@ -155,6 +163,88 @@ class FlashOverOta(unittest.TestCase):
         os.close(fd)
         self.push(self.write("app.rpimg", signed(self.image)))
         self.assertEqual(self.table()["B"][0], "trial")
+
+
+class FlashOverTcp(Simulated):
+    TCP = {"OTA_SIM_TCP": "1000"}  # ms of silence allowed
+
+    def connect(self) -> socket.socket:
+        host, port = self.port.split(":")
+        connection = socket.create_connection((host, int(port)), timeout=5)
+        self.addCleanup(connection.close)
+        return connection
+
+    def start_an_update(self) -> socket.socket:
+        """The slot is erased and some of the image is there."""
+        connection = self.connect()
+        parsed = rpimg.parse_rpimg(signed(self.image))
+        relocs = struct.pack(f"<{len(parsed.relocs)}I", *parsed.relocs)
+        for tag, payload in ((b"P", parsed.raw_header[:64]), (b"R", relocs), (b"S", b""), (b"W", parsed.image[:512])):
+            connection.sendall(tag + struct.pack("<H", len(payload)) + payload)
+            self.assertEqual(connection.recv(1), b"\0", tag)
+        return connection
+
+    def test_a_signed_image_installs_into_the_other_slot_as_a_trial(self):
+        result = self.push(self.write("app.rpimg", signed(self.image)))
+        self.assertIn("WifiOtaApp answered", result.stdout)
+        self.assertIn("installed as a trial", result.stdout)
+        self.assertEqual(self.sim.stdout.readline().strip(), "INSTALLED")
+        t = self.table()
+        self.assertEqual(t["B"], ("trial", self.crc_b, len(program(BASE_B)), True))
+        self.assertEqual(t["A"][0], "confirmed")
+
+    def test_a_forged_image_is_refused_and_the_next_one_installs(self):
+        refused = self.push(self.write("forged.rpimg", signed(self.image, sign_digest=bytes(32))), ok=False)
+        self.assertIn("BadSignature", refused.stderr)
+        self.assertEqual(self.table()["B"][0], "empty")
+        self.assertTrue(self.table()["A"][3])
+        self.push(self.write("good.rpimg", signed(self.image)))
+        self.assertEqual(self.table()["B"][0], "trial")
+
+    def test_a_lost_connection_ends_the_update_and_the_next_one_installs(self):
+        self.start_an_update().close()
+        self.push(self.write("app.rpimg", signed(self.image)))
+        self.assertEqual(self.table()["B"][:2], ("trial", self.crc_b))
+
+    def test_an_update_cannot_go_on_over_another_connection(self):
+        self.start_an_update().close()
+        other = self.connect()
+        other.sendall(b"W" + struct.pack("<H", 4) + bytes(4))
+        self.assertEqual(other.recv(1), b"\x08")  # BadState
+        other.sendall(b"S" + struct.pack("<H", 0))
+        self.assertEqual(other.recv(1), b"\xf2")  # BadOrder: not even the header is left
+
+    def test_a_silent_connection_does_not_block_the_board_for_long(self):
+        silent = self.start_an_update()
+        started = time.monotonic()
+        self.push(self.write("app.rpimg", signed(self.image)))  # waits for its turn
+        self.assertGreater(time.monotonic() - started, 0.5)
+        self.assertEqual(self.table()["B"][0], "trial")
+        with contextlib.suppress(ConnectionResetError):
+            self.assertEqual(silent.recv(1), b"")
+
+    def test_nobody_there(self):
+        self.stop_sim()
+        refused = self.push(self.write("app.rpimg", signed(self.image)), ok=False)
+        self.assertIn("cannot connect to 127.0.0.1", refused.stderr)
+        self.assertIn("hint:", refused.stderr)
+
+    def test_what_does_not_go_over_the_network_is_refused(self):
+        path = self.write("app.rpimg", signed(self.image))
+        for flags in (["--attach"], ["--monitor"], ["--slot", "b"], ["--via", "bootloader"], ["--swd"], ["--reset"]):
+            refused = self.push(path, *flags, ok=False)
+            self.assertEqual(refused.returncode, 2, flags)
+            self.assertIn(flags[0], refused.stderr.splitlines()[-1])
+        self.assertEqual(self.push(self.write("app.bin", b"x"), ok=False).returncode, 2)
+        self.assertIn("not signed", self.push(self.write("plain.rpimg", rpimg.pack_rpimg(self.image)), ok=False).stderr)
+        self.assertEqual(self.table()["B"][0], "empty")
+
+    def test_addresses(self):
+        self.assertEqual(netport.parse_address("192.168.0.57"), ("192.168.0.57", 4243))
+        self.assertEqual(netport.parse_address("pico.lan:80"), ("pico.lan", 80))
+        for bad in ("", ":80", "pico:", "pico:0", "pico:65536", "pico:x", "::1"):
+            with self.assertRaises(ValueError, msg=bad):
+                netport.parse_address(bad)
 
 
 if __name__ == "__main__":

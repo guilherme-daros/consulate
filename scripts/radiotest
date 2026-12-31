@@ -13,10 +13,12 @@ Checked, each with a demo of its own:
   central      BleExplorer: the board connects to this PC, reads, writes, subscribes, and pairs with this PC's passkey
   wifi         WifiBleStation: joins the network, gets the time and a page from the internet, answers pings, serves its
                page, and goes on doing so while this PC uses it over Bluetooth
+  ota          WifiOtaApp: joins the network, is replaced by itself over Wi-Fi, comes back from the other slot, on the
+               network by itself, and confirms the update; with --wifi only
 
 The PC's side of Bluetooth is scripts/internal/WindowsBle.cs, which needs WSL2 on a PC with Bluetooth. Without that the
-Bluetooth checks are skipped. The Wi-Fi check needs this PC on the same network. The password goes to the board's RAM
-only, and is never printed; the password file should be for you alone (chmod 600).
+Bluetooth checks are skipped. The Wi-Fi checks need this PC on the same network. The password goes to the board's RAM, and
+for `ota` to its flash until the check ends. It is never printed; the password file should be for you alone (chmod 600).
 """
 
 import argparse
@@ -44,7 +46,8 @@ from serialport import PosixSerial  # noqa: E402
 from ui import ToolError, log  # noqa: E402
 
 WINDOWS_BLE = SCRIPTS / "internal" / "WindowsBle.cs"
-IMAGES = {"peripheral": "BleTempSensor", "central": "BleExplorer", "wifi": "WifiBleStation"}
+IMAGES = {"peripheral": "BleTempSensor", "central": "BleExplorer", "wifi": "WifiBleStation", "ota": "WifiOta"}
+ON_WIFI = ("wifi", "ota")
 PINGS = 50
 PINGS_WANTED = 45  # a few get lost with a weak signal
 INTERNET_FAILED = r"^(?:Cannot .*|[a-z.]+\.[a-z]+: .*|.* failed: .*)\n"
@@ -425,7 +428,43 @@ def check_wifi(board: Board, ble: WindowsBle | None) -> str:
     return detail
 
 
-CHECKS = {"peripheral": check_peripheral, "central": check_central, "wifi": check_wifi}
+def check_ota(board: Board, ble: WindowsBle | None) -> str:
+    name, password = board.args.wifi, board.args.password
+    ready = r"^Ready: \./scripts/flash --host (\d+\.\d+\.\d+\.\d+) .*\n"
+    board.flash(IMAGES["ota"])
+    with PosixSerial(board.port, 115200) as port:
+        console = board.start(port, r"^Running from slot [AB].*\n(?:.*\n)*?(?:Not connected|Joining .*)\n")
+        console.secret = password
+        before = re.findall(r"^Running from slot ([AB])", console.text, re.M)[-1]
+        try:
+            console.ask("j", r"^Network name", 5.0, "it does not ask for a network")
+            console.ask(name + "\r", r"Password \(", 5.0, "it does not ask for the password")
+            address = console.ask(password + "\r", ready, 60.0, "no address from the network")[1]
+            expect(console.wait(r"^Kept this network", 5.0) is not None, "it did not keep the network")
+            start = len(console.text)
+            command = [sys.executable, str(SCRIPTS / "flash"), "--host", address, str(ROOT / "output" / f"{IMAGES['ota']}App.rpimg")]
+            began = time.monotonic()
+            with tempfile.TemporaryFile("w+") as said:
+                process = subprocess.Popen(command, stdout=said, stderr=subprocess.STDOUT)
+                try:
+                    while process.poll() is None and time.monotonic() - began < 180.0:
+                        console.pump()
+                finally:
+                    process.kill()
+                    process.wait()
+                said.seek(0)
+                expect(process.returncode == 0, "the update failed:\n" + said.read()[-800:])
+            took = time.monotonic() - began
+            expect(console.wait(r"^Confirmed this update", 90.0, start) is not None,
+                   "the update did not confirm itself; the console said:\n" + console.hide(console.text[start:])[-600:])
+            after = re.findall(r"^Running from slot ([AB]), on trial", console.text[start:], re.M)
+            expect(bool(after) and after[0] != before, f"it does not run from the other slot (it was {before}, now {after})")
+        finally:
+            console.ask("\x03f", r"^Forgotten", 15.0, "it did NOT FORGET the network: the password is still in its flash")
+    return f"slot {before} to {after[0]} in {took:.0f} s, back on the network by itself, confirmed"
+
+
+CHECKS = {"peripheral": check_peripheral, "central": check_central, "wifi": check_wifi, "ota": check_ota}
 ERRORS = (Failed, ToolError, TimeoutError, RuntimeError, OSError, subprocess.SubprocessError)
 
 
@@ -433,14 +472,14 @@ def run_checks(board: Board, names: list[str], ble: WindowsBle | None, no_ble: s
     """(failed, skipped) checks."""
     failures = skips = 0
     for name in names:
-        with log.phase({"wifi": "Wi-Fi"}.get(name, name.capitalize())) as step:
-            if ble is None and name != "wifi":
+        with log.phase({"wifi": "Wi-Fi", "ota": "Wi-Fi OTA"}.get(name, name.capitalize())) as step:
+            if ble is None and name not in ON_WIFI:
                 skips += 1
                 step.skip(no_ble)
                 continue
             try:
                 detail = CHECKS[name](board, ble)
-                step.ok(detail + ("" if ble else f" (no Bluetooth: {no_ble})"))
+                step.ok(detail + ("" if ble or name == "ota" else f" (no Bluetooth: {no_ble})"))
             except ERRORS as exc:
                 failures += 1
                 step.fail("failed")
@@ -486,13 +525,14 @@ def main() -> None:
     args = parser.parse_args()
     ui.configure(args)
 
-    names = [name for name in CHECKS if (name in args.only if args.only else name != "wifi" or args.wifi)]
-    if "wifi" in names and not args.wifi:
-        parser.error("the wifi check needs --wifi NAME")
+    names = [name for name in CHECKS if (name in args.only if args.only else name not in ON_WIFI or args.wifi)]
+    on_wifi = any(name in ON_WIFI for name in names)
+    if on_wifi and not args.wifi:
+        parser.error("the wifi and ota checks need --wifi NAME")
     missing = [f"{IMAGES[name]}App.rpimg" for name in names if not (ROOT / "output" / f"{IMAGES[name]}App.rpimg").is_file()]
     if missing:
         raise ToolError(f"{', '.join(missing)} not built", "./scripts/build --baremetal --board pico_w")
-    args.password = read_password(args) if "wifi" in names else ""
+    args.password = read_password(args) if on_wifi else ""
 
     log.heading("radiotest")
     ble, no_ble = None, ""

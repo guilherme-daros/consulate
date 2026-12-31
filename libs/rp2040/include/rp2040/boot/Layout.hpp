@@ -10,7 +10,7 @@
 //
 //   0x10000000 .. 0x1000BFFF  (48 KB)   bootloader (boot2 + vectors + code; headroom for CRC / signature code)
 //   0x1000C000 .. 0x1000DFFF  (8 KB)    slot table journal: two 4 KB sectors (rp2040/boot/SlotTable.hpp)
-//   0x1000E000 .. 0x1000FFFF  (8 KB)    spare
+//   0x1000E000 .. 0x1000FFFF  (8 KB)    spare: an application's own data, which updates leave alone
 //   0x10010000 .. 0x10107FFF  (992 KB)  application slot A
 //   0x10108000 .. 0x101FFFFF  (992 KB)  application slot B
 //
@@ -30,7 +30,9 @@ inline constexpr std::uint32_t kBootloaderSlotSize = 48u * 1024u;   // everythin
 inline constexpr std::uint32_t kTableOffset = kBootloaderSlotSize;  // 0x0000C000
 inline constexpr std::uint32_t kTableSectors = 2u;
 inline constexpr std::uint32_t kTableSectorSize = 4096u;
-inline constexpr std::uint32_t kFirstSlotOffset = 64u * 1024u;  // 0x00010000
+inline constexpr std::uint32_t kSpareOffset = kTableOffset + kTableSectors * kTableSectorSize;  // 0x0000E000
+inline constexpr std::uint32_t kFirstSlotOffset = 64u * 1024u;                                  // 0x00010000
+inline constexpr std::uint32_t kSpareSize = kFirstSlotOffset - kSpareOffset;
 inline constexpr std::uint32_t kAppFlashOffset = kFirstSlotOffset;
 
 inline constexpr Slot kSlotA{kFirstSlotOffset, 992u * 1024u};             // 0x10010000 .. 0x10107FFF
@@ -38,7 +40,7 @@ inline constexpr Slot kSlotB{kSlotA.offset + kSlotA.size, 992u * 1024u};  // 0x1
 inline constexpr std::array<Slot, 2> kDefaultSlots{kSlotA, kSlotB};
 inline constexpr std::size_t kMaxSlots = 4u;
 
-static_assert(kTableOffset + kTableSectors * kTableSectorSize <= kFirstSlotOffset);
+static_assert(kSpareOffset < kFirstSlotOffset);
 static_assert(kSlotB.offset + kSlotB.size == 2u * 1024u * 1024u);
 static_assert((kSlotA.offset % 4096u) == 0u && (kSlotB.offset % 4096u) == 0u);
 

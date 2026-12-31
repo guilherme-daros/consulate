@@ -1,4 +1,4 @@
-"""The host end of the OTA receiver (libs/rp2040/include/rp2040/boot/OtaReceiver.hpp), as the OTA demo app runs it.
+"""The host end of the OTA receiver (libs/rp2040/include/rp2040/boot/OtaReceiver.hpp), as the OTA demo apps run it.
 
 The device checks the signature itself with the key built into the app; this only frames the file: the header prefix, the
 relocation offsets, the image in 512-byte pieces, then the signature. The image must be signed.
@@ -30,7 +30,7 @@ STATUS_NAMES = {
     0x0D: ("BadSignature", "the signature does not match the image: build with the private key that matches the key in the app"),
     0x0E: ("BadImage", "the image has no sane vector table: rebuild it"),
     0xF0: ("BadFrame", "the link is out of step: reconnect and try again"),
-    0xF1: ("TooManyRelocs", "the image has more relocations than OtaApp can hold (kMaxRelocs in demo/ota/Main.cpp)"),
+    0xF1: ("TooManyRelocs", "the image has more relocations than the app on the board can hold (kMaxRelocs in its Main.cpp)"),
     0xF2: ("BadOrder", "the link is out of step: reconnect and try again"),
 }
 
