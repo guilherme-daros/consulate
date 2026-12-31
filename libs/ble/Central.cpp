@@ -104,9 +104,10 @@ void settle_bond(hci_con_handle_t connection, std::uint8_t status) noexcept {
 // ends all three. That the controller is lost is not in here: it comes from below, at any time and for good, and
 // Central::state() asks for it.
 //
-// BTstack may call back from inside a call, and a transition must be over by then: gap_connect_cancel() does that, and
-// what can be refused (gap_connect() and the requests) is only told to the machine once BTstack has taken it. So these
-// are called outside. The calls in here report later, from poll().
+// BTstack may call back from inside a call. An event from inside a transition would reach the regions below before the
+// event that it came from, so what does that is called outside: gap_connect_cancel(). So is what can be refused,
+// gap_connect() and the requests: the machine is told once BTstack has taken it. The calls in here report later, from
+// poll().
 struct CentralMachine {
   struct Off {};
   struct Starting {};
@@ -237,6 +238,7 @@ struct CentralMachine {
         *not_pairing    + event<Pair>                        / ask_to_pair     = pairing,
          not_pairing    + event<PasskeyAsked>                                  = passkey_wanted,
          not_pairing    + event<JustWorksAsked>              / decline,
+         // A new encryption that times out ends twice: first as Reencrypted, then as this, which hangs up.
          not_pairing    + event<PairingDone>                 / settle,
          pairing        + event<PasskeyAsked>                                  = passkey_wanted,
          pairing        + event<JustWorksAsked> [just_works] / confirm,
