@@ -6,7 +6,7 @@ a failing step shows its error. `--raw` (or CI=true in the environment) streams 
 
 It compiles with two CPUs less than there are, and with no more compilers than the free memory has room for: ninja would
 start more than one for each CPU, which can take a small machine or WSL down. `--jobs` or CMAKE_BUILD_PARALLEL_LEVEL says
-otherwise. In CI (CI=true) it uses all the CPUs.
+otherwise. In CI (CI=true) it leaves no CPUs free.
 """
 import argparse
 import os
@@ -221,8 +221,8 @@ def configure_baremetal(board="pico", build_type="MinSizeRel", tinyusb_dir=None,
 def build(build_dir=HOST_BUILD_DIR, target=None, jobs=None):
     jobs = choose_jobs(jobs)
     log.debug(f"{ui.plural(jobs, 'job')} at once")
-    os.environ["CMAKE_BUILD_PARALLEL_LEVEL"] = str(jobs)  # for the builds inside it: pico-sdk builds picotool and pioasm
-    cmd = f"cmake --build {build_dir} --parallel {jobs}"
+    # The variable is for the builds inside it: pico-sdk builds picotool and pioasm.
+    cmd = f"CMAKE_BUILD_PARALLEL_LEVEL={jobs} cmake --build {build_dir} --parallel {jobs}"
     if target:
         cmd += f" --target {target}"
     run_step("Compile", cmd, f"compile-{os.path.basename(build_dir)}", compile_summary)
@@ -282,7 +282,7 @@ def main():
         "--jobs",
         type=int,
         default=None,
-        help=f"Compilers at once (default: the CPUs less {SPARE_CPUS}, or fewer if memory is short; in CI all of them).",
+        help=f"Compilers at once (default: the CPUs less {SPARE_CPUS}, or fewer if memory is short; in CI no CPUs are left free).",
     )
     parser.add_argument("--release", action="store_true", help="Build in Release mode.")
     parser.add_argument(
