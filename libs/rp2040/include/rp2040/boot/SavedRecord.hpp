@@ -65,7 +65,7 @@ class SavedRecord {
     write_u32_le(&page[kCrcAt], crc32(std::span{page}.first(kCrcAt)));
 
     auto at = newest ? newest->page + 1u : 0u;
-    while (at < kPages && !is_blank(at)) {
+    while (at < kPages && !is_blank(view(at))) {
       ++at;  // a save that was cut off
     }
     if (at == kPages) {
@@ -98,16 +98,11 @@ class SavedRecord {
   [[nodiscard]] std::span<const std::uint8_t> view(std::uint32_t page) const noexcept {
     return flash_.read_view(page_offset(page), hal::kFlashPageSize);
   }
-  [[nodiscard]] bool is_blank(std::uint32_t page) const noexcept {
-    return std::ranges::all_of(view(page), [](std::uint8_t byte) { return byte == 0xffu; });
+  [[nodiscard]] static bool is_blank(std::span<const std::uint8_t> bytes) noexcept {
+    return std::ranges::all_of(bytes, [](std::uint8_t byte) { return byte == 0xffu; });
   }
-
   [[nodiscard]] bool is_sector_blank() const noexcept {
-    auto blank = true;
-    for (auto page = std::uint32_t{0u}; page < kPages; ++page) {
-      blank = blank && is_blank(page);
-    }
-    return blank;
+    return is_blank(flash_.read_view(offset_, hal::kFlashSectorSize));
   }
 
   [[nodiscard]] std::optional<Found> find_newest() const noexcept {

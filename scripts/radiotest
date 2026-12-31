@@ -285,7 +285,12 @@ def forgetting(console: Console, command: str):
     try:
         yield
     except BaseException:
-        console.port.write_all(command.encode())  # what went wrong first is what counts
+        with contextlib.suppress(*ERRORS):  # what went wrong first is what counts
+            for _ in range(5):  # the board may be starting
+                start = len(console.text)
+                console.port.write_all(command.encode())
+                if console.wait(r"^Forgotten$", 2.0, start):
+                    break
         raise
     console.ask(command, r"^Forgotten$", 5.0, "the board did not forget this PC")
 

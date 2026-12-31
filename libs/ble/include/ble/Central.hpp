@@ -92,10 +92,11 @@ struct Central {
   // those that are in it. If allow_pairing() wants a passkey, those that were made without one are left out, and the
   // next pairing removes them from the storage too.
   [[nodiscard]] static bool keep_bonds(const BondStorage& storage) noexcept;
-  // False if the storage failed to save the last pairing, which is lost at a reset then.
+  // False if the storage failed to save the last pairing, which is lost at a reset then. Without keep_bonds() all are.
   [[nodiscard]] static bool bonds_kept() noexcept;
   // After start(), and not from a handler that is called by poll(). A link that is encrypted stays so until it ends,
-  // and a pairing that is under way goes on and is kept. False if the storage failed: after a reset the bonds are back.
+  // and a pairing that is under way goes on and is kept. False before start(), or if
+  // the storage failed: the bonds may be back after a reset then.
   [[nodiscard]] static bool forget_bonds() noexcept;
   [[nodiscard]] static std::size_t bond_count() noexcept;
   [[nodiscard]] static bool start() noexcept;
@@ -129,8 +130,8 @@ struct Central {
   [[nodiscard]] static bool passkey_wanted() noexcept;
   [[nodiscard]] static bool enter_passkey(std::uint32_t passkey) noexcept;
   [[nodiscard]] static bool encrypted() noexcept;
-  // Connected to a bonded device, and not encrypted: it has refused. It may have forgotten this side, and pair() makes
-  // a new bond then. Until that, subscribe() is refused.
+  // Connected to a device that was bonded when it connected, and not encrypted: it has refused. It may have forgotten
+  // this side. pair() makes a new bond then, if need be at the second try. Until that, subscribe() is refused.
   [[nodiscard]] static bool lost_bond() noexcept;
 };
 
