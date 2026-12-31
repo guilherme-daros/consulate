@@ -15,7 +15,7 @@ These blocks are entirely on-chip and only require register/HAL code against our
 
 ### 1.1 Multicore (`hal/Multicore.hpp`) — ✅ implemented
 
-> **Status:** `SioFifo`, `Multicore::{reset_core1, launch_core1}`, `Core1Stack`, `tests/rp2040/TestMulticore.cpp`, and `demo/multicore/` (bare-metal + pico-sdk) are in. Still open: a `multicore_lockout` equivalent and a function-pointer runner queue.
+> **Status:** `SioFifo`, `Multicore::{reset_core1, launch_core1}`, `Core1Stack`, `tests/rp2040/TestMulticore.cpp`, and `demo/multicore/` (bare-metal + pico-sdk) are in. So are `hal::CoreLockout` (`multicore_lockout`) and `hal::CoreRunner` (the runner queue), with `demo/core1_worker/`, which checks itself (verified on a Pico W).
 - **Covers:** `multicore/hello_multicore`, `multicore/multicore_fifo_irqs`, `multicore/multicore_runner`, `multicore/multicore_runner_queue`
 - **Implementation:**
   - `SioFifo` helpers (`can_push()`, `can_pop()`, `push_blocking()`, `pop_blocking()`, `drain()`, `clear_status()`) on `regs::svd::Sio` (`FIFO_ST`, `FIFO_WR`, `FIFO_RD`).

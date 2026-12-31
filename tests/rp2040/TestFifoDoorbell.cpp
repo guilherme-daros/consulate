@@ -9,7 +9,9 @@
 #include <vector>
 
 #include "consulate/async/Async.hpp"
+#include "rp2040/hal/CoreLockout.hpp"
 #include "rp2040/hal/CorePark.hpp"
+#include "rp2040/hal/CoreRunner.hpp"
 #include "rp2040/hal/FifoDoorbell.hpp"
 #include "rp2040/regs/svd/Scb.hpp"
 
@@ -374,4 +376,123 @@ TEST(Rp2040CoreParkTest, TwoRealThreadsParkAndResumeRepeatedly) {
   stop.store(true);
   core1.join();
   EXPECT_GT(work.load(), 0u);
+}
+
+// --- CoreLockout ---
+
+TEST(Rp2040CoreLockoutTest, ACoreThatDoesNotAnswerIsNotHeldAndALateWordDoesNothing) {
+  auto boxes = Mailboxes{};
+  auto cleared = 0;
+  auto lockout = rp2040::hal::CoreLockout<FakeFifo>{FakeFifo{&boxes, true, &cleared}};
+  auto asked = 0;
+  EXPECT_FALSE(lockout.hold([&] { return ++asked < 5; }));
+  EXPECT_EQ(asked, 5);
+  ASSERT_EQ(boxes.to_core1.size(), 1u);                  // one word, however long it waits
+  EXPECT_TRUE(lockout.on_word(boxes.to_core1.front()));  // returns, or this test would hang
+}
+
+TEST(Rp2040CoreLockoutTest, AFullMailboxIsTriedAgain) {
+  auto boxes = Mailboxes{.to_core0 = {}, .to_core1 = {1u, 2u}, .depth = 2u};
+  auto cleared = 0;
+  auto lockout = rp2040::hal::CoreLockout<FakeFifo>{FakeFifo{&boxes, true, &cleared}};
+  auto asked = 0;
+  EXPECT_FALSE(lockout.hold([&] {
+    if (++asked == 3) {
+      boxes.to_core1.clear();
+    }
+    return asked < 6;
+  }));
+  EXPECT_EQ(boxes.to_core1.size(), 1u);
+}
+
+TEST(Rp2040CoreLockoutTest, OtherWordsAreLeftToTheCaller) {
+  auto boxes = Mailboxes{};
+  auto cleared = 0;
+  auto lockout = rp2040::hal::CoreLockout<FakeFifo>{FakeFifo{&boxes, false, &cleared}};
+  EXPECT_FALSE(lockout.on_word(0u));
+  EXPECT_FALSE(lockout.on_word(Bell::kTag << 24u));
+  EXPECT_FALSE(lockout.on_word(Park::word(Park::Kind::Request, 1u)));
+}
+
+TEST(Rp2040CoreLockoutTest, ARealThreadStandsStillWhileItIsHeld) {
+  auto boxes = SharedBoxes{};
+  auto lockout = rp2040::hal::CoreLockout<ThreadFifo>{ThreadFifo{&boxes, 0u}};
+  auto stop = std::atomic<bool>{false};
+  auto work = std::atomic<unsigned>{0u};
+  auto core1 = std::thread{[&] {
+    const auto fifo = ThreadFifo{&boxes, 1u};
+    while (!stop.load()) {
+      ++work;
+      while (const auto word = fifo.try_pop()) {
+        (void)lockout.on_word(*word);
+      }
+      std::this_thread::yield();
+    }
+  }};
+  const auto wait = [] {
+    std::this_thread::yield();
+    return true;
+  };
+  for (auto round = 0; round < 200; ++round) {
+    auto held = lockout.hold(wait);
+    EXPECT_TRUE(held);
+    const auto moved_to = std::move(held);  // the hold goes along, and ends once
+    EXPECT_FALSE(held);
+    const auto at = work.load();
+    std::this_thread::yield();
+    EXPECT_EQ(work.load(), at);
+  }
+  const auto after = work.load();
+  while (work.load() == after) {
+    std::this_thread::yield();  // it goes on
+  }
+  stop.store(true);
+  core1.join();
+}
+
+// --- CoreRunner ---
+
+using Runner = rp2040::hal::CoreRunner<int(int), 2>;
+
+TEST(Rp2040CoreRunnerTest, ResultsComeBackInOrderAndCountUntilTheyAreTaken) {
+  auto runner = Runner{};
+  EXPECT_FALSE(runner.run_one());
+  EXPECT_FALSE(runner.try_take().has_value());
+  EXPECT_FALSE(runner.take([] { FAIL() << "nothing to wait for"; }).has_value());
+  EXPECT_FALSE(runner.try_submit(nullptr, 1));
+
+  ASSERT_TRUE(runner.try_submit([](int x) { return x + 1; }, 10));
+  ASSERT_TRUE(runner.try_submit([](int x) { return x * 2; }, 10));
+  EXPECT_FALSE(runner.try_submit([](int x) { return x; }, 0));
+  EXPECT_TRUE(runner.run_one());
+  // The queue of jobs has room now, but a third result would have none.
+  EXPECT_FALSE(runner.try_submit([](int x) { return x; }, 0));
+  EXPECT_EQ(runner.under_way(), 2u);
+
+  EXPECT_EQ(runner.try_take(), 11);
+  EXPECT_FALSE(runner.try_take().has_value());
+  EXPECT_EQ(runner.take([&] { EXPECT_TRUE(runner.run_one()); }), 20);
+  EXPECT_EQ(runner.under_way(), 0u);
+  EXPECT_FALSE(runner.run_one());
+}
+
+TEST(Rp2040CoreRunnerTest, ARealThreadRunsEveryJobOnce) {
+  auto runner = Runner{};
+  auto stop = std::atomic<bool>{false};
+  auto core1 = std::thread{[&] {
+    while (!stop.load()) {
+      if (!runner.run_one()) {
+        std::this_thread::yield();
+      }
+    }
+  }};
+  auto next = 0;
+  for (auto taken = 0; taken < 2000; ++taken) {
+    while (next < 2000 && runner.try_submit([](int x) { return x * 3; }, next)) {
+      ++next;
+    }
+    ASSERT_EQ(runner.take([] { std::this_thread::yield(); }), taken * 3);
+  }
+  stop.store(true);
+  core1.join();
 }
