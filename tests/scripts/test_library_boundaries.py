@@ -30,6 +30,11 @@ LIBRARIES = {
 }
 # Library -> the others that it may include.
 USES = {"net": ["core"], "cyw43": ["drivers", "wifi", "net", "ble"]}
+# The libraries whose state machines are boost::sml ones: header-only, and it names no chip either.
+SML = "boost/sml.hpp"
+USES_SML = ("wifi", "ble")
+# ctest says where it is; by hand, the copy that ./scripts/build --tests has fetched.
+SML_INCLUDE_DIR = os.environ.get("SML_INCLUDE_DIR", str(ROOT / "build" / "host" / "_deps" / "sml-src" / "include"))
 # Library -> what its sources, but not its headers in include/, get from the upstream code that they are built on.
 UPSTREAM = {
     "net": r"(lwip|netif)/\w+\.h",
@@ -80,6 +85,7 @@ def bad_includes(library, text, public=True):
             ok = re.fullmatch(r"[a-z_]+", name) is not None
             ok = ok or (library == "core" and name == LIGHT_CHRONO)
             ok = ok or (not public and name in C_HEADERS)
+            ok = ok or (library in USES_SML and name == SML)
         else:
             ok = any(
                 name.startswith(LIBRARIES[each]) and (ROOT / "libs" / each / "include" / name).is_file()
@@ -92,11 +98,11 @@ def bad_includes(library, text, public=True):
     return bad
 
 
-def compile_header(header, *include_dirs):
+def compile_header(header, *include_dirs, system_dirs=()):
     with tempfile.TemporaryDirectory() as out:
         source = pathlib.Path(out) / "header.cpp"
         source.write_text(f'#include "{header}"\n', encoding="utf-8")
-        flags = [f"-I{path}" for path in include_dirs]
+        flags = [f"-I{path}" for path in include_dirs] + [f"-isystem{path}" for path in system_dirs]
         return subprocess.run(
             [os.environ.get("CXX", "c++"), "-std=c++23", "-fsyntax-only", "-Wall", "-Wextra", "-Wpedantic", "-Werror",
              *flags, str(source)],
@@ -150,7 +156,8 @@ class LibraryBoundaries(unittest.TestCase):
             own = ROOT / "libs" / library / "include"
             dirs = [own, *(ROOT / "libs" / each / "include" for each in USES.get(library, []))]
             dirs += [HOST_PORT] if library == "core" else []
-            return compile_header(path.relative_to(own), *dirs)
+            sml = any(each in USES_SML for each in (library, *USES.get(library, [])))
+            return compile_header(path.relative_to(own), *dirs, system_dirs=[SML_INCLUDE_DIR] if sml else [])
 
         with ThreadPoolExecutor(max_workers=4) as pool:
             results = {
@@ -188,6 +195,9 @@ class LibraryBoundaries(unittest.TestCase):
         self.assertEqual(bad_includes("core", "#include <hardware/gpio.h>\n"), ["hardware/gpio.h"])
         self.assertEqual(bad_includes("core", f'#include "{PORT}"\n#include <array>\n'), [])
         self.assertTrue(RADIO.search("the CYW43439"))
+        self.assertEqual(bad_includes("ble", "#include <boost/sml.hpp>\n"), [])
+        self.assertEqual(bad_includes("ble", "#include <boost/asio.hpp>\n"), ["boost/asio.hpp"])
+        self.assertEqual(bad_includes("core", "#include <boost/sml.hpp>\n"), ["boost/sml.hpp"])
         self.assertEqual(bad_includes("wifi", '#include "cyw43/Cyw43.hpp"\n'), ["cyw43/Cyw43.hpp"])
         self.assertEqual(bad_includes("net", '#include "wifi/Station.hpp"\n'), ["wifi/Station.hpp"])
         self.assertEqual(bad_includes("net", '#include "lwip/tcp.h"\n'), ["lwip/tcp.h"])

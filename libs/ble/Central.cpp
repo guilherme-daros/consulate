@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <boost/sml.hpp>
 
 #include "Stack.hpp"
 
@@ -27,9 +28,6 @@ using State = Central::State;
 
 constexpr auto kConnectTimeoutMs = std::uint32_t{10'000u};
 
-enum class Request : std::uint8_t { None, Services, Characteristics, Read, Write, Subscribe };
-
-State g_state = State::Off;
 Pairing g_pairing = Pairing::Refused;
 Central::ValueHandler g_on_value = nullptr;
 bool g_initialised = false;
@@ -40,21 +38,19 @@ std::size_t g_device_count = 0u;
 hci_con_handle_t g_connection = HCI_CON_HANDLE_INVALID;
 std::array<gatt_client_service_t, Central::kMaxServices> g_services{};
 std::size_t g_service_count = 0u;
-std::size_t g_service = 0u;  // whose characteristics are being asked for
+std::size_t g_service = 0u;       // whose characteristics are being asked for
+std::size_t g_next_service = 0u;  // and whose are next
 std::array<Central::Characteristic, Central::kMaxCharacteristics> g_characteristics{};
 std::array<gatt_client_characteristic_t, Central::kMaxCharacteristics> g_handles{};
 std::size_t g_characteristic_count = 0u;
 bool g_truncated = false;
 
-Request g_request = Request::None;
 std::size_t g_target = 0u;  // the characteristic of the last read
 std::uint8_t g_error = 0u;
 std::array<std::uint8_t, Central::kMaxWriteLength> g_written{};  // BTstack keeps the pointer
 gatt_client_notification_t g_notifications{};
 bool g_listening = false;
 
-bool g_pairing_running = false;
-bool g_passkey_wanted = false;
 btstack_timer_source_t g_connect_timer{};
 btstack_packet_callback_registration_t g_hci_events{};
 btstack_packet_callback_registration_t g_sm_events{};
@@ -70,29 +66,200 @@ void forget_connection() noexcept {
   g_service_count = 0u;
   g_characteristic_count = 0u;
   g_truncated = false;
-  g_request = Request::None;
-  g_pairing_running = false;
-  g_passkey_wanted = false;
 }
 
 // Ends the connection; the state follows when the controller says that it has ended.
 void give_up() noexcept { static_cast<void>(gap_disconnect(g_connection)); }
 
-// The next service's characteristics, or done.
-void discover_next() noexcept {
-  if (g_service < g_service_count) {
-    g_request = Request::Characteristics;
-    if (gatt_client_discover_characteristics_for_service(on_gatt, g_connection, &g_services[g_service]) !=
-        ERROR_CODE_SUCCESS) {
-      give_up();
-    }
-    return;
+void ask_for_services() noexcept {
+  g_next_service = 0u;
+  if (gatt_client_discover_primary_services(on_gatt, g_connection) != ERROR_CODE_SUCCESS) {
+    give_up();
   }
-  g_request = Request::None;
-  g_state = State::Connected;
-  // Every notification of this connection, whichever characteristic it is from.
+}
+
+void ask_for_next_characteristics() noexcept {
+  g_service = g_next_service++;
+  if (gatt_client_discover_characteristics_for_service(on_gatt, g_connection, &g_services[g_service]) !=
+      ERROR_CODE_SUCCESS) {
+    give_up();
+  }
+}
+
+// To every notification of this connection, whichever characteristic it is from.
+void listen() noexcept {
   gatt_client_listen_for_characteristic_value_updates(&g_notifications, on_gatt, g_connection, nullptr);
   g_listening = true;
+}
+
+void settle_bond(hci_con_handle_t connection, std::uint8_t status) noexcept {
+  if (status == ERROR_CODE_SUCCESS) {
+    stack::tidy_bonds(connection);
+  } else if (status == ERROR_CODE_CONNECTION_TIMEOUT) {
+    give_up();  // the security manager takes nothing more on this connection
+  }
+}
+
+// Three things at once: the connection, the one request that may run on it, and the pairing. The end of the connection
+// ends all three. That the controller is lost is not in here: it comes from below, at any time and for good, and
+// Central::state() asks for it.
+//
+// BTstack may call back from inside a call, and a transition must be over by then: gap_connect_cancel() does that, and
+// what can be refused (gap_connect() and the requests) is only told to the machine once BTstack has taken it. So these
+// are called outside. The calls in here report later, from poll().
+struct CentralMachine {
+  struct Off {};
+  struct Starting {};
+  struct Idle {};
+  struct Scanning {};
+  struct Connecting {};
+  struct Discovering {};
+  struct Ending {};  // the device did not list what it has
+  struct Connected {};
+
+  struct NoRequest {};
+  struct Requesting {};
+
+  struct NotPairing {};
+  struct Pairing {};
+  struct PasskeyWanted {};
+
+  struct Start {};
+  struct Working {};
+  struct Scan {};
+  struct StopScan {};
+  struct Connect {};
+  struct NotOpened {};
+  struct Opened {
+    hci_con_handle_t connection;
+  };
+  struct Closed {};
+  struct Asked {};  // a request of the program's
+  struct QueryDone {
+    std::uint8_t status;
+  };
+  struct Pair {};
+  struct PasskeyAsked {};
+  struct PasskeyEntered {
+    std::uint32_t passkey;
+  };
+  struct JustWorksAsked {
+    hci_con_handle_t connection;
+  };
+  struct PairingDone {
+    hci_con_handle_t connection;
+    std::uint8_t status;
+  };
+  struct Reencrypted {};
+
+  constexpr auto operator()() const noexcept {
+    using namespace boost::sml;
+
+    constexpr auto off = state<Off>;
+    constexpr auto starting = state<Starting>;
+    constexpr auto idle = state<Idle>;
+    constexpr auto scanning = state<Scanning>;
+    constexpr auto connecting = state<Connecting>;
+    constexpr auto discovering = state<Discovering>;
+    constexpr auto ending = state<Ending>;
+    constexpr auto connected = state<Connected>;
+    constexpr auto no_request = state<NoRequest>;
+    constexpr auto requesting = state<Requesting>;
+    constexpr auto not_pairing = state<NotPairing>;
+    constexpr auto pairing = state<Pairing>;
+    constexpr auto passkey_wanted = state<PasskeyWanted>;
+
+    constexpr auto has_more = [](const QueryDone& ev) noexcept {
+      return ev.status == ATT_ERROR_SUCCESS && g_next_service < g_service_count;
+    };
+    constexpr auto was_last = [](const QueryDone& ev) noexcept {
+      return ev.status == ATT_ERROR_SUCCESS && g_next_service >= g_service_count;
+    };
+    constexpr auto was_refused = [](const QueryDone& ev) noexcept { return ev.status != ATT_ERROR_SUCCESS; };
+    constexpr auto just_works = []() noexcept { return g_pairing == ble::Pairing::JustWorks; };
+
+    constexpr auto start_scan = []() noexcept {
+      g_device_count = 0u;
+      // Active, to get names; listens half of the time, which leaves Wi-Fi some.
+      gap_set_scan_parameters(1u, 96u, 48u);
+      gap_start_scan();
+    };
+    constexpr auto end_scan = []() noexcept { gap_stop_scan(); };
+    constexpr auto start_timer = []() noexcept {
+      btstack_run_loop_set_timer(&g_connect_timer, kConnectTimeoutMs);
+      btstack_run_loop_add_timer(&g_connect_timer);
+    };
+    constexpr auto stop_timer = []() noexcept { btstack_run_loop_remove_timer(&g_connect_timer); };
+    constexpr auto discover = [](const Opened& ev) noexcept {
+      btstack_run_loop_remove_timer(&g_connect_timer);
+      g_connection = ev.connection;
+      ask_for_services();
+    };
+    constexpr auto ask_next = []() noexcept { ask_for_next_characteristics(); };
+    constexpr auto hang_up = []() noexcept { give_up(); };
+    constexpr auto start_listening = []() noexcept { listen(); };
+    constexpr auto forget = []() noexcept { forget_connection(); };
+
+    constexpr auto clear_error = []() noexcept { g_error = 0u; };
+    constexpr auto keep_result = [](const QueryDone& ev) noexcept {
+      g_error = ev.status;
+      if (ev.status == ATT_ERROR_TIMEOUT) {
+        give_up();  // after a request that nobody answered, ATT allows no other on this connection
+      }
+    };
+
+    constexpr auto ask_to_pair = []() noexcept { sm_request_pairing(g_connection); };
+    constexpr auto confirm = [](const JustWorksAsked& ev) noexcept { sm_just_works_confirm(ev.connection); };
+    constexpr auto decline = [](const JustWorksAsked& ev) noexcept { sm_bonding_decline(ev.connection); };
+    constexpr auto send_passkey = [](const PasskeyEntered& ev) noexcept { sm_passkey_input(g_connection, ev.passkey); };
+    constexpr auto settle = [](const PairingDone& ev) noexcept { settle_bond(ev.connection, ev.status); };
+
+    // clang-format off
+    return make_transition_table(
+        *off            + event<Start>                                         = starting,
+         starting       + event<Working>                                       = idle,
+         idle           + event<Scan>                        / start_scan      = scanning,
+         scanning       + event<StopScan>                    / end_scan        = idle,
+         idle           + event<Connect>                     / start_timer     = connecting,
+         connecting     + event<NotOpened>                   / stop_timer      = idle,
+         connecting     + event<Opened>                      / discover        = discovering,
+         discovering    + event<QueryDone>     [has_more]    / ask_next,
+         discovering    + event<QueryDone>     [was_last]    / start_listening = connected,
+         discovering    + event<QueryDone>     [was_refused] / hang_up         = ending,
+         discovering    + event<Closed>                      / forget          = idle,
+         ending         + event<Closed>                      / forget          = idle,
+         connected      + event<Closed>                      / forget          = idle,
+
+        *no_request     + event<Asked>                       / clear_error     = requesting,
+         requesting     + event<QueryDone>                   / keep_result     = no_request,
+         requesting     + event<Closed>                                        = no_request,
+
+        *not_pairing    + event<Pair>                        / ask_to_pair     = pairing,
+         not_pairing    + event<PasskeyAsked>                                  = passkey_wanted,
+         not_pairing    + event<JustWorksAsked>              / decline,
+         not_pairing    + event<PairingDone>                 / settle,
+         pairing        + event<PasskeyAsked>                                  = passkey_wanted,
+         pairing        + event<JustWorksAsked> [just_works] / confirm,
+         pairing        + event<JustWorksAsked> [!just_works] / decline,
+         pairing        + event<PairingDone>                 / settle          = not_pairing,
+         pairing        + event<Reencrypted>                                   = not_pairing,
+         pairing        + event<Closed>                                        = not_pairing,
+         passkey_wanted + event<PasskeyEntered>              / send_passkey    = pairing,
+         passkey_wanted + event<JustWorksAsked>              / decline,
+         passkey_wanted + event<PairingDone>                 / settle          = not_pairing,
+         passkey_wanted + event<Reencrypted>                                   = not_pairing,
+         passkey_wanted + event<Closed>                                        = not_pairing
+    );
+    // clang-format on
+  }
+};
+
+using Machine = CentralMachine;
+constinit boost::sml::sm<Machine> g_machine{};
+
+template <class T>
+[[nodiscard]] bool is() noexcept {
+  return g_machine.is(boost::sml::state<T>);
 }
 
 void deliver(std::uint16_t handle, const std::uint8_t* value, std::uint16_t length) noexcept {
@@ -103,22 +270,6 @@ void deliver(std::uint16_t handle, const std::uint8_t* value, std::uint16_t leng
       }
       return;
     }
-  }
-}
-
-void on_complete(std::uint8_t status) noexcept {
-  const auto done = g_request;
-  g_request = Request::None;
-  const auto discovering = done == Request::Services || done == Request::Characteristics;
-  if (!discovering) {
-    g_error = status;
-  }
-  // After a request that nobody answered, ATT allows no other on this connection.
-  if (status == ATT_ERROR_TIMEOUT || (discovering && status != ATT_ERROR_SUCCESS)) {
-    give_up();
-  } else if (discovering) {
-    g_service = done == Request::Services ? 0u : g_service + 1u;
-    discover_next();
   }
 }
 
@@ -164,7 +315,7 @@ void on_gatt(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint16
               gatt_event_indication_get_value_length(packet));
       break;
     case GATT_EVENT_QUERY_COMPLETE:
-      on_complete(gatt_event_query_complete_get_att_status(packet));
+      g_machine.process_event(Machine::QueryDone{gatt_event_query_complete_get_att_status(packet)});
       break;
     default:
       break;
@@ -217,7 +368,7 @@ void on_advertisement(const std::uint8_t* packet) noexcept {
 }
 
 void on_connect_timeout(btstack_timer_source_t*) {
-  if (g_state == State::Connecting) {
+  if (is<Machine::Connecting>()) {
     static_cast<void>(gap_connect_cancel());
   }
 }
@@ -229,58 +380,41 @@ void on_event(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint1
   switch (hci_event_packet_get_type(packet)) {
     case BTSTACK_EVENT_STATE:
       if (btstack_event_state_get_state(packet) == HCI_STATE_WORKING) {
-        g_state = State::Idle;
+        g_machine.process_event(Machine::Working{});
       }
       break;
     case GAP_EVENT_ADVERTISING_REPORT:
-      if (g_state == State::Scanning) {
+      if (is<Machine::Scanning>()) {
         on_advertisement(packet);
       }
       break;
     case HCI_EVENT_LE_META:
-      if (hci_event_le_meta_get_subevent_code(packet) != HCI_SUBEVENT_LE_CONNECTION_COMPLETE ||
-          g_state != State::Connecting) {
+      if (hci_event_le_meta_get_subevent_code(packet) != HCI_SUBEVENT_LE_CONNECTION_COMPLETE) {
         break;
       }
-      btstack_run_loop_remove_timer(&g_connect_timer);
-      if (hci_subevent_le_connection_complete_get_status(packet) != ERROR_CODE_SUCCESS) {
-        g_state = State::Idle;  // cancelled, or refused
-        break;
-      }
-      g_connection = hci_subevent_le_connection_complete_get_connection_handle(packet);
-      g_state = State::Discovering;
-      g_request = Request::Services;
-      if (gatt_client_discover_primary_services(on_gatt, g_connection) != ERROR_CODE_SUCCESS) {
-        give_up();
+      if (hci_subevent_le_connection_complete_get_status(packet) == ERROR_CODE_SUCCESS) {
+        g_machine.process_event(Machine::Opened{hci_subevent_le_connection_complete_get_connection_handle(packet)});
+      } else {
+        g_machine.process_event(Machine::NotOpened{});  // cancelled, or refused
       }
       break;
     case HCI_EVENT_DISCONNECTION_COMPLETE:
       if (hci_event_disconnection_complete_get_connection_handle(packet) == g_connection) {
-        forget_connection();
-        g_state = State::Idle;
+        g_machine.process_event(Machine::Closed{});
       }
       break;
     case SM_EVENT_JUST_WORKS_REQUEST:
-      if (g_pairing == Pairing::JustWorks && g_pairing_running) {
-        sm_just_works_confirm(sm_event_just_works_request_get_handle(packet));
-      } else {
-        sm_bonding_decline(sm_event_just_works_request_get_handle(packet));
-      }
+      g_machine.process_event(Machine::JustWorksAsked{sm_event_just_works_request_get_handle(packet)});
       break;
     case SM_EVENT_PASSKEY_INPUT_NUMBER:
-      g_passkey_wanted = true;
+      g_machine.process_event(Machine::PasskeyAsked{});
       break;
     case SM_EVENT_PAIRING_COMPLETE:
-      if (sm_event_pairing_complete_get_status(packet) == ERROR_CODE_SUCCESS) {
-        stack::tidy_bonds(sm_event_pairing_complete_get_handle(packet));
-      }
-      if (sm_event_pairing_complete_get_status(packet) == ERROR_CODE_CONNECTION_TIMEOUT) {
-        give_up();  // the security manager takes nothing more on this connection
-      }
-      [[fallthrough]];
+      g_machine.process_event(Machine::PairingDone{sm_event_pairing_complete_get_handle(packet),
+                                                   sm_event_pairing_complete_get_status(packet)});
+      break;
     case SM_EVENT_REENCRYPTION_COMPLETE:
-      g_pairing_running = false;
-      g_passkey_wanted = false;
+      g_machine.process_event(Machine::Reencrypted{});
       break;
     default:
       break;
@@ -288,15 +422,14 @@ void on_event(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint1
 }
 
 [[nodiscard]] bool may_request(std::size_t n) noexcept {
-  return !stack::failed() && g_state == State::Connected && g_request == Request::None && n < g_characteristic_count;
+  return !stack::failed() && is<Machine::Connected>() && is<Machine::NoRequest>() && n < g_characteristic_count;
 }
 
-[[nodiscard]] bool asked(Request request, std::uint8_t status) noexcept {
+[[nodiscard]] bool asked(std::uint8_t status) noexcept {
   if (status != ERROR_CODE_SUCCESS) {
     return false;
   }
-  g_request = request;
-  g_error = 0u;
+  g_machine.process_event(Machine::Asked{});
   return true;
 }
 
@@ -343,7 +476,7 @@ bool Central::start() noexcept {
   if (!g_initialised || stack::started()) {
     return false;
   }
-  g_state = State::Starting;
+  g_machine.process_event(Machine::Start{});
   att_server_init(att_db_util_get_address(), nullptr, nullptr);
   g_hci_events.callback = on_event;
   hci_add_event_handler(&g_hci_events);
@@ -355,24 +488,39 @@ bool Central::start() noexcept {
 
 void Central::poll(std::uint32_t now_ms) noexcept { stack::poll(now_ms); }
 
-Central::State Central::state() noexcept { return g_state != State::Off && stack::failed() ? State::Failed : g_state; }
+Central::State Central::state() noexcept {
+  if (is<Machine::Off>()) {
+    return State::Off;
+  }
+  if (stack::failed()) {
+    return State::Failed;
+  }
+  if (is<Machine::Starting>()) {
+    return State::Starting;
+  }
+  if (is<Machine::Scanning>()) {
+    return State::Scanning;
+  }
+  if (is<Machine::Connecting>()) {
+    return State::Connecting;
+  }
+  if (is<Machine::Discovering>() || is<Machine::Ending>()) {
+    return State::Discovering;
+  }
+  return is<Machine::Connected>() ? State::Connected : State::Idle;
+}
 
 bool Central::scan() noexcept {
   if (state() != State::Idle) {
     return false;
   }
-  g_device_count = 0u;
-  // Active, to get names; listens half of the time, which leaves Wi-Fi some.
-  gap_set_scan_parameters(1u, 96u, 48u);
-  gap_start_scan();
-  g_state = State::Scanning;
+  g_machine.process_event(Machine::Scan{});
   return true;
 }
 
 void Central::stop_scan() noexcept {
-  if (state() == State::Scanning) {
-    gap_stop_scan();
-    g_state = State::Idle;
+  if (!stack::failed()) {
+    g_machine.process_event(Machine::StopScan{});
   }
 }
 
@@ -389,10 +537,8 @@ bool Central::connect(const Device& device) noexcept {
       ERROR_CODE_SUCCESS) {
     return false;
   }
-  g_state = State::Connecting;
   btstack_run_loop_set_timer_handler(&g_connect_timer, on_connect_timeout);
-  btstack_run_loop_set_timer(&g_connect_timer, kConnectTimeoutMs);
-  btstack_run_loop_add_timer(&g_connect_timer);
+  g_machine.process_event(Machine::Connect{});
   return true;
 }
 
@@ -400,7 +546,7 @@ void Central::disconnect() noexcept {
   if (stack::failed()) {
     return;
   }
-  if (g_state == State::Connecting) {
+  if (is<Machine::Connecting>()) {
     static_cast<void>(gap_connect_cancel());
   } else if (g_connection != HCI_CON_HANDLE_INVALID) {
     static_cast<void>(gap_disconnect(g_connection));
@@ -419,7 +565,7 @@ bool Central::read(std::size_t n) noexcept {
     return false;
   }
   g_target = n;
-  return asked(Request::Read, gatt_client_read_value_of_characteristic(on_gatt, g_connection, &g_handles[n]));
+  return asked(gatt_client_read_value_of_characteristic(on_gatt, g_connection, &g_handles[n]));
 }
 
 bool Central::write(std::size_t n, std::span<const std::uint8_t> value) noexcept {
@@ -430,8 +576,7 @@ bool Central::write(std::size_t n, std::span<const std::uint8_t> value) noexcept
   const auto length = static_cast<std::uint16_t>(value.size());
   const auto handle = g_handles[n].value_handle;
   if ((g_handles[n].properties & ATT_PROPERTY_WRITE) != 0u) {
-    return asked(Request::Write,
-                 gatt_client_write_value_of_characteristic(on_gatt, g_connection, handle, length, g_written.data()));
+    return asked(gatt_client_write_value_of_characteristic(on_gatt, g_connection, handle, length, g_written.data()));
   }
   // Without an answer there is nothing to wait for.
   g_error = 0u;
@@ -446,32 +591,29 @@ bool Central::subscribe(std::size_t n) noexcept {
   const auto what = (g_handles[n].properties & ATT_PROPERTY_NOTIFY) != 0u
                         ? GATT_CLIENT_CHARACTERISTICS_CONFIGURATION_NOTIFICATION
                         : GATT_CLIENT_CHARACTERISTICS_CONFIGURATION_INDICATION;
-  return asked(Request::Subscribe,
-               gatt_client_write_client_characteristic_configuration(on_gatt, g_connection, &g_handles[n], what));
+  return asked(gatt_client_write_client_characteristic_configuration(on_gatt, g_connection, &g_handles[n], what));
 }
 
-bool Central::busy() noexcept { return !stack::failed() && g_request != Request::None; }
+bool Central::busy() noexcept { return !stack::failed() && (is<Machine::Requesting>() || is<Machine::Discovering>()); }
 std::uint8_t Central::error() noexcept { return g_error; }
 
 bool Central::pair() noexcept {
-  if (stack::failed() || g_pairing == Pairing::Refused || g_connection == HCI_CON_HANDLE_INVALID || g_pairing_running ||
-      encrypted()) {
+  if (stack::failed() || g_pairing == Pairing::Refused || g_connection == HCI_CON_HANDLE_INVALID ||
+      !is<Machine::NotPairing>() || encrypted()) {
     return false;
   }
-  g_pairing_running = true;
-  sm_request_pairing(g_connection);
+  g_machine.process_event(Machine::Pair{});
   return true;
 }
 
-bool Central::pairing() noexcept { return !stack::failed() && g_pairing_running; }
-bool Central::passkey_wanted() noexcept { return !stack::failed() && g_passkey_wanted; }
+bool Central::pairing() noexcept { return !stack::failed() && !is<Machine::NotPairing>(); }
+bool Central::passkey_wanted() noexcept { return !stack::failed() && is<Machine::PasskeyWanted>(); }
 
 bool Central::enter_passkey(std::uint32_t passkey) noexcept {
   if (!passkey_wanted() || passkey > 999'999u) {
     return false;
   }
-  g_passkey_wanted = false;
-  sm_passkey_input(g_connection, passkey);
+  g_machine.process_event(Machine::PasskeyEntered{passkey});
   return true;
 }
 

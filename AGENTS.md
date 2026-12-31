@@ -9,7 +9,7 @@
 
 ## Library Boundaries
 - `libs/mmio`, `libs/core` and `libs/drivers` must not name or depend on a chip or CPU, comments included, nor on each other. Anything RP2040 or ARM goes in `libs/rp2040`; if a shared library needs something from the chip, it states a concept and the chip library implements it (`mmio::RegisterOps`, `consulate::async::CpuPort`).
-- `libs/wifi`, `libs/net` and `libs/ble` must not name or depend on a chip, a CPU or a radio. `libs/cyw43` is one radio and must not name a chip or CPU; its RP2040 side is `libs/rp2040/cyw43`. Of the shared libraries `net` may use `core`, and `cyw43` may use `drivers`, `wifi`, `net` and `ble`.
+- `libs/wifi`, `libs/net` and `libs/ble` must not name or depend on a chip, a CPU or a radio. `libs/cyw43` is one radio and must not name a chip or CPU; its RP2040 side is `libs/rp2040/cyw43`. Of the shared libraries `net` may use `core`, and `cyw43` may use `drivers`, `wifi`, `net` and `ble`. `wifi` and `ble` may include `<boost/sml.hpp>`.
 - `tests/scripts/test_library_boundaries.py` checks all this.
 
 ## Hardware Safety

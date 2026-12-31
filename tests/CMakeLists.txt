@@ -218,7 +218,8 @@ if(Python3_FOUND)
   # These need the ARM compiler: show them as skipped, not passed, without one.
   set_tests_properties(scripts.bad_value_trap scripts.binary_info scripts.compile_bench PROPERTIES SKIP_REGULAR_EXPRESSION "skipped=")
   add_test(NAME scripts.library_boundaries COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_library_boundaries.py")
-  set_tests_properties(scripts.library_boundaries PROPERTIES ENVIRONMENT "CXX=${CMAKE_CXX_COMPILER}")
+  set_tests_properties(scripts.library_boundaries PROPERTIES ENVIRONMENT
+                       "CXX=${CMAKE_CXX_COMPILER};SML_INCLUDE_DIR=${SML_SOURCE_DIR}/include")
   add_test(NAME scripts.ui COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_ui.py")
   add_test(NAME scripts.bootproto COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_bootproto.py")
   add_test(NAME scripts.attach_serial COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_attach_serial.py")

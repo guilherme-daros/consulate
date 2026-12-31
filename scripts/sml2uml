@@ -99,7 +99,7 @@ def normalize_state_name(raw: str, aliases: Dict[str, str]) -> str:
         return aliases[raw]
     m = re.fullmatch(r"(?:boost::sml::)?state<\s*(?:class\s+|struct\s+)?([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)\s*>", raw)
     if m:
-        return m.group(1)
+        return "AnyState" if m.group(1) == "_" else m.group(1)
     return raw
 
 
@@ -149,7 +149,7 @@ def collect_state_aliases(text: str, pos: int) -> Dict[str, str]:
         r"([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)\s*>",
         text[:pos],
     ):
-        aliases[m.group(1)] = m.group(2)
+        aliases[m.group(1)] = "AnyState" if m.group(2) == "_" else m.group(2)
     return aliases
 
 

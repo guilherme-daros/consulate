@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <boost/sml.hpp>
 
 #include "Stack.hpp"
 
@@ -37,7 +38,6 @@ struct Value {
 
 std::array<Value, Peripheral::kMaxCharacteristics> g_values{};
 std::size_t g_count = 0u;
-Peripheral::State g_state = Peripheral::State::Off;
 bool g_has_service = false;
 bool g_initialised = false;  // by this role
 bool g_has_secure = false;
@@ -141,6 +141,56 @@ void forget_connection() noexcept {
   }
 }
 
+// --- The connection ---
+
+// BTstack starts the advertising again by itself when a connection ends. That the controller is lost is not in here: it
+// comes from below, at any time and for good, and Peripheral::state() asks for it.
+struct PeripheralMachine {
+  struct Off {};
+  struct Starting {};
+  struct Advertising {};
+  struct Connected {};
+
+  struct Start {};
+  struct Working {};
+  struct Opened {
+    hci_con_handle_t connection;
+  };
+  struct Closed {};
+  struct PasskeyMade {
+    std::uint32_t passkey;
+  };
+  struct PairingDone {};
+
+  constexpr auto operator()() const noexcept {
+    using namespace boost::sml;
+
+    constexpr auto off = state<Off>;
+    constexpr auto starting = state<Starting>;
+    constexpr auto advertising = state<Advertising>;
+    constexpr auto connected = state<Connected>;
+
+    constexpr auto keep_connection = [](const Opened& ev) noexcept { g_connection = ev.connection; };
+    constexpr auto show_passkey = [](const PasskeyMade& ev) noexcept { g_passkey = ev.passkey; };
+    constexpr auto hide_passkey = []() noexcept { g_passkey.reset(); };
+    constexpr auto forget = []() noexcept { forget_connection(); };
+
+    // clang-format off
+    return make_transition_table(
+        *off         + event<Start>                         = starting,
+         starting    + event<Working>                       = advertising,
+         advertising + event<Opened>      / keep_connection = connected,
+         connected   + event<PasskeyMade> / show_passkey,
+         connected   + event<PairingDone> / hide_passkey,
+         connected   + event<Closed>      / forget          = advertising
+    );
+    // clang-format on
+  }
+};
+
+using Machine = PeripheralMachine;
+constinit boost::sml::sm<Machine> g_machine{};
+
 void on_event(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint16_t) {
   if (type != HCI_EVENT_PACKET || stack::failed()) {
     return;
@@ -148,16 +198,14 @@ void on_event(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint1
   switch (hci_event_packet_get_type(packet)) {
     case BTSTACK_EVENT_STATE:
       if (btstack_event_state_get_state(packet) == HCI_STATE_WORKING) {
-        g_state = Peripheral::State::Advertising;
+        g_machine.process_event(Machine::Working{});
       }
       break;
     case ATT_EVENT_CONNECTED:
-      g_connection = att_event_connected_get_handle(packet);
-      g_state = Peripheral::State::Connected;
+      g_machine.process_event(Machine::Opened{att_event_connected_get_handle(packet)});
       break;
     case ATT_EVENT_DISCONNECTED:
-      forget_connection();
-      g_state = Peripheral::State::Advertising;  // BTstack starts it again by itself
+      g_machine.process_event(Machine::Closed{});
       break;
     case SM_EVENT_JUST_WORKS_REQUEST:
       if (g_pairing == Peripheral::Pairing::JustWorks) {
@@ -167,10 +215,10 @@ void on_event(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint1
       }
       break;
     case SM_EVENT_PASSKEY_DISPLAY_NUMBER:
-      g_passkey = sm_event_passkey_display_number_get_passkey(packet);
+      g_machine.process_event(Machine::PasskeyMade{sm_event_passkey_display_number_get_passkey(packet)});
       break;
     case SM_EVENT_PAIRING_COMPLETE:
-      g_passkey.reset();
+      g_machine.process_event(Machine::PairingDone{});
       if (sm_event_pairing_complete_get_status(packet) == ERROR_CODE_SUCCESS) {
         stack::tidy_bonds(sm_event_pairing_complete_get_handle(packet));
       }
@@ -262,7 +310,7 @@ bool Peripheral::start(std::span<const std::uint8_t> advertisement) noexcept {
     return false;
   }
   stack::start();
-  g_state = State::Starting;
+  g_machine.process_event(Machine::Start{});
 
   att_server_init(att_db_util_get_address(), on_read, on_write);
   att_server_register_packet_handler(on_event);
@@ -303,7 +351,17 @@ bool Peripheral::subscribed(Characteristic characteristic) noexcept {
 }
 
 Peripheral::State Peripheral::state() noexcept {
-  return g_state != State::Off && stack::failed() ? State::Failed : g_state;
+  using boost::sml::state;
+  if (g_machine.is(state<Machine::Off>)) {
+    return State::Off;
+  }
+  if (stack::failed()) {
+    return State::Failed;
+  }
+  if (g_machine.is(state<Machine::Starting>)) {
+    return State::Starting;
+  }
+  return g_machine.is(state<Machine::Connected>) ? State::Connected : State::Advertising;
 }
 
 std::optional<std::uint32_t> Peripheral::passkey() noexcept { return stack::failed() ? std::nullopt : g_passkey; }

@@ -78,6 +78,8 @@ foreach(LIB wifi net ble cyw43)
   target_compile_features(consulate-${LIB} INTERFACE cxx_std_23)
   add_library(consulate::${LIB} ALIAS consulate-${LIB})
 endforeach()
+target_link_libraries(consulate-wifi INTERFACE boost::sml)
+target_link_libraries(consulate-ble INTERFACE boost::sml)
 target_link_libraries(consulate-net INTERFACE consulate::core)
 target_link_libraries(consulate-cyw43 INTERFACE consulate::wifi consulate::net consulate::ble consulate::drivers)
 

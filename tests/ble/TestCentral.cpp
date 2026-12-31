@@ -309,6 +309,46 @@ TEST_F(BleCentralTest, DoesNotPairBecauseTheDeviceAsks) {
   EXPECT_FALSE(Central::passkey_wanted());
 }
 
+// BTstack has not sent the request yet, so it reports the end from inside the call.
+TEST_F(BleCentralTest, CancelsAConnectionThatWasNotAskedForYet) {
+  ASSERT_TRUE(Central::connect(found()));
+  EXPECT_EQ(command(0x200du), nullptr);
+  ASSERT_EQ(Central::state(), Phase::Connecting);
+  Central::disconnect();
+
+  EXPECT_EQ(Central::state(), Phase::Idle);
+  EXPECT_TRUE(Central::scan());
+}
+
+TEST_F(BleCentralTest, ALostConnectionEndsTheRequestAndThePairing) {
+  connect_to_it();
+  ASSERT_TRUE(Central::read(0u));
+  ASSERT_TRUE(Central::pair());
+  disconnect();
+  run();
+
+  EXPECT_EQ(Central::state(), Phase::Idle);
+  EXPECT_FALSE(Central::busy());
+  EXPECT_FALSE(Central::pairing());
+
+  connect_to_it();
+  EXPECT_TRUE(Central::read(0u));
+  EXPECT_TRUE(Central::pair());
+}
+
+TEST_F(BleCentralTest, AnAnswerThatComesTooLateDoesNotHideTheTimeout) {
+  connect_to_it();
+  ASSERT_TRUE(Central::read(0u));
+  run();
+  g_now_ms += 30'000u;
+  run();
+  ASSERT_EQ(Central::error(), 0x7fu);
+  request({0x0bu, 0x34u, 0x08u});
+  run();
+
+  EXPECT_EQ(Central::error(), 0x7fu);
+}
+
 TEST_F(BleCentralTest, GivesUpOnADeviceThatDoesNotAnswer) {
   ASSERT_TRUE(Central::connect(found()));
   run();
