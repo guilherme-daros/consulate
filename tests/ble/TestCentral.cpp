@@ -408,9 +408,9 @@ class BleCentralWithABondTest : public testing::Test {
   }
 
   // From a private address that the controller's answer to "encrypt this", all zeros, makes the hidden device's.
-  static void connected_hidden() {
-    event(0x3eu,
-          {0x01u, 0u, 0x40u, 0x00u, 0x00u, 0x01u, 0u, 0u, 0u, 0x11u, 0x22u, 0x40u, 0x18u, 0u, 0u, 0u, 0x48u, 0u, 0u});
+  static void connected_hidden(std::uint8_t lowest = 0u) {
+    event(0x3eu, {0x01u, 0u, 0x40u, 0x00u, 0x00u, 0x01u, lowest, 0u, 0u, 0x11u, 0x22u, 0x40u, 0x18u, 0u, 0u, 0u, 0x48u,
+                  0u, 0u});
   }
   static void encryption_changed(std::uint8_t status) {
     event(0x08u, {status, 0x40u, 0x00u, status == 0u ? std::uint8_t{1u} : std::uint8_t{0u}});
@@ -462,6 +462,14 @@ TEST_F(BleCentralWithABondTest, RecognisesADeviceThatHidesItsAddress) {
   EXPECT_EQ(Central::state(), Phase::Connected);
 }
 
+TEST_F(BleCentralWithABondTest, AsksAStrangerThatHidesItsAddressAtOnce) {
+  connected_hidden(1u);  // an address that no key makes
+  exchange();
+  EXPECT_EQ(command(kStartEncryption), nullptr);
+  EXPECT_EQ(Central::state(), Phase::Connected);
+  EXPECT_FALSE(Central::lost_bond());
+}
+
 TEST_F(BleCentralWithABondTest, PairsAgainWithADeviceThatHasForgottenTheBond) {
   connected();
   run();
@@ -499,6 +507,27 @@ TEST_F(BleCentralWithABondTest, HangsUpIfTheEncryptionIsNeverStarted) {
   run();
   ASSERT_EQ(command(kStartEncryption), nullptr);
   expect_to_hang_up();
+}
+
+TEST_F(BleCentralWithABondTest, TheNextAttemptHasItsFullTimeAfterOneThatEndedInTheMiddle) {
+  constexpr auto kCancel = std::uint16_t{0x200eu};
+  connected();
+  run();
+  ASSERT_EQ(Central::state(), Phase::Discovering);
+  disconnect();
+  run();
+  g_now_ms += 6'000u;
+  run(1);
+  ASSERT_TRUE(Central::connect(Central::devices().front()));
+  run();
+  g_commands.clear();
+  g_now_ms += 5'000u;  // the first one's time is over
+  run();
+  EXPECT_EQ(Central::state(), Phase::Connecting);
+  EXPECT_EQ(command(kCancel), nullptr);
+  g_now_ms += 5'000u;
+  run();
+  EXPECT_NE(command(kCancel), nullptr);
 }
 
 TEST_F(BleCentralWithABondTest, AConnectionThatEndsWhileItIsLookedUpLeavesItIdle) {

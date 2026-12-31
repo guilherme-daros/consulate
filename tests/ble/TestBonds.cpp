@@ -22,10 +22,11 @@ using Stored = std::array<std::uint8_t, BondStorage::kSize>;
 
 constexpr auto kKeyGiven = std::uint16_t{0x201au};
 constexpr auto kNoKey = std::uint16_t{0x201bu};
+constexpr auto kSecure = std::uint16_t{0x2a56u};  // a characteristic for paired phones
 
 struct Bond {
   std::uint8_t last_of_address;  // after 06:05:04:03:02, which is what the phones of these tests have
-  std::uint8_t key;              // 16 times
+  std::uint8_t key;              // 16 times; and its inverse is the one that a changing address is recognised by
   bool passkey = true;
   std::uint8_t address_type = 0u;
 };
@@ -36,6 +37,7 @@ Stored block(std::initializer_list<Bond> bonds) {
   for (const auto& bond : bonds) {
     auto* const at = &stored[1u + stored[0]++ * BondStorage::kBytesPerBond];
     std::ranges::copy(Bytes{bond.address_type, 6u, 5u, 4u, 3u, 2u, bond.last_of_address}, at);
+    std::fill_n(at + 7, 16u, static_cast<std::uint8_t>(~bond.key));
     std::fill_n(at + 23, 16u, bond.key);
     at[39] = bond.passkey ? 1u : 0u;
   }
@@ -79,6 +81,10 @@ class BleBondsTest : public testing::Test {
     ASSERT_FALSE(Peripheral::keep_bonds(kStorage));  // not before init()
     ASSERT_TRUE(Peripheral::init(kController, "pico"));
     ASSERT_TRUE(Peripheral::allow_pairing(pairing));
+    if (pairing == Pairing::Passkey) {
+      ASSERT_TRUE(Peripheral::add_service(0x181au));
+      ASSERT_TRUE(Peripheral::add_characteristic(kSecure, {.read = true, .secure = true}, Bytes{42u}));
+    }
     ASSERT_TRUE(Peripheral::keep_bonds(kStorage));
     ASSERT_TRUE(Peripheral::start(Bytes{2u, 1u, 6u}));
     ASSERT_FALSE(Peripheral::keep_bonds(kStorage));  // nor after start()
@@ -116,9 +122,15 @@ TEST_F(BleBondsTest, ABondedPhoneGetsItsKeyAfterAReset) {
   EXPECT_EQ(Peripheral::bond_count(), 2u);
   EXPECT_EQ(key_for(3u), Bytes(16u, 0x7cu));
   EXPECT_EQ(key_for(1u), Bytes(16u, 0x5au));
-  event(0x08u, {0u, 0x40u, 0x00u, 1u});  // and the link is encrypted
+  // By its type it may be read only over a link that is encrypted with a key of the strongest kind.
+  const auto read = Bytes{0x08u, 1u, 0u, 0xffu, 0xffu, static_cast<std::uint8_t>(kSecure), kSecure >> 8u};
+  EXPECT_EQ(ask(read), Bytes{});  // waits for that
+  event(0x08u, {0u, 0x40u, 0x00u, 1u});
   run();
   EXPECT_TRUE(Peripheral::encrypted());
+  ASSERT_EQ(g_att_sent.size(), 1u);
+  EXPECT_EQ(g_att_sent[0].at(0), 0x09u);
+  EXPECT_EQ(g_att_sent[0].back(), 42u);
   EXPECT_TRUE(g_saved.empty());  // nothing is new
 }
 
@@ -172,9 +184,11 @@ TEST_F(BleBondsTest, TheOldestLeavesForAFifth) {
   start(block({{1u, 0x11u}, {2u, 0x22u}, {3u, 0x33u}, {4u, 0x44u}}));
   auto address = std::array<std::uint8_t, 6>{6u, 5u, 4u, 3u, 2u, 5u};
   auto none = std::array<std::uint8_t, 16>{};
+  auto identity_key = std::array<std::uint8_t, 16>{};
+  identity_key.fill(0xaau);
   auto link_key = std::array<std::uint8_t, 16>{};
   link_key.fill(0x55u);
-  const auto fifth = le_device_db_add(0, address.data(), none.data());
+  const auto fifth = le_device_db_add(0, address.data(), identity_key.data());
   ASSERT_GE(fifth, 0);
   le_device_db_encryption_set(fifth, 0u, none.data(), link_key.data(), 16, 1, 0, 1);
   connect_from(5u);
@@ -193,6 +207,7 @@ TEST_F(BleBondsTest, SaysSoIfABondWasNotSaved) {
   EXPECT_EQ(g_saved.size(), 1u);  // once, and not at every poll
   EXPECT_FALSE(Peripheral::bonds_kept());
   EXPECT_FALSE(Peripheral::forget_bonds());
+  EXPECT_TRUE(Peripheral::bonds_kept());  // there is none to keep any more
 }
 
 TEST_F(BleBondsTest, ForgettingErasesTheStorageAndNoPhoneGetsAKey) {

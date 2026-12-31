@@ -41,8 +41,8 @@ inline constexpr auto kSavedBonds = ble::BondStorage{
     .erase = []() noexcept { return !rp2040::boot::has_spare_flash() || saved_bonds_detail::record().erase(); },
 };
 
-inline constexpr auto kNotKept = "This pairing is lost at a reset: there is no place in flash for it, or it failed";
-inline constexpr auto kNotForgotten = "The flash was not erased: the devices are back after a reset";
+inline constexpr auto kNotKept = "This pairing is lost at a reset: it could not be saved in flash";
+inline constexpr auto kNotForgotten = "Not forgotten: Bluetooth does not run, or the flash was not erased";
 
 }  // namespace demo
 

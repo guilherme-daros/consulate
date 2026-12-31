@@ -30,6 +30,8 @@
 //   an encrypted link: allow_pairing() says how the other side gets one. Pairing is LE Secure Connections only.
 // - The last four bonds are kept, in RAM, or with keep_bonds() where a reset leaves them. Without keep_bonds(), the
 //   other side has to forget the device after a reset and pair again.
+// - If only one side has kept the newest pairing (the power went while it was saved), the keys differ and every
+//   connection ends at once. Both have to forget each other then, and pair again.
 // - A subscription ends with the connection, also that of a bonded device.
 // - Without a passkey, a stranger can claim the address of a bonded device, pair, and take its bond's place.
 
@@ -76,10 +78,11 @@ struct Peripheral {
   // those that are in it. If allow_pairing() wants a passkey, those that were made without one are left out, and the
   // next pairing removes them from the storage too.
   [[nodiscard]] static bool keep_bonds(const BondStorage& storage) noexcept;
-  // False if the storage failed to save the last pairing, which is lost at a reset then.
+  // False if the storage failed to save the last pairing, which is lost at a reset then. Without keep_bonds() all are.
   [[nodiscard]] static bool bonds_kept() noexcept;
   // After start(), and not from a handler that is called by poll(). A link that is encrypted stays so until it ends,
-  // and a pairing that is under way goes on and is kept. False if the storage failed: after a reset the bonds are back.
+  // and a pairing that is under way goes on and is kept. False before start(), or if
+  // the storage failed: the bonds may be back after a reset then.
   [[nodiscard]] static bool forget_bonds() noexcept;
   [[nodiscard]] static std::size_t bond_count() noexcept;
 
