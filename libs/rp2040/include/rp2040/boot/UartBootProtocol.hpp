@@ -69,10 +69,11 @@ enum class Command : std::uint8_t {
                   // [slot count, slot base, slot size] (u32 each); an index past the last slot is OutOfBounds.
 
   // Slot table commands (a bootloader built with a slot table; others answer UnknownCommand).
-  Table = 0x09u,  // reply: [active u8, fallback u8 (0xFF none), slot count u8, 0, seq u32] then per slot
-                  // [state u8, boots_left u8, 0, 0, offset, size, image_size, image_crc, link_base, build_id (u32
-                  // each)]. With the payload [1] also the version of each slot's image and the oldest version that a
-                  // signed install may have (u32 each); a bootloader that knows no versions ignores the payload.
+  // Table, reply: [active u8, fallback u8 (0xFF none), slot count u8, 0, seq u32], then per slot [state u8,
+  // boots_left u8, 0, 0, offset, size, image_size, image_crc, link_base, build_id (u32 each)]. With the payload [1] the
+  // reply goes on with the version of each slot's image and the highest confirmed version (u32 each). A bootloader that
+  // knows no versions ignores the payload.
+  Table = 0x09u,
   Activate = 0x0Au,  // payload: [slot u8, trial u8]. A Written or Confirmed slot becomes the one to boot.
   Confirm = 0x0Bu,   // the active Trial slot becomes Confirmed
   Rollback = 0x0Cu,  // the Confirmed fallback becomes active again
