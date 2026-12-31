@@ -29,7 +29,7 @@
 // - A device's name and address are what it says they are. Pairing with a passkey is what tells who it is.
 // - The first kMaxServices services and kMaxCharacteristics characteristics are listed; truncated() says if there are
 //   more.
-// - A device that asks for pairing is not answered: pair() is what starts it.
+// - A device that asks for pairing does not get it: pair() is what starts it.
 // - A device that fails to list its services, or leaves a request unanswered for 30 seconds, is disconnected.
 // - Bonds are kept in RAM.
 
@@ -101,7 +101,7 @@ struct Central {
   [[nodiscard]] static bool truncated() noexcept;  // the device has more than characteristics() lists
 
   // Requests, on characteristics()[n]. False if one is running, or the characteristic does not allow it.
-  [[nodiscard]] static bool read(std::size_t n) noexcept;  // up to 22 bytes, to on_value()
+  [[nodiscard]] static bool read(std::size_t n) noexcept;  // to on_value(): up to 246 bytes, a longer one is cut
   [[nodiscard]] static bool write(std::size_t n, std::span<const std::uint8_t> value) noexcept;
   [[nodiscard]] static bool subscribe(std::size_t n) noexcept;  // values go to on_value()
   [[nodiscard]] static bool busy() noexcept;
