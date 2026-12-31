@@ -119,7 +119,8 @@ TEST(Rp2040CoreLockoutTest, HoldsThatAreGivenUpDoNotDisturbTheNextOnes) {
   auto lockout = ThreadLockout{ThreadFifo{&boxes, 0u}};
   auto core1 = HeldThread{lockout, boxes};
   auto held = 0;
-  for (auto round = 0; round < 2000 || held == 0; ++round) {
+  auto given_up = 0;
+  for (auto round = 0; round < 100'000 && (round < 2000 || held == 0 || given_up == 0); ++round) {
     auto patience = round % 4;
     if (const auto hold = lockout.hold([&] {
           std::this_thread::yield();
@@ -129,7 +130,11 @@ TEST(Rp2040CoreLockoutTest, HoldsThatAreGivenUpDoNotDisturbTheNextOnes) {
       const auto at = core1.work.load();
       std::this_thread::yield();
       ASSERT_EQ(core1.work.load(), at);
+    } else {
+      ++given_up;
     }
   }
+  EXPECT_GT(held, 0);
+  EXPECT_GT(given_up, 0);
   EXPECT_TRUE(lockout.hold(wait_for_ever));
 }
