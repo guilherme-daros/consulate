@@ -1,4 +1,4 @@
-# Upstream BTstack with our configuration (libs/rp2040/ble/) and rp2040::ble::Peripheral on top, for the firmware and for
+# Upstream BTstack with our configuration (libs/ble/config/) and ble::Peripheral on top, for the firmware and for
 # the host tests. The commit is the one that pico-sdk 2.3.1 uses. BTstack has a licence of its own: non-commercial, and
 # Raspberry Pi grants use with the Pico W (see libs/rp2040/README.md). So it is fetched and never copied into here.
 set(BTSTACK_DIR "" CACHE PATH "Optional path to a local upstream BTstack checkout")
@@ -19,7 +19,7 @@ function(consulate_add_btstack TARGET)
     set(BTSTACK_SOURCE_DIR "${btstack_SOURCE_DIR}")
   endif()
 
-  set(BLE_DIR "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../libs/rp2040/ble")
+  set(BLE_DIR "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../libs/ble")
   set(SOURCES
     ad_parser ble/gatt_client btstack_crypto btstack_linked_list btstack_memory btstack_memory_pool btstack_run_loop
     btstack_run_loop_base btstack_tlv btstack_util hci hci_cmd hci_dump hci_event hci_event_builder l2cap
@@ -29,7 +29,8 @@ function(consulate_add_btstack TARGET)
   add_library(${TARGET} STATIC ${SOURCES} "${BTSTACK_SOURCE_DIR}/3rd-party/rijndael/rijndael.c"
               "${BTSTACK_SOURCE_DIR}/3rd-party/micro-ecc/uECC.c" "${BLE_DIR}/Stack.cpp"
               "${BLE_DIR}/Peripheral.cpp" "${BLE_DIR}/Central.cpp" ${ARGN})
-  target_include_directories(${TARGET} PRIVATE "${BLE_DIR}/include")
+  target_include_directories(${TARGET} PRIVATE "${BLE_DIR}" "${BLE_DIR}/config")
+  target_link_libraries(${TARGET} PUBLIC consulate::ble)
   target_include_directories(${TARGET} SYSTEM PRIVATE
     "${BTSTACK_SOURCE_DIR}/src" "${BTSTACK_SOURCE_DIR}/3rd-party/rijndael"
     "${BTSTACK_SOURCE_DIR}/3rd-party/micro-ecc")

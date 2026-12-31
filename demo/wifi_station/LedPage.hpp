@@ -11,8 +11,8 @@
 #include <span>
 #include <string_view>
 
-#include "rp2040/net/Net.hpp"
-#include "rp2040/net/Sockets.hpp"
+#include "net/Net.hpp"
+#include "net/Sockets.hpp"
 
 namespace demo {
 
@@ -22,7 +22,7 @@ class LedPage {
   // For the whole of a request. Browsers also open connections that they then do not use.
   static constexpr std::uint64_t kTimeLimitUs = 5'000'000u;
 
-  [[nodiscard]] std::expected<void, rp2040::net::NetError> start() noexcept { return listener_.listen(kPort); }
+  [[nodiscard]] std::expected<void, net::NetError> start() noexcept { return listener_.listen(kPort); }
   [[nodiscard]] bool started() const noexcept { return listener_.listening(); }
 
   void update(std::uint64_t now_us, bool& lit) noexcept {
@@ -74,7 +74,7 @@ class LedPage {
   }
 
   struct Visitor {
-    rp2040::net::TcpSocket socket{};
+    net::TcpSocket socket{};
     std::array<char, 16> request{};  // its beginning, which is all that matters here
     std::size_t request_length{0u};
     unsigned line_ends{0u};  // in a row: two end the request
@@ -129,7 +129,7 @@ class LedPage {
     }
   };
 
-  rp2040::net::TcpListener listener_{};
+  net::TcpListener listener_{};
   std::array<Visitor, 3> visitors_{};
 };
 

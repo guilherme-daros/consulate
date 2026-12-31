@@ -36,7 +36,8 @@ add_library(boost::sml ALIAS boost-sml)
 
 # --- Header-only libraries ---
 
-# mmio, core and drivers know no chip (tests/scripts/test_library_boundaries.py checks); rp2040 builds on them.
+# mmio, core and drivers know no chip, and wifi, net and ble no radio either; cyw43 is a radio, for any processor. rp2040
+# builds on all of them. tests/scripts/test_library_boundaries.py checks.
 
 # consulate::mmio
 add_library(consulate-mmio INTERFACE)
@@ -65,6 +66,21 @@ target_include_directories(consulate-drivers INTERFACE
 target_compile_features(consulate-drivers INTERFACE cxx_std_23)
 add_library(consulate::drivers ALIAS consulate-drivers)
 
+# consulate::wifi, consulate::net, consulate::ble: networks and Bluetooth LE over any radio. net and ble have sources too,
+# which cmake/lwip.cmake and cmake/btstack.cmake build. consulate::cyw43: the CYW43439, whose sources the board's backend
+# builds, as they need its bus.
+foreach(LIB wifi net ble cyw43)
+  add_library(consulate-${LIB} INTERFACE)
+  target_include_directories(consulate-${LIB} INTERFACE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/libs/${LIB}/include>
+    $<INSTALL_INTERFACE:include>
+  )
+  target_compile_features(consulate-${LIB} INTERFACE cxx_std_23)
+  add_library(consulate::${LIB} ALIAS consulate-${LIB})
+endforeach()
+target_link_libraries(consulate-net INTERFACE consulate::core)
+target_link_libraries(consulate-cyw43 INTERFACE consulate::wifi consulate::net consulate::ble consulate::drivers)
+
 # consulate::rp2040
 add_library(consulate-rp2040 INTERFACE)
 target_include_directories(consulate-rp2040 INTERFACE
@@ -73,13 +89,22 @@ target_include_directories(consulate-rp2040 INTERFACE
 )
 target_compile_features(consulate-rp2040 INTERFACE cxx_std_23)
 # core is a dependency: the async GPIO/USB glue builds on consulate::async (EventFlags, ByteStream), and this library
-# provides the CPU port it needs (consulate/port/Cpu.hpp).
-target_link_libraries(consulate-rp2040 INTERFACE consulate::mmio consulate::core consulate::drivers boost::sml)
+# provides the CPU port it needs (consulate/port/Cpu.hpp). cyw43 is one for the Pico W's board header, whose LED is on it.
+target_link_libraries(consulate-rp2040 INTERFACE consulate::mmio consulate::core consulate::drivers consulate::cyw43 boost::sml)
 add_library(consulate::rp2040 ALIAS consulate-rp2040)
 
 # Umbrella target: consulate::all
 add_library(consulate-all INTERFACE)
-target_link_libraries(consulate-all INTERFACE consulate::mmio consulate::core consulate::drivers consulate::rp2040)
+target_link_libraries(consulate-all INTERFACE
+  consulate::mmio
+  consulate::core
+  consulate::drivers
+  consulate::wifi
+  consulate::net
+  consulate::ble
+  consulate::cyw43
+  consulate::rp2040
+)
 add_library(consulate::all ALIAS consulate-all)
 
 # --- Tests ---

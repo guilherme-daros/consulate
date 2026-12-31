@@ -2,7 +2,7 @@
 
 ## Layered Design
 
-The codebase is organized into four header-only C++23 libraries plus standalone RP2040 firmware demos, keeping hardware-agnostic logic cleanly separated from silicon register maps. `mmio`, `core` and `drivers` know no chip and do not depend on each other; everything RP2040 or ARM is in `libs/rp2040`. `tests/scripts/test_library_boundaries.py` enforces it: it checks what the three libraries include, rejects assembly, architecture macros and chip names in them (comments included), and compiles each header with only its own library on the include path.
+The codebase is organized into C++23 libraries, header-only where no upstream code is wrapped, plus standalone RP2040 firmware demos, keeping hardware-agnostic logic cleanly separated from silicon register maps. `mmio`, `core` and `drivers` know no chip and do not depend on each other; everything RP2040 or ARM is in `libs/rp2040`. `wifi`, `net` and `ble` know neither a chip nor a radio, and `cyw43` is a radio that knows no chip. `tests/scripts/test_library_boundaries.py` enforces it: it checks what the shared libraries include, rejects assembly, architecture macros and chip names in them (comments included), and compiles each header with only its own library, and those it may use, on the include path.
 
 1. **MMIO Core (`libs/mmio`, CMake `consulate::mmio`, namespace `mmio`)** — Hardware-agnostic typed register primitives:
    - `Access.hpp`: Access policy tags (`RO`, `WO`, `RW`, `Fifo`, `W1C`, `RW1C`), C++20 capability concepts (`Readable`, `Writable`, `Modifiable`, `WriteOneToClear`), and compile-time mask/overlap helpers.
@@ -27,7 +27,13 @@ The codebase is organized into four header-only C++23 libraries plus standalone 
    - `Led.hpp`: Polarity-aware `Led<PinT, Polarity>` (`ActiveHigh` / `ActiveLow`) working with any `OutputPin`.
    - Portable sensors & displays: `Bme280.hpp` (temperature/pressure/humidity over I2C or SPI), `Ina219.hpp` (bus voltage/current/power monitor), `Mpu6050.hpp` (6-axis IMU), `Ssd1306.hpp` (128×64 I2C OLED framebuffer & text), `Max7219.hpp` (SPI 8×8 LED matrix / 7-segment driver), and `Lcd1602.hpp` (PCF8574 I2C character LCD).
 
-4. **RP2040 Support (`libs/rp2040`, CMake `consulate::rp2040`)** — Separated by folder and matching namespace:
+4. **Wireless and Networking (`libs/wifi`, `libs/net`, `libs/ble`, `libs/cyw43`, each its own CMake target and namespace)**:
+   - `wifi`, `net` and `ble` each say in one header what they need: the `wifi::StationRadio` concept, `net::Link` (a table of functions for Ethernet frames) and `ble::Controller` (one for HCI packets). `wifi::Station`, `net::Net` with its sockets, and `ble::{Advertiser,Peripheral,Central}` work on those.
+   - `cyw43` implements all three for the CYW43439 (`Cyw43`, `kLink`, `kController`). Another radio is another library like it.
+   - A chip library gives what is left: the radio's bus and pins, lwIP's clock and random numbers (`libs/rp2040/{cyw43,net}`).
+   - The upstream lwIP, BTstack and `cyw43-driver` are fetched by the build and compiled with our sources; nothing of them is in this repository.
+
+5. **RP2040 Support (`libs/rp2040`, CMake `consulate::rp2040`)** — Separated by folder and matching namespace:
    - `AtomicOps.hpp` (`rp2040`): `HwAtomicOps`, the `mmio` ops of the real chip: APB atomic register aliases (`+0x1000` XOR, `+0x2000` SET, `+0x3000` CLR, `hw_write_masked`), the 32-bit bus limit, and the `udf` trap `FaultReport` decodes.
    - `consulate/port/Cpu.hpp` (`consulate::port`): The `PRIMASK` / `bkpt` CPU port `consulate::async` uses.
    - `AddressMap.hpp` (`rp2040::addr`): The `mmio_at<RegBlock, Base>()` binding helper. The base addresses are generated with the register structs in `regs/svd/`.
@@ -59,7 +65,7 @@ The codebase is organized into four header-only C++23 libraries plus standalone 
    - `boot/` & `runtime/`: Standalone RP2040 `boot2_w25q080.S`, `rp2040.ld`, `rp2040_app.ld` (`0x10010000` app-slot linker script), and `Layout.hpp` / `SlotTable.hpp` / `AppSlot.hpp` (flash layout, the A/B slot table with trial boots and rollback, and the app-side `confirm()`), C++23 `Startup.cpp`, `Freestanding.cpp`, and `UartBootProtocol.hpp` (CRC32 framed UART bootloader protocol + `chainload_app`).
    - `board/Pico.hpp` (`rp2040::board::pico`): Board constants (`kXoscHz`, `kDefaultSysClockHz`, default pin numbers) and typed device aliases (`OnboardLed`, `Uart0`/`Uart1`, `I2c0`/`I2c1`, `Spi0`/`Spi1`, `Spi0Slave`/`Spi1Slave`: hal `NativeUart`/`NativeI2c`/`NativeSpi` with the board's pins fixed in the type; hal keeps the chip's pin rules, the board picks the pins, and `tests/support/SimulatedBoard.hpp` is its host-test twin).
 
-5. **Unified RP2040 Demos (`demo/`)** — Single demo tree supporting both `-DDEMO_BACKEND=baremetal` (`*DemoBareMetal.uf2`) and `-DDEMO_BACKEND=pico-sdk` (`*DemoPicoSdk.uf2`), emitted directly to `output/`:
+6. **Unified RP2040 Demos (`demo/`)** — Single demo tree supporting both `-DDEMO_BACKEND=baremetal` (`*DemoBareMetal.uf2`) and `-DDEMO_BACKEND=pico-sdk` (`*DemoPicoSdk.uf2`), emitted directly to `output/`:
    - `demo/blink` (`Main.cpp`): `OnboardLed` + `Timer` (shared source across both backends).
    - `demo/pwm` (`Main.cpp`): Smooth gamma-corrected LED breathing on GP25 via `PwmOutput<kLedPin>` + `Timer` (shared source).
    - `demo/async_multicore` (`Main.cpp`, bare-metal only): One executor per core, each with its own `PoolId`-typed frame pool. Core 0 runs the USB console and a results task; Core 1 runs a worker that sleeps until Core 0 rings the job bell and a blink task on Core 1's own timer alarm. Jobs and results move through two `RingBuffer`s, wake-ups through `SioDoorbell`s; both cores sleep in `WFI` between events.

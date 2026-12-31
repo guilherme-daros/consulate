@@ -1,0 +1,11 @@
+# `consulate::ble`
+
+Bluetooth LE on any controller that takes HCI packets. Names no chip and no radio.
+
+- `ble/Controller.hpp` — `Controller`: what a controller has to offer, as a table of functions for HCI packets. All of it is called from the main loop only.
+- `ble/Advertiser.hpp` — `Advertiser`: a beacon, without connections, and `AdvertisingData`, which builds what it says. Header-only.
+- `ble/Peripheral.hpp` — `Peripheral`: takes a connection and offers GATT services. They are declared at run time, up to 8 characteristics of 20 bytes, read, written and notified.
+- `ble/Central.hpp` — `Central`: the other side. It scans, connects to one device, lists its services' characteristics (up to 16 services and 64 characteristics), reads, writes and subscribes, one request at a time.
+- `ble/Pairing.hpp` — what both share for pairing: LE Secure Connections only, with a passkey or without one. Bonds are kept in RAM, the last four, so after a reset the devices have to pair again.
+
+A program is a `Central` or a `Peripheral`, not both. The `.cpp` files are compiled together with the upstream BTstack by `cmake/btstack.cmake`, configured by `config/`. BTstack has a licence of its own, for non-commercial use unless a chip maker grants more: see its `LICENSE`.

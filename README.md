@@ -63,6 +63,10 @@ consulate/
 │   ├── mmio/include/mmio/     # Access.hpp, Field.hpp, Ops.hpp, Register.hpp
 │   ├── core/include/consulate/ # io/{Format,Commands}.hpp, shell/*.hpp, sync/RingBuffer.hpp, async/Async.hpp
 │   ├── drivers/include/drivers/ # Concepts, Led, Bme280, Ina219, Mpu6050, Ssd1306, Max7219, Lcd1602
+│   ├── wifi/include/wifi/     # Station, ScanResults, Radio.hpp (what a radio has to offer)
+│   ├── net/                   # Net, Sockets, on upstream lwIP and a net::Link
+│   ├── ble/                   # Advertiser, Peripheral, Central, on upstream BTstack and a ble::Controller
+│   ├── cyw43/                 # The CYW43439 radio for those three, on upstream cyw43-driver
 │   └── rp2040/
 │       ├── include/consulate/port/ # Cpu.hpp: interrupt masking and halt for consulate::async
 │       ├── include/rp2040/
@@ -71,13 +75,9 @@ consulate/
 │       │   ├── hal/           # Adc, Bootrom, ClockOutput, Clocks, Dma, Flash, Gpio, Gspi, CorePark, Divider, Interp, I2s, I2c, I2cSlaveMemEngine, LowPower, Multicore, NativeI2c, NativeSpi, NativeUart, Nvic, PinClaims, PinPlan, Pio, PioProgram, Pwm, Resets, Rtc, Spi, SpinLock, System, Timer, Uart, UsbDevice, UsbHost, Watchdog, XipCache
 │       │   ├── usb/           # Host-testable HidProtocol, MscRamDisk, MidiProtocol
 │       │   ├── boot/          # UartBootProtocol, SlotTable, OtaUpdate, Ed25519, Signing
-│       │   ├── wifi/          # Cyw43.hpp: the wireless chip of the Pico W; Station.hpp, ScanResults.hpp, Bluetooth.hpp
-│       │   ├── ble/           # Advertiser.hpp: a Bluetooth LE beacon; Peripheral.hpp and Central.hpp: connections and GATT
 │       │   └── board/         # Pico.hpp, PicoW.hpp, Board.hpp (the one the build is for)
 │       ├── boot/, runtime/    # boot2_w25q080.S, rp2040.ld, rp2040_app.ld, Startup.cpp, ProgramInfo.cpp, Freestanding.cpp
-│       ├── net/               # Upstream lwIP, on a net::Link
-│       ├── ble/               # Upstream BTstack, on a ble::Controller
-│       ├── wifi/              # Upstream cyw43-driver on hal::Gspi
+│       ├── cyw43/, net/       # The chip's side of libs/cyw43 (bus, pins) and libs/net (clock, random numbers)
 │       └── usb/               # Upstream TinyUSB C++23 DCD & HCD, CDC/HID/MSC/MIDI/Host wrappers & descriptors
 └── tests/                     # GoogleTest unit suites + CTest compile-fail checks
 ```

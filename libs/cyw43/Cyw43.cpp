@@ -1,0 +1,438 @@
+// cyw43::Cyw43 and cyw43::Bluetooth, on the upstream cyw43-driver. The processor that the chip is wired to provides the
+// bus (cyw43_internal.h, cyw43_spi.h), the pins and the clock (cyw43_configport.h).
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <span>
+#include <string_view>
+
+#include "cyw43/Cyw43.hpp"
+#if CYW43_ENABLE_BLUETOOTH  // the library with Bluetooth
+#include "cyw43/Bluetooth.hpp"
+#include "cyw43/BtBus.hpp"
+#endif
+
+extern "C" {
+#include "cyw43.h"
+#include "cyw43_country.h"
+#include "cyw43_internal.h"
+#if CYW43_ENABLE_BLUETOOTH
+#include "cyw43_btbus.h"
+#include "cyw43_btfw_43439.h"
+#endif
+}
+
+namespace {
+
+static_assert(CYW43_NUM_GPIOS == cyw43::Cyw43::kGpioCount);
+
+bool g_started = false;
+bool g_joined = false;
+bool g_no_answer = false;  // to the last join
+std::uint32_t g_scan_started_us = 0u;
+cyw43::Cyw43::FrameReceiver g_receiver = nullptr;
+
+constexpr auto kScanTimeoutUs = std::uint32_t{10'000'000u};
+
+// Runs inside poll() or any request, so it must not make a request itself.
+int on_scan_result(void* env, const cyw43_ev_scan_result_t* found) noexcept {
+  auto network = wifi::Network{};
+  network.ssid_length = static_cast<std::uint8_t>(std::min<std::size_t>(found->ssid_len, wifi::kMaxSsidLength));
+  std::memcpy(network.ssid_chars.data(), found->ssid, network.ssid_length);
+  std::memcpy(network.bssid.data(), found->bssid, network.bssid.size());
+  network.channel = static_cast<std::uint8_t>(found->channel);
+  network.rssi = found->rssi;
+  network.security = cyw43::security_from_flags(found->auth_mode);
+  static_cast<wifi::ScanResults*>(env)->add(network);
+  return 0;
+}
+
+[[nodiscard]] constexpr wifi::Error to_error(int code) noexcept {
+  switch (-code) {
+    case CYW43_ETIMEDOUT:
+      return wifi::Error::Timeout;
+    case CYW43_EINVAL:
+      return wifi::Error::InvalidArg;
+    default:
+      return wifi::Error::NoResponse;
+  }
+}
+
+#if CYW43_ENABLE_BLUETOOTH
+// The chip's address space for BtBus, over the driver's backplane access.
+struct Backplane {
+  cyw43_ll_t* ll = nullptr;
+
+  std::uint32_t read_reg(std::uint32_t address) noexcept { return cyw43_ll_read_backplane_reg(ll, address); }
+  void write_reg(std::uint32_t address, std::uint32_t value) noexcept {
+    cyw43_ll_write_backplane_reg(ll, address, value);
+  }
+  void read(std::uint32_t address, std::span<std::uint8_t> data) noexcept {
+    static_cast<void>(cyw43_ll_read_backplane_mem(ll, address, data.size(), data.data()));
+  }
+  void write(std::uint32_t address, std::span<const std::uint8_t> data) noexcept {
+    static_cast<void>(cyw43_ll_write_backplane_mem(ll, address, data.size(), data.data()));
+  }
+  void delay_ms(std::uint32_t ms) noexcept { cyw43_delay_ms(ms); }
+};
+
+using BtRings = cyw43::BtBus<Backplane>;
+static_assert(BtRings::kBlockSize == CYW43_BUS_MAX_BLOCK_SIZE);
+
+Backplane g_backplane;
+BtRings g_bt{g_backplane};
+
+[[nodiscard]] constexpr int to_cyw43(cyw43::BtBusError error) noexcept {
+  switch (error) {
+    case cyw43::BtBusError::Timeout:
+      return -CYW43_ETIMEDOUT;
+    case cyw43::BtBusError::TooLong:
+      return -CYW43_EINVAL;
+    case cyw43::BtBusError::QueueFull:
+      return -CYW43_EPERM;
+    default:
+      return -CYW43_EIO;
+  }
+}
+
+// What cyw43_btbus_write() and cyw43_btbus_read() below have returned, through the driver.
+[[nodiscard]] constexpr ble::HciError to_hci_error(int code) noexcept {
+  switch (-code) {
+    case CYW43_EPERM:
+      return ble::HciError::Busy;
+    case CYW43_EINVAL:
+      return ble::HciError::TooLong;
+    default:
+      return ble::HciError::Failed;
+  }
+}
+#endif
+
+}  // namespace
+
+extern "C" {
+
+#if CYW43_ENABLE_BLUETOOTH
+// --- Bluetooth: cyw43_btbus.h. Buffers have 4 bytes in front of the packet, the last of them its type. ---
+
+int cyw43_btbus_init(cyw43_ll_t* self) {
+  g_backplane.ll = self;
+  const auto result = g_bt.init({cyw43_btfw_43439, cyw43_btfw_43439_len});
+  return result ? 0 : to_cyw43(result.error());
+}
+
+int cyw43_btbus_write(std::uint8_t* buf, std::uint32_t size) {
+  const auto result = g_bt.send(buf[3], {buf + BtRings::kHeaderSize, size - BtRings::kHeaderSize});
+  return result ? 0 : to_cyw43(result.error());
+}
+
+int cyw43_btbus_read(std::uint8_t* buf, std::uint32_t max_size, std::uint32_t* size) {
+  *size = 0u;
+  const auto result = g_bt.receive({buf + BtRings::kHeaderSize, max_size - BtRings::kHeaderSize});
+  if (!result) {
+    return to_cyw43(result.error());
+  }
+  if (result->length != 0u) {
+    buf[3] = result->type;
+    *size = static_cast<std::uint32_t>(result->length + BtRings::kHeaderSize);
+  }
+  return 0;
+}
+
+// Called by cyw43_poll() when the chip reports something. Bluetooth::receive() asks by itself.
+void cyw43_bluetooth_hci_process(void) {}
+#endif
+
+// --- Host: the part of cyw43_configport.h that needs nothing of the processor ---
+
+void cyw43_hal_get_mac(int, std::uint8_t buf[6]) { std::memcpy(buf, cyw43_state.mac, 6u); }
+
+// Nothing runs in the background: the work waits for Cyw43::poll().
+void cyw43_schedule_internal_poll_dispatch(void (*)(void)) {}
+
+// --- The driver's events on their way to it (--wrap in cmake/backend_baremetal.cmake), as it does not keep this one
+// ---
+
+void __real_cyw43_cb_process_async_event(void* cb_data, const cyw43_async_event_t* event);
+
+void __wrap_cyw43_cb_process_async_event(void* cb_data, const cyw43_async_event_t* event) {
+  if (event->event_type == CYW43_EV_AUTH) {
+    g_no_answer = event->status == CYW43_STATUS_NO_ACK || event->status == CYW43_STATUS_TIMEOUT;
+  }
+  __real_cyw43_cb_process_async_event(cb_data, event);
+}
+
+// --- What the driver tells the TCP/IP stack. net/Net.cpp asks for the link instead, and takes the frames. ---
+
+void cyw43_cb_tcpip_init(cyw43_t*, int) {}
+void cyw43_cb_tcpip_deinit(cyw43_t*, int) {}
+
+void cyw43_cb_tcpip_set_link_up(cyw43_t*, int itf) {
+  if (itf == CYW43_ITF_STA) {
+    g_joined = true;
+  }
+}
+
+void cyw43_cb_tcpip_set_link_down(cyw43_t*, int itf) {
+  if (itf == CYW43_ITF_STA) {
+    g_joined = false;
+  }
+}
+
+void cyw43_cb_process_ethernet(void*, int itf, std::size_t len, const std::uint8_t* buf) {
+  if (itf == CYW43_ITF_STA && g_receiver != nullptr) {
+    g_receiver({buf, len});
+  }
+}
+
+}  // extern "C"
+
+namespace cyw43 {
+
+std::expected<void, wifi::Error> Cyw43::start() noexcept {
+  if (g_started) {
+    return {};
+  }
+  cyw43_init(&cyw43_state);
+  // The driver powers the chip up on the first request, so make one that changes nothing.
+  auto level = false;
+  if (const auto result = cyw43_gpio_get(&cyw43_state, 0, &level); result != 0) {
+    cyw43_deinit(&cyw43_state);
+    cyw43_hal_pin_low(CYW43_PIN_WL_REG_ON);
+    return std::unexpected(to_error(result));
+  }
+  g_started = true;
+  return {};
+}
+
+bool Cyw43::started() noexcept { return g_started; }
+
+void Cyw43::stop() noexcept {
+  if (!g_started) {
+    return;
+  }
+  g_started = false;
+  g_joined = false;
+  cyw43_deinit(&cyw43_state);
+  cyw43_hal_pin_low(CYW43_PIN_WL_REG_ON);
+}
+
+std::expected<void, wifi::Error> Cyw43::write_gpio(unsigned gpio, bool high) noexcept {
+  if (gpio >= kGpioCount) {
+    return std::unexpected(wifi::Error::InvalidArg);
+  }
+  if (!g_started) {
+    return std::unexpected(wifi::Error::NotStarted);
+  }
+  if (const auto result = cyw43_gpio_set(&cyw43_state, static_cast<int>(gpio), high); result != 0) {
+    return std::unexpected(to_error(result));
+  }
+  return {};
+}
+
+std::expected<bool, wifi::Error> Cyw43::read_gpio(unsigned gpio) noexcept {
+  if (gpio >= kGpioCount) {
+    return std::unexpected(wifi::Error::InvalidArg);
+  }
+  if (!g_started) {
+    return std::unexpected(wifi::Error::NotStarted);
+  }
+  auto level = false;
+  if (const auto result = cyw43_gpio_get(&cyw43_state, static_cast<int>(gpio), &level); result != 0) {
+    return std::unexpected(to_error(result));
+  }
+  return level;
+}
+
+void Cyw43::poll() noexcept {
+  if (g_started && cyw43_poll != nullptr) {
+    cyw43_poll();
+  }
+}
+
+std::expected<void, wifi::Error> Cyw43::enable_station(wifi::Country country) noexcept {
+  const auto is_capital = [](char ch) { return ch >= 'A' && ch <= 'Z'; };
+  if (!is_capital(country.first) || !is_capital(country.second)) {
+    return std::unexpected(wifi::Error::InvalidArg);
+  }
+  if (!g_started) {
+    return std::unexpected(wifi::Error::NotStarted);
+  }
+  cyw43_wifi_set_up(&cyw43_state, CYW43_ITF_STA, true,
+                    static_cast<std::uint32_t>(CYW43_COUNTRY(country.first, country.second, 0)));
+  if ((cyw43_state.itf_state & (1u << CYW43_ITF_STA)) == 0u) {
+    return std::unexpected(wifi::Error::NoResponse);
+  }
+  return {};
+}
+
+std::expected<void, wifi::Error> Cyw43::start_scan(wifi::ScanResults& results) noexcept {
+  if (!g_started || cyw43_state.itf_state == 0u) {
+    return std::unexpected(wifi::Error::NotStarted);
+  }
+  if (cyw43_wifi_scan_active(&cyw43_state)) {
+    return std::unexpected(wifi::Error::Busy);
+  }
+  results.clear();
+  g_scan_started_us = cyw43_hal_ticks_us();
+  auto options = cyw43_wifi_scan_options_t{};  // every network, active scan
+  if (const auto result = cyw43_wifi_scan(&cyw43_state, &options, &results, on_scan_result); result != 0) {
+    cyw43_state.wifi_scan_state = 0u;
+    return std::unexpected(to_error(result));
+  }
+  return {};
+}
+
+std::expected<bool, wifi::Error> Cyw43::scan_finished() noexcept {
+  if (!cyw43_wifi_scan_active(&cyw43_state)) {
+    return true;
+  }
+  if (cyw43_hal_ticks_us() - g_scan_started_us < kScanTimeoutUs) {
+    return false;
+  }
+  cyw43_state.wifi_scan_state = 0u;  // late results are ignored, so the list may go
+  return std::unexpected(wifi::Error::Timeout);
+}
+
+std::expected<void, wifi::Error> Cyw43::join(std::string_view ssid, std::string_view password) noexcept {
+  if (ssid.empty() || ssid.size() > wifi::kMaxSsidLength ||
+      (!password.empty() &&
+       (password.size() < wifi::kMinPasswordLength || password.size() > wifi::kMaxPasswordLength))) {
+    return std::unexpected(wifi::Error::InvalidArg);
+  }
+  if (!g_started || (cyw43_state.itf_state & (1u << CYW43_ITF_STA)) == 0u) {
+    return std::unexpected(wifi::Error::NotStarted);
+  }
+  g_joined = false;
+  g_no_answer = false;
+  const auto bytes = [](std::string_view text) { return reinterpret_cast<const std::uint8_t*>(text.data()); };
+  if (const auto result =
+          cyw43_wifi_join(&cyw43_state, ssid.size(), bytes(ssid), password.size(), bytes(password),
+                          password.empty() ? CYW43_AUTH_OPEN : CYW43_AUTH_WPA2_MIXED_PSK, nullptr, CYW43_CHANNEL_NONE);
+      result != 0) {
+    return std::unexpected(to_error(result));
+  }
+  return {};
+}
+
+std::expected<void, wifi::Error> Cyw43::set_power_save(bool enabled) noexcept {
+  if (!g_started) {
+    return std::unexpected(wifi::Error::NotStarted);
+  }
+  if (const auto result = cyw43_wifi_pm(&cyw43_state, enabled ? CYW43_DEFAULT_PM : CYW43_NONE_PM); result != 0) {
+    return std::unexpected(to_error(result));
+  }
+  return {};
+}
+
+void Cyw43::leave() noexcept {
+  if (g_started) {
+    g_joined = false;
+    static_cast<void>(cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA));
+  }
+}
+
+wifi::JoinStatus Cyw43::join_status() noexcept {
+  if (g_joined) {
+    return wifi::JoinStatus::Joined;
+  }
+  switch (cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA)) {
+    case CYW43_LINK_JOIN:
+      return wifi::JoinStatus::Joining;
+    case CYW43_LINK_NONET:
+      return wifi::JoinStatus::NetworkNotFound;
+    case CYW43_LINK_BADAUTH:
+      return g_no_answer ? wifi::JoinStatus::NoAnswer : wifi::JoinStatus::WrongPassword;
+    case CYW43_LINK_FAIL:
+      return g_no_answer ? wifi::JoinStatus::NoAnswer : wifi::JoinStatus::Failed;
+    default:
+      return wifi::JoinStatus::Idle;
+  }
+}
+
+void Cyw43::set_receiver(FrameReceiver receiver) noexcept { g_receiver = receiver; }
+
+std::expected<void, wifi::Error> Cyw43::send_frame(std::span<const std::uint8_t> frame) noexcept {
+  if (!g_started) {
+    return std::unexpected(wifi::Error::NotStarted);
+  }
+  if (const auto result = cyw43_send_ethernet(&cyw43_state, CYW43_ITF_STA, frame.size(), frame.data(), false);
+      result != 0) {
+    return std::unexpected(to_error(result));
+  }
+  return {};
+}
+
+std::array<std::uint8_t, 6> Cyw43::mac_address() noexcept {
+  auto mac = std::array<std::uint8_t, 6>{};
+  if (g_started) {  // the driver keeps it after stop()
+    std::memcpy(mac.data(), cyw43_state.mac, mac.size());
+  }
+  return mac;
+}
+
+#if CYW43_ENABLE_BLUETOOTH
+std::expected<void, wifi::Error> Bluetooth::start() noexcept {
+  const auto was_running = Cyw43::started();
+  if (const auto started = Cyw43::start(); !started) {
+    return started;
+  }
+  if (const auto result = cyw43_bluetooth_hci_init(); result != 0) {
+    if (!was_running) {
+      Cyw43::stop();  // so that the next try starts from a chip that is off
+    }
+    return std::unexpected(to_error(result));
+  }
+  return {};
+}
+
+std::expected<void, ble::HciError> Bluetooth::send(ble::HciPacket type, std::span<const std::uint8_t> packet) noexcept {
+  if (!g_started || !cyw43_state.bt_loaded) {
+    return std::unexpected(ble::HciError::Failed);
+  }
+  auto buffer = std::array<std::uint8_t, BtRings::kHeaderSize + Bluetooth::kMaxSendLength>{};
+  if (packet.size() > buffer.size() - BtRings::kHeaderSize) {
+    return std::unexpected(ble::HciError::TooLong);
+  }
+  buffer[3] = static_cast<std::uint8_t>(type);
+  std::ranges::copy(packet, buffer.begin() + BtRings::kHeaderSize);
+  const auto result = cyw43_bluetooth_hci_write(buffer.data(), BtRings::kHeaderSize + packet.size());
+  if (result != 0) {
+    return std::unexpected(to_hci_error(result));
+  }
+  return {};
+}
+
+// Through the driver, which wakes the chip's bus first.
+std::expected<ble::HciReceived, ble::HciError> Bluetooth::receive(std::span<std::uint8_t> buffer) noexcept {
+  if (!g_started || !cyw43_state.bt_loaded) {
+    return std::unexpected(ble::HciError::Failed);
+  }
+  // The longest ACL packet the chip sends, and the driver's header. Static, to spare the stack.
+  static auto packet = std::array<std::uint8_t, BtRings::kHeaderSize + 1028u>{};
+  auto size = std::uint32_t{0u};
+  if (const auto result = cyw43_bluetooth_hci_read(packet.data(), packet.size(), &size); result != 0) {
+    return std::unexpected(to_hci_error(result));
+  }
+  if (size <= BtRings::kHeaderSize) {
+    return ble::HciReceived{};
+  }
+  const auto length = size - BtRings::kHeaderSize;
+  if (length > buffer.size()) {
+    return std::unexpected(ble::HciError::TooLong);
+  }
+  std::copy_n(packet.begin() + BtRings::kHeaderSize, length, buffer.begin());
+  return ble::HciReceived{static_cast<ble::HciPacket>(packet[3]), length};
+}
+
+ble::Address Bluetooth::address() noexcept {
+  auto address = Cyw43::mac_address();
+  ++address[5];
+  return address;
+}
+#endif
+
+}  // namespace cyw43

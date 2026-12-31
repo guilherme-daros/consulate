@@ -11,13 +11,12 @@
 #include <string_view>
 
 #include "consulate/io/Format.hpp"
-#include "rp2040/net/Net.hpp"
-#include "rp2040/net/Sockets.hpp"
+#include "net/Net.hpp"
+#include "net/Sockets.hpp"
 
 namespace demo {
 
 namespace io = consulate::io;
-namespace net = rp2040::net;
 
 inline constexpr std::uint64_t kTimeLimitUs = 15'000'000u;
 

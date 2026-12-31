@@ -4,15 +4,15 @@
 #include <utility>
 #include <vector>
 
+#include "cyw43/Cyw43.hpp"
 #include "drivers/Led.hpp"
 #include "rp2040/board/PicoW.hpp"
 #include "rp2040/hal/PinPlan.hpp"
-#include "rp2040/wifi/Cyw43.hpp"
 
 namespace {
 
 namespace board = rp2040::board;
-using rp2040::wifi::Error;
+using wifi::Error;
 
 struct FakeRadio {
   static constexpr unsigned kGpioCount = 3u;
@@ -40,7 +40,7 @@ struct FakeRadio {
   }
 };
 
-using Pin = rp2040::wifi::Cyw43GpioPin<board::pico_w::kLedWlGpio, FakeRadio>;
+using Pin = cyw43::Cyw43GpioPin<board::pico_w::kLedWlGpio, FakeRadio>;
 using Writes = std::vector<std::pair<unsigned, bool>>;
 
 }  // namespace

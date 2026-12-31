@@ -63,10 +63,6 @@ add_executable(consulate-rp2040-tests
   rp2040/TestI2s.cpp
   rp2040/TestGspi.cpp
   rp2040/TestPicoW.cpp
-  rp2040/TestWifiScan.cpp
-  rp2040/TestWifiStation.cpp
-  rp2040/TestBtBus.cpp
-  rp2040/TestBleAdvertiser.cpp
   rp2040/TestNvic.cpp
   rp2040/TestResets.cpp
   rp2040/TestClocks.cpp
@@ -96,12 +92,23 @@ target_link_libraries(consulate-rp2040-tests PRIVATE consulate::rp2040 gtest_mai
 target_compile_options(consulate-rp2040-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-rp2040-tests)
 
+# The parts of the radio libraries that need no stack underneath.
+add_executable(consulate-radio-tests
+  wifi/TestWifiScan.cpp
+  wifi/TestWifiStation.cpp
+  ble/TestBleAdvertiser.cpp
+  cyw43/TestBtBus.cpp
+  cyw43/TestCyw43.cpp
+)
+target_link_libraries(consulate-radio-tests PRIVATE consulate::cyw43 gtest_main)
+target_compile_options(consulate-radio-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+gtest_discover_tests(consulate-radio-tests)
+
 # The real lwIP with the firmware's configuration, over a radio that the test plays.
 enable_language(C)
 include("${PROJECT_SOURCE_DIR}/cmake/lwip.cmake")
 consulate_add_lwip(consulate-net-host)
-target_link_libraries(consulate-net-host PUBLIC consulate::rp2040)
-add_executable(consulate-net-tests rp2040/TestNet.cpp)
+add_executable(consulate-net-tests net/TestNet.cpp)
 target_link_libraries(consulate-net-tests PRIVATE consulate-net-host gtest_main)
 target_compile_options(consulate-net-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-net-tests)
@@ -109,17 +116,16 @@ gtest_discover_tests(consulate-net-tests)
 # The real BTstack with the firmware's configuration, on a controller that the test plays.
 include("${PROJECT_SOURCE_DIR}/cmake/btstack.cmake")
 consulate_add_btstack(consulate-ble-host)
-target_link_libraries(consulate-ble-host PUBLIC consulate::rp2040)
-add_executable(consulate-ble-tests rp2040/TestPeripheral.cpp)
+add_executable(consulate-ble-tests ble/TestPeripheral.cpp)
 target_link_libraries(consulate-ble-tests PRIVATE consulate-ble-host gtest_main)
 target_compile_options(consulate-ble-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-ble-tests)
 # Programs of their own, as BTstack is set up once.
-add_executable(consulate-ble-pairing-tests rp2040/TestPairing.cpp)
+add_executable(consulate-ble-pairing-tests ble/TestPairing.cpp)
 target_link_libraries(consulate-ble-pairing-tests PRIVATE consulate-ble-host gtest_main)
 target_compile_options(consulate-ble-pairing-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-ble-pairing-tests)
-add_executable(consulate-ble-central-tests rp2040/TestCentral.cpp)
+add_executable(consulate-ble-central-tests ble/TestCentral.cpp)
 target_link_libraries(consulate-ble-central-tests PRIVATE consulate-ble-host gtest_main)
 target_compile_options(consulate-ble-central-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-ble-central-tests)
@@ -130,7 +136,7 @@ function(add_compile_fail_test NAME SOURCE DEFINE EXPECTED_REGEX)
   if(SOURCE MATCHES "^(mmio|core|drivers)/")
     set(LIBS ${CMAKE_MATCH_1})
   else()
-    set(LIBS mmio core drivers rp2040)
+    set(LIBS mmio core drivers wifi net ble cyw43 rp2040)
   endif()
   list(TRANSFORM LIBS REPLACE "(.+)" "-I${PROJECT_SOURCE_DIR}/libs/\\1/include" OUTPUT_VARIABLE INCLUDES)
   list(JOIN INCLUDES "|" INCLUDES)

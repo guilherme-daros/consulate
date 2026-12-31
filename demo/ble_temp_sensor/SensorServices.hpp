@@ -13,9 +13,9 @@
 #include <span>
 #include <string_view>
 
-#include "rp2040/ble/Advertiser.hpp"
-#include "rp2040/ble/Controller.hpp"
-#include "rp2040/ble/Peripheral.hpp"
+#include "ble/Advertiser.hpp"
+#include "ble/Controller.hpp"
+#include "ble/Peripheral.hpp"
 #include "rp2040/hal/Adc.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/regs/types/Resets.hpp"
@@ -27,8 +27,8 @@ class SensorServices {
   static constexpr auto kName = std::string_view{"consulate"};
 
   // Once, and only one of these in a program, on a controller that runs. False if there is no room for the services.
-  [[nodiscard]] bool start(const rp2040::ble::Controller& controller) noexcept {
-    using rp2040::ble::Peripheral;
+  [[nodiscard]] bool start(const ble::Controller& controller) noexcept {
+    using ble::Peripheral;
     rp2040::hal::Resets{}.reset_unreset_block_blocking<rp2040::hal::ResetBlock::Adc>();
     adc_.enable().set_temp_sensor_enabled(true);
 
@@ -42,7 +42,7 @@ class SensorServices {
     added = Peripheral::add_service(0x1815u) && added;
     light_ = Peripheral::add_characteristic(0x2a56u, {.read = true, .write = true, .secure = true}, off, on_led_write);
 
-    auto advertisement = rp2040::ble::AdvertisingData{};
+    auto advertisement = ble::AdvertisingData{};
     added = advertisement.add_flags() && added;
     added = advertisement.add_name(kName) && added;
     constexpr auto kServices = std::array<std::uint8_t, 2>{0x1au, 0x18u};
@@ -53,8 +53,8 @@ class SensorServices {
   // A new reading, in tenths of a degree, which it returns. Nothing if nobody has subscribed to it.
   std::optional<std::int32_t> update_temperature() noexcept {
     const auto temp_c_x10 = read_temp_x10();
-    static_cast<void>(rp2040::ble::Peripheral::set_value(*temperature_, hundredths(temp_c_x10)));
-    if (!rp2040::ble::Peripheral::subscribed(*temperature_)) {
+    static_cast<void>(ble::Peripheral::set_value(*temperature_, hundredths(temp_c_x10)));
+    if (!ble::Peripheral::subscribed(*temperature_)) {
       return std::nullopt;
     }
     return temp_c_x10;
@@ -70,7 +70,7 @@ class SensorServices {
   // What a read of the LED answers, for a program that switches it by other means too.
   void show_led(bool lit) noexcept {
     const auto value = std::array{static_cast<std::uint8_t>(lit ? 1u : 0u)};
-    static_cast<void>(rp2040::ble::Peripheral::set_value(*light_, value));
+    static_cast<void>(ble::Peripheral::set_value(*light_, value));
   }
 
  private:
@@ -90,8 +90,8 @@ class SensorServices {
   static inline std::optional<bool> led_written_;
 
   rp2040::hal::Adc<> adc_{};
-  std::optional<rp2040::ble::Peripheral::Characteristic> temperature_{};
-  std::optional<rp2040::ble::Peripheral::Characteristic> light_{};
+  std::optional<ble::Peripheral::Characteristic> temperature_{};
+  std::optional<ble::Peripheral::Characteristic> light_{};
 };
 
 }  // namespace demo
