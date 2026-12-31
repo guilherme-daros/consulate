@@ -57,10 +57,7 @@ const char* state_name(SlotState state) {
 // net::TcpSocket and net::TcpListener on this PC's sockets: what OtaServer uses of them.
 class PcSocket {
  public:
-  void adopt(int fd) {
-    fd_ = fd;
-    ended_ = false;
-  }
+  void adopt(int fd) { fd_ = fd; }
   std::size_t write(std::span<const std::byte> data) {
     const auto sent = ::send(fd_, data.data(), data.size(), MSG_NOSIGNAL);
     return sent > 0 ? static_cast<std::size_t>(sent) : 0u;
@@ -68,16 +65,22 @@ class PcSocket {
   void flush() {}
   std::size_t read(std::span<std::byte> out) {
     const auto got = ::recv(fd_, out.data(), out.size(), MSG_DONTWAIT);
-    ended_ = got == 0 || (got < 0 && errno != EAGAIN);
     return got > 0 ? static_cast<std::size_t>(got) : 0u;
   }
-  [[nodiscard]] bool finished() const { return ended_; }
+  [[nodiscard]] bool finished() const {
+    auto next = std::byte{};
+    const auto got = ::recv(fd_, &next, 1u, MSG_DONTWAIT | MSG_PEEK);
+    return got == 0 || (got < 0 && errno != EAGAIN);
+  }
   void close() { ::close(std::exchange(fd_, -1)); }
-  void abort() { close(); }
+  void abort() {
+    const auto at_once = linger{.l_onoff = 1, .l_linger = 0};  // a reset, as lwIP's
+    ::setsockopt(fd_, SOL_SOCKET, SO_LINGER, &at_once, sizeof(at_once));
+    close();
+  }
 
  private:
   int fd_{-1};
-  bool ended_{false};
 };
 
 class PcListener {

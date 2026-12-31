@@ -11,11 +11,14 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include "../../demo/ota_wifi/OtaServer.hpp"
 #include "../../demo/wifi_station/LedPage.hpp"
 #include "net/Net.hpp"
 #include "net/Sockets.hpp"
+#include "rp2040/boot/OtaReceiver.hpp"
 
 namespace {
 
@@ -736,6 +739,142 @@ std::string ask(demo::LedPage& page, bool& lit, std::uint16_t port, std::string_
   client.send(Server::kFin | Server::kAck);
   run(10u, false);
   return client.text;
+}
+
+// What OtaReceiver calls of an OtaUpdater. Erasing takes as long as it is told to.
+struct FakeUpdater {
+  bool open{false};
+  int erased{0};
+  std::uint32_t erase_ms{0u};
+
+  void abort() noexcept { open = false; }
+  [[nodiscard]] bool busy() const noexcept { return open; }
+  rp2040::boot::OtaStatus begin(std::span<const std::uint8_t, 64>, std::span<const std::uint32_t>) noexcept {
+    ++erased;
+    g_now_ms += erase_ms;
+    open = true;
+    return rp2040::boot::OtaStatus::Ok;
+  }
+  rp2040::boot::OtaStatus write(std::span<const std::uint8_t>) noexcept {
+    return open ? rp2040::boot::OtaStatus::Ok : rp2040::boot::OtaStatus::BadState;
+  }
+  rp2040::boot::OtaStatus finish(std::span<const std::uint8_t, 64>, bool) noexcept {
+    open = false;
+    return rp2040::boot::OtaStatus::Ok;
+  }
+};
+
+std::string ota_frame(char tag, std::size_t size = 0u) {
+  return std::string{tag, static_cast<char>(size & 0xffu), static_cast<char>(size >> 8u)} + std::string(size, 'x');
+}
+
+class OtaServerTest : public NetTest {
+ protected:
+  using Receiver = rp2040::boot::OtaReceiver<FakeUpdater, 16u>;
+  using OtaServer = demo::OtaServer<Receiver>;
+
+  void SetUp() override {
+    NetTest::SetUp();
+    join();
+    ASSERT_TRUE(server.start());
+  }
+
+  void serve(std::uint32_t ms = 20u) {
+    for (auto elapsed = 0u; elapsed < ms; elapsed += 10u) {
+      run(10u, false);
+      server.update(g_now_ms * 1000ull);
+    }
+  }
+  // Sends these bytes and returns what the board has said since the last time.
+  std::string tell(Server& client, std::string_view bytes) {
+    client.send(Server::kAck, bytes);
+    serve();
+    run(10u, false);
+    client.take();
+    client.send(Server::kAck);
+    return std::exchange(client.text, {});
+  }
+  // Another client is served as if nothing had happened.
+  void expect_ready(std::uint16_t port) {
+    auto next = Server{port, OtaServer::kPort};
+    call(next);
+    EXPECT_EQ(tell(next, ota_frame('S')), "\xf2");  // BadOrder: no prefix is left
+    EXPECT_EQ(tell(next, ota_frame('P', 64u)), std::string(1u, '\0'));
+    EXPECT_EQ(tell(next, ota_frame('S')), std::string(1u, '\0'));
+    EXPECT_TRUE(updater.open);
+  }
+
+  FakeUpdater updater{};
+  Receiver receiver{updater};
+  OtaServer server{receiver};
+};
+
+TEST_F(OtaServerTest, InstallsAndEndsWhenTheOtherSideCloses) {
+  auto client = Server{53000u, OtaServer::kPort};
+  call(client);
+  const auto ok = std::string(1u, '\0');
+  EXPECT_EQ(tell(client, ota_frame('P', 64u)), ok);
+  EXPECT_EQ(tell(client, ota_frame('S')), ok);
+  const auto piece = ota_frame('W', 512u);
+  EXPECT_EQ(tell(client, std::string_view{piece}.substr(0u, 300u)), "");  // in two packets
+  EXPECT_EQ(tell(client, std::string_view{piece}.substr(300u)), ok);
+  EXPECT_EQ(tell(client, ota_frame('F', 65u)), ok);
+  EXPECT_TRUE(receiver.installed());
+  EXPECT_TRUE(server.serving());
+  client.send(Server::kFin | Server::kAck);
+  serve();
+  EXPECT_FALSE(server.serving());
+}
+
+TEST_F(OtaServerTest, WhoDoesNotWaitForTheReplyIsThrownOut) {
+  auto client = Server{53001u, OtaServer::kPort};
+  call(client);
+  EXPECT_EQ(tell(client, ota_frame('P', 64u)), std::string(1u, '\0'));
+  auto many = std::string{};
+  for (auto i = 0; i < 100; ++i) {
+    many += ota_frame('S');
+  }
+  tell(client, many);
+  EXPECT_NE(client.flags & Server::kRst, 0);
+  EXPECT_LE(updater.erased, 1);
+  EXPECT_FALSE(updater.open);
+  expect_ready(53002u);
+}
+
+TEST_F(OtaServerTest, ALostConnectionEndsTheUpdate) {
+  for (const auto how : {Server::kRst, Server::kFin}) {
+    const auto port = static_cast<std::uint16_t>(53010u + how);
+    auto client = Server{port, OtaServer::kPort};
+    call(client);
+    tell(client, ota_frame('P', 64u));
+    tell(client, ota_frame('S'));
+    ASSERT_TRUE(updater.open);
+    tell(client, "W");  // and half a frame
+    client.send(static_cast<std::uint8_t>(how | Server::kAck));
+    serve();
+    EXPECT_FALSE(updater.open);
+    EXPECT_FALSE(receiver.in_frame());
+    EXPECT_FALSE(server.serving());
+  }
+  expect_ready(53020u);
+}
+
+TEST_F(OtaServerTest, OnlyWholeFramesCountAgainstTheSilence) {
+  auto client = Server{53030u, OtaServer::kPort};
+  call(client);
+  tell(client, ota_frame('P', 64u));
+  updater.erase_ms = 15'000u;  // longer than the limit, but that is not the client's silence
+  EXPECT_EQ(tell(client, ota_frame('S')), std::string(1u, '\0'));
+  serve(8'000u);
+  EXPECT_EQ(tell(client, ota_frame('W', 4u)), std::string(1u, '\0'));
+  serve(8'000u);
+  EXPECT_TRUE(server.serving());
+  tell(client, "W");  // a byte does not keep it
+  serve(4'000u);
+  EXPECT_FALSE(server.serving());
+  EXPECT_FALSE(updater.open);
+  updater.erase_ms = 0u;
+  expect_ready(53031u);
 }
 
 TEST_F(NetTest, TheLedPageShowsAndSwitches) {

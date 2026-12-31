@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import zlib
@@ -231,13 +232,42 @@ class FlashOverTcp(Simulated):
 
     def test_what_does_not_go_over_the_network_is_refused(self):
         path = self.write("app.rpimg", signed(self.image))
-        for flags in (["--attach"], ["--monitor"], ["--slot", "b"], ["--via", "bootloader"], ["--swd"], ["--reset"]):
+        for flags in (["--attach"], ["--monitor"], ["--slot", "b"], ["--via", "bootloader"], ["--swd"], ["--reset"], ["--no-uac"],
+                      ["--baud", "9600"], ["--swd-speed", "1"], ["--timeout", "9"]):
             refused = self.push(path, *flags, ok=False)
             self.assertEqual(refused.returncode, 2, flags)
             self.assertIn(flags[0], refused.stderr.splitlines()[-1])
         self.assertEqual(self.push(self.write("app.bin", b"x"), ok=False).returncode, 2)
         self.assertIn("not signed", self.push(self.write("plain.rpimg", rpimg.pack_rpimg(self.image)), ok=False).stderr)
         self.assertEqual(self.table()["B"][0], "empty")
+
+    def test_an_empty_address_is_not_a_missing_one(self):
+        result = subprocess.run([sys.executable, str(FLASH), "--host", "", "--attach", str(FLASH)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--host", result.stderr)
+
+    def test_a_board_that_leaves_without_a_last_word_may_have_installed_the_image(self):
+        """It takes everything, and restarts before the reply to the signature is out."""
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+
+        def board() -> None:
+            connection = listener.accept()[0]
+            with connection, connection.makefile("rb") as frames:
+                while True:
+                    tag, size = struct.unpack("<cH", frames.read(3))
+                    frames.read(size)
+                    if tag == b"F":
+                        return
+                    connection.sendall(b"\0")
+
+        thread = threading.Thread(target=board)
+        thread.start()
+        self.port = f"127.0.0.1:{listener.getsockname()[1]}"
+        refused = self.push(self.write("app.rpimg", signed(self.image)), ok=False)
+        thread.join()
+        self.assertIn("did not say whether it installed", refused.stderr)
+        self.assertNotIn("nothing was installed", refused.stderr)
 
     def test_addresses(self):
         self.assertEqual(netport.parse_address("192.168.0.57"), ("192.168.0.57", 4243))

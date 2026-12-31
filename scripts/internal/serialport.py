@@ -21,6 +21,8 @@ BAUD_MAP = {
 class PosixSerial:
     """Minimal raw 8N1 POSIX serial port wrapper using only Python stdlib termios."""
 
+    NO_REPLY_HINT = "it may have reset or the cable come loose: reconnect and try again"
+
     def __init__(self, device: str, baud: int) -> None:
         if baud not in BAUD_MAP:
             raise ValueError(f"Unsupported baud rate {baud}. Supported: {sorted(BAUD_MAP)}")

@@ -175,6 +175,29 @@ TEST(OtaReceiver, ANewPrefixRestartsAndAbortGivesUp) {
   EXPECT_TRUE(rig.receiver->installed());
 }
 
+TEST(OtaReceiver, EveryStartNeedsAPrefixOfItsOwn) {
+  auto rig = Rig{};
+  ASSERT_EQ(rig.send_prefix_and_relocs(), 0u);
+  ASSERT_EQ(rig.send(frame('S')), 0u);
+  const auto erased = rig.flash.erase_count();
+  EXPECT_EQ(rig.send(frame('S')), static_cast<std::uint8_t>(OtaReply::BadOrder));
+  EXPECT_EQ(rig.flash.erase_count(), erased);
+  EXPECT_TRUE(rig.receiver->receiving());  // the update that was started goes on
+}
+
+TEST(OtaReceiver, AbortDropsTheUpdateAndThePrefix) {
+  auto rig = Rig{};
+  ASSERT_EQ(rig.send_prefix_and_relocs(), 0u);
+  EXPECT_FALSE(rig.receiver->feed('W').has_value());
+  rig.receiver->abort();
+  EXPECT_FALSE(rig.receiver->in_frame());
+  EXPECT_EQ(rig.send(frame('S')), static_cast<std::uint8_t>(OtaReply::BadOrder));
+  ASSERT_EQ(rig.send_prefix_and_relocs(), 0u);
+  ASSERT_EQ(rig.send(frame('S')), 0u);
+  rig.receiver->abort();
+  EXPECT_FALSE(rig.receiver->receiving());
+}
+
 TEST(OtaReceiver, ResetDropsAHalfReceivedFrame) {
   auto rig = Rig{};
   EXPECT_FALSE(rig.receiver->in_frame());

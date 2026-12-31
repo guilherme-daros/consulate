@@ -21,6 +21,7 @@ journal), `UartBootProtocol.hpp` (host commands), `AppSlot.hpp` (what an applica
 The addresses are the *defaults a blank table is formatted with*; the table stores each slot's offset and size, so the
 bootloader code does not depend on them. Applications are not position-independent, so a plain `.bin` only runs in the
 slot it was linked for (`flash` picks that slot from its reset vector); a `.rpimg` installs into either (below).
+How much of a slot the applications take: [app-size.md](app-size.md).
 
 ## Slot states
 
@@ -201,15 +202,23 @@ them:
 ```
 
 - **It comes back by itself.** A network that gave an address is kept in the spare flash, which updates leave alone. The new
-  image confirms itself once it has an address and takes updates again, so one that cannot get there is rolled back after
-  three restarts. **The password is stored unencrypted**: whoever has the board can read it. `f` in the console forgets it.
-- **Who can send.** Anyone on the network can connect. Only an image signed with the right key is installed, but the
-  signature does not cover how: the sender chooses between trial and confirmed, and an older signed image is accepted too.
-  Anyone can also start an update that never finishes, which empties the other slot, and with it the way back. For use
-  outside a network you trust, that needs more than this demo.
+  image confirms itself once it has an address and takes updates again. One that cannot get there is given up after three
+  restarts, but nothing restarts it: somebody has to do that. **The password is stored unencrypted**: whoever has the board,
+  or can install code on it, can read it. `f` in the console forgets it.
+- **Who can send.** Anyone on the network can connect, and only the signature decides what is installed. So:
+  - **Use a key of your own.** The default is the development key of this repository, which is public: with it anyone on
+    the network can install anything (`./scripts/rpimg keygen`, see "Signed images").
+  - The signature does not cover how an image is installed. The sender chooses between trial and confirmed, and an older
+    signed image is accepted too.
+  - An update that is started and left empties the other slot, and with it the way back. The slot is erased before the
+    signature can be checked, so somebody who keeps starting updates also wears the flash out (some 100,000 erases).
+  - Somebody can keep everybody else from updating: by holding the one connection that is served, or by filling the few
+    receive buffers, which also breaks an update that is running.
+  - For use outside a network you trust, that needs more than this demo.
 - **Another application** can be sent as well (`output/ShellApp.rpimg`). It takes no updates over Wi-Fi then; if it never
   confirms itself, three restarts bring `WifiOtaApp` back.
-- One connection is served at a time, and dropped after 10 s of silence. An update ends with its connection.
+- One connection is served at a time. It is dropped after 10 s without a whole frame, and at once if it sends a frame before
+  it has the reply to the last. An update ends with its connection.
 
 `./scripts/radiotest --only ota --wifi "My network"` checks an update on a board with a debug probe: from one slot to the
 other, back on the network, confirmed. It has passed on a Pico W.

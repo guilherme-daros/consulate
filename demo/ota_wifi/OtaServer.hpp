@@ -4,7 +4,9 @@
 // Puts an rp2040::boot::OtaReceiver on a TCP port: one connection at a time, with the frames and replies that go over
 // USB in demo/ota. `scripts/flash --host` is the other end. An update ends with its connection.
 //
-// Anyone on the network can connect. The signature decides what is installed, but not who may send it.
+// Anyone on the network can connect. The signature decides what is installed, but not who may send it, and what comes
+// before the signature can already erase the other slot. So every frame waits for the reply to the one before it: who
+// sends more at once is thrown out, or one packet could have the slot erased a hundred times in a row.
 
 #include <array>
 #include <cstddef>
@@ -19,12 +21,14 @@ template <typename Receiver, typename Listener = net::TcpListener, typename Sock
 class OtaServer {
  public:
   static constexpr std::uint16_t kPort = 4243u;
-  static constexpr std::uint64_t kSilenceUs = 10'000'000u;  // then the next one gets its turn
+  static constexpr std::uint64_t kSilenceUs = 10'000'000u;  // without a whole frame; then the next one gets its turn
 
   explicit OtaServer(Receiver& receiver) noexcept : receiver_{receiver} {}
 
   [[nodiscard]] auto start(std::uint16_t port = kPort) noexcept { return listener_.listen(port); }
   [[nodiscard]] bool started() const noexcept { return listener_.listening(); }
+  // After an update is installed this ends once the other side has the reply and has closed the connection.
+  [[nodiscard]] bool serving() const noexcept { return serving_; }
 
   // Takes what has arrived. Erasing the slot and checking the signature happen in here, and take seconds.
   void update(std::uint64_t now_us) noexcept {
@@ -40,28 +44,35 @@ class OtaServer {
       heard_us_ = now_us;
     }
     auto bytes = std::array<std::byte, 512>{};
-    const auto size = receiver_.installed() ? 0u : socket_.read(bytes);
-    for (const auto byte : std::span{bytes}.first(size)) {
-      if (const auto reply = receiver_.feed(std::to_integer<std::uint8_t>(byte))) {
-        const auto data = std::array{static_cast<std::byte>(*reply)};
-        socket_.write(data);
-        socket_.flush();
-        if (receiver_.installed()) {
-          break;
-        }
+    const auto arrived = std::span{bytes}.first(receiver_.installed() ? 0u : socket_.read(bytes));
+    for (auto i = std::size_t{0u}; i < arrived.size(); ++i) {
+      const auto reply = receiver_.feed(std::to_integer<std::uint8_t>(arrived[i]));
+      if (!reply) {
+        continue;
       }
+      if (i + 1u != arrived.size()) {
+        drop();
+        return;
+      }
+      const auto data = std::array{static_cast<std::byte>(*reply)};
+      socket_.write(data);
+      socket_.flush();
+      was_busy_ = true;
     }
-    was_busy_ = size != 0u;
     if (socket_.finished()) {
       socket_.close();
       end();
     } else if (!was_busy_ && now_us - heard_us_ > kSilenceUs) {
-      socket_.abort();
-      end();
+      drop();
     }
   }
 
  private:
+  void drop() noexcept {
+    socket_.abort();
+    end();
+  }
+
   void end() noexcept {
     receiver_.abort();
     serving_ = false;

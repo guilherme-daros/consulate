@@ -21,6 +21,7 @@
 //   'P' prefix      64 bytes: the first 64 bytes of the .rpimg. Starts a new update (drops any unfinished one).
 //   'R' relocs      4 * n bytes: relocation offsets (u32 little-endian), appended in order. Send them after 'P'.
 //   'S' start       no payload: begin() with the prefix and offsets so far; erases the target slot (takes a while).
+//                   Uses the prefix up: another start needs another 'P'.
 //   'W' write       the next bytes of the image, in order.
 //   'F' finish      64 bytes of signature + 1 byte (non-zero: install as a trial): verifies and installs.
 //   'A' abort       no payload: gives the update up. Also a harmless way to ask "is anybody there?".
@@ -113,6 +114,7 @@ class OtaReceiver {
         if (!have_prefix_) {
           return static_cast<std::uint8_t>(OtaReply::BadOrder);
         }
+        have_prefix_ = false;
         return static_cast<std::uint8_t>(
             updater_.begin(prefix_, std::span<const std::uint32_t>{relocs_.data(), reloc_count_}));
       case 'W':

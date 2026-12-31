@@ -17,7 +17,13 @@ def parse_address(text: str) -> tuple[str, int]:
     return host, int(port) if colon else DEFAULT_PORT
 
 
+class ConnectionLost(ToolError):
+    """The board, or the network, ended the connection."""
+
+
 class NetPort:
+    NO_REPLY_HINT = "it may have reset or left the network: look at its console and try again"
+
     def __init__(self, host: str, port: int, timeout: float) -> None:
         """Tries until `timeout` seconds have passed: a board that has just started is not on the network yet."""
         deadline = time.monotonic() + timeout
@@ -45,8 +51,8 @@ class NetPort:
         self.close()
 
     @staticmethod
-    def lost(why: object) -> ToolError:
-        return ToolError(f"the board ended the connection: {why}", "nothing was installed: check the board and try again")
+    def lost(why: object) -> ConnectionLost:
+        return ConnectionLost(f"the board ended the connection: {why}", "nothing was installed: check the board and try again")
 
     def write_all(self, data: bytes) -> None:
         self.socket.settimeout(10.0)

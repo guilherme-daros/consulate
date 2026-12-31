@@ -42,6 +42,7 @@ from slots import read_table  # noqa: E402
 from ui import ToolError, log  # noqa: E402
 
 PROBE_ROUNDS_WITHOUT_WAIT_S = 5.0  # how long to look for an answer when --wait is not given
+TURN_S = 15.0  # over the network: the board drops a silent connection after 10 s, and takes the next one
 
 
 def split_paths(paths: list[str]) -> tuple[str | None, str]:
@@ -68,10 +69,12 @@ def swd_refused_options(args: argparse.Namespace) -> list[str]:
     return bootloader_only_options(args) + [flag for flag, given in others if given]
 
 
-def host_refused_options(args: argparse.Namespace) -> list[str]:
+def host_refused_options(args: argparse.Namespace, defaults: argparse.ArgumentParser) -> list[str]:
     """The options that mean nothing over the network: refused, so none is silently ignored."""
     others = [("--via bootloader", args.via == "bootloader"), ("--attach", args.attach), ("--reset", args.reset), ("--swd", args.swd),
-              ("--monitor", args.monitor), ("--monitor-uart", args.monitor_uart), ("--drive", args.drive)]
+              ("--monitor", args.monitor), ("--monitor-uart", args.monitor_uart), ("--drive", args.drive), ("--no-uac", args.no_uac),
+              ("--baud", args.baud != defaults.get_default("baud")), ("--swd-speed", args.swd_speed != defaults.get_default("swd_speed")),
+              ("--timeout without --wait", args.timeout != defaults.get_default("timeout") and not args.wait)]
     return bootloader_only_options(args) + [flag for flag, given in others if given]
 
 
@@ -194,7 +197,7 @@ def flash_network(args: argparse.Namespace, address: tuple[str, int], path: Path
     with log.phase("Device", f"connecting to {host}") as step:
         port = netport.NetPort(host, number, args.timeout if args.wait else 5.0)
         try:
-            if not ota.probe(port, timeout=5.0):
+            if not ota.probe(port, timeout=TURN_S):
                 raise ToolError(f"{host}:{number} does not answer", "it takes one connection at a time: is another update running?")
         except BaseException:
             port.close()
@@ -209,7 +212,6 @@ def flash_serial(args: argparse.Namespace, port_path: str | None, path: Path, st
     signed = is_signed(parsed)
     if args.via == "ota":
         need_signed(path, parsed)
-    if args.via == "ota":
         ways = {"ota"}
     elif args.via == "bootloader" or args.reset or not signed:  # OtaApp only listens on USB, which --reset never uses
         ways = {"bootloader"}
@@ -316,9 +318,10 @@ def main() -> None:
     if args.via == "ota" and bootloader_only_options(args):
         parser.error(f"{', '.join(bootloader_only_options(args))} only apply to the bootloader, not to --via ota")
     address = None
-    if args.host:
-        if port_path or host_refused_options(args):
-            parser.error(f"--host goes over the network: drop {', '.join(host_refused_options(args)) or port_path}")
+    if args.host is not None:
+        refused = host_refused_options(args, parser) + ([port_path] if port_path else [])
+        if refused:
+            parser.error(f"--host goes over the network: drop {', '.join(refused)}")
         try:
             address = netport.parse_address(args.host)
         except ValueError as exc:
