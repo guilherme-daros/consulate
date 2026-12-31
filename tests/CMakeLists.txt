@@ -79,6 +79,7 @@ add_executable(consulate-rp2040-tests
   rp2040/TestUartBootloader.cpp
   rp2040/TestOtaUpdate.cpp
   rp2040/TestOtaReceiver.cpp
+  rp2040/TestSavedNetwork.cpp
   rp2040/TestSigning.cpp
   rp2040/TestSlotTable.cpp
   rp2040/TestWatchdogAndRtc.cpp
@@ -239,7 +240,7 @@ if(Python3_FOUND)
              "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_flash_bootloader_e2e.py")
     set_tests_properties(scripts.flash_bootloader_e2e PROPERTIES ENVIRONMENT "BOOTLOADER_SIM=$<TARGET_FILE:bootloader-sim>")
     add_executable(ota-sim tools/ota_sim.cpp)
-    target_link_libraries(ota-sim PRIVATE consulate::rp2040)
+    target_link_libraries(ota-sim PRIVATE consulate::rp2040 consulate::net)
     target_compile_options(ota-sim PRIVATE -Wall -Wextra -Wpedantic -Werror)
     add_test(NAME scripts.flash_ota_e2e COMMAND "${Python3_EXECUTABLE}"
              "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_flash_ota_e2e.py")

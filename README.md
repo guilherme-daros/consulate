@@ -46,13 +46,15 @@ consulate/
 │   ├── {dma,adc_dma,pio_blink,ws2812,i2s}/Main.cpp  # self-checking; wiring is described at the top of each
 │   ├── wifi_scan/Main.cpp     # Pico W only
 │   ├── wifi_station/Main.cpp  # Pico W only
+│   ├── ota/Main.cpp           # takes a signed update over USB (docs/slot-table.md)
+│   ├── ota_wifi/Main.cpp      # the same over Wi-Fi; Pico W only
 │   ├── ble_beacon/Main.cpp    # Pico W only
 │   ├── ble_temp_sensor/Main.cpp  # Pico W only
 │   ├── shell/Main.cpp         # U-Boot-style serial shell over UART0 (see docs/shell.md)
 │   └── uart_bootloader/Main.cpp  # Standalone RP2040 USB+UART Bootloader (0x10000000..0x1000BFFF)
 ├── scripts/
 │   ├── build                  # build + test + clean
-│   ├── flash                  # firmware to a board: .uf2 (BOOTSEL), .bin / .rpimg (bootloader or OTA app), --swd (debug probe)
+│   ├── flash                  # firmware to a board: .uf2 (BOOTSEL), .bin / .rpimg (bootloader or OTA app), --host (Wi-Fi), --swd (debug probe)
 │   ├── slot                   # the slot table: status, confirm, rollback, activate, ping, bootsel
 │   ├── monitor                # serial monitor on a board's port
 │   ├── reset                  # restart the board through a debug probe (SWD)
@@ -164,7 +166,7 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 # A Pico W's Bluetooth against the Bluetooth of the Windows PC (WSL2), both ways: read, write, notify, pair with a
 # passkey. --wifi also joins your network, from a PC on it (asks for the password). Overwrites both app slots.
 ./scripts/radiotest
-./scripts/radiotest --wifi "My network"
+./scripts/radiotest --wifi "My network"   # also updates the board over Wi-Fi
 
 # Two application slots: slot A (0x10010000) and slot B (0x10108000), 992 KB each. One relocatable <Name>App.rpimg
 # installs into either. A slot table in flash (0x1000C000) remembers which slot boots and in which state each slot is
@@ -178,6 +180,7 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 picotool info -a output/ShellDemoBareMetal.uf2                       # name, version, description and pins of a .uf2
 ./scripts/rpimg inspect output/ShellApp.rpimg                        # name, version, pins, checks, --rebase / --dump-relocs
 ./scripts/flash --attach --wait output/ShellApp.rpimg                 # same command: when OtaApp answers instead of the bootloader it is updated over USB (docs/slot-table.md)
+./scripts/flash --host 192.168.0.57 output/WifiOtaApp.rpimg           # a Pico W running WifiOtaApp: over Wi-Fi (docs/slot-table.md)
 # Images are signed with the INSECURE development key by default; the bootloader checks that signature (docs/slot-table.md).
 ./scripts/rpimg keygen mykey && cmake -DCONSULATE_SIGNING_KEY=$PWD/mykey.key -DCONSULATE_BOOT_PUBLIC_KEY=$PWD/mykey.pub .   # your own
 ./scripts/slot /dev/ttyACM0 status      # slot states; also confirm, rollback, activate a|b [--trial], ping, bootsel, erase a|b --force

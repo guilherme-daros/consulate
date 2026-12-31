@@ -14,7 +14,7 @@ journal), `UartBootProtocol.hpp` (host commands), `AppSlot.hpp` (what an applica
 | --- | --- | --- |
 | Bootloader (boot2 + code) | `0x10000000` | 48 KB (about 26 KB used, 8 KB of it the signature check) |
 | Slot table (two sectors) | `0x1000C000` | 8 KB |
-| Spare | `0x1000E000` | 8 KB |
+| Spare: an application's own data (`demo/ota_wifi` keeps its network there) | `0x1000E000` | 8 KB |
 | Slot A (`<Name>App`) | `0x10010000` | 992 KB |
 | Slot B (`<Name>AppB`) | `0x10108000` | 992 KB |
 
@@ -144,9 +144,8 @@ checks it before a slot can become Written.
 ## Over-the-air updates (the application side)
 
 `rp2040/boot/OtaUpdate.hpp` lets the running application install a signed update into the slot that is not running, with
-the same guarantees as a signed UART install. **There is no network code in the repository yet** (no Wi-Fi driver): the
-library takes bytes from whatever fetches them. The `Ota` demo (`demo/ota`, `scripts/flash`, below) feeds it over USB
-serial, which exercises everything but the radio. A Wi-Fi (or UART bridge, or USB) client only has to call:
+the same guarantees as a signed UART install. The library takes bytes from whatever fetches them: two demos (below) feed it
+over USB serial (`demo/ota`) and over Wi-Fi (`demo/ota_wifi`). Whatever else fetches an update only has to call:
 
 ```cpp
 auto update = rp2040::boot::OtaUpdater{flash, public_key, rp2040::boot::running_image_address()};
@@ -170,7 +169,7 @@ update.finish(signature, /*trial=*/true);  // verify, mark Written, make it the 
   second verifying and does not yield (both figures are estimates, not measured on hardware); the object is about 0.7 KB
   and `finish` needs about 3 KB of stack; flash writes mask interrupts and the second core must be parked first, like
   `confirm()`. Updates are not rate-limited and there is no anti-rollback version check (see "What it protects").
-- **Not done.** The network client, downloading and retrying, version policy, and a demo that triggers an update.
+- **Not done.** Downloading from a server and retrying, and a version policy: in both demos the PC sends the image.
 
 
 ### Trying it: the `Ota` demo over USB
@@ -190,10 +189,34 @@ update is a trial: the new app has three boots to confirm itself, which the `Ota
 connected and the Shell demo after a command succeeds on UART0. The key the app trusts is the bootloader's
 (`CONSULATE_BOOT_PUBLIC_KEY`).
 
+### Trying it: the `WifiOta` demo over Wi-Fi
+
+`WifiOtaApp` (`demo/ota_wifi/Main.cpp`, Pico W only) takes the same frames on TCP port 4243, and `scripts/flash --host` sends
+them:
+
+```bash
+./scripts/build --baremetal --board pico_w --target WifiOtaAppImage
+./scripts/flash --attach --wait --monitor output/WifiOtaApp.rpimg        # install it over the cable, once; "j" joins a network
+./scripts/flash --host 192.168.0.57 output/WifiOtaApp.rpimg              # from then on; the console says the address
+```
+
+- **It comes back by itself.** A network that gave an address is kept in the spare flash, which updates leave alone. The new
+  image confirms itself once it has an address and takes updates again, so one that cannot get there is rolled back after
+  three restarts. **The password is stored unencrypted**: whoever has the board can read it. `f` in the console forgets it.
+- **Who can send.** Anyone on the network can connect. Only an image signed with the right key is installed, but the
+  signature does not cover how: the sender chooses between trial and confirmed, and an older signed image is accepted too.
+  Anyone can also start an update that never finishes, which empties the other slot, and with it the way back. For use
+  outside a network you trust, that needs more than this demo.
+- **Another application** can be sent as well (`output/ShellApp.rpimg`). It takes no updates over Wi-Fi then; if it never
+  confirms itself, three restarts bring `WifiOtaApp` back.
+- One connection is served at a time, and dropped after 10 s of silence. An update ends with its connection.
+
+`./scripts/radiotest --only ota --wifi "My network"` checks an update on a board with a debug probe: from one slot to the
+other, back on the network, confirmed. It has passed on a Pico W.
+
 ## Notes
 
 - Flash writes from an application (`confirm()`, later the OTA writer) mask interrupts for a few milliseconds per
   erase/program, and the second core must not be executing from flash meanwhile: park it first.
 - The table counts trial boots with one record per boot; flash endurance (100k cycles per sector, spread over 2 sectors of
   32 records) is not a concern for this.
-- Not covered here yet: a network client (the OTA library is driven over USB serial by the `Ota` demo).

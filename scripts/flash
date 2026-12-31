@@ -7,14 +7,16 @@
   flash --attach --reset output/ShellApp.rpimg              # with a debug probe: reset over SWD, flash over its UART
   flash --attach --wait output/ShellApp.rpimg               # a running OtaApp answers instead of the bootloader: it is updated over USB
 
+  flash --host 192.168.0.57 output/WifiOtaApp.rpimg         # a Pico W running WifiOtaApp: updated over Wi-Fi
+
   flash --swd build/baremetal/UartBootloaderDemoBareMetal.elf   # through a debug probe (OpenOCD), no BOOTSEL needed
 
 With --swd an .elf or .uf2 is written straight to flash, past the bootloader's slot table and signature check
 (scripts/internal/swd.py). Otherwise a .uf2 goes to the BOOTSEL drive. A .bin or .rpimg goes over serial to whatever answers there: the bootloader
 (libs/rp2040/include/rp2040/boot/UartBootProtocol.hpp) or, for a signed .rpimg, the OTA demo app (OtaReceiver.hpp), told
-apart by a probe; --via bootloader|ota skips the probe. Slot table commands (status, confirm, rollback) are `slot`.
+apart by a probe; --via bootloader|ota skips the probe. --host sends a signed .rpimg over the network instead. Slot table commands (status, confirm, rollback) are `slot`.
 
-Both serial paths install into the slot that is not running, as a trial over OTA (the app must confirm itself) and
+All of these install into the slot that is not running, as a trial over OTA (the app must confirm itself) and
 confirmed at once through the bootloader; --trial and --no-trial override that.
 """
 
@@ -28,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "internal"))
 import bootflash  # noqa: E402
 import bootproto  # noqa: E402
 import monitor  # noqa: E402
+import netport  # noqa: E402
 import ota  # noqa: E402
 import rpimg  # noqa: E402
 import swd  # noqa: E402
@@ -65,6 +68,13 @@ def swd_refused_options(args: argparse.Namespace) -> list[str]:
     return bootloader_only_options(args) + [flag for flag, given in others if given]
 
 
+def host_refused_options(args: argparse.Namespace) -> list[str]:
+    """The options that mean nothing over the network: refused, so none is silently ignored."""
+    others = [("--via bootloader", args.via == "bootloader"), ("--attach", args.attach), ("--reset", args.reset), ("--swd", args.swd),
+              ("--monitor", args.monitor), ("--monitor-uart", args.monitor_uart), ("--drive", args.drive)]
+    return bootloader_only_options(args) + [flag for flag, given in others if given]
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Flash an .elf / .uf2 over SWD (--swd), a .uf2 (BOOTSEL drive), or a .bin / .rpimg (over serial, through the bootloader or an OtaApp).",
@@ -75,6 +85,8 @@ def build_parser() -> argparse.ArgumentParser:
     wsl_usb.add_link_arguments(parser)
     parser.add_argument("--via", choices=("auto", "bootloader", "ota"), default="auto",
                         help="what is on the other end of the serial port (default: probe for both).")
+    parser.add_argument("--host", metavar="ADDRESS[:PORT]",
+                        help="Send a signed .rpimg over the network to a board running WifiOtaApp, whose console says the address.")
     parser.add_argument("-m", "--monitor", action="store_true",
                         help="After the new app starts, wait for its USB serial port (re-attaching it with --attach) and open a monitor.")
     parser.add_argument("--monitor-uart", action="store_true",
@@ -129,22 +141,74 @@ def probe_both(port: PosixSerial, wait: bool, timeout: float, step) -> tuple[str
             waiting = True
 
 
-def flash_serial(args: argparse.Namespace, port_path: str | None, path: Path, started_at: float) -> None:
+def read_image(path: Path) -> rpimg.Parsed | None:
+    """The .rpimg, checked, or nothing if it is a plain .bin."""
     raw = path.read_bytes()
     if not raw:
         raise ToolError(f"{path} is empty")
-    parsed = None
-    if raw[:4] == rpimg.MAGIC:
-        parsed = rpimg.parse_rpimg(raw)
-        problems = rpimg.check_image(parsed)
-        if problems:
-            raise ToolError(f"{path} is not a valid image: " + "; ".join(problems), "rebuild it with ./scripts/build --baremetal")
-    signed = parsed is not None and parsed.header.sig_id == rpimg.SIG_ED25519
-    if args.via == "ota" and not signed:
+    if raw[:4] != rpimg.MAGIC:
+        return None
+    parsed = rpimg.parse_rpimg(raw)
+    problems = rpimg.check_image(parsed)
+    if problems:
+        raise ToolError(f"{path} is not a valid image: " + "; ".join(problems), "rebuild it with ./scripts/build --baremetal")
+    return parsed
+
+
+def is_signed(parsed: rpimg.Parsed | None) -> bool:
+    return parsed is not None and parsed.header.sig_id == rpimg.SIG_ED25519
+
+
+def need_signed(path: Path, parsed: rpimg.Parsed | None) -> None:
+    if not is_signed(parsed):
         raise ToolError(
             f"{path} cannot be pushed over OTA: " + ("it is not signed" if parsed else "it is not a .rpimg"),
             "OtaApp only installs signed .rpimg files: build one with ./scripts/build --baremetal",
         )
+
+
+def note_image(parsed: rpimg.Parsed) -> None:
+    log.note(
+        log.dim(
+            f"{ui.format_size(parsed.header.image_size)}, {ui.plural(parsed.header.reloc_count, 'relocation')}, "
+            f"build id 0x{parsed.header.build_id:08x}, key id 0x{parsed.header.key_id:08x}"
+        )
+        + "\n"
+    )
+
+
+def push_ota(args: argparse.Namespace, port, parsed: rpimg.Parsed, started_at: float) -> None:
+    ota.push(port, parsed, trial=not args.no_trial)
+    log.done(
+        log.bold("Done") + f" in {time.monotonic() - started_at:.1f} s. The board resets into the new image"
+        + (" as a trial: it must confirm itself." if not args.no_trial else ".")
+    )
+
+
+def flash_network(args: argparse.Namespace, address: tuple[str, int], path: Path, started_at: float) -> None:
+    parsed = read_image(path)
+    need_signed(path, parsed)
+    log.heading("flash", path.name)
+    note_image(parsed)
+    host, number = address
+    with log.phase("Device", f"connecting to {host}") as step:
+        port = netport.NetPort(host, number, args.timeout if args.wait else 5.0)
+        try:
+            if not ota.probe(port, timeout=5.0):
+                raise ToolError(f"{host}:{number} does not answer", "it takes one connection at a time: is another update running?")
+        except BaseException:
+            port.close()
+            raise
+        step.ok(f"{log.value(f'{host}:{number}')} " + log.dim("(WifiOtaApp answered)"), took=False)
+    with port:
+        push_ota(args, port, parsed, started_at)
+
+
+def flash_serial(args: argparse.Namespace, port_path: str | None, path: Path, started_at: float) -> None:
+    parsed = read_image(path)
+    signed = is_signed(parsed)
+    if args.via == "ota":
+        need_signed(path, parsed)
     if args.via == "ota":
         ways = {"ota"}
     elif args.via == "bootloader" or args.reset or not signed:  # OtaApp only listens on USB, which --reset never uses
@@ -179,13 +243,7 @@ def flash_serial(args: argparse.Namespace, port_path: str | None, path: Path, st
 
     log.heading("flash", path.name)
     if parsed is not None and "ota" in ways:
-        log.note(
-            log.dim(
-                f"{ui.format_size(parsed.header.image_size)}, {ui.plural(parsed.header.reloc_count, 'relocation')}, "
-                f"build id 0x{parsed.header.build_id:08x}, key id 0x{parsed.header.key_id:08x}"
-            )
-            + "\n"
-        )
+        note_image(parsed)
     boots = False
     with PosixSerial(port_path, args.baud) as port:
         with log.phase("Device", "looking for the bootloader" if ways == {"bootloader"} else "looking for the board") as step:
@@ -213,11 +271,7 @@ def flash_serial(args: argparse.Namespace, port_path: str | None, path: Path, st
                     f"{', '.join(bootloader_only_options(args))} only applies to the bootloader, but an OtaApp answered on {port_path}",
                     "an OTA update installs into the other slot as a trial and resets: drop the option, or reset the board into its bootloader",
                 )
-            ota.push(port, parsed, trial=not args.no_trial)
-            log.done(
-                log.bold("Done") + f" in {time.monotonic() - started_at:.1f} s. The board resets into the new image"
-                + (" as a trial: it must confirm itself." if not args.no_trial else ".")
-            )
+            push_ota(args, port, parsed, started_at)
             boots = True
         else:
             log.debug(f"app_base=0x{app_base:08x} max={app_max // 1024} KB page={page_size} B sector={sector_size} B")
@@ -261,10 +315,22 @@ def main() -> None:
         parser.error("--reset flashes over a UART, where no OtaApp listens: drop it or --via ota")
     if args.via == "ota" and bootloader_only_options(args):
         parser.error(f"{', '.join(bootloader_only_options(args))} only apply to the bootloader, not to --via ota")
+    address = None
+    if args.host:
+        if port_path or host_refused_options(args):
+            parser.error(f"--host goes over the network: drop {', '.join(host_refused_options(args)) or port_path}")
+        try:
+            address = netport.parse_address(args.host)
+        except ValueError as exc:
+            parser.error(f"--host: {exc}")
     if not path.is_file():
         raise ToolError(f"{path} does not exist", "build it with ./scripts/build --baremetal; the files are in output/")
     suffix = path.suffix.lower()
-    if args.swd:
+    if address:
+        if suffix != ".rpimg":
+            parser.error(f"{path.name}: --host takes a signed .rpimg")
+        flash_network(args, address, path, started_at)
+    elif args.swd:
         if port_path:
             parser.error("--swd goes through the debug probe: give no serial port")
         if swd_refused_options(args):

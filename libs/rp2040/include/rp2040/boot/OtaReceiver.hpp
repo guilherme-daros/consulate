@@ -68,6 +68,12 @@ class OtaReceiver {
   [[nodiscard]] bool in_frame() const noexcept { return header_fill_ != 0u; }
   // Drops a half-received frame (the host went quiet); the update itself is left as it is.
   void reset() noexcept { header_fill_ = 0u; }
+  // The host is gone: drops the update too. The next one starts with 'P'.
+  void abort() noexcept {
+    reset();
+    updater_.abort();
+    have_prefix_ = false;
+  }
 
   // The last 'F' installed an update: the caller reboots into it once the reply has been sent.
   [[nodiscard]] bool installed() const noexcept { return installed_; }
