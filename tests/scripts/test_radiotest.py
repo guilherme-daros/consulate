@@ -6,6 +6,7 @@ import importlib.util
 import io
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -41,8 +42,8 @@ class RadioTest(unittest.TestCase):
 
     def test_the_nearest_device_with_the_service_is_the_pc(self):
         listing = (
-            "3 device(s)\n   0  00:11:22:33:44:01   -40  Phone [180a]\n   1  00:11:22:33:44:02   -90  Gadget [fff0]\n"
-            "  12  00:11:22:33:44:03   -52  MY-PC [180a] [fff0]\n"
+            "3 device(s)\n   0  00:11:22:33:44:01   -40  Phone [180a]\n   1  00:11:22:33:44:02   -90  Gadget [c0d0]\n"
+            "  12  00:11:22:33:44:03   -52  MY-PC [180a] [c0d0]\n"
         )
         self.assertEqual(radiotest.strongest_with_service(listing), "12")
         self.assertIsNone(radiotest.strongest_with_service("0 device(s)\n"))
@@ -55,6 +56,7 @@ class RadioTest(unittest.TestCase):
         self.assertEqual(radiotest.network_number(listing, "Home"), "1")
         self.assertEqual(radiotest.network_number(listing, "Caf."), "12")
         self.assertIsNone(radiotest.network_number(listing, "Cafe"))
+        self.assertEqual(radiotest.network_number(row(3, "Caf.."), "Caf\u00e9"), "3")
 
     def test_ping(self):
         text = "50 packets transmitted, 49 received, 2% packet loss, time 9800ms\nrtt min/avg/max/mdev = 1.2/3.4/9.9/1.0 ms\n"
@@ -65,6 +67,28 @@ class RadioTest(unittest.TestCase):
         console = radiotest.Console(mock.Mock())
         console.secret = "hunter2hunter2"
         self.assertEqual(console.hide("typed hunter2hunter2"), "typed <password>")
+
+    def test_a_password_that_the_board_cannot_take_is_refused_without_showing_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "password"
+            path.touch(mode=0o600)
+            args = mock.Mock(password_file=str(path), wifi="Home")
+            path.write_bytes(b"correct horse\n")
+            self.assertEqual(radiotest.read_password(args), "correct horse")
+            for bad in (b"short", b"password1\nsecondline", "senha\u00e7secreta".encode(), b"senha\xe7secreta"):
+                path.write_bytes(bad)
+                with self.assertRaises(radiotest.ToolError) as caught:
+                    radiotest.read_password(args)
+                self.assertNotIn("se", str(caught.exception).replace("console does", ""))
+
+    def test_an_address_is_taken_only_when_all_of_it_is_there(self):
+        reads = [b"Try: ping 192.168.1", b".5", b"7\r\n"]
+        console = radiotest.Console(mock.Mock(fd=0))
+        with (
+            mock.patch.object(radiotest.select, "select", return_value=([0], [], [])),
+            mock.patch.object(radiotest.os, "read", side_effect=lambda *_: reads.pop(0)),
+        ):
+            self.assertEqual(console.wait(radiotest.ADDRESS_LINE, 5.0)[1], "192.168.1.57")
 
     def test_a_check_that_fails_does_not_stop_the_rest_and_no_bluetooth_is_a_skip(self):
         def fails(board, ble):

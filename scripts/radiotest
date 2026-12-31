@@ -46,6 +46,9 @@ from ui import ToolError, log  # noqa: E402
 WINDOWS_BLE = SCRIPTS / "internal" / "WindowsBle.cs"
 IMAGES = {"peripheral": "BleTempSensor", "central": "BleExplorer", "wifi": "WifiBleStation"}
 PINGS = 50
+PINGS_WANTED = 45  # a few get lost with a weak signal
+INTERNET_FAILED = r"^(?:Cannot .*|[a-z.]+\.[a-z]+: .*|.* failed: .*)\n"
+ADDRESS_LINE = r"^Try: ping (\d+\.\d+\.\d+\.\d+)\n"  # with its end: the UART gives it in pieces
 ADDRESS = r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}"
 
 
@@ -113,8 +116,9 @@ class Board:
         expect(result.returncode == 0, "flashing failed:\n" + (result.stdout + result.stderr)[-800:])
 
     def start(self, port: PosixSerial, ready: str) -> Console:
-        console = Console(port)
         swd.reset_board(self.args, quiet=True)
+        port.flush_input()  # what the program printed before; the bootloader waits longer than this takes
+        console = Console(port)
         console.ask("", ready, 20.0, "the demo did not start")
         return console
 
@@ -134,7 +138,7 @@ class WindowsBle:
         cmd = wsl_usb.find_exe("cmd.exe", "/mnt/c/Windows/System32/cmd.exe")
         if not cmd or not shutil.which("wslpath"):
             raise Skipped("needs WSL2, for the Bluetooth of Windows")
-        shown = subprocess.run([cmd, "/c", "echo %SystemRoot%& echo %TEMP%"], cwd=Path(cmd).parent, capture_output=True,
+        shown = subprocess.run([cmd, "/c", "chcp 65001>nul& echo %SystemRoot%& echo %TEMP%"], cwd=Path(cmd).parent, capture_output=True,
                                text=True, errors="replace", check=False, timeout=30).stdout.split("\n")
         root, temp = (line.strip() for line in shown[:2])
         framework = root + r"\Microsoft.NET\Framework64\v4.0.30319"
@@ -142,6 +146,13 @@ class WindowsBle:
         if not os.path.isfile(compiler):
             raise Skipped("Windows has no C# compiler (.NET Framework 4)")
         self.folder = Path(tempfile.mkdtemp(prefix="consulate-radiotest-", dir=self.linux_path(temp)))
+        try:
+            self.prepare(root, framework, compiler)
+        except BaseException:
+            self.close()
+            raise
+
+    def prepare(self, root: str, framework: str, compiler: str) -> None:
         shutil.copy(WINDOWS_BLE, self.folder)
         references = [root + rf"\System32\WinMetadata\Windows.{part}.winmd" for part in ("Devices", "Foundation", "Storage")]
         references += [framework + "\\" + name for name in
@@ -150,8 +161,12 @@ class WindowsBle:
                                  WINDOWS_BLE.name], cwd=self.folder, capture_output=True, text=True, errors="replace",
                                 check=False, timeout=120)
         if result.returncode != 0:
-            self.close()
             raise ToolError("WindowsBle.cs did not compile:\n" + result.stdout[-1500:])
+        with self.run("probe") as probe:
+            probe.process.wait(60)
+        state = probe.facts.get("bluetooth", probe.facts.get("error", "unknown"))
+        if state != "on":
+            raise Skipped(f"this PC's Bluetooth: {state}")
 
     @staticmethod
     def linux_path(path: str) -> str:
@@ -170,7 +185,8 @@ class PcSide:
     def __init__(self, command: list[str], folder) -> None:
         self.lines: list[str] = []
         self.process = subprocess.Popen(command, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.STDOUT, text=True, errors="replace")
+                                        stderr=subprocess.STDOUT, text=True, errors="replace",
+                                        start_new_session=True)  # Ctrl-C is for us: it has to undo its pairing
         self.reader = threading.Thread(target=self.read, daemon=True)
         self.reader.start()
 
@@ -182,6 +198,13 @@ class PcSide:
     def facts(self) -> dict[str, str]:
         return parse_facts(list(self.lines))
 
+    def wait_for(self, key: str, seconds: float, meanwhile=lambda: time.sleep(0.05)) -> str:
+        """What it says about `key`, or nothing if it says nothing in time: its output takes a moment to get here."""
+        deadline = time.monotonic() + seconds
+        while key not in self.facts and self.process.poll() is None and time.monotonic() < deadline:
+            meanwhile()
+        return self.facts.get(key, "")
+
     def tell(self, line: str) -> None:
         self.process.stdin.write(line + "\n")
         self.process.stdin.flush()
@@ -190,7 +213,7 @@ class PcSide:
         return self
 
     def __exit__(self, *_: object) -> None:
-        # The end of its input stops the server, which then undoes the pairing. The client ends by itself.
+        # The end of its input stops it, and it undoes its pairing.
         try:
             self.process.stdin.close()
         except OSError:
@@ -253,8 +276,8 @@ def check_peripheral(board: Board, ble: WindowsBle) -> str:
 
 
 def strongest_with_service(listing: str) -> str | None:
-    """The number of the device with service fff0 in BleExplorer's list; the nearest, as other makers use fff0 too."""
-    found = re.findall(rf"^\s+(\d+)\s+{ADDRESS}\s+(-?\d+)\s[^\n]*\[fff0\]", listing, re.M)
+    """The number of the device with service c0d0 in BleExplorer's list; the nearest, if there are more."""
+    found = re.findall(rf"^\s+(\d+)\s+{ADDRESS}\s+(-?\d+)\s[^\n]*\[c0d0\]", listing, re.M)
     return max(found, key=lambda device: int(device[1]))[0] if found else None
 
 
@@ -275,8 +298,8 @@ def explore(console: Console, tries: int = 2) -> dict[str, str]:
     for attempt in range(tries):
         start = len(console.text)
         try:
-            console.ask(f"c {find_pc(console)}\r", r"^\s+\d+\s+fff0\s+fff3\s.*$", 20.0, "this PC's services were not listed")
-            return {uuid: number for number, uuid in re.findall(r"^\s+(\d+)\s+fff0\s+(fff\d)", console.text[start:], re.M)}
+            console.ask(f"c {find_pc(console)}\r", r"^\s+\d+\s+c0d0\s+c0d3\s.*$", 20.0, "this PC's services were not listed")
+            return {uuid: number for number, uuid in re.findall(r"^\s+(\d+)\s+c0d0\s+(c0d\d)", console.text[start:], re.M)}
         except Failed:
             if attempt + 1 == tries:
                 raise
@@ -289,35 +312,34 @@ def explore(console: Console, tries: int = 2) -> dict[str, str]:
 def check_central(board: Board, ble: WindowsBle) -> str:
     board.flash(IMAGES["central"])
     answered = r"^(Done|Refused.*|Not possible.*)$"
+    # Every request ends with it, so each step waits for its own. Notifications may come in between.
+    done = r"(?:.*\n)*?Done\n"
     with PosixSerial(board.port, 115200) as port, ble.run("server") as pc:
         console = board.start(port, r"^Commands:")
-        deadline = time.monotonic() + 15
-        while "advertising" not in pc.facts:
-            expect("error" not in pc.facts, pc.facts.get("error", ""))
-            expect(time.monotonic() < deadline and pc.process.poll() is None, "this PC does not advertise")
-            time.sleep(0.1)
+        expect(pc.wait_for("advertising", 15.0) == "yes", f"this PC does not advertise: {pc.facts.get('error', 'no reason given')}")
         number = explore(console)
-        console.ask(f"r {number['fff1']}\r", rf"^{number['fff1']}: 12 34$", 8.0, "reading failed")
-        console.ask(f"w {number['fff2']} 0102ab\r", r"^Done$", 8.0, "writing failed")
-        expect(pc.facts.get("written") == "01-02-AB", f"this PC got {pc.facts.get('written', 'nothing')}, not 01-02-AB")
-        console.ask(f"n {number['fff1']}\r", rf"^{number['fff1']}: [0-9a-f]{{2}}$", 8.0, "no notification came")
-        refused = console.ask(f"r {number['fff3']}\r", answered, 8.0, "no answer about the protected value")
+        console.ask(f"r {number['c0d1']}\r", rf"^{number['c0d1']}: 12 34\n{done}", 8.0, "reading failed")
+        console.ask(f"w {number['c0d2']} 0102ab\r", r"^Done$", 8.0, "writing failed")
+        written = pc.wait_for("written", 3.0)
+        expect(written == "01-02-AB", f"this PC got {written or 'nothing'}, not 01-02-AB")
+        console.ask(f"n {number['c0d1']}\r", done, 8.0, "subscribing failed")
+        console.ask("", rf"^{number['c0d1']}: [0-9a-f]{{2}}\n", 8.0, "no notification came")
+        refused = console.ask(f"r {number['c0d3']}\r", answered, 8.0, "no answer about the protected value")
         expect(refused[1].startswith("Refused"), "the protected value was read without pairing")
 
         console.ask("pair\r", r"^Type the passkey", 15.0, "the board did not ask for the passkey")
-        deadline = time.monotonic() + 15
-        while "passkey" not in pc.facts:
-            expect(time.monotonic() < deadline, "this PC gave no passkey")
-            console.pump()
-        console.ask(pc.facts["passkey"] + "\r", r"^Encrypted$", 25.0, "pairing failed")
-        console.ask(f"r {number['fff3']}\r", rf"^{number['fff3']}: 33$", 8.0, "the protected value cannot be read after pairing")
+        passkey = pc.wait_for("passkey", 15.0, console.pump)
+        expect(passkey != "", "this PC gave no passkey")
+        console.ask(passkey + "\r", r"^Encrypted$", 25.0, "pairing failed")
+        console.ask(f"r {number['c0d3']}\r", rf"^{number['c0d3']}: 33\n{done}", 8.0, "the protected value cannot be read after pairing")
         console.ask("d\r", r"^Disconnected$", 8.0, "the board did not disconnect")
     return "read, wrote, notified, refused before pairing, paired from the board"
 
 
 def network_number(listing: str, name: str) -> str | None:
-    """The number of the network called `name` in WifiStation's list."""
-    found = re.search(rf"^\s+(\d+)  {re.escape(name.ljust(32))}  ", listing, re.M)
+    """The number of the network called `name` in WifiStation's list, which has a dot for every byte that is not ASCII."""
+    shown = "".join(chr(byte) if 0x20 <= byte < 0x7F else "." for byte in name.encode())
+    found = re.search(rf"^\s+(\d+)  {re.escape(shown.ljust(32))}  ", listing, re.M)
     return found[1] if found else None
 
 
@@ -363,12 +385,13 @@ def check_wifi(board: Board, ble: WindowsBle | None) -> str:
         number = network_number(console.text[start:], name)
         expect(number is not None, f"the board does not see {name!r}")
         console.ask(number + "\r", r"^Password", 5.0, "it does not ask for the password: is it a WPA2 network?")
-        address = console.ask(password + "\r", r"^Try: ping ([\d.]+)$", 60.0, "no address from the network")[1]
+        address = console.ask(password + "\r", ADDRESS_LINE, 60.0, "no address from the network")[1]
         console.wait(r"(?!)", 0.5)
 
         ping = subprocess.run(["ping", "-c", str(PINGS), "-i", "0.2", "-W", "2", address], capture_output=True, text=True, check=False)
         answers, average = ping_result(ping.stdout)
         expect(answers > 0, f"it joined, but answers no ping at {address}: is this PC on {name!r}?")
+        expect(answers >= PINGS_WANTED, f"it answered only {answers} of {PINGS} pings")
         page = Page(address)
         try:
             for wanted in ("off", "on", "off"):
@@ -376,10 +399,10 @@ def check_wifi(board: Board, ble: WindowsBle | None) -> str:
                 expect(got == wanted, f"the LED is {got} after its page switched it {wanted}")
         except (OSError, urllib.error.URLError) as exc:
             raise Failed(f"the board's page: {exc}") from None
-        when = console.ask("t", r"^It is .* UTC$|failed", 25.0, "no time from the internet")
-        expect("UTC" in when[0], f"the time: {when[0]}")
-        got = console.ask("g", r"^=== \d+ bytes in \d+ ms|failed", 30.0, "no page from the internet")
-        expect("bytes" in got[0], f"the page: {got[0]}")
+        when = console.ask("t", rf"^It is .* UTC$|{INTERNET_FAILED}", 25.0, "no time from the internet")
+        expect("UTC" in when[0], f"the time: {when[0].strip()}")
+        got = console.ask("g", rf"^=== \d+ bytes in \d+ ms|{INTERNET_FAILED}", 30.0, "no page from the internet")
+        expect(re.match(r"=== [1-9]", got[0]) is not None, f"the page: {got[0].strip()}")
         detail = f"{answers} of {PINGS} pings, {average} ms on average, internet and LED page"
 
         if ble is not None:
@@ -426,6 +449,8 @@ def read_password(args: argparse.Namespace) -> str:
         path = Path(args.password_file).expanduser()
         try:
             password = path.read_text(encoding="utf-8").rstrip("\r\n")
+        except UnicodeDecodeError:  # its message would show a part
+            raise ToolError("the password file is not plain text") from None
         except OSError as exc:
             raise ToolError(f"cannot read the password: {exc}") from None
         if path.stat().st_mode & 0o077:
@@ -436,6 +461,8 @@ def read_password(args: argparse.Namespace) -> str:
         raise ToolError("there is no terminal to ask for the password", "give --password-file")
     if not 8 <= len(password) <= 63:
         raise ToolError("a WPA2 password has 8 to 63 characters")
+    if not all(" " <= char <= "~" for char in password):
+        raise ToolError("the password has characters that the board's console does not take: ASCII only, on one line")
     return password
 
 
