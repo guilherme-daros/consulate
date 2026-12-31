@@ -21,12 +21,13 @@ using Windows.Storage.Streams;
 public static class Program {
   const string kBoardName = "consulate";
 
-  static volatile bool g_cancelled;  // the input has ended: nobody waits for the result any more
+  static volatile bool g_cancelled;    // the input has ended: nobody waits for the result any more
+  static volatile bool g_cleaning_up;  // and yet this has to finish
 
   static T Wait<T>(IAsyncOperation<T> operation) {
     var end = DateTime.Now.AddSeconds(40);
     while (operation.Status == AsyncStatus.Started) {
-      if (g_cancelled) throw new Exception("stopped");
+      if (g_cancelled && !g_cleaning_up) throw new Exception("stopped");
       if (DateTime.Now > end) throw new Exception("Windows did not finish in 40 s");
       Thread.Sleep(10);
     }
@@ -116,7 +117,7 @@ public static class Program {
       Thread.Sleep(5000);  // for Windows to let go of the connection
       UseBoard(address, "again", false);
     } finally {
-      g_cancelled = false;
+      g_cleaning_up = true;
       Unpair(address);
     }
     return 0;

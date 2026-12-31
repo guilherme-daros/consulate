@@ -138,8 +138,9 @@ class WindowsBle:
         cmd = wsl_usb.find_exe("cmd.exe", "/mnt/c/Windows/System32/cmd.exe")
         if not cmd or not shutil.which("wslpath"):
             raise Skipped("needs WSL2, for the Bluetooth of Windows")
-        shown = subprocess.run([cmd, "/c", "chcp 65001>nul& echo %SystemRoot%& echo %TEMP%"], cwd=Path(cmd).parent, capture_output=True,
-                               text=True, errors="replace", check=False, timeout=30).stdout.split("\n")
+        # /u: UTF-16, as a user name may have letters that the console's code page writes in its own way.
+        shown = subprocess.run([cmd, "/u", "/c", "echo %SystemRoot%& echo %TEMP%"], cwd=Path(cmd).parent, capture_output=True,
+                               check=False, timeout=30).stdout.decode("utf-16-le", errors="replace").split("\n")
         root, temp = (line.strip() for line in shown[:2])
         framework = root + r"\Microsoft.NET\Framework64\v4.0.30319"
         compiler = self.linux_path(framework + r"\csc.exe")
@@ -258,6 +259,9 @@ def use_from_pc(ble: WindowsBle, console: Console, passkey: str, meanwhile=lambd
                 pc.tell(shown[1])
                 told = True
             meanwhile()
+        in_time = pc.process.poll() is not None
+        last = pc.lines[-1] if pc.lines else "nothing"
+    expect(in_time, f"this PC did not finish in time; the last it said: {last}")
     problem = client_problem(pc.facts)
     expect(not problem, problem)
     return pc.facts
