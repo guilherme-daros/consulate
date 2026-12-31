@@ -238,7 +238,7 @@ struct CentralMachine {
         *not_pairing    + event<Pair>                        / ask_to_pair     = pairing,
          not_pairing    + event<PasskeyAsked>                                  = passkey_wanted,
          not_pairing    + event<JustWorksAsked>              / decline,
-         // A new encryption that times out ends twice: first as Reencrypted, then as this, which hangs up.
+         // Not expected: BTstack pairs only when asked. If it does end one, that is settled all the same.
          not_pairing    + event<PairingDone>                 / settle,
          pairing        + event<PasskeyAsked>                                  = passkey_wanted,
          pairing        + event<JustWorksAsked> [just_works] / confirm,
