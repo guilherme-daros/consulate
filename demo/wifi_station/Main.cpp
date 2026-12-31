@@ -30,6 +30,7 @@
 #include "../ble_temp_sensor/SensorServices.hpp"
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/hal/Uart.hpp"
+#include "rp2040/wifi/Bluetooth.hpp"
 #else
 #include "rp2040/usb/UsbSerial.hpp"
 #endif
@@ -91,8 +92,9 @@ void print_config(const net::Ipv4Config& config) {
 namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
-constexpr auto kInfo = info::entries<info::Description<"Joins a Wi-Fi network, serves a page for the LED">,
-                                     info::Pins<"CYW43 power|CYW43 data|CYW43 CS|CYW43 clock", wifi::Cyw43>>;
+constexpr auto kInfo =
+    info::entries<info::Description<"Joins a Wi-Fi network, serves a page for the LED">,
+                  info::Pins<"CYW43 power|CYW43 data|CYW43 CS|CYW43 clock", rp2040::board::pico_w::Radio>>;
 
 enum class Prompt : std::uint8_t {
   None,
@@ -157,8 +159,10 @@ int main() {
   if (radio) {
     radio = wifi::Cyw43::enable_station();
   }
+  // It fails only without a radio.
+  const auto start_network = [&] { static_cast<void>(net::Net::start(wifi::kCyw43Link, "consulate")); };
   if (radio) {
-    radio = net::Net::start("consulate");
+    start_network();
   }
   auto led = rp2040::board::pico_w::OnboardLed{};
   if (radio) {
@@ -189,7 +193,8 @@ int main() {
 #if CONSULATE_DEMO_BLE
   using Peripheral = rp2040::ble::Peripheral;
   auto sensor = demo::SensorServices{};
-  const auto bluetooth = radio && sensor.start();
+  const auto bluetooth_radio = radio ? wifi::Bluetooth::start() : radio;
+  const auto bluetooth = bluetooth_radio && sensor.start(wifi::kCyw43Controller);
   auto shown_bluetooth = Peripheral::State::Starting;
   auto shown_lit = false;
   auto shown_passkey = std::optional<std::uint32_t>{};
@@ -204,7 +209,7 @@ int main() {
 #if CONSULATE_DEMO_BLE
     if (!bluetooth) {
       io::println("Bluetooth did not start: {}",
-                  sensor.error() ? wifi::name(*sensor.error()) : "no room for the services");
+                  bluetooth_radio ? "no room for the services" : wifi::name(bluetooth_radio.error()));
     }
 #endif
     switch (station.state()) {
@@ -362,9 +367,7 @@ int main() {
       power_save = true;  // as after every start
     }
     if (radio) {
-      radio = net::Net::start("consulate");  // if it could not at first
-    }
-    if (radio) {
+      start_network();  // if it could not at first
       led.init();
     }
     print_status();

@@ -1,7 +1,7 @@
 #pragma once
 
-// The controller, the phone and the clock that the tests of rp2040::ble play to the real BTstack. It defines
-// wifi::Bluetooth and wifi::Cyw43, so one .cpp of a test program includes it.
+// The controller, the phone and the clock that the tests of rp2040::ble play to the real BTstack. One
+// .cpp of a test program includes it.
 
 #include <gtest/gtest.h>
 
@@ -17,15 +17,16 @@
 #include <utility>
 #include <vector>
 
+#include "rp2040/ble/Controller.hpp"
 #include "rp2040/ble/Peripheral.hpp"
-#include "rp2040/wifi/Bluetooth.hpp"
 
 namespace {
 
 using Bytes = std::vector<std::uint8_t>;
+using rp2040::ble::HciError;
+using rp2040::ble::HciPacket;
+using rp2040::ble::HciReceived;
 using rp2040::ble::Peripheral;
-using rp2040::wifi::Cyw43Error;
-using rp2040::wifi::HciPacket;
 using State = Peripheral::State;
 
 constexpr auto kHandle = std::uint16_t{0x0040u};
@@ -104,11 +105,9 @@ void request(const Bytes& pdu, std::uint16_t channel = 4u) {
 
 }  // namespace
 
-namespace rp2040::wifi {
+namespace {
 
-std::expected<void, Cyw43Error> Bluetooth::start() noexcept { return {}; }
-
-std::expected<void, Cyw43Error> Bluetooth::send(HciPacket type, std::span<const std::uint8_t> packet) noexcept {
+std::expected<void, HciError> controller_send(HciPacket type, std::span<const std::uint8_t> packet) noexcept {
   if (type == HciPacket::Command) {
     const auto opcode = static_cast<std::uint16_t>(packet[0] | (packet[1] << 8u));
     g_commands.emplace_back(opcode, Bytes{packet.begin() + 3, packet.end()});
@@ -127,20 +126,26 @@ std::expected<void, Cyw43Error> Bluetooth::send(HciPacket type, std::span<const 
   return {};
 }
 
-std::expected<Bluetooth::Received, Cyw43Error> Bluetooth::receive(std::span<std::uint8_t> buffer) noexcept {
+std::expected<HciReceived, HciError> controller_receive(std::span<std::uint8_t> buffer) noexcept {
   if (g_to_host.empty()) {
-    return Received{};
+    return HciReceived{};
   }
   const auto [type, packet] = g_to_host.front();
   g_to_host.pop_front();
   std::ranges::copy(packet, buffer.begin());
-  return Received{type, packet.size()};
+  return HciReceived{type, packet.size()};
 }
 
-void Cyw43::poll() noexcept {}
-std::array<std::uint8_t, 6> Cyw43::mac_address() noexcept { return {0x28, 0xcd, 0xc1, 0x01, 0x02, 0x03}; }
+constexpr auto kController = rp2040::ble::Controller{
+    .address = []() noexcept { return rp2040::ble::Address{0x28, 0xcd, 0xc1, 0x01, 0x02, 0x04}; },
+    .send = controller_send,
+    .receive = controller_receive,
+    .poll = []() noexcept {},
+    .max_send_length = 259u,
+    .set_address_command = 0xfc01u,
+};
 
-}  // namespace rp2040::wifi
+}  // namespace
 
 namespace {
 

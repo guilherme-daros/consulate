@@ -48,8 +48,9 @@ namespace {
 namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
-constexpr auto kInfo = info::entries<info::Description<"Advertises the temperature over Bluetooth LE">,
-                                     info::Pins<"CYW43 power|CYW43 data|CYW43 CS|CYW43 clock", wifi::Cyw43>>;
+constexpr auto kInfo =
+    info::entries<info::Description<"Advertises the temperature over Bluetooth LE">,
+                  info::Pins<"CYW43 power|CYW43 data|CYW43 CS|CYW43 clock", rp2040::board::pico_w::Radio>>;
 
 constexpr auto kName = std::string_view{"consulate"};
 constexpr auto kRetryUs = std::uint64_t{5'000'000u};  // after the advertising failed
@@ -86,14 +87,11 @@ int main() {
   adc.enable().set_temp_sensor_enabled(true);
   const auto temperature = [&] { return adc.raw_to_temp_c_x10(adc.read_input(rp2040::hal::AdcInput::TempSensor)); };
 
-  // The chip's Wi-Fi address plus one, as the pico-sdk has it.
-  auto address = wifi::Cyw43::mac_address();
-  ++address[5];
-
-  auto advertiser = ble::Advertiser{};
+  const auto address = wifi::Bluetooth::address();
+  auto advertiser = ble::Advertiser{wifi::kCyw43Controller};
   auto count = std::uint8_t{0u};
   if (radio) {
-    advertiser.start(address, advertisement(temperature(), count).bytes());
+    advertiser.start(advertisement(temperature(), count).bytes());
   }
   auto shown = advertiser.state();
   auto retry_at = std::uint64_t{0u};
@@ -101,7 +99,6 @@ int main() {
 
   using State = decltype(advertiser)::State;
   while (true) {
-    wifi::Cyw43::poll();
     advertiser.update(timer.now_us());
 
     if (advertiser.state() != shown) {
@@ -115,7 +112,7 @@ int main() {
       }
     }
     if (shown == State::Failed && timer.now_us() >= retry_at) {
-      advertiser.start(address, advertisement(temperature(), count).bytes());
+      advertiser.start(advertisement(temperature(), count).bytes());
       shown = advertiser.state();  // so that failing again is seen, and waits again
     }
 

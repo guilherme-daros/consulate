@@ -1,13 +1,11 @@
 // BTstack's port: the clock (from poll()), a run loop that only runs inside poll(), and the HCI transport over
-// rp2040::wifi::Bluetooth; and the setting up that both roles need.
+// a ble::Controller; and the setting up that both roles need.
 
 #include "Stack.hpp"
 
 #include <algorithm>
 #include <array>
 #include <span>
-
-#include "rp2040/wifi/Bluetooth.hpp"
 
 extern "C" {
 #include "ble/le_device_db.h"
@@ -23,11 +21,9 @@ extern "C" {
 namespace rp2040::ble::stack {
 namespace {
 
-static_assert(HCI_ACL_BUFFER_SIZE <= wifi::Bluetooth::kMaxSendLength, "BTstack must not send more than send() takes");
-
 constexpr auto kStartTimeoutMs = std::uint32_t{5000u};
 
-bool g_initialised = false;
+const Controller* g_controller = nullptr;  // nothing before init()
 bool g_started = false;
 bool g_powered = false;
 bool g_working = false;
@@ -72,9 +68,9 @@ void receive(btstack_data_source_t*, btstack_data_source_callback_type_t) {
   const auto room = std::span{g_incoming}.subspan(kPreBuffer);
   // Not without end, if the controller keeps talking.
   for (auto count = 0; count < 8 && g_packet_handler != nullptr && !g_failed; ++count) {
-    const auto received = wifi::Bluetooth::receive(room);
+    const auto received = g_controller->receive(room);
     if (!received) {
-      if (received.error() != wifi::Cyw43Error::InvalidArg) {  // a packet too long is dropped, and no more
+      if (received.error() != HciError::TooLong) {  // a packet too long is dropped, and no more
         g_failed = true;
       }
       return;
@@ -107,11 +103,11 @@ int transport_send(std::uint8_t type, std::uint8_t* packet, int size) {
   }
   const auto bytes = std::span<const std::uint8_t>{packet, static_cast<std::size_t>(size)};
   for (auto attempt = 0; attempt < 1000; ++attempt) {
-    const auto sent = wifi::Bluetooth::send(static_cast<wifi::HciPacket>(type), bytes);
+    const auto sent = g_controller->send(static_cast<HciPacket>(type), bytes);
     if (sent) {
       return 0;
     }
-    if (sent.error() != wifi::Cyw43Error::Busy) {
+    if (sent.error() != HciError::Busy) {
       break;
     }
   }
@@ -120,7 +116,7 @@ int transport_send(std::uint8_t type, std::uint8_t* packet, int size) {
 }
 
 const hci_transport_t kTransport = {
-    .name = "CYW43",
+    .name = "HCI",
     .init = transport_init,
     .open = transport_open,
     .close = transport_close,
@@ -132,15 +128,14 @@ const hci_transport_t kTransport = {
     .set_sco_config = nullptr,
 };
 
-// The vendor command that gives the chip its address.
+// The chip maker's command that gives the chip its address.
 void set_address_command(bd_addr_t address, std::uint8_t* command) {
-  command[0] = 0x01u;
-  command[1] = 0xfcu;
+  little_endian_store_16(command, 0, g_controller->set_address_command);
   command[2] = 6u;
   reverse_bd_addr(address, command + 3);
 }
 const btstack_chipset_t kChipset = {
-    .name = "CYW43",
+    .name = "address",
     .init = nullptr,
     .next_command = nullptr,
     .set_baudrate_command = nullptr,
@@ -205,23 +200,21 @@ void on_event(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint1
 
 }  // namespace
 
-std::expected<void, wifi::Cyw43Error> init() noexcept {
-  if (g_initialised) {
-    return std::unexpected(wifi::Cyw43Error::InvalidArg);
+bool init(const Controller& controller) noexcept {
+  // BTstack must not send more than the controller takes.
+  if (g_controller != nullptr || controller.max_send_length < HCI_ACL_BUFFER_SIZE) {
+    return false;
   }
-  if (const auto started = wifi::Bluetooth::start(); !started) {
-    return started;
-  }
-  g_initialised = true;
+  g_controller = &controller;
 
   btstack_memory_init();
   btstack_run_loop_init(&kRunLoop);
   hci_init(&kTransport, nullptr);
-  // The chip's Wi-Fi address plus one, as the pico-sdk has it.
-  auto address = wifi::Cyw43::mac_address();
-  ++address[5];
-  hci_set_chipset(&kChipset);
-  hci_set_bd_addr(address.data());
+  if (g_controller->set_address_command != 0u) {
+    auto address = g_controller->address();
+    hci_set_chipset(&kChipset);
+    hci_set_bd_addr(address.data());
+  }
   l2cap_init();
   sm_init();
   // No pairing until set_pairing(): a request is refused at once.
@@ -233,7 +226,7 @@ std::expected<void, wifi::Cyw43Error> init() noexcept {
   hci_set_hardware_error_callback(on_hardware_error);
   g_events.callback = on_event;
   hci_add_event_handler(&g_events);
-  return {};
+  return true;
 }
 
 void start() noexcept { g_started = true; }
@@ -249,7 +242,7 @@ void poll(std::uint32_t now_ms) noexcept {
     g_powered_at_ms = now_ms;
     static_cast<void>(hci_power_control(HCI_POWER_ON));
   }
-  wifi::Cyw43::poll();
+  g_controller->poll();
   btstack_run_loop_base_poll_data_sources();
   btstack_run_loop_base_execute_callbacks();
   btstack_run_loop_base_process_timers(now_ms);
@@ -258,7 +251,7 @@ void poll(std::uint32_t now_ms) noexcept {
   }
 }
 
-bool initialised() noexcept { return g_initialised; }
+bool initialised() noexcept { return g_controller != nullptr; }
 bool started() noexcept { return g_started; }
 bool working() noexcept { return g_working; }
 bool failed() noexcept { return g_failed; }

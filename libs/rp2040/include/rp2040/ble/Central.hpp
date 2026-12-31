@@ -4,18 +4,17 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <expected>
 #include <optional>
 #include <span>
 #include <string_view>
 
+#include "rp2040/ble/Controller.hpp"
 #include "rp2040/ble/Pairing.hpp"
-#include "rp2040/wifi/Cyw43.hpp"
 
-// The other side of Peripheral: the Pico W connects to a Bluetooth LE device and uses its GATT services. Link
+// The other side of Peripheral: it connects to a Bluetooth LE device and uses its GATT services. Link
 // rp2040_ble to use it. A program is a Central or a Peripheral, not both.
 //
-//   Central::init("my-pico");
+//   Central::init(controller, "my-pico");  // wifi::kCyw43Controller, after Bluetooth::start()
 //   Central::on_value(show);
 //   Central::start();
 //   while (true) {
@@ -79,8 +78,8 @@ struct Central {
   // A value that was read or notified, of characteristics()[characteristic]. Called from poll().
   using ValueHandler = void (*)(std::size_t characteristic, std::span<const std::uint8_t> value) noexcept;
 
-  // Starts the chip's Bluetooth side; `name` is the Device Name that the other side may ask for. Once.
-  [[nodiscard]] static std::expected<void, wifi::Cyw43Error> init(std::string_view name) noexcept;
+  // As Peripheral's; `name` is the Device Name that the other side may ask for.
+  [[nodiscard]] static bool init(const Controller& controller, std::string_view name) noexcept;
   static void on_value(ValueHandler handler) noexcept;
   // Before start(). Without it pairing is refused. With Passkey, pair with enter_passkey().
   [[nodiscard]] static bool allow_pairing(Pairing pairing) noexcept;

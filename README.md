@@ -75,8 +75,8 @@ consulate/
 │       │   ├── ble/           # Advertiser.hpp: a Bluetooth LE beacon; Peripheral.hpp and Central.hpp: connections and GATT
 │       │   └── board/         # Pico.hpp, PicoW.hpp, Board.hpp (the one the build is for)
 │       ├── boot/, runtime/    # boot2_w25q080.S, rp2040.ld, rp2040_app.ld, Startup.cpp, ProgramInfo.cpp, Freestanding.cpp
-│       ├── net/               # Upstream lwIP on the wireless chip
-│       ├── ble/               # Upstream BTstack on it
+│       ├── net/               # Upstream lwIP, on a net::Link
+│       ├── ble/               # Upstream BTstack, on a ble::Controller
 │       ├── wifi/              # Upstream cyw43-driver on hal::Gspi
 │       └── usb/               # Upstream TinyUSB C++23 DCD & HCD, CDC/HID/MSC/MIDI/Host wrappers & descriptors
 └── tests/                     # GoogleTest unit suites + CTest compile-fail checks

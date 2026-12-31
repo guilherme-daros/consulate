@@ -182,12 +182,12 @@ void on_event(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint1
 
 }  // namespace
 
-std::expected<void, wifi::Cyw43Error> Peripheral::init(std::string_view name) noexcept {
+bool Peripheral::init(const Controller& controller, std::string_view name) noexcept {
   if (stack::initialised() || name.empty() || name.size() > kMaxNameLength) {
-    return std::unexpected(wifi::Cyw43Error::InvalidArg);
+    return false;
   }
-  if (const auto set_up = stack::init(); !set_up) {
-    return set_up;
+  if (!stack::init(controller)) {
+    return false;
   }
   g_initialised = true;
 
@@ -202,7 +202,7 @@ std::expected<void, wifi::Cyw43Error> Peripheral::init(std::string_view name) no
   static_cast<void>(att_db_util_add_characteristic_uuid16(ORG_BLUETOOTH_CHARACTERISTIC_GAP_APPEARANCE,
                                                           ATT_PROPERTY_READ, ATT_SECURITY_NONE, ATT_SECURITY_NONE,
                                                           appearance.data(), appearance.size()));
-  return {};
+  return true;
 }
 
 bool Peripheral::allow_pairing(Pairing pairing) noexcept {

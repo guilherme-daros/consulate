@@ -307,12 +307,12 @@ bool Central::Device::offers(std::uint16_t service) const noexcept {
   return std::ranges::find(listed, service) != listed.end();
 }
 
-std::expected<void, wifi::Cyw43Error> Central::init(std::string_view name) noexcept {
+bool Central::init(const Controller& controller, std::string_view name) noexcept {
   if (stack::initialised() || name.empty() || name.size() > kMaxNameLength) {
-    return std::unexpected(wifi::Cyw43Error::InvalidArg);
+    return false;
   }
-  if (const auto set_up = stack::init(); !set_up) {
-    return set_up;
+  if (!stack::init(controller)) {
+    return false;
   }
   g_initialised = true;
   gatt_client_init();
@@ -325,7 +325,7 @@ std::expected<void, wifi::Cyw43Error> Central::init(std::string_view name) noexc
   static_cast<void>(att_db_util_add_characteristic_uuid16(ORG_BLUETOOTH_CHARACTERISTIC_GAP_DEVICE_NAME,
                                                           ATT_PROPERTY_READ, ATT_SECURITY_NONE, ATT_SECURITY_NONE,
                                                           device_name.data(), static_cast<std::uint16_t>(name.size())));
-  return {};
+  return true;
 }
 
 void Central::on_value(ValueHandler handler) noexcept { g_on_value = handler; }

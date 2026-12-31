@@ -52,7 +52,8 @@ RP2350 does, so on that chip a lot of our bootloader becomes optional:
   and `flash` must learn them. USB IDs for BOOTSEL differ too (`attach-serial` filters on them).
 - **Linker scripts.** Image definition block near the start of the image, no `.boot2`, a different RAM size, possibly a stack and the
   fault slot at different addresses.
-- **Wi-Fi.** The Pico 2 W uses the same CYW43439, so the planned `libs/rp2040/wifi` work should be written so it ports unchanged.
+- **Wi-Fi.** The Pico 2 W uses the same CYW43439, and `net/`, `ble/` and `wifi/Station.hpp` name no chip; `Cyw43Port.cpp` takes
+  its pins, PIO block and DMA channels from `board/PicoW.hpp`.
 - **Verification.** The SRAM-retention test we ran on the RP2040 (fault record survives a watchdog reset) must be repeated: the RP2350
   boot ROM and its power domains behave differently.
 

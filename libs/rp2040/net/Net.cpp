@@ -1,4 +1,4 @@
-// rp2040::net::Net: an lwIP network interface on wifi::Cyw43.
+// rp2040::net::Net: an lwIP network interface on a net::Link.
 
 #include "rp2040/net/Net.hpp"
 
@@ -21,17 +21,16 @@
 namespace {
 
 using rp2040::net::Ipv4Address;
-using rp2040::wifi::Cyw43;
 
 constexpr auto kMtu = std::uint16_t{1500u};
 constexpr auto kMaxFrame = std::size_t{kMtu + SIZEOF_ETH_HDR};
 
-bool g_started = false;
+const rp2040::net::Link* g_link = nullptr;  // nothing before start()
 netif g_netif{};
 dhcp g_dhcp{};
 rp2040::net::NetCounters g_counters{};
 
-// Frames wait here for poll(). The chip may hand one over while lwIP is sending, and lwIP must not be entered twice.
+// Frames wait here for poll(). The link may hand one over while lwIP is sending, and lwIP must not be entered twice.
 consulate::sync::RingBuffer<pbuf*, 16> g_received;
 static_assert(decltype(g_received)::kCapacity >= PBUF_POOL_SIZE);
 
@@ -61,7 +60,7 @@ err_t send(netif*, pbuf* packet) noexcept {
     pbuf_copy_partial(packet, whole.data(), packet->tot_len, 0u);
     frame = std::span{whole}.first(packet->tot_len);
   }
-  if (!Cyw43::send_frame(frame)) {
+  if (!g_link->send(frame)) {
     ++g_counters.dropped;
     return ERR_IF;
   }
@@ -76,7 +75,7 @@ err_t set_up_netif(netif* interface) noexcept {
   interface->linkoutput = send;
   interface->mtu = kMtu;
   interface->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET;
-  const auto mac = Cyw43::mac_address();
+  const auto mac = g_link->address();
   static_assert(mac.size() == NETIF_MAX_HWADDR_LEN);
   std::ranges::copy(mac, interface->hwaddr);
   interface->hwaddr_len = static_cast<std::uint8_t>(mac.size());
@@ -108,13 +107,14 @@ void on_lookup(const char*, const ip_addr_t* address, void* lookup) noexcept {
 
 namespace rp2040::net {
 
-std::expected<void, wifi::Cyw43Error> Net::start(const char* hostname) noexcept {
-  if (g_started) {
+std::expected<void, NetError> Net::start(const Link& link, const char* hostname) noexcept {
+  if (g_link != nullptr) {
     return {};
   }
-  if (!Cyw43::started()) {
-    return std::unexpected(wifi::Cyw43Error::NotStarted);
+  if (link.address() == std::array<std::uint8_t, 6>{}) {
+    return std::unexpected(NetError::NoInterface);
   }
+  g_link = &link;
   lwip_init();
   netif_add_noaddr(&g_netif, nullptr, set_up_netif, ethernet_input);
   netif_set_hostname(&g_netif, hostname);
@@ -122,19 +122,18 @@ std::expected<void, wifi::Cyw43Error> Net::start(const char* hostname) noexcept 
   netif_set_up(&g_netif);
   dhcp_set_struct(&g_netif, &g_dhcp);
   dhcp_start(&g_netif);  // asks for an address whenever the link comes up
-  Cyw43::set_receiver(on_frame);
-  g_started = true;
+  g_link->set_receiver(on_frame);
   return {};
 }
 
 void Net::poll() noexcept {
-  Cyw43::poll();
-  if (!g_started) {
+  if (g_link == nullptr) {
     return;
   }
-  const auto joined = Cyw43::join_status() == wifi::JoinStatus::Joined;
-  if (joined != (netif_is_link_up(&g_netif) != 0)) {
-    if (joined) {
+  g_link->poll();
+  const auto up = g_link->up();
+  if (up != (netif_is_link_up(&g_netif) != 0)) {
+    if (up) {
       netif_set_link_up(&g_netif);
     } else {
       netif_set_link_down(&g_netif);
@@ -143,7 +142,7 @@ void Net::poll() noexcept {
   // At most what is waiting now, so that a busy network cannot hold up the main loop.
   for (auto waiting = g_received.size(); waiting > 0u; --waiting) {
     auto* const buffer = *g_received.try_pop();
-    if (!joined || g_netif.input(buffer, &g_netif) != ERR_OK) {
+    if (!up || g_netif.input(buffer, &g_netif) != ERR_OK) {
       pbuf_free(buffer);
     }
   }
@@ -151,7 +150,7 @@ void Net::poll() noexcept {
 }
 
 std::optional<Ipv4Config> Net::config() noexcept {
-  if (!g_started || !netif_is_link_up(&g_netif) || dhcp_supplied_address(&g_netif) == 0u) {
+  if (g_link == nullptr || !netif_is_link_up(&g_netif) || dhcp_supplied_address(&g_netif) == 0u) {
     return std::nullopt;
   }
   return Ipv4Config{

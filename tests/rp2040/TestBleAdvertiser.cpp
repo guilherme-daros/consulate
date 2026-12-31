@@ -13,8 +13,9 @@ namespace {
 
 using rp2040::ble::AdvertiserError;
 using rp2040::ble::AdvertisingData;
-using rp2040::wifi::Cyw43Error;
-using rp2040::wifi::HciPacket;
+using rp2040::ble::HciError;
+using rp2040::ble::HciPacket;
+using rp2040::ble::HciReceived;
 using Bytes = std::vector<std::uint8_t>;
 
 struct FakeHci {
@@ -23,33 +24,43 @@ struct FakeHci {
   static inline bool broken = false;
   static inline int busy = 0;  // sends to refuse
 
-  static std::expected<void, Cyw43Error> send(HciPacket type, std::span<const std::uint8_t> packet) noexcept {
+  static std::expected<void, HciError> send(HciPacket type, std::span<const std::uint8_t> packet) noexcept {
     EXPECT_EQ(type, HciPacket::Command);
     if (broken) {
-      return std::unexpected(Cyw43Error::Timeout);
+      return std::unexpected(HciError::Failed);
     }
     if (busy > 0) {
       --busy;
-      return std::unexpected(Cyw43Error::Busy);
+      return std::unexpected(HciError::Busy);
     }
     sent.emplace_back(packet.begin(), packet.end());
     return {};
   }
-  static std::expected<rp2040::wifi::Bluetooth::Received, Cyw43Error> receive(std::span<std::uint8_t> buffer) noexcept {
+  static std::expected<HciReceived, HciError> receive(std::span<std::uint8_t> buffer) noexcept {
     if (events.empty()) {
-      return rp2040::wifi::Bluetooth::Received{};
+      return HciReceived{};
     }
     const auto event = events.front();
     events.pop_front();
     std::ranges::copy(event, buffer.begin());
-    return rp2040::wifi::Bluetooth::Received{HciPacket::Event, event.size()};
+    return HciReceived{HciPacket::Event, event.size()};
   }
 };
 
-using Advertiser = rp2040::ble::Advertiser<FakeHci>;
+using Advertiser = rp2040::ble::Advertiser;
 using State = Advertiser::State;
 
 constexpr auto kAddress = rp2040::ble::Address{0x28u, 0xcdu, 0xc1u, 0x01u, 0x02u, 0x03u};
+constexpr auto kSetAddress = std::uint16_t{0xfc01u};
+
+constexpr auto kController = rp2040::ble::Controller{
+    .address = []() noexcept { return kAddress; },
+    .send = FakeHci::send,
+    .receive = FakeHci::receive,
+    .poll = []() noexcept {},
+    .max_send_length = 259u,
+    .set_address_command = kSetAddress,
+};
 
 std::uint16_t opcode(const Bytes& command) { return static_cast<std::uint16_t>(command[0] | (command[1] << 8u)); }
 Bytes complete(std::uint16_t code, std::uint8_t status = 0u) {
@@ -81,20 +92,20 @@ class Rp2040BleAdvertiserTest : public testing::Test {
   }
 
   void advertise() {
-    advertiser.start(kAddress, Bytes{1u, 2u, 3u});
+    advertiser.start(Bytes{1u, 2u, 3u});
     answer_all();
     ASSERT_EQ(advertiser.state(), State::Advertising);
     FakeHci::sent.clear();
   }
 
-  Advertiser advertiser{};
+  Advertiser advertiser{kController};
   std::uint64_t now = 0u;
 };
 
 }  // namespace
 
 TEST_F(Rp2040BleAdvertiserTest, SetsTheControllerUpOneCommandAtATime) {
-  advertiser.start(kAddress, Bytes{2u, 1u, 6u});
+  advertiser.start(Bytes{2u, 1u, 6u});
   advertiser.update(now);
   advertiser.update(now);
   ASSERT_EQ(FakeHci::sent.size(), 1u);
@@ -114,6 +125,21 @@ TEST_F(Rp2040BleAdvertiserTest, SetsTheControllerUpOneCommandAtATime) {
   EXPECT_EQ(advertiser.state(), State::Advertising);
 }
 
+TEST_F(Rp2040BleAdvertiserTest, SetsNoAddressOnAChipThatHasItsOwn) {
+  static constexpr auto kWithAddress = [] {
+    auto controller = kController;
+    controller.set_address_command = 0u;
+    return controller;
+  }();
+  advertiser = Advertiser{kWithAddress};
+  advertiser.start(Bytes{2u, 1u, 6u});
+  answer_all();
+  ASSERT_EQ(FakeHci::sent.size(), 4u);
+  EXPECT_EQ(opcode(FakeHci::sent[0]), Advertiser::kReset);
+  EXPECT_EQ(opcode(FakeHci::sent[1]), Advertiser::kSetParameters);
+  EXPECT_EQ(advertiser.state(), State::Advertising);
+}
+
 TEST_F(Rp2040BleAdvertiserTest, ReplacesTheDataWhileItAdvertises) {
   advertise();
   advertiser.set_data(Bytes{9u});
@@ -128,7 +154,7 @@ TEST_F(Rp2040BleAdvertiserTest, ReplacesTheDataWhileItAdvertises) {
 }
 
 TEST_F(Rp2040BleAdvertiserTest, IgnoresOtherEventsAndAcceptsCommandStatus) {
-  advertiser.start(kAddress, Bytes{});
+  advertiser.start(Bytes{});
   advertiser.update(now);
   FakeHci::events.push_back({0x3eu, 4u, 0u, 0u, 0u, 0u});
   FakeHci::events.push_back(complete(Advertiser::kSetEnable));
@@ -140,20 +166,20 @@ TEST_F(Rp2040BleAdvertiserTest, IgnoresOtherEventsAndAcceptsCommandStatus) {
 }
 
 TEST_F(Rp2040BleAdvertiserTest, FailsOnAnErrorSilenceOrABrokenTransport) {
-  advertiser.start(kAddress, Bytes{});
+  advertiser.start(Bytes{});
   advertiser.update(now);
   FakeHci::events.push_back(complete(Advertiser::kReset, 0x0cu));
   advertiser.update(now);
   EXPECT_EQ(advertiser.state(), State::Failed);
   EXPECT_EQ(advertiser.error(), AdvertiserError::Refused);
 
-  advertiser.start(kAddress, Bytes{});
+  advertiser.start(Bytes{});
   advertiser.update(now);
   advertiser.update(now + Advertiser::kAnswerTimeoutUs);
   EXPECT_EQ(advertiser.error(), AdvertiserError::NoAnswer);
 
   FakeHci::broken = true;
-  advertiser.start(kAddress, Bytes{});
+  advertiser.start(Bytes{});
   advertiser.update(now);
   EXPECT_EQ(advertiser.state(), State::Failed);
   EXPECT_EQ(advertiser.error(), AdvertiserError::Transport);

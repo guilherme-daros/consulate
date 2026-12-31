@@ -7,13 +7,12 @@
 #include <optional>
 #include <string_view>
 
-#include "rp2040/wifi/Cyw43.hpp"
+#include "rp2040/net/Link.hpp"
 
-// IPv4 over the Pico W's wireless chip, by the upstream lwIP (libs/rp2040/net/). Link rp2040_net to use it, or
-// rp2040_net_bt with Bluetooth. It gets an address by DHCP, answers pings and looks names up. net/Sockets.hpp has TCP
-// and UDP.
+// IPv4 over a net::Link, by the upstream lwIP (libs/rp2040/net/). Link rp2040_net to use it, and the library of the
+// interface. It gets an address by DHCP, answers pings and looks names up. net/Sockets.hpp has TCP and UDP.
 //
-//   Cyw43::start(); Cyw43::enable_station(); Net::start("my-pico");
+//   Cyw43::start(); Cyw43::enable_station(); Net::start(kCyw43Link, "my-pico");
 //   while (true) {
 //     station.update(timer.now_us());  // wifi/Station.hpp: joins, and joins again
 //     Net::poll();
@@ -44,7 +43,8 @@ struct NetCounters {
 };
 
 enum class NetError : std::uint8_t {
-  NotReady,  // no address yet
+  NoInterface,  // the interface does not run
+  NotReady,     // no address yet
   InvalidArg,
   Busy,  // the socket is in use, or so is the port
   NoMemory,
@@ -56,6 +56,8 @@ enum class NetError : std::uint8_t {
 
 [[nodiscard]] constexpr const char* name(NetError error) noexcept {
   switch (error) {
+    case NetError::NoInterface:
+      return "the network interface does not run";
     case NetError::NotReady:
       return "no address yet";
     case NetError::InvalidArg:
@@ -77,11 +79,12 @@ enum class NetError : std::uint8_t {
 }
 
 struct Net {
-  // Once, after Cyw43::enable_station(); does nothing after that. `hostname` is what the network's router shows. It
-  // must end in a zero and outlive the program.
-  [[nodiscard]] static std::expected<void, wifi::Cyw43Error> start(const char* hostname) noexcept;
+  // Once the interface runs; does nothing after it has worked. `hostname` is what the network's router shows. It must
+  // end in a zero, and both must outlive the program.
+  [[nodiscard]] static std::expected<void, NetError> start(const Link& link, const char* hostname) noexcept;
 
-  // Moves frames and runs lwIP's timers. Call it from the main loop as often as possible; it calls Cyw43::poll().
+  // Moves frames and runs lwIP's timers. Call it from the main loop as often as possible; it calls the link's
+  // poll() too.
   static void poll() noexcept;
 
   // Nothing until the network has given an address, and again once it is left.
