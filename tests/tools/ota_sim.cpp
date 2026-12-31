@@ -4,6 +4,9 @@
 // OTA_SIM_KEY (64 hex digits).
 // With OTA_SIM_TCP set, what demo/ota_wifi runs instead: the same behind demo::OtaServer, on a free port of 127.0.0.1,
 // which is then the first line. Its value is how many ms of silence the server allows.
+// With OTA_SIM_FETCH set, what demo/ota_wifi also runs: boot::OtaFetcher with net::HttpGet, from this address. The
+// first line is that address, and then there is one for each thing it says: "EVENT <name> <why>". Waits are 100 times
+// shorter.
 //   SIGUSR1: print the slot table as lines "TABLE <slot> <state> <crc> <size> active|-" followed by "END"
 // An installed update is reported as "INSTALLED" (the real device resets then; here the table can be inspected).
 #include <arpa/inet.h>
@@ -27,6 +30,8 @@
 #include <utility>
 
 #include "../../demo/ota_wifi/OtaServer.hpp"
+#include "net/HttpGet.hpp"
+#include "rp2040/boot/OtaFetcher.hpp"
 #include "rp2040/boot/OtaReceiver.hpp"
 
 namespace {
@@ -58,6 +63,21 @@ const char* state_name(SlotState state) {
 class PcSocket {
  public:
   void adopt(int fd) { fd_ = fd; }
+  // Waits, which no harm comes from here: the server is on this PC.
+  std::expected<void, net::NetError> connect(net::Ipv4Address to, std::uint16_t port) {
+    fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+    auto address = sockaddr_in{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(port);
+    std::memcpy(&address.sin_addr, to.octets.data(), to.octets.size());
+    if (::connect(fd_, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
+      close();
+      return std::unexpected(net::NetError::Refused);
+    }
+    return {};
+  }
+  [[nodiscard]] bool connected() const { return fd_ >= 0; }
+  [[nodiscard]] std::optional<net::NetError> error() const { return std::nullopt; }
   std::size_t write(std::span<const std::byte> data) {
     const auto sent = ::send(fd_, data.data(), data.size(), MSG_NOSIGNAL);
     return sent > 0 ? static_cast<std::size_t>(sent) : 0u;
@@ -72,8 +92,15 @@ class PcSocket {
     const auto got = ::recv(fd_, &next, 1u, MSG_DONTWAIT | MSG_PEEK);
     return got == 0 || (got < 0 && errno != EAGAIN);
   }
-  void close() { ::close(std::exchange(fd_, -1)); }
+  void close() {
+    if (fd_ >= 0) {
+      ::close(std::exchange(fd_, -1));
+    }
+  }
   void abort() {
+    if (fd_ < 0) {
+      return;
+    }
     const auto at_once = linger{.l_onoff = 1, .l_linger = 0};  // a reset, as lwIP's
     ::setsockopt(fd_, SOL_SOCKET, SO_LINGER, &at_once, sizeof(at_once));
     close();
@@ -81,6 +108,14 @@ class PcSocket {
 
  private:
   int fd_{-1};
+};
+
+struct PcStack {
+  using Socket = PcSocket;
+  static std::expected<void, net::NetError> start_lookup(std::string_view) { return {}; }
+  static std::optional<std::expected<net::Ipv4Address, net::NetError>> lookup_result() {
+    return net::Ipv4Address{{127u, 0u, 0u, 1u}};
+  }
 };
 
 class PcListener {
@@ -151,6 +186,57 @@ int serve_tcp(Receiver& receiver, SimFlash& flash, std::uint64_t silence_ms) {
   }
 }
 
+const char* event_name(FetchEvent event) {
+  switch (event) {
+    case FetchEvent::None:
+      return "none";
+    case FetchEvent::UpToDate:
+      return "up-to-date";
+    case FetchEvent::FailedBefore:
+      return "failed-before";
+    case FetchEvent::Retrying:
+      return "retrying";
+    case FetchEvent::GaveUp:
+      return "gave-up";
+    case FetchEvent::Refused:
+      return "refused";
+    case FetchEvent::Overtaken:
+      return "overtaken";
+    case FetchEvent::Installed:
+      return "installed";
+  }
+  return "?";
+}
+
+int fetch(Updater& updater, SimFlash& flash, const char* url) {
+  auto http = net::HttpGet<PcStack>{};
+  if (!http.set_url(url)) {
+    return 1;
+  }
+  std::printf("%s\n", url);
+  std::fflush(stdout);
+  static auto fetcher = OtaFetcher<Updater, net::HttpGet<PcStack>, 4096u>{updater, http};
+  const auto started = std::chrono::steady_clock::now();
+  while (true) {
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+    const auto now_us = std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
+    const auto event = fetcher.update(static_cast<std::uint64_t>(now_us) * 100u);
+    if (event != FetchEvent::None) {
+      const auto* why = event == FetchEvent::Refused ? name(fetcher.status()) : "";
+      if (event == FetchEvent::Retrying || event == FetchEvent::GaveUp) {
+        why = http.error() ? net::name(*http.error()) : "?";
+      }
+      std::printf("EVENT %s %s\n", event_name(event), why);
+      std::fflush(stdout);
+    }
+    if (g_dump != 0) {
+      g_dump = 0;
+      dump_table(flash);
+    }
+    ::usleep(20);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -180,6 +266,9 @@ int main() {
   const auto running = static_cast<std::uint32_t>(rp2040::hal::kFlashXipBase) + kDefaultSlots[0].offset + 0x100u;
   auto updater = Updater{flash, key, running};
   auto receiver = Receiver{updater};
+  if (const auto* const url = std::getenv("OTA_SIM_FETCH")) {
+    return fetch(updater, flash, url);
+  }
   if (const auto* const silence_ms = std::getenv("OTA_SIM_TCP")) {
     return serve_tcp(receiver, flash, std::strtoull(silence_ms, nullptr, 10));
   }

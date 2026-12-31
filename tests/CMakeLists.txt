@@ -82,6 +82,7 @@ add_executable(consulate-rp2040-tests
   rp2040/TestUsbClasses.cpp
   rp2040/TestUartBootloader.cpp
   rp2040/TestOtaUpdate.cpp
+  rp2040/TestOtaFetcher.cpp
   rp2040/TestOtaReceiver.cpp
   rp2040/TestSavedNetwork.cpp
   rp2040/TestSavedRecord.cpp
@@ -115,7 +116,7 @@ gtest_discover_tests(consulate-radio-tests)
 enable_language(C)
 include("${PROJECT_SOURCE_DIR}/cmake/lwip.cmake")
 consulate_add_lwip(consulate-net-host)
-add_executable(consulate-net-tests net/TestNet.cpp)
+add_executable(consulate-net-tests net/TestNet.cpp net/TestHttpGet.cpp)
 target_link_libraries(consulate-net-tests PRIVATE consulate-net-host consulate::rp2040 gtest_main)
 target_compile_options(consulate-net-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-net-tests)
@@ -259,6 +260,9 @@ if(Python3_FOUND)
     target_compile_options(ota-sim PRIVATE -Wall -Wextra -Wpedantic -Werror)
     add_test(NAME scripts.flash_ota_e2e COMMAND "${Python3_EXECUTABLE}"
              "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_flash_ota_e2e.py")
-    set_tests_properties(scripts.flash_ota_e2e PROPERTIES ENVIRONMENT "OTA_SIM=$<TARGET_FILE:ota-sim>")
+    add_test(NAME scripts.fetch_ota_e2e COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_fetch_ota_e2e.py")
+    set_tests_properties(scripts.flash_ota_e2e scripts.fetch_ota_e2e PROPERTIES
+                         ENVIRONMENT "OTA_SIM=$<TARGET_FILE:ota-sim>")
   endif()
 endif()

@@ -86,6 +86,45 @@ TEST(SavedNetworkTest, ForgetLeavesNothingBehind) {
   }
 }
 
+TEST(SavedNetworkTest, KeepsTheServerNextToTheNetwork) {
+  auto flash = TestFlash{};
+  auto saved = Saved{flash};
+  EXPECT_EQ(saved.server(), "");
+  const auto longest = std::string(Saved::kMaxServer, 'u');
+  ASSERT_TRUE(saved.save_server(longest));
+  EXPECT_EQ(saved.server(), longest);
+  EXPECT_FALSE(saved.load());
+
+  ASSERT_TRUE(saved.save(network("Home", "password")));
+  ASSERT_TRUE(saved.save_server("http://10.0.0.1/a"));
+  EXPECT_EQ(saved.server(), "http://10.0.0.1/a");
+  EXPECT_EQ(saved.load().value().name(), "Home");
+  const auto erased = flash.erase_count();
+  ASSERT_TRUE(saved.save_server("http://10.0.0.1/a"));
+  EXPECT_EQ(flash.erase_count(), erased);
+
+  EXPECT_FALSE(saved.save_server(longest + "u"));
+  ASSERT_TRUE(saved.forget());
+  EXPECT_FALSE(saved.load());
+  EXPECT_EQ(saved.server(), "http://10.0.0.1/a");
+
+  ASSERT_TRUE(saved.save(network("Home", "password")));
+  ASSERT_TRUE(saved.save_server(""));
+  EXPECT_EQ(saved.server(), "");
+  EXPECT_EQ(saved.load().value().name(), "Home");
+}
+
+TEST(SavedNetworkTest, ADamagedServerIsNotUsed) {
+  auto flash = TestFlash{};
+  auto saved = Saved{flash};
+  ASSERT_TRUE(saved.save_server("http://10.0.0.1/a"));
+  auto page = std::array<std::uint8_t, rp2040::hal::kFlashPageSize>{};
+  page.fill(0xffu);
+  page[20] = 0u;
+  ASSERT_TRUE(flash.program(Saved::kOffset + rp2040::hal::kFlashPageSize, page));
+  EXPECT_EQ(saved.server(), "");
+}
+
 TEST(SavedNetworkTest, DamagedDataIsNotUsed) {
   auto flash = TestFlash{};
   auto saved = Saved{flash};

@@ -4,8 +4,16 @@
 //   ./scripts/flash --attach --wait output/WifiOtaApp.rpimg     # once, over the cable; then join a network with "j"
 //   ./scripts/flash --host 192.168.0.57 output/WifiOtaApp.rpimg # from then on; the console says the address
 //
+// It can also fetch them by itself. Any web server will do, such as this one on a PC:
+//
+//   python3 -m http.server --directory output                   # then "u", and
+//   http://192.168.0.10:8000/WifiOtaApp.rpimg
+//
+// It looks there when it starts and every hour, or with "c", and installs what the server has if that is another image
+// than the one that runs. What failed its trial is not taken again.
+//
 // The console is USB and UART0 (GP0 TX, GP1 RX, 115200 8N1), both at once. A network that gave an address is kept in
-// flash, unencrypted, so that the board is back on it after an update; "f" forgets it.
+// flash, unencrypted, so that the board is back on it after an update; "f" forgets it. So is the server.
 //
 // An update is a trial: the new image has three boots to confirm itself. This one does so when it is on the network and
 // takes updates again. One that cannot get there is given up after three restarts, and the old one is back. Another
@@ -29,10 +37,12 @@
 #include "consulate/io/Format.hpp"
 #include "consulate/shell/LineEditor.hpp"
 #include "cyw43/Cyw43.hpp"
+#include "net/HttpGet.hpp"
 #include "net/Net.hpp"
 #include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/PicoW.hpp"
 #include "rp2040/boot/AppSlot.hpp"
+#include "rp2040/boot/OtaFetcher.hpp"
 #include "rp2040/boot/OtaReceiver.hpp"
 #include "rp2040/boot/OtaUpdate.hpp"
 #include "rp2040/hal/Flash.hpp"
@@ -69,6 +79,8 @@ constexpr std::uint64_t kClosingUs = 100'000u;
 using Flash = rp2040::hal::Flash;
 using Updater = boot::OtaUpdater<Flash>;
 using Receiver = boot::OtaReceiver<Updater, kMaxRelocs>;
+using Fetcher = boot::OtaFetcher<Updater, net::HttpGet<>, kMaxRelocs>;
+using Saved = demo::SavedNetwork<Flash>;
 using Station = wifi::Station<cyw43::Cyw43>;
 
 namespace info = rp2040::binary_info;
@@ -92,7 +104,7 @@ RunningSlot running_slot() noexcept {
   return {.number = number, .trial = number && table->slots[*number].state == boot::SlotState::Trial};
 }
 
-enum class Prompt : std::uint8_t { None, Name, Password };
+enum class Prompt : std::uint8_t { None, Name, Password, Server };
 enum class Source : std::uint8_t { Usb, Uart };
 
 }  // namespace
@@ -120,8 +132,10 @@ int main() {
   static auto updater = Updater{flash, kBootPublicKey, boot::running_image_address()};
   static auto receiver = Receiver{updater};
   static auto server = demo::OtaServer<Receiver>{receiver};
+  static auto http = net::HttpGet{};
+  static auto fetcher = Fetcher{updater, http};
 
-  auto saved = demo::SavedNetwork{flash};
+  auto saved = Saved{flash};
   auto station = Station{};
   auto slot = running_slot();
   auto credentials = saved.load();
@@ -130,16 +144,29 @@ int main() {
   auto prompt = Prompt::None;
   auto typing = Source::Usb;  // the console that the prompt belongs to; the other one waits
   auto typed_us = std::uint64_t{0u};
-  auto editor = shell::LineEditor<demo::NetworkCredentials::kMaxPassword>{};
-  auto name = std::array<char, demo::NetworkCredentials::kMaxPassword>{};
+  auto editor = shell::LineEditor<Saved::kMaxServer>{};
+  auto name = std::array<char, Saved::kMaxServer>{};  // whatever is typed
   auto name_size = std::size_t{0u};
   auto protection = wifi::Protection::Wpa2;
   auto shown_state = Station::State::Off;
   auto shown_address = std::optional<net::Ipv4Address>{};
   auto was_receiving = false;
   auto told_no_server = false;
+  auto source = std::array<char, Saved::kMaxServer>{};  // where updates are fetched from
+  auto fetches = false;
+  auto fetched = false;
   auto installed_us = std::optional<std::uint64_t>{};
   auto closed_us = std::optional<std::uint64_t>{};
+
+  // False if it is no address. An empty one is for no server.
+  const auto fetch_from = [&](std::string_view url) {
+    fetcher.stop();
+    std::ranges::copy(url, source.begin());
+    const auto is_address = http.set_url({source.data(), url.size()}).has_value();
+    fetches = is_address;
+    fetcher.check(timer.now_us());
+    return is_address || url.empty();
+  };
 
   const auto print_status = [&] {
     if (slot.number) {
@@ -171,6 +198,9 @@ int main() {
         if (const auto config = net::Net::config()) {
           const auto& o = config->address.octets;
           io::println("Ready: ./scripts/flash --host {}.{}.{}.{} output/WifiOtaApp.rpimg", o[0], o[1], o[2], o[3]);
+          if (const auto from = saved.server(); !from.empty()) {
+            io::println("Fetches updates from {}", from);
+          }
         } else {
           io::println("Joined {}, waiting for an address...", network.view());
         }
@@ -193,6 +223,22 @@ int main() {
                     credentials.reset();
                     must_save = false;
                     io::println("{}", saved.forget() ? "Forgotten" : "The flash could not be erased");
+                  }},
+      io::Command{"u", "fetch updates from a server",
+                  [&] {
+                    prompt = Prompt::Server;
+                    editor.reset();
+                    io::print("Address of the .rpimg, http://... (Enter to go back, - for none): ");
+                  }},
+      io::Command{"c", "look for an update now",
+                  [&] {
+                    if (!fetches) {
+                      io::println("There is no server to look at");
+                    } else if (!net::Net::config()) {
+                      io::println("There is no network yet");
+                    } else {
+                      fetcher.check(timer.now_us());
+                    }
                   }},
       io::Command{"s", "status", print_status},
       io::HelpCommand{"h"},
@@ -233,6 +279,22 @@ int main() {
       io::print("Password (not shown{}): ", protection == wifi::Protection::Wpa3 ? "" : ", empty for an open network");
       return;
     }
+    if (prompt == Prompt::Server) {
+      prompt = Prompt::None;
+      if (line.empty()) {
+        return;
+      }
+      const auto url = line == "-" ? std::string_view{} : line;
+      if (!fetch_from(url)) {
+        io::println("That is not an address such as http://192.168.0.10:8000/WifiOtaApp.rpimg");
+        static_cast<void>(fetch_from(saved.server()));
+      } else if (!saved.save_server(url)) {
+        io::println("The flash did not take it: it is lost at a restart");
+      } else if (url.empty()) {
+        io::println("Updates are not fetched any more");
+      }
+      return;
+    }
     prompt = Prompt::None;
     io::println();
     if (line.empty() && protection == wifi::Protection::Wpa3) {
@@ -268,6 +330,48 @@ int main() {
         station.connect(credentials->name(), credentials->password(), timer.now_us(), credentials->protection()));
   }
 
+  static_cast<void>(fetch_from(saved.server()));
+
+  // What went wrong with the server, in words.
+  const auto print_reason = [&] {
+    if (const auto error = http.network_error()) {
+      io::print("No answer from the server: {}", net::name(*error));
+    } else if (const auto reason = http.error(); reason == net::HttpError::Refused) {
+      io::print("The server answered {}", http.status());
+    } else if (reason) {
+      io::print("No luck with the server: {}", net::name(*reason));
+    }
+  };
+  const auto show = [&](boot::FetchEvent event) {
+    switch (event) {
+      case boot::FetchEvent::None:
+        break;
+      case boot::FetchEvent::UpToDate:
+        io::println("This is what the server has");
+        break;
+      case boot::FetchEvent::FailedBefore:
+        io::println("The server has an update that failed here: not taking it again");
+        break;
+      case boot::FetchEvent::Retrying:
+        print_reason();
+        io::println(". Trying again in {} s", static_cast<std::uint32_t>(fetcher.retry_us() / 1'000'000u));
+        break;
+      case boot::FetchEvent::GaveUp:
+        print_reason();
+        io::println(". Looking again in an hour");
+        break;
+      case boot::FetchEvent::Refused:
+        io::println("Did not take the server's update: {}. Looking again in an hour", boot::name(fetcher.status()));
+        break;
+      case boot::FetchEvent::Overtaken:
+        io::println("Another update came first. Looking again in an hour");
+        break;
+      case boot::FetchEvent::Installed:
+        fetched = true;
+        break;
+    }
+  };
+
   auto terminal = io::EdgeDetector{};
   auto greet_at = std::uint64_t{0u};  // 0 = nothing pending
 
@@ -297,17 +401,21 @@ int main() {
       }
     }
     server.update(timer.now_us());
+    // Not on trial: the other slot is the way back then.
+    if (fetches && net::Net::config() && slot.number && !slot.trial && !receiver.installed() && !fetched) {
+      show(fetcher.update(timer.now_us()));
+    }
 
     if (const auto receiving = receiver.receiving(); receiving != was_receiving) {
       was_receiving = receiving;
       if (receiving) {
         io::println("Receiving an update of {} bytes...", updater.total());
-      } else if (!receiver.installed()) {
+      } else if (!receiver.installed() && !fetched) {
         io::println("The update ended early or was refused: nothing changed");
       }
     }
     const auto now = timer.now_us();
-    if (receiver.installed() && !installed_us) {
+    if ((receiver.installed() || fetched) && !installed_us) {
       io::println("Installed: restarting into it");
       installed_us = now;
     }

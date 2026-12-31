@@ -69,6 +69,47 @@ enum class OtaStatus : std::uint8_t {
   TooOld,        // a newer version has been confirmed on this device
 };
 
+[[nodiscard]] constexpr const char* name(OtaStatus status) noexcept {
+  switch (status) {
+    case OtaStatus::Ok:
+      return "ok";
+    case OtaStatus::NoTable:
+      return "not started by the bootloader";
+    case OtaStatus::NoSlot:
+      return "no other slot";
+    case OtaStatus::SlotBusy:
+      return "the other slot is the only way back";
+    case OtaStatus::BadHeader:
+      return "not a signed image";
+    case OtaStatus::WrongKey:
+      return "signed with another key";
+    case OtaStatus::TooLarge:
+      return "too large for the slot";
+    case OtaStatus::BadRelocs:
+      return "damaged relocation offsets, or too many";
+    case OtaStatus::BadState:
+      return "out of order";
+    case OtaStatus::TooMuchData:
+      return "more data than announced";
+    case OtaStatus::Incomplete:
+      return "not all of it came";
+    case OtaStatus::FlashFailed:
+      return "the flash did not take it";
+    case OtaStatus::TableFailed:
+      return "the slot table could not be written";
+    case OtaStatus::BadSignature:
+      return "wrong signature";
+    case OtaStatus::BadImage:
+      return "not a program";
+    case OtaStatus::TooOld:
+      return "older than what has been confirmed here";
+  }
+  return "unknown";
+}
+
+// What the slot table knows about an image, by its build id.
+enum class Known : std::uint8_t { No, Running, Failed };
+
 template <typename FlashBackend>
 class OtaUpdater {
  public:
@@ -104,6 +145,24 @@ class OtaUpdater {
   }
 
   [[nodiscard]] bool busy() const noexcept { return state_ == State::Receiving; }
+  // Another number for every update that has begun, for those who share the updater.
+  [[nodiscard]] std::uint32_t session() const noexcept { return session_; }
+
+  // Whether this image runs already, or failed its trial. The header is not proven by anything yet.
+  [[nodiscard]] Known known(const SignedHeader& header) noexcept {
+    if (!store_.load()) {
+      return Known::No;
+    }
+    const auto& table = store_.record();
+    const auto running = slot_containing(table, running_address_);
+    if (running && table.slots[*running].build_id == header.build_id) {
+      return Known::Running;
+    }
+    const auto slots = std::span{table.slots}.first(table.slot_count);
+    const auto has_failed = std::ranges::any_of(
+        slots, [&](const SlotEntry& slot) { return slot.state == SlotState::Bad && slot.build_id == header.build_id; });
+    return has_failed ? Known::Failed : Known::No;
+  }
   // The slot being written (valid while busy()).
   [[nodiscard]] std::uint8_t slot() const noexcept { return slot_; }
   // Image bytes accepted so far, and the total the header announced.
@@ -178,6 +237,7 @@ class OtaUpdater {
     programmed_ = 0u;
     fill_ = 0u;
     next_reloc_ = 0u;
+    ++session_;
     state_ = State::Receiving;
     return OtaStatus::Ok;
   }
@@ -326,6 +386,7 @@ class OtaUpdater {
   std::uint32_t key_id_;
   std::array<std::uint8_t, ed25519::kPublicKeyBytes> key_{};
   State state_ = State::Idle;
+  std::uint32_t session_ = 0u;
 
   SignedHeader header_{};
   std::array<std::uint8_t, kSignedPrefixBytes> prefix_{};

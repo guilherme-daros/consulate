@@ -16,6 +16,7 @@
 
 #include "../../demo/ota_wifi/OtaServer.hpp"
 #include "../../demo/wifi_station/LedPage.hpp"
+#include "net/HttpGet.hpp"
 #include "net/Net.hpp"
 #include "net/Sockets.hpp"
 #include "rp2040/boot/OtaReceiver.hpp"
@@ -922,4 +923,46 @@ TEST_F(NetTest, SilentVisitorsDoNotBlockTheLedPageForLong) {
   run(6000u, false);
   page.update(g_now_ms * 1000ull, lit);
   EXPECT_NE(ask(page, lit, 52010u, "GET / HTTP/1.1\r\n\r\n").find("The LED is on"), std::string::npos);
+}
+
+TEST_F(NetTest, FetchesAPartOfAFile) {
+  join();
+  auto http = net::HttpGet{};
+  ASSERT_TRUE(http.set_url("http://192.168.7.1/app.rpimg"));
+  const auto now_us = [] { return std::uint64_t{g_now_ms} * 1000u; };
+  const auto step = [&] {
+    http.update(now_us());
+    run(10u, false);
+  };
+  http.start(100u, 3000u, now_us());
+  step();
+  auto server = Server{};
+  server.take();
+  ASSERT_EQ(server.flags, Server::kSyn);
+  server.send(Server::kSyn | Server::kAck);
+  for (auto i = 0; i < 3; ++i) {
+    step();
+  }
+  server.take();
+  EXPECT_TRUE(server.text.starts_with("GET /app.rpimg HTTP/1.1\r\nHost: 192.168.7.1\r\nRange: bytes=100-3099\r\n"))
+      << server.text;
+
+  server.send(Server::kAck, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 100-3099/9000\r\n\r\n");
+  auto got = std::string{};
+  for (auto i = 0; i < 4; ++i) {
+    if (i < 3) {
+      server.send(Server::kAck, std::string(1000u, static_cast<char>('a' + i)));
+    }
+    step();
+    auto buffer = std::array<std::byte, 700>{};
+    while (const auto size = http.read(buffer, now_us())) {
+      got.append(reinterpret_cast<const char*>(buffer.data()), size);
+    }
+  }
+  EXPECT_EQ(got, std::string(1000u, 'a') + std::string(1000u, 'b') + std::string(1000u, 'c'));
+  EXPECT_TRUE(http.finished());
+  EXPECT_EQ(http.total(), 9000u);
+  run(10u, false);
+  server.take();
+  EXPECT_NE(server.flags & Server::kRst, 0);  // so that nothing more comes, and the connection is free
 }
