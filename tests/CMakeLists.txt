@@ -125,6 +125,19 @@ target_link_libraries(consulate-net-access-point-tests PRIVATE consulate-net-hos
 target_compile_options(consulate-net-access-point-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-net-access-point-tests)
 
+# The real mbedTLS with the firmware's configuration, and a server on it.
+include("${PROJECT_SOURCE_DIR}/cmake/mbedtls.cmake")
+consulate_add_tls(consulate-tls-host consulate-net-host)
+get_target_property(TLS_INCLUDES consulate-tls-host INCLUDE_DIRECTORIES)
+target_compile_definitions(consulate-tls-host PUBLIC
+  CONSULATE_TLS_TEST_SERVER=1 MBEDTLS_CONFIG_FILE="consulate_mbedtls_config.h")
+add_executable(consulate-tls-tests net/TestTls.cpp)
+target_include_directories(consulate-tls-tests SYSTEM PRIVATE ${TLS_INCLUDES})
+target_link_libraries(consulate-tls-tests PRIVATE consulate-tls-host gtest_main)
+target_link_options(consulate-tls-tests PRIVATE "-Wl,--wrap=mbedtls_calloc,--wrap=mbedtls_free")
+target_compile_options(consulate-tls-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+gtest_discover_tests(consulate-tls-tests)
+
 # The real BTstack with the firmware's configuration, on a controller that the test plays.
 include("${PROJECT_SOURCE_DIR}/cmake/btstack.cmake")
 consulate_add_btstack(consulate-ble-host)

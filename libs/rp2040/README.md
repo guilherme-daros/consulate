@@ -27,9 +27,21 @@ RP2040 silicon register maps, peripheral HAL drivers, and Raspberry Pi Pico boar
 - `cyw43/Cyw43Port.cpp` — the RP2040's side of [`consulate::cyw43`](../cyw43/README.md): its bus on `hal::Gspi`, its power pin, the wait for its interrupt line, clock and MAC address. Compiled with the upstream `cyw43-driver` (`1.1.1`, the version of pico-sdk 2.3.1) as `rp2040_cyw43`, or with its Bluetooth side as `rp2040_cyw43_bt`: a program links one of the two. Only for `pico_w`. The firmware takes about 230 KB of flash, and Bluetooth's another 14 KB (`demo/wifi_scan`, `demo/wifi_station`, `demo/ble_beacon`).
 - `rp2040_ble` — [`consulate::ble`](../ble/README.md) with the upstream BTstack (the commit of pico-sdk 2.3.1), only for `pico_w`. It adds some 43 KB of flash and 4 KB of RAM to the Bluetooth library. A pairing attempt holds up `poll()` while the elliptic curve is computed (not measured). `demo/ble_temp_sensor` is a peripheral, `demo/ble_explorer` a central.
 - `net/NetPort.cpp` — what lwIP wants from the chip, a clock and random numbers. Compiled with [`consulate::net`](../net/README.md) and the upstream lwIP (`2.2.1`) as `rp2040_net`, only for `pico_w`; it adds some 30 KB of flash. It does not bring the radio's library: `NETWORK` in `demo/CMakeLists.txt` adds the one that the program needs. A program that has Bluetooth too must not call `Cyw43::stop()`, which takes Bluetooth down.
+- `net/TlsPort.cpp` — the random numbers of mbedTLS, from the ring oscillator. Compiled with `net::TlsSocket` as `rp2040_tls` (`TLS` in `demo/CMakeLists.txt`): see [`consulate::net`](../net/README.md#encrypted-connections).
+
+## Encrypted connections on the RP2040
+
+The times are at 125 MHz, with the network over a serial cable:
+
+| Server | Its certificates | Calculating | Longest `update()` | Memory used, of 48 KB |
+| --- | --- | ---: | ---: | ---: |
+| `letsencrypt.org` | P-256, and three with P-384 | 4.3 s | 0.12 s | 31 KB |
+| `www.howsmyssl.com` | RSA 2048 and 4096 | 1.7 s | 1.06 s | 21 KB |
+
+The RP2040 has no certified source of random numbers. `TlsPort.cpp` reads the ring oscillator, four times as often as needed, and mbedTLS hashes that. A sample of 262,144 bits from one board had 49.5 % ones and no visible pattern. That is no proof, so do not protect anything valuable with it.
 
 ## Licences of cyw43-driver and BTstack
 
-`cyw43-driver` and the firmware it carries are not under this repository's licence. Its `LICENSE.RP` allows use with Raspberry Pi's own chips, such as the RP2040; otherwise it is for non-commercial use only. The build downloads it for `pico_w` (or takes `-DCYW43_DIR`), and nothing of it is in this repository. A program that links `rp2040_cyw43` or `rp2040_cyw43_bt` contains it, so ship its licence text along. lwIP, in programs that link `rp2040_net`, is under a BSD licence, whose text has to go along too.
+`cyw43-driver` and the firmware it carries are not under this repository's licence. Its `LICENSE.RP` allows use with Raspberry Pi's own chips, such as the RP2040; otherwise it is for non-commercial use only. The build downloads it for `pico_w` (or takes `-DCYW43_DIR`), and nothing of it is in this repository. A program that links `rp2040_cyw43` or `rp2040_cyw43_bt` contains it, so ship its licence text along. lwIP, in programs that link `rp2040_net`, is under a BSD licence, whose text has to go along too. So has that of mbedTLS (Apache 2.0), in programs that link `rp2040_tls`.
 
 BTstack, in programs that link `rp2040_ble`, has its own licence: its `LICENSE` allows personal, non-commercial use only, and Raspberry Pi grants use with the Pico W in its products (`src/rp2_common/pico_btstack/LICENSE.RP` in pico-sdk). The build downloads it for `pico_w` (or takes `-DBTSTACK_DIR`), and nothing of it is in this repository. Its `LICENSE` also asks for its notice to go along with a program that contains it. The elliptic curve of pairing is its copy of micro-ecc, under the BSD 2-clause licence (`3rd-party/micro-ecc/LICENSE.txt`), whose notice goes along too.

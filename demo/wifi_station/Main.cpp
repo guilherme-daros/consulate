@@ -6,6 +6,8 @@
 // ble_temp_sensor, and the console is UART0, GP0 (TX) / GP1 (RX), 115200 8N1. The country cannot be changed then, as
 // that takes restarting the chip, which Bluetooth is running on. The devices that have paired are remembered in flash,
 // and f forgets them.
+//
+// Built with CONSULATE_DEMO_TLS (WifiTlsStation), it also fetches a page over an encrypted connection.
 
 #include <algorithm>
 #include <array>
@@ -27,6 +29,9 @@
 #include "rp2040/board/PicoW.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "wifi/Station.hpp"
+#if CONSULATE_DEMO_TLS
+#include "SecurePage.hpp"
+#endif
 #if CONSULATE_DEMO_BLE
 #include "../ble_temp_sensor/SensorServices.hpp"
 #include "consulate/time/Periodic.hpp"
@@ -186,7 +191,13 @@ int main() {
   auto choices = Choices{};
   auto needs_password = false;  // the list says so
   auto country = wifi::Country{};
-  auto page = demo::PageFetcher{};
+  auto page = demo::PageFetcher<demo::PlainPage>{};
+#if CONSULATE_DEMO_TLS
+  auto secure_page = demo::PageFetcher<demo::SecurePage>{};
+  const auto secure_busy = [&] { return secure_page.busy(); };
+#else
+  constexpr auto secure_busy = [] { return false; };
+#endif
   auto clock = demo::TimeFetcher{};
   auto led_page = demo::LedPage{};
   auto lit = false;
@@ -251,9 +262,9 @@ int main() {
     counted_from_us = now;
   };
 
-  // Both look a name up, and there is one lookup at a time.
+  // All of them look a name up, and there is one lookup at a time.
   const auto may_fetch = [&] {
-    if (page.busy() || clock.busy()) {
+    if (page.busy() || clock.busy() || secure_busy()) {
       io::println("Wait for the last one to finish");
       return false;
     }
@@ -286,6 +297,14 @@ int main() {
                       page.fetch(timer.now_us());
                     }
                   }},
+#if CONSULATE_DEMO_TLS
+      io::Command{"e", "get a web page over an encrypted connection",
+                  [&] {
+                    if (may_fetch()) {
+                      secure_page.fetch(timer.now_us());
+                    }
+                  }},
+#endif
       io::Command{"t", "get the time",
                   [&] {
                     if (may_fetch()) {
@@ -471,6 +490,9 @@ int main() {
     }
 
     page.update(timer.now_us());
+#if CONSULATE_DEMO_TLS
+    secure_page.update(timer.now_us());
+#endif
     clock.update(timer.now_us());
 
     if (const auto has_address = net::Net::config().has_value(); has_address != had_address) {
