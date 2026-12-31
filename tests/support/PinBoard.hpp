@@ -11,9 +11,8 @@ namespace test_support {
 
 // Simulated GPIO bank: hands out GpioPin<N> objects that act on simulated IO / pad / SIO registers, so a test can see
 // which function and pull a HAL driver gave a pin.
-struct PinBoard {
-  using Ops = mmio::MemoryOps;
-
+template <typename Ops>
+struct PinBoardOf {
   rp2040::regs::svd::IoBank0<Ops> io{};
   rp2040::regs::svd::PadsBank0<Ops> pads{};
   rp2040::regs::svd::Sio<Ops> sio{};
@@ -23,6 +22,7 @@ struct PinBoard {
     return rp2040::hal::GpioPin<N, Ops>(io, pads, sio);
   }
 };
+using PinBoard = PinBoardOf<mmio::MemoryOps>;
 
 }  // namespace test_support
 

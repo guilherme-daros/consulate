@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <vector>
 
 #include "mmio/Ops.hpp"
 #include "mmio/Register.hpp"
@@ -12,7 +13,32 @@
 
 namespace {
 
-using SimOps = mmio::MemoryOps;
+// Memory that remembers what was written, and in which order.
+struct SimOps : mmio::MemoryOps {
+  struct Write {
+    const volatile void* address;
+    std::uint32_t value;
+  };
+  static inline std::vector<Write> writes{};
+
+  template <typename T>
+  static void raw_write(volatile T* addr, T value) noexcept {
+    *addr = value;
+    writes.push_back({addr, value});
+  }
+  template <typename T>
+  static void atomic_set(volatile T* addr, T mask) noexcept {
+    raw_write(addr, static_cast<T>(*addr | mask));
+  }
+  template <typename T>
+  static void atomic_clr(volatile T* addr, T mask) noexcept {
+    raw_write(addr, static_cast<T>(*addr & ~mask));
+  }
+  template <typename T>
+  static void write_masked(volatile T* addr, T values, T mask) noexcept {
+    raw_write(addr, static_cast<T>((*addr & ~mask) | (values & mask)));
+  }
+};
 using SimClocksRegs = rp2040::regs::svd::Clocks<SimOps>;
 using SimXoscRegs = rp2040::regs::svd::Xosc<SimOps>;
 using SimPllRegs = rp2040::regs::svd::Pll<SimOps>;
@@ -203,13 +229,41 @@ TEST(Rp2040ClocksTest, ARescuedClockIsPutOnTheCrystalByChoiceAndTheRescueStaysOn
   EXPECT_TRUE(hw.clocks.resus.ctrl.read<Ctrl::Frce>());
   mmio::simulate_hw_state(hw.clocks.resus.status, 1u);
   mmio::simulate_hw_state(hw.clocks.slice(rp2040::regs::ClockId::Sys).selected, 1u);  // what the rescue does
+  SimOps::writes.clear();
   EXPECT_TRUE(clk.recover_from_rescue());
   EXPECT_EQ(sys_src(), 0u);
-  EXPECT_EQ(hw.clocks.resus.ctrl.read(), 0x114u);  // neither forced nor being cleared any more
+  // The clock is switched before the force ends, and "clear" is a pulse, or the interrupt never ends.
+  auto moved_at_once = false;
+  auto steps = std::vector<std::uint32_t>{};
+  for (const auto& [address, value] : SimOps::writes) {
+    if (address == &hw.clocks.slice(rp2040::regs::ClockId::Sys).ctrl) {
+      moved_at_once = steps.empty();
+    } else if (address == &hw.clocks.resus.ctrl) {
+      steps.push_back(value);
+    }
+  }
+  EXPECT_TRUE(moved_at_once);
+  EXPECT_EQ(steps, (std::vector<std::uint32_t>{0x114u, 0x10114u, 0x114u}));
 
   clk.disable_rescue();
   EXPECT_EQ(hw.clocks.resus.ctrl.read(), 0u);
   EXPECT_EQ(hw.clocks.inte.read(), 0u);
+}
+
+TEST(Rp2040ClocksTest, SettingTheClocksUpAgainEndsARescueFirst) {
+  MockClockTree hw;
+  auto clk = hw.hal();
+  clk.enable_rescue();
+  mmio::simulate_hw_state(hw.clocks.resus.status, 1u);
+  SimOps::writes.clear();
+  clk.init_default_125mhz([&] { hw.step_hardware(); });
+  auto steps = std::vector<std::uint32_t>{};
+  for (const auto& [address, value] : SimOps::writes) {
+    if (address == &hw.clocks.resus.ctrl) {
+      steps.push_back(value);
+    }
+  }
+  EXPECT_EQ(steps, (std::vector<std::uint32_t>{0x1ffu, 0x101ffu, 0x1ffu, 0u}));
 }
 
 // --- Low power ---
@@ -315,7 +369,7 @@ TEST(Rp2040LowPowerTest, WakePresetsNameTheRightClockBits) {
 
 TEST(Rp2040LowPowerTest, DormantStopsTheCrystalWithThePinArmedAndDisarmsItOnWake) {
   LowPowerBench bench;
-  auto board = test_support::PinBoard{};
+  auto board = test_support::PinBoardOf<SimOps>{};
   auto pin = board.pin<14>();
   auto power = bench.power();
   bench.hw.hal().init_default_125mhz(bench.step());  // starts the crystal, as boot does

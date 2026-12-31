@@ -37,16 +37,31 @@ namespace rp2040::hal {
   return static_cast<std::uint32_t>(value - kFlashXipBase);
 }
 
+enum class FlashReadError : std::uint8_t {
+  UnalignedOffset,  // not at a whole word
+  Empty,
+  TooLong,  // for one bulk read
+  OutOfBounds,
+  Busy,     // the chip's one stream is in use, or the DMA channel is
+  Overrun,  // other DMA channels kept this one waiting for too long; the block is not complete
+};
+
 namespace flash_detail {
 
 // What both take: whole words inside flash, at least one and at most `max_words`.
-[[nodiscard]] constexpr std::optional<FlashError> check_read(std::uint32_t offset, std::size_t words,
-                                                             std::size_t max_words) noexcept {
+[[nodiscard]] constexpr std::optional<FlashReadError> check_read(std::uint32_t offset, std::size_t words,
+                                                                 std::size_t max_words) noexcept {
   if ((offset & 3u) != 0u) {
-    return FlashError::UnalignedOffset;
+    return FlashReadError::UnalignedOffset;
   }
-  if (words == 0u || words > max_words || offset > kFlashSizeBytes || words > (kFlashSizeBytes - offset) / 4u) {
-    return FlashError::OutOfBounds;
+  if (words == 0u) {
+    return FlashReadError::Empty;
+  }
+  if (words > max_words) {
+    return FlashReadError::TooLong;
+  }
+  if (offset > kFlashSizeBytes || words > (kFlashSizeBytes - offset) / 4u) {
+    return FlashReadError::OutOfBounds;
   }
   return std::nullopt;
 }
@@ -54,16 +69,16 @@ namespace flash_detail {
 }  // namespace flash_detail
 
 // Reads flash in the background through the XIP streaming hardware, which only uses the bus to the flash when no code
-// needs it. Stop it before anything turns the flash off (hal::Flash, read_flash_bulk). The destructor stops it.
+// needs it. The chip has one stream, so only one FlashStream can run at a time, whatever its channel. Stop it before
+// anything turns the flash off (hal::Flash). The destructor stops it.
 template <unsigned Channel, typename AtomicOps = rp2040::HwAtomicOps>
 class FlashStream {
  public:
   using XipRegs = regs::svd::XipCtrl<AtomicOps>;
   using Dma = DmaChannel<Channel, AtomicOps>;
 
-  // The stream's FIFO on the fast bus. The same FIFO in XIP_CTRL is slower and stalls the code in flash.
+  // The stream's FIFO on the fast bus. In XIP_CTRL, where it is too, the DMA would wait behind the code's own reads.
   static constexpr std::uintptr_t kFifo = 0x50400000u;
-  static constexpr std::size_t kMaxWords = (std::size_t{1u} << 22u) - 1u;
 
   FlashStream() noexcept
     requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
@@ -74,13 +89,18 @@ class FlashStream {
   FlashStream& operator=(const FlashStream&) = delete;
   ~FlashStream() { stop(); }
 
-  // Fills `block` from `offset`. It must stay alive and untouched until busy() is false. A stream that is still running
-  // is stopped first.
-  [[nodiscard]] std::expected<void, FlashError> start(std::uint32_t offset, std::span<std::uint32_t> block) noexcept {
-    if (const auto wrong = flash_detail::check_read(offset, block.size(), kMaxWords); wrong.has_value()) {
+  // Fills `block` from `offset`. It must stay alive and untouched until busy() is false. If this one is still running,
+  // it is stopped first, unless what it is asked for is refused. Busy if another one runs.
+  [[nodiscard]] std::expected<void, FlashReadError> start(std::uint32_t offset,
+                                                          std::span<std::uint32_t> block) noexcept {
+    if (const auto wrong = flash_detail::check_read(offset, block.size(), kFlashSizeBytes / 4u); wrong.has_value()) {
       return std::unexpected(*wrong);
     }
     stop();
+    if (regs_.stream_ctr.read() != 0u) {
+      return std::unexpected(FlashReadError::Busy);
+    }
+    empty_fifo();
     dma_.clear_dreq_counter();
     auto config = Dma::default_config();
     config.incr_read = false;
@@ -94,18 +114,24 @@ class FlashStream {
 
   [[nodiscard]] bool busy() const noexcept { return dma_.is_busy(); }
 
-  // Ends it early; the rest of the block keeps what it had.
+  // Ends it early; the rest of the block keeps what it had. Nothing if it is not running, as the stream may be
+  // another's.
   void stop() noexcept {
-    regs_.stream_ctr.write_raw(0u);
-    if (dma_.is_busy()) {
-      dma_.abort();
+    if (!dma_.is_busy()) {
+      return;
     }
+    regs_.stream_ctr.write_raw(0u);
+    dma_.abort();
+    empty_fifo();
+  }
+
+ private:
+  void empty_fifo() noexcept {
     while (!regs_.stat.template read<typename XipRegs::Stat::FifoEmpty>()) {
       static_cast<void>(regs_.stream_fifo.read());
     }
   }
 
- private:
   XipRegs& regs_;
   Dma dma_;
 };
@@ -115,25 +141,33 @@ namespace flash_detail {
 #if defined(__arm__) || defined(__thumb__)
 
 // In RAM, like the functions in Flash.hpp: from the first write to the SSI until the last one nothing can be read from
-// flash as code is. Plain addresses, as the register classes' functions could be in flash.
-[[gnu::noinline, gnu::section(".time_critical.flash_dma.read_bulk")]] inline void read_bulk_in_sram(
+// flash as code is. Plain addresses, as the register classes' functions could be in flash. False if words were lost.
+[[nodiscard, gnu::noinline, gnu::section(".time_critical.flash_dma.read_bulk")]] inline bool read_bulk_in_sram(
     std::uint32_t offset, std::uint32_t* block, std::uint32_t words, unsigned channel) noexcept {
   using DmaCtrl = regs::svd::Dma<rp2040::HwAtomicOps>::Ch0CtrlTrig;
-  using Dmacr = regs::svd::Ssi<rp2040::HwAtomicOps>::Dmacr;
+  using Ssi = regs::svd::Ssi<rp2040::HwAtomicOps>;
   const auto reg = [] [[gnu::always_inline]] (std::uintptr_t address)->volatile std::uint32_t& {
     return *reinterpret_cast<volatile std::uint32_t*>(address);
   };
   constexpr auto kCtrlr1 = regs::svd::kSsiBase + 0x04u;
   constexpr auto kSsienr = regs::svd::kSsiBase + 0x08u;
+  constexpr auto kSr = regs::svd::kSsiBase + 0x28u;
+  constexpr auto kRisr = regs::svd::kSsiBase + 0x34u;
+  constexpr auto kRxoicr = regs::svd::kSsiBase + 0x3cu;
   constexpr auto kDmacr = regs::svd::kSsiBase + 0x4cu;
   constexpr auto kDr0 = regs::svd::kSsiBase + 0x60u;
   constexpr auto kContinuousRead = std::uint32_t{0xa0u};  // boot2 left the flash waiting for an address and these bits
+  constexpr auto kChanAbort = regs::svd::kDmaBase + 0x444u;
   const auto dma = regs::svd::kDmaBase + channel * 0x40u;
 
+  // A read that a stream had under way may not be cut off: the flash would miss the bits that keep it in this mode.
+  while ((reg(kSr) & Ssi::Sr::Busy::shifted_mask) != 0u) {
+  }
   // The rest of the SSI's settings for running code are right for this too.
   reg(kSsienr) = 0u;
+  [[maybe_unused]] const auto old_overrun = reg(kRxoicr);  // reading forgets it
   reg(kCtrlr1) = words - 1u;
-  reg(kDmacr) = Dmacr::Tdmae::shifted_mask | Dmacr::Rdmae::shifted_mask;
+  reg(kDmacr) = Ssi::Dmacr::Tdmae::shifted_mask | Ssi::Dmacr::Rdmae::shifted_mask;
   reg(kSsienr) = 1u;
 
   reg(dma + 0x00u) = kDr0;
@@ -141,46 +175,61 @@ namespace flash_detail {
   reg(dma + 0x08u) = words;
   // The SSI puts the first byte on top; only its path to the cache turns words round by itself.
   reg(dma + 0x0cu) =
-      DmaCtrl::Bswap::shifted_mask | (static_cast<std::uint32_t>(DmaDreq::XipSsirx) << DmaCtrl::TreqSel::offset) |
+      DmaCtrl::IrqQuiet::shifted_mask | DmaCtrl::HighPriority::shifted_mask | DmaCtrl::Bswap::shifted_mask |
+      (static_cast<std::uint32_t>(DmaDreq::XipSsirx) << DmaCtrl::TreqSel::offset) |
       (channel << DmaCtrl::ChainTo::offset) | DmaCtrl::IncrWrite::shifted_mask |
       (static_cast<std::uint32_t>(DmaDataSize::SizeWord) << DmaCtrl::DataSize::offset) | DmaCtrl::En::shifted_mask;
   reg(kDr0) = (offset << 8u) | kContinuousRead;
+  // The SSI does not wait for the DMA. Words that found its FIFO full never come, and the DMA would wait for them.
+  auto complete = true;
   while ((reg(dma + 0x0cu) & DmaCtrl::Busy::shifted_mask) != 0u) {
+    if (complete && (reg(kRisr) & Ssi::Risr::Rxoir::shifted_mask) != 0u) {
+      complete = false;
+      reg(kChanAbort) = std::uint32_t{1u} << channel;
+    }
   }
 
   reg(kSsienr) = 0u;
   reg(kCtrlr1) = 0u;  // one word at a time again
   reg(kDmacr) = 0u;
   reg(kSsienr) = 1u;
+  return complete;
 }
 
 #endif
 
 }  // namespace flash_detail
 
+#if defined(__arm__) || defined(__thumb__)
+
 inline constexpr std::size_t kFlashBulkMaxWords = 65536u;  // the SSI counts to that
 
-// Reads flash with all of its bandwidth, and returns when it is done: 4 KB take about 135 us at 125 MHz. Interrupts are
-// masked for that long. No code can run from flash meanwhile, so a second core must be held still, and no other DMA
-// channel may read flash. It needs the flash as boot2 sets it up (quad, continuous read). `dma` must be idle.
+// Reads flash with all of its bandwidth, and returns when it is done: 4 KB take about 140 us at 125 MHz, and the
+// longest block about 9 ms. Interrupts are masked for that long. No code can run from flash meanwhile, so a second core
+// must be held still, and no other DMA channel may read flash. It needs the flash as boot2 sets it up (quad, continuous
+// read). Busy if `dma` or a FlashStream is running. It does not raise the channel's interrupt.
 template <unsigned Channel>
-[[nodiscard]] std::expected<void, FlashError> read_flash_bulk([[maybe_unused]] DmaChannel<Channel>& dma,
-                                                              std::uint32_t offset,
-                                                              std::span<std::uint32_t> block) noexcept {
+[[nodiscard]] std::expected<void, FlashReadError> read_flash_bulk(DmaChannel<Channel>& dma, std::uint32_t offset,
+                                                                  std::span<std::uint32_t> block) noexcept {
   if (const auto wrong = flash_detail::check_read(offset, block.size(), kFlashBulkMaxWords); wrong.has_value()) {
     return std::unexpected(*wrong);
   }
-#if defined(__arm__) || defined(__thumb__)
+  if (dma.is_busy() || regs::svd::xipctrl().stream_ctr.read() != 0u) {
+    return std::unexpected(FlashReadError::Busy);
+  }
   dma.clear_dreq_counter();
   const auto quiet = ScopedIrqDisable{};
   dma_detail::compiler_barrier();
-  flash_detail::read_bulk_in_sram(offset, block.data(), static_cast<std::uint32_t>(block.size()), Channel);
+  const auto complete =
+      flash_detail::read_bulk_in_sram(offset, block.data(), static_cast<std::uint32_t>(block.size()), Channel);
   dma_detail::compiler_barrier();
+  if (!complete) {
+    return std::unexpected(FlashReadError::Overrun);
+  }
   return {};
-#else
-  return std::unexpected(FlashError::RomLookupFailed);
-#endif
 }
+
+#endif
 
 }  // namespace rp2040::hal
 

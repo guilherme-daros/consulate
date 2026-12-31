@@ -13,7 +13,7 @@
 namespace {
 
 namespace hal = rp2040::hal;
-using hal::FlashError;
+using hal::FlashReadError;
 
 // The stream's FIFO holds words until it is read, and the order of the writes that matter is kept.
 struct FifoOps : mmio::MemoryOps {
@@ -32,6 +32,7 @@ struct FifoOps : mmio::MemoryOps {
     }
     if (at == &xip->stream_fifo && waiting > 0u) {
       --waiting;
+      order.push_back("drain");
     }
     return *addr;
   }
@@ -44,6 +45,8 @@ struct FifoOps : mmio::MemoryOps {
       order.push_back("abort");
       mmio::simulate_hw_state(dma->ch3_ctrl_trig, 0u);
       return;  // reads as 0 again: the abort is done
+    } else if (at == &dma->ch3_dbg_ctdreq) {
+      order.push_back("requests");
     } else if (at == &dma->ch3_ctrl_trig) {
       order.push_back("dma");
     }
@@ -74,14 +77,16 @@ class FlashStreamTest : public testing::Test {
 TEST_F(FlashStreamTest, StartsTheDmaAndThenTheStream) {
   auto stream = Stream{xip, dma};
   ASSERT_TRUE(stream.start(0x1234u, block).has_value());
-  EXPECT_EQ(FifoOps::order, (Order{"halt", "dma", "go"}));
+  EXPECT_EQ(FifoOps::order, (Order{"requests", "dma", "go"}));
   EXPECT_EQ(xip.stream_addr.read(), 0x10001234u);
   EXPECT_EQ(xip.stream_ctr.read(), 4u);
 
   EXPECT_EQ(dma.ch3_read_addr.read(), Stream::kFifo);
+  EXPECT_EQ(dma.ch3_write_addr.read(), static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(block.data())));
   EXPECT_EQ(dma.ch3_trans_count.read(), 4u);
   const auto ctrl = dma.ch3_ctrl_trig.read();
   EXPECT_EQ((ctrl >> 15u) & 0x3fu, 37u);  // DREQ_XIP_STREAM
+  EXPECT_EQ((ctrl >> 2u) & 3u, 2u);       // whole words
   EXPECT_EQ((ctrl >> 4u) & 3u, 2u);       // the write address moves, the FIFO's does not
 }
 
@@ -95,7 +100,7 @@ TEST_F(FlashStreamTest, StoppingHaltsItFirstAndEmptiesTheFifo) {
     FifoOps::order.clear();
     // A second start ends the first.
     ASSERT_TRUE(stream.start(8u, block).has_value());
-    EXPECT_EQ(FifoOps::order, (Order{"halt", "abort", "dma", "go"}));
+    EXPECT_EQ(FifoOps::order, (Order{"halt", "abort", "drain", "drain", "requests", "dma", "go"}));
     EXPECT_EQ(FifoOps::waiting, 0u);
 
     mmio::simulate_hw_state(dma.ch3_ctrl_trig, kBusy);
@@ -104,21 +109,44 @@ TEST_F(FlashStreamTest, StoppingHaltsItFirstAndEmptiesTheFifo) {
   EXPECT_EQ(FifoOps::order, (Order{"halt", "abort"}));  // and so does the destructor
 }
 
+// The chip has one stream for all channels.
+TEST_F(FlashStreamTest, AnotherStreamCannotStartOrStopTheOneThatRuns) {
+  auto running = Stream{xip, dma};
+  ASSERT_TRUE(running.start(0u, block).has_value());
+  FifoOps::order.clear();
+  {
+    auto other = hal::FlashStream<5, FifoOps>{xip, dma};
+    EXPECT_EQ(other.start(8u, block), std::unexpected(FlashReadError::Busy));
+    other.stop();
+  }
+  EXPECT_TRUE(FifoOps::order.empty());
+  EXPECT_EQ(xip.stream_ctr.read(), 4u);
+  EXPECT_EQ(dma.ch5_ctrl_trig.read(), 0u);
+}
+
+TEST_F(FlashStreamTest, WordsLeftByAnEarlierProgramAreDropped) {
+  FifoOps::waiting = 2u;
+  auto stream = Stream{xip, dma};
+  ASSERT_TRUE(stream.start(0u, block).has_value());
+  EXPECT_EQ(FifoOps::order, (Order{"drain", "drain", "requests", "dma", "go"}));
+}
+
 TEST_F(FlashStreamTest, WhatIsNotInFlashOrNotWholeWordsIsRefusedAndTouchesNothing) {
   auto stream = Stream{xip, dma};
-  const auto refused = [](FlashError error) { return std::expected<void, FlashError>{std::unexpected{error}}; };
-  EXPECT_EQ(stream.start(2u, block), refused(FlashError::UnalignedOffset));
-  EXPECT_EQ(stream.start(0u, {}), refused(FlashError::OutOfBounds));
-  EXPECT_EQ(stream.start(hal::kFlashSizeBytes, block), refused(FlashError::OutOfBounds));
-  EXPECT_EQ(stream.start(hal::kFlashSizeBytes - 12u, block), refused(FlashError::OutOfBounds));
-  EXPECT_EQ(stream.start(0xfffffffcu, block), refused(FlashError::OutOfBounds));
+  const auto refused = [](FlashReadError error) { return std::expected<void, FlashReadError>{std::unexpected{error}}; };
+  EXPECT_EQ(stream.start(2u, block), refused(FlashReadError::UnalignedOffset));
+  EXPECT_EQ(stream.start(0u, {}), refused(FlashReadError::Empty));
+  EXPECT_EQ(stream.start(hal::kFlashSizeBytes, block), refused(FlashReadError::OutOfBounds));
+  EXPECT_EQ(stream.start(hal::kFlashSizeBytes - 12u, block), refused(FlashReadError::OutOfBounds));
+  EXPECT_EQ(stream.start(0xfffffffcu, block), refused(FlashReadError::OutOfBounds));
   EXPECT_TRUE(FifoOps::order.empty());
   EXPECT_TRUE(stream.start(hal::kFlashSizeBytes - 16u, block).has_value());
 }
 
 TEST(FlashDmaTest, ABulkReadIsNoLongerThanTheSsiCanCount) {
   using hal::flash_detail::check_read;
-  static_assert(!check_read(0u, hal::kFlashBulkMaxWords, hal::kFlashBulkMaxWords).has_value());
-  static_assert(check_read(0u, hal::kFlashBulkMaxWords + 1u, hal::kFlashBulkMaxWords) == FlashError::OutOfBounds);
+  constexpr auto kMost = std::size_t{65536u};
+  static_assert(!check_read(0u, kMost, kMost).has_value());
+  static_assert(check_read(0u, kMost + 1u, kMost) == FlashReadError::TooLong);
   SUCCEED();
 }
