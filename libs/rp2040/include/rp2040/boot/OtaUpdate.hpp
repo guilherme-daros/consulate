@@ -43,9 +43,9 @@
 // Cost: about 0.7 KB of state in the object, and about 3 KB of stack inside finish() for the signature check.
 //
 // Flash writes go through hal::Flash: interrupts are masked for an erase / program (a few milliseconds each) and the
-// second core must not be executing from flash then (hal::CoreLockout, as for confirm()). An erase of the whole slot is
-// done at begin(), so begin() is the call that stalls the longest (about 45 ms per 4 KB sector on a Pico: a 512 KB
-// image is seconds). Signature verification in finish() takes about a second and does not yield.
+// second core must not be executing from flash then: hold it with hal::CoreLockout first, as for confirm(). An erase
+// of the whole slot is done at begin(), so begin() is the call that stalls the longest (about 45 ms per 4 KB sector on
+// a Pico: a 512 KB image is seconds). Signature verification in finish() takes about a second and does not yield.
 
 namespace rp2040::boot {
 

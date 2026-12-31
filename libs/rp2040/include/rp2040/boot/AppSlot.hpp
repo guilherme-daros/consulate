@@ -14,8 +14,8 @@
 //   if (self_test_passed) { rp2040::boot::confirm(); }   // Trial -> Confirmed; otherwise the bootloader rolls back
 //
 // These write flash through hal::Flash: interrupts are masked for the few milliseconds of an erase / program, and
-// the second core must not be running code from flash meanwhile (hal::CoreLockout holds it). A confirm that changes
-// nothing (already Confirmed) writes nothing.
+// the second core must not be running code from flash meanwhile: hold it with hal::CoreLockout first. A confirm that
+// changes nothing (already Confirmed) writes nothing.
 //
 // Every function takes the flash and an address inside the running image as parameters (host-testable); the
 // overloads without them use the real flash and the address of this very code. (Not SCB.VTOR: the startup code moves

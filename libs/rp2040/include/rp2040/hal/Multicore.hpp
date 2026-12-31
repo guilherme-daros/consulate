@@ -58,7 +58,7 @@ namespace detail {
 
 inline void send_event() noexcept {
 #if defined(__arm__) || defined(__thumb__)
-  asm volatile("sev" ::: "memory");
+  asm volatile("dsb\n sev" ::: "memory");  // what was stored before can be seen by the core that wakes
 #endif
 }
 

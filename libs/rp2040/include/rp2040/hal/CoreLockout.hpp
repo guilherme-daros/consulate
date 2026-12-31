@@ -11,9 +11,10 @@
 // that core is: its FIFO interrupt takes it into a loop in RAM with interrupts masked. pico-sdk calls this
 // multicore_lockout.
 //
-//   hal::CoreLockout<> g_lockout;                            // one object, which both cores use
+//   hal::CoreLockout g_lockout;                              // one object, which both cores use
 //
-//   Core 1, once:   nvic.attach(multicore.fifo_irq(), on_fifo_irq);
+//   Core 1, once:   nvic.set_priority(multicore.fifo_irq(), hal::IrqPriority::Highest);
+//                   nvic.attach(multicore.fifo_irq(), on_fifo_irq);
 //   Its handler:    while (const auto word = fifo.try_pop()) {
 //                     if (!g_lockout.on_word(*word)) { ... a word of yours ... }
 //                   }
@@ -23,12 +24,15 @@
 //                   }                                        // core 1 goes on here
 //
 // - One core holds and the other is held, always the same way round. Two that hold each other would both stop for good.
-// - The held core stops between any two instructions, but not in a stretch with interrupts masked, so a SpinLockGuard
-// is
-//   never cut in two. Its interrupts wait: keep the hold short (an erase takes about 45 ms per sector).
+// - The held core stops where its FIFO interrupt can: between any two instructions, but not with interrupts masked (so
+//   a SpinLockGuard is never cut in two), and not in an interrupt handler of the same or a higher priority. All
+//   priorities are the same unless set.
+// - Its interrupts wait: keep the hold short (an erase takes about 45 ms per sector).
 // - Its DMA channels go on. One that reads flash must be stopped first.
-// - The other core cannot read its mailbox meanwhile, so do not push_blocking() to it, from an interrupt handler
-// either.
+// - Do not wait for the held core, from an interrupt handler either: not for room in its mailbox (push_blocking(),
+//   FifoDoorbell::ring()), not for a result (CoreRunner::take()), not for a bare SpinLock that it may have locked.
+// - Do not reset or launch it during a hold: it would run from flash again.
+// - A hold that was given up leaves its word in the mailbox until that core reads it. Eight of them fill it.
 // - CorePark is for sleep: there the other core chooses when it stops, and sleeps too.
 
 namespace rp2040::hal {
@@ -97,11 +101,14 @@ class CoreLockout {
   CoreLockout& operator=(const CoreLockout&) = delete;
 
   // Stops the other core. keep_waiting() is called while it has not answered; once that returns false nothing is held:
-  // the other core is not running, does not take its FIFO interrupt, or has interrupts masked. Do not nest holds.
+  // the other core is not running, does not take its FIFO interrupt, or is somewhere this cannot interrupt.
+  // One hold at a time: another is refused at once, from an interrupt handler too, and the first one goes on.
   template <typename KeepWaiting>
   Hold hold(KeepWaiting&& keep_waiting) noexcept {
-    const auto request = __atomic_load_n(&shared_.request, __ATOMIC_RELAXED) + 1u;
-    __atomic_store_n(&shared_.request, request, __ATOMIC_RELEASE);
+    const auto request = begin_request();
+    if (request == 0u) {
+      return Hold{nullptr};
+    }
     auto sent = false;
     while (__atomic_load_n(&shared_.held, __ATOMIC_ACQUIRE) != request) {
       sent = sent || fifo_.try_push(kWord);
@@ -126,6 +133,16 @@ class CoreLockout {
   }
 
  private:
+  // The new request, an odd number; 0 if there is one already.
+  [[nodiscard]] std::uint32_t begin_request() noexcept {
+    const auto quiet = ScopedIrqDisable{};  // an interrupt handler may ask for a hold as well
+    const auto last = __atomic_load_n(&shared_.request, __ATOMIC_RELAXED);
+    if ((last & 1u) != 0u) {
+      return 0u;
+    }
+    __atomic_store_n(&shared_.request, last + 1u, __ATOMIC_RELEASE);
+    return last + 1u;
+  }
   static void end_request(core_lockout_detail::Shared& shared) noexcept {
     __atomic_store_n(&shared.request, __atomic_load_n(&shared.request, __ATOMIC_RELAXED) + 1u, __ATOMIC_RELEASE);
   }
