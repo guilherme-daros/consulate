@@ -363,24 +363,32 @@ TEST_F(BleCentralTest, GivesUpOnADeviceThatDoesNotAnswer) {
   EXPECT_EQ(Central::state(), Phase::Idle);
 }
 
-// A program that has a bond with the device from before a reset.
+// A program that has bonds from before a reset: with the device, and with one that hides behind changing addresses.
+// Each test needs a BTstack that nobody has set up yet, so a process of its own, as CTest gives it.
 class BleCentralWithABondTest : public testing::Test {
  protected:
   static constexpr auto kKey = std::uint8_t{0x5au};
+  static constexpr auto kHiddenKey = std::uint8_t{0x6bu};
+  static constexpr auto kDisconnect = std::uint16_t{0x0406u};
+  static constexpr auto kStartEncryption = std::uint16_t{0x2019u};
 
   void SetUp() override {
     static constexpr auto kStorage = ble::BondStorage{
         .load =
             [](std::span<std::uint8_t, ble::BondStorage::kSize> bytes) noexcept {
               std::ranges::fill(bytes, std::uint8_t{0u});
-              bytes[0] = 1u;  // one bond, as Stack.cpp writes it
+              bytes[0] = 2u;  // as Stack.cpp writes them
               std::copy(kAddress.rbegin(), kAddress.rend(), bytes.begin() + 2);
               std::fill_n(bytes.begin() + 24, 16u, kKey);
-              bytes[40] = 1u;  // made with a passkey
+              bytes[40] = 1u;                                    // made with a passkey
+              std::fill_n(bytes.begin() + 42, 6u, 0x77u);        // the other one's address,
+              std::fill_n(bytes.begin() + 48, 16u, 0x33u);       // the key to recognise it by,
+              std::fill_n(bytes.begin() + 64, 16u, kHiddenKey);  // and the one for the link
+              bytes[80] = 1u;
               return true;
             },
-        .save = [](std::span<const std::uint8_t, ble::BondStorage::kSize>) noexcept {},
-        .erase = []() noexcept {},
+        .save = [](std::span<const std::uint8_t, ble::BondStorage::kSize>) noexcept { return true; },
+        .erase = []() noexcept { return true; },
     };
     g_poll = &Central::poll;
     if (!Central::init(kController, "pico")) {
@@ -390,41 +398,81 @@ class BleCentralWithABondTest : public testing::Test {
     ASSERT_TRUE(Central::keep_bonds(kStorage));
     ASSERT_TRUE(Central::start());
     run();
-    ASSERT_EQ(Central::bond_count(), 1u);
+    ASSERT_EQ(Central::bond_count(), 2u);
     ASSERT_TRUE(Central::scan());
     run();
     advertise({2u, 0x01u, 0x06u});
     run();
     ASSERT_TRUE(Central::connect(Central::devices().front()));
     run();
-    connected();
-    run();
   }
 
+  // From a private address that the controller's answer to "encrypt this", all zeros, makes the hidden device's.
+  static void connected_hidden() {
+    event(0x3eu,
+          {0x01u, 0u, 0x40u, 0x00u, 0x00u, 0x01u, 0u, 0u, 0u, 0x11u, 0x22u, 0x40u, 0x18u, 0u, 0u, 0u, 0x48u, 0u, 0u});
+  }
   static void encryption_changed(std::uint8_t status) {
     event(0x08u, {status, 0x40u, 0x00u, status == 0u ? std::uint8_t{1u} : std::uint8_t{0u}});
+  }
+  static Bytes key_used() {
+    const auto* const encrypt = command(kStartEncryption);
+    return encrypt == nullptr ? Bytes{} : Bytes(encrypt->end() - 16, encrypt->end());
+  }
+  static void expect_to_hang_up() {
+    ASSERT_EQ(command(kDisconnect), nullptr);
+    g_now_ms += 10'000u;
+    run();
+    EXPECT_NE(command(kDisconnect), nullptr);
+    disconnect();
+    run();
+    EXPECT_EQ(Central::state(), Phase::Idle);
+    EXPECT_FALSE(Central::busy());
   }
 };
 
 TEST_F(BleCentralWithABondTest, EncryptsBeforeItAsksForAnything) {
-  const auto* const encrypt = command(0x2019u);
-  ASSERT_NE(encrypt, nullptr);
-  EXPECT_EQ(Bytes(encrypt->end() - 16, encrypt->end()), Bytes(16u, kKey));
+  connected();
+  run();
+  EXPECT_EQ(key_used(), Bytes(16u, kKey));
   EXPECT_TRUE(g_att_sent.empty());
   EXPECT_EQ(Central::state(), Phase::Discovering);
   EXPECT_TRUE(Central::busy());
+  EXPECT_FALSE(Central::pair());  // the link may be encrypted in a moment
 
   encryption_changed(0u);
   exchange();
   EXPECT_EQ(Central::state(), Phase::Connected);
   EXPECT_EQ(Central::characteristics().size(), 2u);
+  EXPECT_TRUE(Central::encrypted());
+  EXPECT_FALSE(Central::lost_bond());
+  EXPECT_TRUE(Central::subscribe(0u));
+  exchange();
+  g_now_ms += 30'000u;  // no timer is left over
+  run();
+  EXPECT_EQ(command(kDisconnect), nullptr);
+}
+
+TEST_F(BleCentralWithABondTest, RecognisesADeviceThatHidesItsAddress) {
+  connected_hidden();
+  run();
+  EXPECT_EQ(key_used(), Bytes(16u, kHiddenKey));
+  encryption_changed(0u);
+  exchange();
+  EXPECT_EQ(Central::state(), Phase::Connected);
 }
 
 TEST_F(BleCentralWithABondTest, PairsAgainWithADeviceThatHasForgottenTheBond) {
+  connected();
+  run();
   encryption_changed(0x06u);  // it has no key
   exchange();
   ASSERT_EQ(Central::state(), Phase::Connected);
   EXPECT_FALSE(Central::encrypted());
+  EXPECT_TRUE(Central::lost_bond());
+  EXPECT_FALSE(Central::subscribe(0u));  // BTstack would drop what comes
+  EXPECT_TRUE(Central::read(0u));
+  exchange();
 
   ASSERT_TRUE(Central::pair());
   run();
@@ -432,7 +480,32 @@ TEST_F(BleCentralWithABondTest, PairsAgainWithADeviceThatHasForgottenTheBond) {
   EXPECT_EQ(g_att_sent[0].at(0), 0x01u);  // a pairing request
 }
 
-TEST_F(BleCentralWithABondTest, AConnectionThatEndsBeforeItIsEncryptedLeavesItIdle) {
+TEST_F(BleCentralWithABondTest, HangsUpIfTheEndOfTheEncryptionIsNotReported) {
+  connected();
+  run();
+  ASSERT_NE(command(kStartEncryption), nullptr);
+  auto unexpected = Bytes(17u);
+  unexpected[0] = 0x04u;  // a part of a pairing, which makes the security manager forget what it was doing
+  request(unexpected, 6u);
+  run();
+  encryption_changed(0u);
+  run();
+  expect_to_hang_up();
+}
+
+TEST_F(BleCentralWithABondTest, HangsUpIfTheEncryptionIsNeverStarted) {
+  connected_hidden();
+  request({0x0bu, 0x01u}, 6u);  // asks for less than is allowed here, while it is being recognised
+  run();
+  ASSERT_EQ(command(kStartEncryption), nullptr);
+  expect_to_hang_up();
+}
+
+TEST_F(BleCentralWithABondTest, AConnectionThatEndsWhileItIsLookedUpLeavesItIdle) {
+  g_silent = true;  // the lookup waits for the controller
+  connected_hidden();
+  run();
+  ASSERT_EQ(Central::state(), Phase::Discovering);
   disconnect();
   run();
   EXPECT_EQ(Central::state(), Phase::Idle);

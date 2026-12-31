@@ -157,7 +157,7 @@ std::array<std::uint32_t, MAX_NR_LE_DEVICE_DB_ENTRIES> g_bonded_at{};  // the or
 std::uint32_t g_bonds_made = 0u;
 const BondStorage* g_storage = nullptr;
 bool g_bonds_changed = false;
-bool g_bonds_forgotten = false;  // since the last poll(), which erases the storage then
+bool g_bonds_kept = true;
 auto g_pairing = Pairing::Refused;
 
 static_assert(MAX_NR_LE_DEVICE_DB_ENTRIES == kMaxBonds + 1u);  // and a place for the next
@@ -200,7 +200,7 @@ void save_bonds() noexcept {
     bond[kPasskeyAt] = passkey != 0 ? 1u : 0u;
     ++bytes[0];
   }
-  g_storage->save(bytes);
+  g_bonds_kept = g_storage->save(bytes);
 }
 
 void load_bonds() noexcept {
@@ -210,6 +210,10 @@ void load_bonds() noexcept {
   }
   for (auto i = std::size_t{0u}; i < bytes[0]; ++i) {
     auto* const bond = &bytes[1u + i * BondStorage::kBytesPerBond];
+    const auto key = std::span{bond + kLinkKeyAt, 16u};
+    if (bond[0] > BD_ADDR_TYPE_LE_RANDOM || std::ranges::all_of(key, [](std::uint8_t byte) { return byte == 0u; })) {
+      continue;  // not one that was saved here
+    }
     const auto passkey = bond[kPasskeyAt] != 0u;
     // The program may have asked for less when the bond was made.
     if (g_pairing == Pairing::Passkey && !passkey) {
@@ -309,13 +313,19 @@ void start() noexcept {
 
 void keep_bonds(const BondStorage& storage) noexcept { g_storage = &storage; }
 
-void forget_bonds() noexcept {
+bool forget_bonds() noexcept {
+  auto none = std::array<std::uint8_t, 16>{};
   for (auto i = 0; i < le_device_db_max_count(); ++i) {
+    // The key too: a connection that is there still finds it, and would be encrypted with it.
+    le_device_db_encryption_set(i, 0u, none.data(), none.data(), 0, 0, 0, 0);
     le_device_db_remove(i);
   }
   g_bonds_changed = false;
-  g_bonds_forgotten = true;
+  g_bonds_kept = true;
+  return g_storage == nullptr || g_storage->erase();
 }
+
+bool bonds_kept() noexcept { return g_bonds_kept; }
 
 std::size_t bond_count() noexcept { return static_cast<std::size_t>(le_device_db_count()); }
 
@@ -325,9 +335,6 @@ void poll(std::uint32_t now_ms) noexcept {
     return;
   }
   // Here and not where they change, which is deep inside BTstack: this can take a while. Also if the controller failed.
-  if (std::exchange(g_bonds_forgotten, false) && g_storage != nullptr) {
-    g_storage->erase();
-  }
   if (std::exchange(g_bonds_changed, false) && g_storage != nullptr) {
     save_bonds();
   }

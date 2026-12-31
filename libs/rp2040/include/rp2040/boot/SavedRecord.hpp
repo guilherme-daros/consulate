@@ -12,16 +12,18 @@
 #include "rp2040/hal/Flash.hpp"
 
 // A small block of an application's own data in one flash sector, for example in the spare flash (Layout.hpp), where an
-// update of the application leaves it alone. NOT ENCRYPTED: whoever has the board can read it.
+// update of the application leaves it alone. That is only there if has_spare_flash() (AppSlot.hpp) says so: otherwise
+// THE PROGRAM MAY BE IN THAT PLACE, and would erase itself. NOT ENCRYPTED: whoever has the board can read the data.
 //
-//   auto saved = rp2040::boot::SavedRecord{flash, rp2040::boot::kSpareOffset, 0x424f4e44u};
+//   constexpr auto kMine = rp2040::boot::kSpareOffset;  // the demos have both sectors: see docs/slot-table.md
+//   auto saved = rp2040::boot::SavedRecord{flash, kMine, 0x12345678u};
 //   if (!saved.load(bytes)) { ... nothing there ... }
 //   saved.save(bytes);
 //
 // Each save() takes the next of the sector's 16 pages, and the sector is erased when all are used: one erase (about
 // 45 ms, with interrupts masked) for 16 saves. A power cut during a save leaves the one before it. A cut during that
-// erase, or before the save after it is done, leaves nothing. A second core must be held still, as for all flash
-// writes.
+// erase, or before the save after it is done, may leave nothing, or an older save. A second core must be held still, as
+// for all flash writes.
 
 namespace rp2040::boot {
 
@@ -36,7 +38,7 @@ class SavedRecord {
   SavedRecord(Flash& flash, std::uint32_t offset, std::uint32_t magic) noexcept
       : flash_{flash}, offset_{offset}, magic_{magic} {}
 
-  // False, and `data` is as it was, if nothing of that size is saved.
+  // False, and `data` is as it was, if nothing is saved, or the newest save has another size.
   [[nodiscard]] bool load(std::span<std::uint8_t> data) const noexcept {
     const auto newest = find_newest();
     if (!newest || newest->data.size() != data.size()) {
@@ -75,8 +77,10 @@ class SavedRecord {
     return flash_.program(page_offset(at), page).has_value() && std::ranges::equal(view(at), page);
   }
 
-  // Leaves nothing of any save.
-  [[nodiscard]] bool erase() noexcept { return flash_.erase(offset_, hal::kFlashSectorSize).has_value(); }
+  // Leaves nothing of any save. False if the flash did not do it.
+  [[nodiscard]] bool erase() noexcept {
+    return is_sector_blank() || (flash_.erase(offset_, hal::kFlashSectorSize).has_value() && is_sector_blank());
+  }
 
  private:
   static constexpr std::size_t kCrcAt = hal::kFlashPageSize - 4u;
@@ -96,6 +100,14 @@ class SavedRecord {
   }
   [[nodiscard]] bool is_blank(std::uint32_t page) const noexcept {
     return std::ranges::all_of(view(page), [](std::uint8_t byte) { return byte == 0xffu; });
+  }
+
+  [[nodiscard]] bool is_sector_blank() const noexcept {
+    auto blank = true;
+    for (auto page = std::uint32_t{0u}; page < kPages; ++page) {
+      blank = blank && is_blank(page);
+    }
+    return blank;
   }
 
   [[nodiscard]] std::optional<Found> find_newest() const noexcept {

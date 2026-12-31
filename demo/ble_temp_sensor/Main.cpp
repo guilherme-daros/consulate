@@ -72,6 +72,7 @@ int main() {
 
   using State = ble::Peripheral::State;
   auto shown = State::Starting;
+  auto were_kept = true;
   auto reading = consulate::time::Periodic{2s, timer.now_us()};
   auto shown_passkey = std::optional<std::uint32_t>{};
   auto was_encrypted = false;
@@ -100,13 +101,18 @@ int main() {
         io::println("Encrypted");
       }
     }
+    if (const auto kept = ble::Peripheral::bonds_kept(); kept != were_kept) {
+      were_kept = kept;
+      if (!kept) {
+        io::println("{}", demo::kNotKept);
+      }
+    }
     if (const auto lit = sensor.take_led_write(); lit && *lit != led.is_on()) {
       led.toggle();
       io::println("LED {}", *lit ? "on" : "off");
     }
     if (Console::uart().is_readable() && Console::uart().read_frame_blocking().data == 'f') {
-      ble::Peripheral::forget_bonds();
-      io::println("Forgotten");
+      io::println("{}", ble::Peripheral::forget_bonds() ? "Forgotten" : demo::kNotForgotten);
     }
     if (reading.due(timer.now_us())) {
       if (const auto sent = sensor.update_temperature()) {

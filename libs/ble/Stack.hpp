@@ -30,7 +30,8 @@ void tidy_bonds(std::uint16_t connection) noexcept;
 
 // Between init() and start(); `storage` must outlive the program.
 void keep_bonds(const BondStorage& storage) noexcept;
-void forget_bonds() noexcept;
+[[nodiscard]] bool forget_bonds() noexcept;
+[[nodiscard]] bool bonds_kept() noexcept;
 [[nodiscard]] std::size_t bond_count() noexcept;
 
 // Sets up how pairing goes, for a side that can show a passkey (`shows`) or type one in.

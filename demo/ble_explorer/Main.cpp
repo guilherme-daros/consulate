@@ -186,8 +186,7 @@ struct Explorer {
     } else if (command == "pair") {
       report(Central::pair());
     } else if (command == "forget") {
-      Central::forget_bonds();
-      io::println("Forgotten");
+      io::println("{}", Central::forget_bonds() ? "Forgotten" : demo::kNotForgotten);
     } else if (command == "c") {
       const auto n = number(word(line));
       report(n && *n < Central::devices().size() && Central::connect(Central::devices()[*n]));
@@ -251,6 +250,7 @@ int main() {
   auto length = std::size_t{0u};
   auto was_busy = false;
   auto was_pairing = false;
+  auto were_kept = true;
   auto asked_for_passkey = false;
   while (true) {
     Central::poll(now_ms());
@@ -268,6 +268,8 @@ int main() {
         print_characteristics();
         if (Central::encrypted()) {
           io::println("Encrypted");  // with a device that has paired before
+        } else if (Central::lost_bond()) {
+          io::println("Not encrypted: this device has paired before, and refuses now. Try \"pair\"");
         }
         was_busy = false;  // the end of the discovery is not a request's
       } else if (state == State::Failed) {
@@ -294,6 +296,12 @@ int main() {
       asked_for_passkey = wanted;
       if (wanted) {
         io::println("Type the passkey that the other side shows");
+      }
+    }
+    if (const auto kept = Central::bonds_kept(); kept != were_kept) {
+      were_kept = kept;
+      if (!kept) {
+        io::println("{}", demo::kNotKept);
       }
     }
     if (const auto pairing = Central::pairing(); pairing != was_pairing) {

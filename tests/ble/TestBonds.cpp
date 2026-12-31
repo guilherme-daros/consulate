@@ -1,101 +1,207 @@
-// Bonds that were kept while the board was off. How one is made takes a peer's cryptography, and is tried on a board.
+// Bonds that were kept while the board was off, and which are saved. How one is made takes a peer's cryptography, and
+// is tried on a board. Each test needs a BTstack that nobody has set up yet, so a process of its own, as CTest gives
+// it.
 
+#include "../../libs/ble/Stack.hpp"
 #include "FakeBleController.hpp"
 
 #include "ble/BondStorage.hpp"
 
+// BTstack's ble/le_device_db.h, whose folder the tests do not get.
+extern "C" {
+int le_device_db_add(int address_type, std::uint8_t* address, std::uint8_t* identity_key);
+void le_device_db_encryption_set(int index, std::uint16_t ediv, std::uint8_t* rand, std::uint8_t* link_key,
+                                 int key_size, int authenticated, int authorized, int secure_connection);
+}
+
 namespace {
 
 using ble::BondStorage;
+using ble::Pairing;
 using Stored = std::array<std::uint8_t, BondStorage::kSize>;
 
-// One bond, as Stack.cpp writes it. connect()'s phone has the address 06:05:04:03:02:01.
-void put(Stored& stored, std::uint8_t last_of_address, std::uint8_t key, bool passkey) {
-  auto* const bond = &stored[1u + stored[0]++ * BondStorage::kBytesPerBond];
-  const auto address = Bytes{0u, 0x06u, 0x05u, 0x04u, 0x03u, 0x02u, last_of_address};
-  std::ranges::copy(address, bond);
-  std::fill_n(bond + 23, 16u, key);
-  bond[39] = passkey ? 1u : 0u;
+constexpr auto kKeyGiven = std::uint16_t{0x201au};
+constexpr auto kNoKey = std::uint16_t{0x201bu};
+
+struct Bond {
+  std::uint8_t last_of_address;  // after 06:05:04:03:02, which is what the phones of these tests have
+  std::uint8_t key;              // 16 times
+  bool passkey = true;
+  std::uint8_t address_type = 0u;
+};
+
+// As Stack.cpp writes them.
+Stored block(std::initializer_list<Bond> bonds) {
+  auto stored = Stored{};
+  for (const auto& bond : bonds) {
+    auto* const at = &stored[1u + stored[0]++ * BondStorage::kBytesPerBond];
+    std::ranges::copy(Bytes{bond.address_type, 6u, 5u, 4u, 3u, 2u, bond.last_of_address}, at);
+    std::fill_n(at + 23, 16u, bond.key);
+    at[39] = bond.passkey ? 1u : 0u;
+  }
+  return stored;
 }
 
-const auto g_stored = [] {
-  auto stored = Stored{};
-  put(stored, 0x01u, 0x5au, true);
-  put(stored, 0x02u, 0x6bu, false);  // made when the program asked for no passkey
-  put(stored, 0x03u, 0x7cu, true);
-  return stored;
-}();
-
-int g_loads = 0;
-int g_saves = 0;
+Stored g_stored{};
+bool g_readable = true;
+bool g_takes = true;  // what it is asked to save or to erase
+std::vector<Stored> g_saved;
 int g_erases = 0;
 
 constexpr auto kStorage = BondStorage{
     .load =
         [](std::span<std::uint8_t, BondStorage::kSize> bytes) noexcept {
-          ++g_loads;
           std::ranges::copy(g_stored, bytes.begin());
-          return true;
+          return g_readable;
         },
-    .save = [](std::span<const std::uint8_t, BondStorage::kSize>) noexcept { ++g_saves; },
-    .erase = []() noexcept { ++g_erases; },
+    .save =
+        [](std::span<const std::uint8_t, BondStorage::kSize> bytes) noexcept {
+          std::ranges::copy(bytes, g_saved.emplace_back().begin());
+          return g_takes;
+        },
+    .erase =
+        []() noexcept {
+          ++g_erases;
+          return g_takes;
+        },
 };
-
-void connect_from(std::uint8_t last_of_address) {
-  event(0x3eu,
-        {0x01u, 0u, 0x40u, 0x00u, 0x01u, 0x00u, last_of_address, 2u, 3u, 4u, 5u, 6u, 0x18u, 0u, 0u, 0u, 0x48u, 0u, 0u});
-  run();
-}
 
 class BleBondsTest : public testing::Test {
  protected:
-  static void SetUpTestSuite() {
-    EXPECT_FALSE(Peripheral::keep_bonds(kStorage));  // not before init()
+  void SetUp() override {
+    if (ble::stack::initialised()) {
+      GTEST_SKIP() << "BTstack is set up already";
+    }
+  }
+
+  static void start(const Stored& stored, Pairing pairing = Pairing::Passkey) {
+    g_stored = stored;
+    ASSERT_FALSE(Peripheral::keep_bonds(kStorage));  // not before init()
     ASSERT_TRUE(Peripheral::init(kController, "pico"));
-    ASSERT_TRUE(Peripheral::allow_pairing(Peripheral::Pairing::Passkey));
+    ASSERT_TRUE(Peripheral::allow_pairing(pairing));
     ASSERT_TRUE(Peripheral::keep_bonds(kStorage));
     ASSERT_TRUE(Peripheral::start(Bytes{2u, 1u, 6u}));
-    EXPECT_EQ(g_loads, 1);
-    EXPECT_FALSE(Peripheral::keep_bonds(kStorage));  // nor after start()
+    ASSERT_FALSE(Peripheral::keep_bonds(kStorage));  // nor after start()
     run();
     ASSERT_EQ(Peripheral::state(), State::Advertising);
   }
-  void SetUp() override { g_commands.clear(); }
-  void TearDown() override {
+
+  static void connect_from(std::uint8_t last_of_address) {
     disconnect();
+    run();
+    event(0x3eu, {0x01u, 0u, 0x40u, 0x00u, 0x01u, 0x00u, last_of_address, 2u, 3u, 4u, 5u, 6u, 0x18u, 0u, 0u, 0u, 0x48u,
+                  0u, 0u});
     run();
   }
 
-  // The key that the board answers with, last byte first; nothing if it has none for this phone.
-  static Bytes key_for(std::uint8_t last_of_address) {
-    connect_from(last_of_address);
+  // The key that the board answers the connected phone with; nothing if it has none for it.
+  static Bytes key() {
     g_commands.clear();
     ask_for_key(0u, Bytes(8u));
     run();
-    const auto* const answer = command(0x201au);
-    EXPECT_EQ(answer == nullptr, command(0x201bu) != nullptr);
-    return answer == nullptr ? Bytes{} : Bytes{answer->begin() + 2, answer->end()};
+    const auto* const given = command(kKeyGiven);
+    EXPECT_EQ(given == nullptr, command(kNoKey) != nullptr);
+    return given == nullptr ? Bytes{} : Bytes{given->begin() + 2, given->end()};
+  }
+  static Bytes key_for(std::uint8_t last_of_address) {
+    connect_from(last_of_address);
+    return key();
   }
 };
 
 }  // namespace
 
 TEST_F(BleBondsTest, ABondedPhoneGetsItsKeyAfterAReset) {
+  start(block({{1u, 0x5au}, {3u, 0x7cu}}));
   EXPECT_EQ(Peripheral::bond_count(), 2u);
-  EXPECT_EQ(key_for(0x01u), Bytes(16u, 0x5au));
-  disconnect();
+  EXPECT_EQ(key_for(3u), Bytes(16u, 0x7cu));
+  EXPECT_EQ(key_for(1u), Bytes(16u, 0x5au));
+  event(0x08u, {0u, 0x40u, 0x00u, 1u});  // and the link is encrypted
   run();
-  EXPECT_EQ(key_for(0x03u), Bytes(16u, 0x7cu));
-  EXPECT_EQ(g_saves, 0);  // nothing is new
+  EXPECT_TRUE(Peripheral::encrypted());
+  EXPECT_TRUE(g_saved.empty());  // nothing is new
 }
 
-TEST_F(BleBondsTest, ABondWithoutAPasskeyIsNotTakenWhereOneIsWanted) { EXPECT_EQ(key_for(0x02u), Bytes{}); }
+TEST_F(BleBondsTest, ABondWithoutAPasskeyIsNotTakenWhereOneIsWanted) {
+  start(block({{1u, 0x5au}, {2u, 0x6bu, false}}));
+  EXPECT_EQ(Peripheral::bond_count(), 1u);
+  EXPECT_EQ(key_for(2u), Bytes{});
+}
+
+TEST_F(BleBondsTest, ABondWithoutAPasskeyIsTakenWhereNoneIsWanted) {
+  start(block({{2u, 0x6bu, false}}), Pairing::JustWorks);
+  EXPECT_EQ(key_for(2u), Bytes(16u, 0x6bu));
+}
+
+TEST_F(BleBondsTest, NoneIsTakenWherePairingIsRefused) {
+  start(block({{1u, 0x5au}}), Pairing::Refused);
+  EXPECT_EQ(Peripheral::bond_count(), 0u);
+}
+
+TEST_F(BleBondsTest, AStorageThatCannotBeReadGivesNone) {
+  g_readable = false;
+  start(block({{1u, 0x5au}}));
+  EXPECT_EQ(Peripheral::bond_count(), 0u);
+}
+
+TEST_F(BleBondsTest, MoreBondsThanThereCanBeAreNone) {
+  auto stored = block({{1u, 0x5au}, {2u, 0x5au}, {3u, 0x5au}, {4u, 0x5au}});
+  stored[0] = 5u;
+  start(stored);
+  EXPECT_EQ(Peripheral::bond_count(), 0u);
+}
+
+TEST_F(BleBondsTest, ABondThatCannotHaveBeenSavedIsLeftOut) {
+  start(block({{1u, 0u}, {2u, 0x6bu, true, 7u}, {3u, 0x7cu}}));
+  EXPECT_EQ(Peripheral::bond_count(), 1u);
+  EXPECT_EQ(key_for(3u), Bytes(16u, 0x7cu));
+}
+
+TEST_F(BleBondsTest, SavesThemTheOldestFirst) {
+  start(block({{1u, 0x5au}, {3u, 0x7cu}}));
+  connect_from(1u);
+  ble::stack::tidy_bonds(kHandle);  // as after a pairing, which makes this the newest
+  EXPECT_TRUE(g_saved.empty());     // not from inside BTstack
+  run();
+  ASSERT_EQ(g_saved.size(), 1u);
+  EXPECT_EQ(g_saved[0], block({{3u, 0x7cu}, {1u, 0x5au}}));
+  EXPECT_TRUE(Peripheral::bonds_kept());
+}
+
+TEST_F(BleBondsTest, TheOldestLeavesForAFifth) {
+  start(block({{1u, 0x11u}, {2u, 0x22u}, {3u, 0x33u}, {4u, 0x44u}}));
+  auto address = std::array<std::uint8_t, 6>{6u, 5u, 4u, 3u, 2u, 5u};
+  auto none = std::array<std::uint8_t, 16>{};
+  auto link_key = std::array<std::uint8_t, 16>{};
+  link_key.fill(0x55u);
+  const auto fifth = le_device_db_add(0, address.data(), none.data());
+  ASSERT_GE(fifth, 0);
+  le_device_db_encryption_set(fifth, 0u, none.data(), link_key.data(), 16, 1, 0, 1);
+  connect_from(5u);
+  ble::stack::tidy_bonds(kHandle);
+  run();
+  ASSERT_EQ(g_saved.size(), 1u);
+  EXPECT_EQ(g_saved[0], block({{2u, 0x22u}, {3u, 0x33u}, {4u, 0x44u}, {5u, 0x55u}}));
+}
+
+TEST_F(BleBondsTest, SaysSoIfABondWasNotSaved) {
+  g_takes = false;
+  start(block({{1u, 0x5au}}));
+  connect_from(1u);
+  ble::stack::tidy_bonds(kHandle);
+  run();
+  EXPECT_EQ(g_saved.size(), 1u);  // once, and not at every poll
+  EXPECT_FALSE(Peripheral::bonds_kept());
+  EXPECT_FALSE(Peripheral::forget_bonds());
+}
 
 TEST_F(BleBondsTest, ForgettingErasesTheStorageAndNoPhoneGetsAKey) {
-  Peripheral::forget_bonds();
-  run();
+  start(block({{1u, 0x5au}, {3u, 0x7cu}}));
+  connect_from(1u);
+  EXPECT_TRUE(Peripheral::forget_bonds());
   EXPECT_EQ(g_erases, 1);
-  EXPECT_EQ(g_saves, 0);
   EXPECT_EQ(Peripheral::bond_count(), 0u);
-  EXPECT_EQ(key_for(0x01u), Bytes{});
+  EXPECT_EQ(key(), Bytes{});  // the one that is connected
+  EXPECT_EQ(key_for(3u), Bytes{});
+  EXPECT_TRUE(g_saved.empty());
 }

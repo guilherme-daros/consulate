@@ -27,6 +27,7 @@ namespace {
 using State = Central::State;
 
 constexpr auto kConnectTimeoutMs = std::uint32_t{10'000u};
+constexpr auto kEncryptTimeoutMs = std::uint32_t{10'000u};
 
 Pairing g_pairing = Pairing::Refused;
 Central::ValueHandler g_on_value = nullptr;
@@ -156,6 +157,7 @@ struct CentralMachine {
     std::uint8_t status;
   };
   struct Reencrypted {};
+  struct NotReencrypted {};  // and nobody says why: the security manager has cases in which it reports nothing
 
   constexpr auto operator()() const noexcept {
     using namespace boost::sml;
@@ -198,16 +200,24 @@ struct CentralMachine {
     constexpr auto stop_timer = []() noexcept { btstack_run_loop_remove_timer(&g_connect_timer); };
     constexpr auto keep_connection = [](const Opened& ev) noexcept {
       btstack_run_loop_remove_timer(&g_connect_timer);
+      btstack_run_loop_set_timer(&g_connect_timer, kEncryptTimeoutMs);
+      btstack_run_loop_add_timer(&g_connect_timer);
       g_connection = ev.connection;
     };
     constexpr auto bonded = [](const Identified& ev) noexcept { return ev.bonded; };
-    // With a bond this pairs only if the bond is weaker than what pairing takes now, and there are none of those.
+    // With a bond this pairs only if the bond is weaker than what pairing takes now, and Stack.cpp has none of those.
     constexpr auto encrypt = []() noexcept { sm_request_pairing(g_connection); };
-    constexpr auto discover = []() noexcept { ask_for_services(); };
+    constexpr auto discover = []() noexcept {
+      btstack_run_loop_remove_timer(&g_connect_timer);
+      ask_for_services();
+    };
     constexpr auto ask_next = []() noexcept { ask_for_next_characteristics(); };
     constexpr auto hang_up = []() noexcept { give_up(); };
     constexpr auto start_listening = []() noexcept { listen(); };
-    constexpr auto forget = []() noexcept { forget_connection(); };
+    constexpr auto forget = []() noexcept {
+      btstack_run_loop_remove_timer(&g_connect_timer);
+      forget_connection();
+    };
 
     constexpr auto clear_error = []() noexcept { g_error = 0u; };
     constexpr auto keep_result = [](const QueryDone& ev) noexcept {
@@ -236,6 +246,7 @@ struct CentralMachine {
          securing       + event<Identified>    [!bonded]     / discover        = discovering,
          // Also if it failed, as the device may have forgotten this side: then the two can pair again.
          securing       + event<Reencrypted>                 / discover        = discovering,
+         securing       + event<NotReencrypted>              / hang_up         = ending,
          securing       + event<Closed>                      / forget          = idle,
          discovering    + event<QueryDone>     [has_more]    / ask_next,
          discovering    + event<QueryDone>     [was_last]    / start_listening = connected,
@@ -385,6 +396,8 @@ void on_advertisement(const std::uint8_t* packet) noexcept {
 void on_connect_timeout(btstack_timer_source_t*) {
   if (is<Machine::Connecting>()) {
     static_cast<void>(gap_connect_cancel());
+  } else {
+    g_machine.process_event(Machine::NotReencrypted{});
   }
 }
 
@@ -507,11 +520,9 @@ bool Central::keep_bonds(const BondStorage& storage) noexcept {
   return true;
 }
 
-void Central::forget_bonds() noexcept {
-  if (g_initialised && stack::started()) {
-    stack::forget_bonds();
-  }
-}
+bool Central::forget_bonds() noexcept { return g_initialised && stack::started() && stack::forget_bonds(); }
+
+bool Central::bonds_kept() noexcept { return stack::bonds_kept(); }
 
 std::size_t Central::bond_count() noexcept { return g_initialised ? stack::bond_count() : 0u; }
 
@@ -628,7 +639,8 @@ bool Central::write(std::size_t n, std::span<const std::uint8_t> value) noexcept
 }
 
 bool Central::subscribe(std::size_t n) noexcept {
-  if (!may_request(n) || !g_characteristics[n].notify) {
+  // From a bonded device BTstack drops all that comes over an open link, so nothing would ever arrive.
+  if (!may_request(n) || !g_characteristics[n].notify || lost_bond()) {
     return false;
   }
   const auto what = (g_handles[n].properties & ATT_PROPERTY_NOTIFY) != 0u
@@ -644,12 +656,14 @@ std::uint8_t Central::error() noexcept { return g_error; }
 
 bool Central::pair() noexcept {
   if (stack::failed() || g_pairing == Pairing::Refused || g_connection == HCI_CON_HANDLE_INVALID ||
-      !is<Machine::NotPairing>() || encrypted()) {
+      !is<Machine::NotPairing>() || is<Machine::Securing>() || encrypted()) {
     return false;
   }
   g_machine.process_event(Machine::Pair{});
   return true;
 }
+
+bool Central::lost_bond() noexcept { return state() == State::Connected && gap_bonded(g_connection) && !encrypted(); }
 
 bool Central::pairing() noexcept { return !stack::failed() && !is<Machine::NotPairing>(); }
 bool Central::passkey_wanted() noexcept { return !stack::failed() && is<Machine::PasskeyWanted>(); }
