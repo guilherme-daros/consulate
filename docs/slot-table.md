@@ -212,8 +212,31 @@ update.finish(signature, /*trial=*/true);  // verify, mark Written, make it the 
   and `finish` needs about 3 KB of stack; flash writes mask interrupts, and the second core must be held with
   `hal::CoreLockout` first, as for `confirm()`. Updates are not rate-limited.
 - **Versions.** An image below the highest confirmed version is refused (`TooOld`, see "Versions").
-- **Not done.** Downloading from a server and retrying: in both demos the PC sends the image.
+- **Fetching** an update from a server is `rp2040/boot/OtaFetcher.hpp`, below.
 
+
+### Fetched from a server by the board
+
+`OtaFetcher` looks at a file on a web server, and installs it if it is another image than the one that runs. The bytes come
+from `net::HttpGet`, or from anything else that can give a part of the file. `demo/ota_wifi` has it behind `u`:
+
+```bash
+python3 -m http.server --directory output   # then "u" on the console, and http://<PC>:8000/WifiOtaApp.rpimg
+```
+
+- **When.** At every start and every hour, or with `c`. Not while the running image is on trial: the other slot is the way
+  back then.
+- **What.** Whatever the server has, if its build id is not that of the running image. The server decides, so it can also go
+  back to an older image. Not taken is an image that failed its trial here, for as long as the slot table remembers it: until
+  something else is written to that slot.
+- **How.** The header first (160 bytes), then the relocation offsets, then the image, each as an HTTP range. A server that
+  does not know ranges sends the file from its beginning each time; what is not needed is dropped.
+- **Retries.** After 5 seconds, then twice as long each time, up to 5 minutes. The image goes on where it stopped. After
+  eight tries in a row that brought nothing of it, the next look is an hour later. So it is after an image that was refused.
+- **Safety.** There is no encryption and nobody checks who the server is. The signature is what counts: whoever is in
+  between can keep updates away, or offer another image that was signed with the same key, but not one of their own. They
+  also see what is fetched. Each refused image costs the slot's flash an erase, at most one an hour.
+- A push from `scripts/flash --host` comes first: it ends an update that is being fetched.
 
 ### Trying it: the `Ota` demo over USB
 

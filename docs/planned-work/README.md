@@ -22,7 +22,7 @@ document where the work is described. For what is already built see
 | Join a network that is WPA3 only, with `demo/wifi_station`: neither tried nor seen in a scan | [../parity-roadmap.md](../parity-roadmap.md) (Phase 5.3) | not started |
 | Run the whole USB stack and the Track 4 demos on a board: I2C/SPI slave and bus scan, sensor and display drivers, USB HID/MSC/MIDI, USB host, the `cafe:xxxx` IDs and the bootloader-skipping re-attach. The I2C bus scan with its own slave, USB HID and USB MSC/MIDI have passed on a board | [../parity-roadmap.md](../parity-roadmap.md) (Phases 3 and 4), [../usb-ids.md](../usb-ids.md) | partly done |
 | USB host known limits: a STALL on an interrupt endpoint is not reported, and a control-transfer error while a slot polls waits out a 50 ms deadline | [../parity-roadmap.md](../parity-roadmap.md) (Phase 4.2) | known limit |
-| OTA updates that the board fetches from a server by itself, with retries (`demo/ota_wifi` takes them from `scripts/flash --host`) | [../slot-table.md](../slot-table.md) | not started |
+| Fetch an update with `demo/ota_wifi` over a real Wi-Fi network: on a board it has only been done with the network over a serial cable | [../slot-table.md](../slot-table.md#fetched-from-a-server-by-the-board) | not started |
 | Boot security limits: slots installed before signing was required stay bootable | [../slot-table.md](../slot-table.md) | known limits |
 | Measure the current drawn in each low-power mode (`demo/low_power` itself is verified on a board; needs a meter) | [../parity-roadmap.md](../parity-roadmap.md) (Phase 1.4) | not started |
 
