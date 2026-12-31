@@ -1,0 +1,84 @@
+#ifndef CONSULATE_RP2040_BLE_PERIPHERAL_HPP
+#define CONSULATE_RP2040_BLE_PERIPHERAL_HPP
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <span>
+#include <string_view>
+
+#include "rp2040/wifi/Cyw43.hpp"
+
+// A Bluetooth LE peripheral on the Pico W: it advertises, takes one connection at a time, and offers GATT services that
+// the other side reads, writes and subscribes to. The stack is the upstream BTstack (libs/rp2040/ble/). Link rp2040_ble
+// to use it.
+//
+//   Peripheral::init("my-pico");
+//   Peripheral::add_service(0x181a);
+//   const auto temperature = Peripheral::add_characteristic(0x2a6e, {.read = true, .notify = true}, first);
+//   Peripheral::start(advertisement.bytes());
+//   while (true) {
+//     Peripheral::poll(now_ms);  // calls Cyw43::poll()
+//     Peripheral::set_value(*temperature, latest);
+//   }
+//
+// - BTstack keeps one global state, so everything here is static, and nothing can be taken back.
+// - Everything runs inside poll(), from one core: never call it from an interrupt handler.
+// - Anyone in range may connect, read and write: nothing asks for pairing or encryption.
+
+namespace rp2040::ble {
+
+struct Peripheral {
+  static constexpr std::size_t kMaxCharacteristics = 8u;
+  static constexpr std::size_t kMaxValueLength = 20u;  // what fits the smallest packet
+  static constexpr std::size_t kMaxNameLength = 20u;
+
+  enum class State : std::uint8_t {
+    Off,
+    Starting,
+    Advertising,
+    Connected,
+    Failed,  // the controller cannot be reached; a reset of the board is the way out
+  };
+
+  struct Access {
+    bool read = false;
+    bool write = false;
+    bool notify = false;
+  };
+
+  struct Characteristic {
+    std::uint8_t index = 0u;
+  };
+
+  // What the other side wrote; it is the characteristic's value already. Called from poll().
+  using WriteHandler = void (*)(std::span<const std::uint8_t> value) noexcept;
+
+  // Starts the chip's Bluetooth side and sets the stack up; `name` is the Device Name. Once.
+  [[nodiscard]] static std::expected<void, wifi::Cyw43Error> init(std::string_view name) noexcept;
+
+  // Between init() and start(). Characteristics belong to the service added last. UUIDs are the 16-bit ones that the
+  // Bluetooth SIG assigns. False, or nothing, if there is no room or the arguments make no sense.
+  [[nodiscard]] static bool add_service(std::uint16_t uuid) noexcept;
+  [[nodiscard]] static std::optional<Characteristic> add_characteristic(std::uint16_t uuid, Access access,
+                                                                        std::span<const std::uint8_t> value,
+                                                                        WriteHandler on_write = nullptr) noexcept;
+
+  // Powers the stack on and advertises `advertisement`, at most 31 bytes (ble/Advertiser.hpp's AdvertisingData builds
+  // one). It goes on advertising after a connection ends.
+  [[nodiscard]] static bool start(std::span<const std::uint8_t> advertisement) noexcept;
+
+  // Runs the stack. `now_ms` is a millisecond clock that may wrap around.
+  static void poll(std::uint32_t now_ms) noexcept;
+
+  // The new value, told to the other side if it has subscribed. False if it is too long.
+  static bool set_value(Characteristic characteristic, std::span<const std::uint8_t> value) noexcept;
+  [[nodiscard]] static bool subscribed(Characteristic characteristic) noexcept;
+
+  [[nodiscard]] static State state() noexcept;
+};
+
+}  // namespace rp2040::ble
+
+#endif
