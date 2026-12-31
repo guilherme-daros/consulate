@@ -8,4 +8,6 @@ Bluetooth LE on any controller that takes HCI packets. Names no chip and no radi
 - `ble/Central.hpp` — `Central`: the other side. It scans, connects to one device, lists its services' characteristics (up to 16 services and 64 characteristics), reads, writes and subscribes, one request at a time.
 - `ble/Pairing.hpp` — what both share for pairing: LE Secure Connections only, with a passkey or without one. Bonds are kept in RAM, the last four, so after a reset the devices have to pair again.
 
+The advertiser's setup, the peripheral's connection, and the central's connection, request and pairing (side by side in one machine) are `boost::sml` state machines; `scripts/sml2uml` draws them.
+
 A program is a `Central` or a `Peripheral`, not both. The `.cpp` files are compiled together with the upstream BTstack by `cmake/btstack.cmake`, configured by `config/`. BTstack has a licence of its own, for non-commercial use unless a chip maker grants more: see its `LICENSE`.

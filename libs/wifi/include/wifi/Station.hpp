@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <boost/sml.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -44,87 +45,152 @@ class Station {
         (!password.empty() && (password.size() < kMinPasswordLength || password.size() > password_.size()))) {
       return std::unexpected(Error::InvalidArg);
     }
-    const auto was_off = state_ == State::Off;
-    if (!was_off) {
-      Radio::leave();
-    }
     std::ranges::copy(ssid, ssid_.begin());
     ssid_length_ = ssid.size();
     std::ranges::copy(password, password_.begin());
     password_length_ = password.size();
     failure_ = JoinStatus::Idle;
-    wait(was_off ? 0u : kLeaveDelayUs, now_us);
+    machine_.process_event(Connect{*this, now_us});
     return {};
   }
 
   // Leaves, and forgets the password.
   void disconnect() noexcept {
-    if (state_ != State::Off) {
-      Radio::leave();
-    }
-    state_ = State::Off;
+    machine_.process_event(Disconnect{});
     password_.fill('\0');
     password_length_ = 0u;
     failure_ = JoinStatus::Idle;
   }
 
   void update(std::uint64_t now_us) noexcept {
-    switch (state_) {
-      case State::Off:
-        break;
-      case State::Waiting:
-        if (now_us >= deadline_us_) {
-          state_ = State::Joining;
-          deadline_us_ = now_us + kJoinTimeoutUs;
-          ask(now_us);
-        }
-        break;
-      case State::Joining: {
-        const auto status = Radio::join_status();
-        if (status == JoinStatus::Joined) {
-          state_ = State::Joined;
-          failure_ = JoinStatus::Idle;
-        } else if (status == JoinStatus::NetworkNotFound && now_us < deadline_us_) {
-          // A radio can miss a network that is there: one such answer says little, so ask
-          // again.
-          ask(now_us);
-        } else if (status != JoinStatus::Joining) {
-          give_up(status == JoinStatus::Idle ? JoinStatus::Failed : status, now_us);
-        } else if (now_us >= deadline_us_) {
-          give_up(JoinStatus::Failed, now_us);
-        }
-        break;
-      }
-      case State::Joined:
-        if (Radio::join_status() != JoinStatus::Joined) {
-          Radio::leave();
-          wait(kLeaveDelayUs, now_us);
-        }
-        break;
+    machine_.process_event(Tick{*this, now_us, Radio::join_status()});
+    if (refused_) {
+      refused_ = false;
+      machine_.process_event(Refused{*this, now_us});
     }
   }
 
-  [[nodiscard]] State state() const noexcept { return state_; }
+  [[nodiscard]] State state() const noexcept {
+    using boost::sml::state;
+    if (machine_.is(state<Waiting>)) {
+      return State::Waiting;
+    }
+    if (machine_.is(state<Joining>)) {
+      return State::Joining;
+    }
+    if (machine_.is(state<Joined>)) {
+      return State::Joined;
+    }
+    return State::Off;
+  }
   // Why the last try failed, until one succeeds. Idle if none has.
   [[nodiscard]] JoinStatus failure() const noexcept { return failure_; }
   [[nodiscard]] std::string_view ssid() const noexcept { return {ssid_.data(), ssid_length_}; }
 
  private:
-  void ask(std::uint64_t now_us) noexcept {
-    if (!Radio::join(ssid(), {password_.data(), password_length_})) {
-      give_up(JoinStatus::Failed, now_us);
+  struct Off {};
+  struct Waiting {};
+  struct Joining {};
+  struct Joined {};
+
+  // They bring the station along: a machine that kept a reference to it could not be copied with it.
+  struct Connect {
+    Station& station;
+    std::uint64_t now_us;
+  };
+  struct Disconnect {};
+  struct Tick {
+    Station& station;
+    std::uint64_t now_us;
+    JoinStatus status;
+
+    [[nodiscard]] bool late() const noexcept { return now_us >= station.deadline_us_; }
+  };
+  struct Refused {  // the radio did not take the request to join
+    Station& station;
+    std::uint64_t now_us;
+  };
+
+  struct TransitionTable {
+    constexpr auto operator()() const noexcept {
+      using namespace boost::sml;
+
+      // With its namespace: state() is the station's.
+      constexpr auto off = boost::sml::state<Off>;
+      constexpr auto waiting = boost::sml::state<Waiting>;
+      constexpr auto joining = boost::sml::state<Joining>;
+      constexpr auto joined = boost::sml::state<Joined>;
+
+      constexpr auto is_time = [](const Tick& ev) noexcept { return ev.late(); };
+      constexpr auto has_joined = [](const Tick& ev) noexcept { return ev.status == JoinStatus::Joined; };
+      constexpr auto is_lost = [](const Tick& ev) noexcept { return ev.status != JoinStatus::Joined; };
+      // A radio can miss a network that is there: one such answer says little, so ask again.
+      constexpr auto may_be_missed = [](const Tick& ev) noexcept {
+        return ev.status == JoinStatus::NetworkNotFound && !ev.late();
+      };
+      constexpr auto has_failed = [](const Tick& ev) noexcept {
+        return ev.status != JoinStatus::Joined && ev.status != JoinStatus::Joining &&
+               (ev.status != JoinStatus::NetworkNotFound || ev.late());
+      };
+      constexpr auto takes_too_long = [](const Tick& ev) noexcept {
+        return ev.status == JoinStatus::Joining && ev.late();
+      };
+
+      constexpr auto start_now = [](const Connect& ev) noexcept { ev.station.deadline_us_ = ev.now_us; };
+      constexpr auto leave_first = [](const Connect& ev) noexcept {
+        Radio::leave();
+        ev.station.deadline_us_ = ev.now_us + kLeaveDelayUs;
+      };
+      constexpr auto leave = []() noexcept { Radio::leave(); };
+      constexpr auto ask = [](const Tick& ev) noexcept {
+        ev.station.deadline_us_ = ev.now_us + kJoinTimeoutUs;
+        ev.station.ask();
+      };
+      constexpr auto ask_again = [](const Tick& ev) noexcept { ev.station.ask(); };
+      constexpr auto forget_failure = [](const Tick& ev) noexcept { ev.station.failure_ = JoinStatus::Idle; };
+      constexpr auto give_up = [](const Tick& ev) noexcept {
+        const auto says_why = ev.status != JoinStatus::Idle && ev.status != JoinStatus::Joining;
+        ev.station.give_up(says_why ? ev.status : JoinStatus::Failed, ev.now_us);
+      };
+      constexpr auto give_up_refused = [](const Refused& ev) noexcept {
+        ev.station.give_up(JoinStatus::Failed, ev.now_us);
+      };
+      constexpr auto leave_lost = [](const Tick& ev) noexcept {
+        Radio::leave();
+        ev.station.deadline_us_ = ev.now_us + kLeaveDelayUs;
+      };
+
+      // clang-format off
+      return make_transition_table(
+          *off     + event<Connect>                     / start_now       = waiting,
+
+           waiting + event<Tick>       [is_time]        / ask             = joining,
+           waiting + event<Connect>                     / leave_first     = waiting,
+           waiting + event<Disconnect>                  / leave           = off,
+
+           joining + event<Tick>       [has_joined]     / forget_failure  = joined,
+           joining + event<Tick>       [may_be_missed]  / ask_again,
+           joining + event<Tick>       [has_failed]     / give_up         = waiting,
+           joining + event<Tick>       [takes_too_long] / give_up         = waiting,
+           joining + event<Refused>                     / give_up_refused = waiting,
+           joining + event<Connect>                     / leave_first     = waiting,
+           joining + event<Disconnect>                  / leave           = off,
+
+           joined  + event<Tick>       [is_lost]        / leave_lost      = waiting,
+           joined  + event<Connect>                     / leave_first     = waiting,
+           joined  + event<Disconnect>                  / leave           = off
+      );
+      // clang-format on
     }
-  }
+  };
+
+  // The transition that asks is not over yet, so update() tells the machine of a refusal.
+  void ask() noexcept { refused_ = !Radio::join(ssid(), {password_.data(), password_length_}); }
 
   void give_up(JoinStatus why, std::uint64_t now_us) noexcept {
     failure_ = why;
     Radio::leave();
-    wait(kRetryDelayUs, now_us);
-  }
-
-  void wait(std::uint64_t delay_us, std::uint64_t now_us) noexcept {
-    state_ = State::Waiting;
-    deadline_us_ = now_us + delay_us;
+    deadline_us_ = now_us + kRetryDelayUs;
   }
 
   std::array<char, kMaxSsidLength> ssid_{};
@@ -132,8 +198,9 @@ class Station {
   std::size_t ssid_length_{0u};
   std::size_t password_length_{0u};
   std::uint64_t deadline_us_{0u};
-  State state_{State::Off};
   JoinStatus failure_{JoinStatus::Idle};
+  bool refused_{false};
+  boost::sml::sm<TransitionTable> machine_{};
 };
 
 }  // namespace wifi

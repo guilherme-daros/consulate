@@ -22,12 +22,16 @@ sml2uml = importlib.util.module_from_spec(spec)
 sys.modules["sml2uml"] = sml2uml  # dataclass looks its module up
 loader.exec_module(sml2uml)
 
-# file -> machine, states, initial state, external and internal transitions
+# file -> machine, states, initial states (one for each region), external and internal transitions
 TABLES = {
-    "demo/uart_bootloader/Main.cpp": ("BootloaderStateMachine", 3, "Startup", 5, 7),
-    "libs/rp2040/include/rp2040/hal/I2cSlaveMemEngine.hpp": ("I2cSlaveMemEngine", 3, "Idle", 15, 0),
-    "libs/rp2040/include/rp2040/hal/UsbHost.hpp": ("UsbHostPortTransitionTable", 4, "UsbHostPortDetached", 11, 0),
-    "libs/rp2040/include/rp2040/boot/UartBootProtocol.hpp": ("UartBootloaderEngine", 4, "WaitMagic0", 7, 2),
+    "demo/uart_bootloader/Main.cpp": ("BootloaderStateMachine", 3, ["Startup"], 5, 7),
+    "libs/rp2040/include/rp2040/hal/I2cSlaveMemEngine.hpp": ("I2cSlaveMemEngine", 3, ["Idle"], 15, 0),
+    "libs/rp2040/include/rp2040/hal/UsbHost.hpp": ("UsbHostPortTransitionTable", 4, ["UsbHostPortDetached"], 11, 0),
+    "libs/rp2040/include/rp2040/boot/UartBootProtocol.hpp": ("UartBootloaderEngine", 4, ["WaitMagic0"], 7, 2),
+    "libs/wifi/include/wifi/Station.hpp": ("Station", 4, ["Off"], 13, 1),
+    "libs/ble/include/ble/Advertiser.hpp": ("AdvertiserTransitionTable", 9, ["Off"], 9, 6),
+    "libs/ble/Peripheral.cpp": ("PeripheralMachine", 4, ["Off"], 4, 2),
+    "libs/ble/Central.cpp": ("CentralMachine", 13, ["Off", "NoRequest", "NotPairing"], 25, 6),
 }
 
 TRICKY = """
@@ -60,13 +64,17 @@ class Parse(unittest.TestCase):
                 self.assertEqual(sum(len(rows) for rows in sm.internal_transitions.values()), internal)
                 self.assertEqual(sm.name, name)
                 self.assertEqual(len(sm.states), states)
-                self.assertEqual(sm.initial_states, [initial])
+                self.assertEqual(sm.initial_states, initial)
                 self.assertEqual(sorted(sml2uml.order_states(sm)), sorted(sm.states))  # each drawn once
 
     def test_a_transition_from_the_bootloader(self):
         sm = parse("demo/uart_bootloader/Main.cpp")
         first = sm.transitions[0]
         self.assertEqual((first.src, first.event, first.guard, first.dst), ("Startup", "Start", "stay_requested", "FlashMode"))
+
+    def test_the_wildcard_has_a_name(self):
+        sm = parse("libs/ble/include/ble/Advertiser.hpp")
+        self.assertEqual([tr.dst for tr in sm.transitions if tr.src == "AnyState"], ["Resetting", "Failed"])
 
     def test_namespaces_lambdas_and_regions(self):
         with tempfile.TemporaryDirectory() as tmp:

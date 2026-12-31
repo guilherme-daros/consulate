@@ -176,6 +176,17 @@ TEST_F(WifiStationTest, ImpossibleCredentialsChangeNothing) {
   EXPECT_TRUE(FakeRadio::calls.empty());
 }
 
+TEST_F(WifiStationTest, ACopyGoesOnByItself) {
+  join();
+  auto copy = station;
+  station.disconnect();
+  FakeRadio::status = JoinStatus::Joined;
+  copy.update(100u);
+  EXPECT_EQ(copy.state(), State::Joined);
+  EXPECT_EQ(copy.ssid(), "home");
+  EXPECT_EQ(station.state(), State::Off);
+}
+
 TEST_F(WifiStationTest, DisconnectStaysOff) {
   join();
   station.disconnect();

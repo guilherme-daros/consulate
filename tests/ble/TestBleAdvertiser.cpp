@@ -5,6 +5,7 @@
 #include <deque>
 #include <expected>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "ble/Advertiser.hpp"
@@ -147,6 +148,21 @@ TEST_F(BleAdvertiserTest, SetsNoAddressOnAChipThatHasItsOwn) {
   ASSERT_EQ(FakeHci::sent.size(), 4u);
   EXPECT_EQ(opcode(FakeHci::sent[0]), Advertiser::kReset);
   EXPECT_EQ(opcode(FakeHci::sent[1]), Advertiser::kSetParameters);
+  EXPECT_EQ(advertiser.state(), State::Advertising);
+}
+
+TEST_F(BleAdvertiserTest, ACopyGoesOnByItself) {
+  advertiser.start(Bytes{2u, 1u, 6u});
+  advertiser.update(now);
+  {
+    auto copy = advertiser;
+    advertiser = Advertiser{kController};
+    std::swap(copy, advertiser);
+  }
+  FakeHci::sent.clear();
+  FakeHci::events.push_back(complete(Advertiser::kReset));
+  answer_all();
+  EXPECT_EQ(FakeHci::sent.size(), 4u);
   EXPECT_EQ(advertiser.state(), State::Advertising);
 }
 
