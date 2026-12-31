@@ -1,0 +1,263 @@
+// rp2040::ble::Central and the real BTstack, against a fake controller that plays a device: its advertisements and its
+// GATT server.
+
+#include "FakeBleController.hpp"
+#include "rp2040/ble/Central.hpp"
+
+namespace {
+
+using rp2040::ble::Central;
+using rp2040::ble::Pairing;
+using Phase = Central::State;
+
+std::vector<std::pair<std::size_t, Bytes>> g_values;
+Bytes g_requests;  // the opcode of each ATT request that the device got
+
+void on_value(std::size_t n, std::span<const std::uint8_t> value) noexcept {
+  g_values.emplace_back(n, Bytes{value.begin(), value.end()});
+}
+
+// The address that a test sees is 28:cd:c1:04:02:04; on the air it goes last byte first.
+const auto kAddress = Bytes{0x04u, 0x02u, 0x04u, 0xc1u, 0xcdu, 0x28u};
+
+void advertise(const Bytes& data, std::uint8_t type = 0u) {
+  auto parameters = Bytes{0x02u, 1u, type, 0u};
+  append(parameters, kAddress);
+  parameters.push_back(static_cast<std::uint8_t>(data.size()));
+  append(parameters, data);
+  parameters.push_back(0xc4u);  // -60 dBm
+  event(0x3eu, parameters);
+}
+
+void connected(std::uint8_t status = 0u) {
+  auto parameters = Bytes{0x01u, status, 0x40u, 0x00u, 0x00u, 0x00u};  // we are the central
+  append(parameters, kAddress);
+  append(parameters, {0x18u, 0u, 0u, 0u, 0x48u, 0u, 0u});
+  event(0x3eu, parameters);
+}
+
+// The device: a temperature (service 181a: 2a6e at handle 3, its CCCD at 4) and a light (service 1815: 2a56 at handle
+// 7, which takes writes and refuses reads until paired).
+Bytes serve(const Bytes& pdu) {
+  const auto opcode = pdu.at(0);
+  const auto first = static_cast<std::uint16_t>(pdu.size() >= 3u ? pdu[1] | (pdu[2] << 8u) : 0u);
+  const auto none = Bytes{0x01u, opcode, pdu.size() >= 3u ? pdu[1] : std::uint8_t{0u}, 0u, 0x0au};
+  switch (opcode) {
+    case 0x02u:  // exchange MTU
+      return {0x03u, 23u, 0u};
+    case 0x10u:  // the services
+      if (first <= 1u) {
+        return {0x11u, 6u, 1u, 0u, 4u, 0u, 0x1au, 0x18u, 5u, 0u, 7u, 0u, 0x15u, 0x18u};
+      }
+      return none;
+    case 0x04u:  // the descriptors
+      if (first <= 4u) {
+        return {0x05u, 1u, 4u, 0u, 0x02u, 0x29u};
+      }
+      return none;
+    case 0x08u: {
+      const auto type = static_cast<std::uint16_t>(pdu.at(5) | (pdu.at(6) << 8u));
+      if (type == 0x2803u && first <= 2u) {
+        return {0x09u, 7u, 2u, 0u, 0x12u, 3u, 0u, 0x6eu, 0x2au};
+      }
+      if (type == 0x2803u && first >= 5u && first <= 6u) {
+        return {0x09u, 7u, 6u, 0u, 0x0au, 7u, 0u, 0x56u, 0x2au};
+      }
+      return none;
+    }
+    case 0x0au:  // read
+      if (first == 3u) {
+        return {0x0bu, 0x34u, 0x08u};
+      }
+      return {0x01u, opcode, pdu[1], 0u, 0x05u};  // insufficient authentication
+    case 0x12u:                                   // write
+      return {0x13u};
+    default:
+      return none;
+  }
+}
+
+// Runs, and answers what the central asks, until it asks no more.
+void exchange() {
+  for (auto i = 0; i < 40; ++i) {
+    run(10);
+    const auto sent = std::exchange(g_att_sent, {});
+    if (sent.empty()) {
+      return;
+    }
+    for (const auto& pdu : sent) {
+      g_requests.push_back(pdu.at(0));
+      request(serve(pdu));
+    }
+  }
+}
+
+class Rp2040BleCentralTest : public testing::Test {
+ protected:
+  static void SetUpTestSuite() {
+    g_poll = &Central::poll;
+    ASSERT_TRUE(Central::init("pico"));
+    Central::on_value(on_value);
+    ASSERT_TRUE(Central::allow_pairing(Pairing::Passkey));
+    ASSERT_TRUE(Central::start());
+    ASSERT_EQ(Central::state(), Phase::Starting);
+    ASSERT_FALSE(Central::scan());
+    run();
+    ASSERT_EQ(Central::state(), Phase::Idle);
+  }
+  void SetUp() override {
+    g_commands.clear();
+    g_requests.clear();
+    g_values.clear();
+  }
+  void TearDown() override {
+    if (Central::state() == Phase::Connected) {
+      disconnect();
+      run();
+    }
+    Central::stop_scan();
+    run();
+    EXPECT_EQ(Central::state(), Phase::Idle);
+    EXPECT_TRUE(Central::characteristics().empty());
+    EXPECT_FALSE(Central::busy());
+  }
+
+  static Central::Device found() {
+    EXPECT_TRUE(Central::scan());
+    run();
+    advertise({2u, 0x01u, 0x06u, 3u, 0x03u, 0x1au, 0x18u});
+    advertise({5u, 0x09u, 'd', 'e', 's', 'k'}, 4u);  // the answer to the scan
+    run();
+    return Central::devices().empty() ? Central::Device{} : Central::devices().front();
+  }
+
+  static void connect_to_it() {
+    ASSERT_TRUE(Central::connect(found()));
+    run();
+    connected();
+    exchange();
+    ASSERT_EQ(Central::state(), Phase::Connected);
+  }
+};
+
+TEST_F(Rp2040BleCentralTest, ListsADeviceOnceWithWhatItAdvertises) {
+  const auto device = found();
+
+  ASSERT_EQ(Central::devices().size(), 1u);
+  EXPECT_EQ(device.address, (std::array<std::uint8_t, 6>{0x28, 0xcd, 0xc1, 0x04, 0x02, 0x04}));
+  EXPECT_FALSE(device.random_address);
+  EXPECT_EQ(device.name(), "desk");
+  EXPECT_EQ(device.rssi, -60);
+  EXPECT_TRUE(device.offers(0x181au));
+  EXPECT_FALSE(device.offers(0x1815u));
+  EXPECT_NE(command(0x200cu), nullptr);  // the scan was switched on
+}
+
+TEST_F(Rp2040BleCentralTest, TakesTheLongestNameAndAMalformedAdvertisement) {
+  ASSERT_TRUE(Central::scan());
+  run();
+  auto long_name = Bytes{30u, 0x09u};  // all that fits in the 31 bytes of an advertisement
+  long_name.insert(long_name.end(), Central::kMaxNameLength, 'x');
+  advertise(long_name);
+  advertise({9u, 0x09u, 'a'});  // says more than it has
+  run();
+
+  ASSERT_EQ(Central::devices().size(), 1u);
+  EXPECT_EQ(Central::devices().front().name().size(), Central::kMaxNameLength);
+}
+
+TEST_F(Rp2040BleCentralTest, FindsTheCharacteristicsOfEveryService) {
+  connect_to_it();
+
+  const auto found_ones = Central::characteristics();
+  ASSERT_EQ(found_ones.size(), 2u);
+  EXPECT_FALSE(Central::truncated());
+  EXPECT_EQ(found_ones[0].service, 0x181au);
+  EXPECT_EQ(found_ones[0].uuid, 0x2a6eu);
+  EXPECT_TRUE(found_ones[0].read);
+  EXPECT_TRUE(found_ones[0].notify);
+  EXPECT_FALSE(found_ones[0].write);
+  EXPECT_EQ(found_ones[1].service, 0x1815u);
+  EXPECT_EQ(found_ones[1].uuid, 0x2a56u);
+  EXPECT_TRUE(found_ones[1].write);
+}
+
+TEST_F(Rp2040BleCentralTest, ReadsWritesAndIsToldOfChanges) {
+  connect_to_it();
+
+  ASSERT_TRUE(Central::read(0u));
+  EXPECT_TRUE(Central::busy());
+  EXPECT_FALSE(Central::read(0u));  // one at a time
+  exchange();
+  EXPECT_FALSE(Central::busy());
+  EXPECT_EQ(Central::error(), 0u);
+  ASSERT_EQ(g_values.size(), 1u);
+  EXPECT_EQ(g_values[0], (std::pair<std::size_t, Bytes>{0u, {0x34u, 0x08u}}));
+
+  ASSERT_TRUE(Central::write(1u, Bytes{1u}));
+  exchange();
+  EXPECT_EQ(Central::error(), 0u);
+  EXPECT_EQ(g_requests.back(), 0x12u);
+
+  ASSERT_TRUE(Central::subscribe(0u));
+  exchange();
+  EXPECT_EQ(Central::error(), 0u);
+  request({0x1bu, 3u, 0u, 0x35u, 0x08u});  // a notification
+  run();
+  ASSERT_EQ(g_values.size(), 2u);
+  EXPECT_EQ(g_values[1], (std::pair<std::size_t, Bytes>{0u, {0x35u, 0x08u}}));
+}
+
+TEST_F(Rp2040BleCentralTest, SaysWhyARequestWasRefused) {
+  connect_to_it();
+
+  ASSERT_TRUE(Central::read(1u));
+  exchange();
+
+  EXPECT_FALSE(Central::busy());
+  EXPECT_EQ(Central::error(), 0x05u);
+  EXPECT_TRUE(g_values.empty());
+}
+
+TEST_F(Rp2040BleCentralTest, RefusesWhatACharacteristicDoesNotAllow) {
+  connect_to_it();
+
+  EXPECT_FALSE(Central::write(0u, Bytes{1u}));
+  EXPECT_FALSE(Central::subscribe(1u));
+  EXPECT_FALSE(Central::read(2u));
+  EXPECT_FALSE(Central::write(1u, Bytes(Central::kMaxWriteLength + 1u)));
+  EXPECT_FALSE(Central::scan());  // not while connected
+}
+
+TEST_F(Rp2040BleCentralTest, AsksToPairWithSecureConnectionsAndAKeyboard) {
+  connect_to_it();
+  g_att_sent.clear();
+
+  ASSERT_TRUE(Central::pair());
+  EXPECT_TRUE(Central::pairing());
+  EXPECT_FALSE(Central::pair());
+  run();
+
+  // A pairing request: keyboard only; bonding, protection from a man in the middle, Secure Connections.
+  ASSERT_EQ(g_att_sent.size(), 1u);
+  EXPECT_EQ(g_att_sent[0].at(0), 0x01u);
+  EXPECT_EQ(g_att_sent[0].at(1), 0x02u);
+  EXPECT_EQ(g_att_sent[0].at(3) & 0x0du, 0x0du);
+  EXPECT_FALSE(Central::passkey_wanted());
+  EXPECT_FALSE(Central::enter_passkey(123456u));
+}
+
+TEST_F(Rp2040BleCentralTest, GivesUpOnADeviceThatDoesNotAnswer) {
+  ASSERT_TRUE(Central::connect(found()));
+  run();
+  EXPECT_EQ(Central::state(), Phase::Connecting);
+  g_now_ms += 10'000u;
+  run();
+  EXPECT_NE(command(0x200eu), nullptr);  // the attempt is cancelled
+  connected(0x02u);
+  run();
+
+  EXPECT_EQ(Central::state(), Phase::Idle);
+}
+
+}  // namespace

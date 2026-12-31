@@ -21,13 +21,14 @@ function(consulate_add_btstack TARGET)
 
   set(BLE_DIR "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../libs/rp2040/ble")
   set(SOURCES
-    ad_parser btstack_crypto btstack_linked_list btstack_memory btstack_memory_pool btstack_run_loop
+    ad_parser ble/gatt_client btstack_crypto btstack_linked_list btstack_memory btstack_memory_pool btstack_run_loop
     btstack_run_loop_base btstack_tlv btstack_util hci hci_cmd hci_dump hci_event hci_event_builder l2cap
     l2cap_signaling ble/att_db ble/att_db_util ble/att_dispatch ble/att_server ble/le_device_db_memory ble/sm)
   list(TRANSFORM SOURCES PREPEND "${BTSTACK_SOURCE_DIR}/src/")
   list(TRANSFORM SOURCES APPEND ".c")
   add_library(${TARGET} STATIC ${SOURCES} "${BTSTACK_SOURCE_DIR}/3rd-party/rijndael/rijndael.c"
-              "${BTSTACK_SOURCE_DIR}/3rd-party/micro-ecc/uECC.c" "${BLE_DIR}/Peripheral.cpp" ${ARGN})
+              "${BTSTACK_SOURCE_DIR}/3rd-party/micro-ecc/uECC.c" "${BLE_DIR}/Stack.cpp"
+              "${BLE_DIR}/Peripheral.cpp" "${BLE_DIR}/Central.cpp" ${ARGN})
   target_include_directories(${TARGET} PRIVATE "${BLE_DIR}/include")
   target_include_directories(${TARGET} SYSTEM PRIVATE
     "${BTSTACK_SOURCE_DIR}/src" "${BTSTACK_SOURCE_DIR}/3rd-party/rijndael"

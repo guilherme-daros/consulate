@@ -36,7 +36,8 @@ std::vector<std::pair<std::uint16_t, Bytes>> g_commands;
 std::vector<std::pair<std::uint16_t, Bytes>> g_all_commands;  // never cleared by a test
 std::vector<Bytes> g_att_sent;
 std::vector<Bytes> g_written;
-bool g_silent = false;  // the controller answers nothing
+bool g_silent = false;                              // the controller answers nothing
+void (*g_poll)(std::uint32_t) = &Peripheral::poll;  // of the role under test
 
 Bytes le16(std::uint16_t value) { return {static_cast<std::uint8_t>(value), static_cast<std::uint8_t>(value >> 8u)}; }
 void append(Bytes& out, const Bytes& more) { out.insert(out.end(), more.begin(), more.end()); }
@@ -79,7 +80,7 @@ Bytes answer(std::uint16_t opcode) {
   }
 }
 
-void connect() {
+[[maybe_unused]] void connect() {
   event(0x3eu, {0x01u, 0u, 0x40u, 0x00u, 0x01u, 0x00u, 1u, 2u, 3u, 4u, 5u, 6u, 0x18u, 0u, 0u, 0u, 0x48u, 0u, 0u});
 }
 // The request for a key that a central sends to encrypt, with the diversifier and the number of legacy pairing.
@@ -145,7 +146,7 @@ namespace {
 
 void run(int rounds = 200) {
   for (auto i = 0; i < rounds; ++i) {
-    Peripheral::poll(++g_now_ms);
+    g_poll(++g_now_ms);
   }
 }
 
@@ -158,7 +159,7 @@ Bytes ask(const Bytes& pdu) {
 }
 
 // The handle of the value with this UUID, found as a phone finds it.
-std::uint16_t handle_of(std::uint16_t uuid) {
+[[maybe_unused]] std::uint16_t handle_of(std::uint16_t uuid) {
   auto pdu = Bytes{0x08u, 0x01u, 0x00u, 0xffu, 0xffu};
   append(pdu, le16(uuid));
   const auto response = ask(pdu);
