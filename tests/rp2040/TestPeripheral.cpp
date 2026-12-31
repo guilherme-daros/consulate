@@ -270,9 +270,18 @@ TEST_F(Rp2040BlePeripheralTest, RefusesASubscriptionItDoesNotOffer) {
 
 // Last: there is no way back from it.
 TEST_F(Rp2040BlePeripheralTest, FailsWhenTheControllerReportsAHardwareError) {
+  const auto setting = static_cast<std::uint8_t>(handle_of(0x2a6eu) + 1u);
+  EXPECT_EQ(ask({0x12u, setting, 0u, 1u, 0u}), Bytes{0x13u});
+  ASSERT_TRUE(Peripheral::subscribed(*temperature));
+
   event(0x10u, {0x01u});
   run(20);
   EXPECT_EQ(Peripheral::state(), State::Failed);
+  EXPECT_FALSE(Peripheral::subscribed(*temperature));
+  g_att_sent.clear();
+  EXPECT_TRUE(Peripheral::set_value(*temperature, Bytes{7u, 8u}));
+  run(20);
+  EXPECT_TRUE(g_att_sent.empty());
 }
 
 // In a process of its own, as ctest runs it.

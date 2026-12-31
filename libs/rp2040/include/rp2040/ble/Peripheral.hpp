@@ -39,7 +39,7 @@ struct Peripheral {
     Starting,
     Advertising,
     Connected,
-    Failed,  // the controller cannot be reached; a reset of the board is the way out
+    Failed,  // the controller cannot be reached, so nobody is subscribed; a reset of the board is the way out
   };
 
   struct Access {

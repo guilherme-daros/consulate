@@ -90,7 +90,7 @@ alignas(4) std::array<std::uint8_t, kPreBuffer + HCI_INCOMING_PACKET_BUFFER_SIZE
 void receive(btstack_data_source_t*, btstack_data_source_callback_type_t) {
   const auto room = std::span{g_incoming}.subspan(kPreBuffer);
   // Not without end, if the controller keeps talking.
-  for (auto count = 0; count < 8 && g_packet_handler != nullptr; ++count) {
+  for (auto count = 0; count < 8 && g_packet_handler != nullptr && g_state != Peripheral::State::Failed; ++count) {
     const auto received = wifi::Bluetooth::receive(room);
     if (!received) {
       if (received.error() != wifi::Cyw43Error::InvalidArg) {  // a packet too long is dropped, and no more
@@ -121,6 +121,9 @@ void transport_register(void (*handler)(std::uint8_t, std::uint8_t*, std::uint16
 
 // Without can_send_packet_now, BTstack takes a packet as sent when this returns.
 int transport_send(std::uint8_t type, std::uint8_t* packet, int size) {
+  if (g_state == Peripheral::State::Failed) {
+    return -1;  // each try could stall
+  }
   const auto bytes = std::span<const std::uint8_t>{packet, static_cast<std::size_t>(size)};
   for (auto attempt = 0; attempt < 1000; ++attempt) {
     const auto sent = wifi::Bluetooth::send(static_cast<wifi::HciPacket>(type), bytes);
@@ -176,6 +179,9 @@ const btstack_chipset_t kChipset = {
 
 // Sends one waiting notification each time the connection has room for one.
 void send_pending(void*) {
+  if (g_state == Peripheral::State::Failed) {
+    return;
+  }
   auto more = false;
   auto sent = false;
   for (auto& value : std::span{g_values}.first(g_count)) {
@@ -402,7 +408,7 @@ bool Peripheral::set_value(Characteristic characteristic, std::span<const std::u
   auto& slot = g_values[characteristic.index];
   std::ranges::copy(value, slot.bytes.begin());
   slot.length = static_cast<std::uint16_t>(value.size());
-  if (slot.subscribed && g_connection != HCI_CON_HANDLE_INVALID) {
+  if (subscribed(characteristic) && g_connection != HCI_CON_HANDLE_INVALID) {
     slot.pending = true;
     // An error says that it has been asked for already.
     static_cast<void>(att_server_request_to_send_notification(&g_can_send, g_connection));
@@ -411,7 +417,7 @@ bool Peripheral::set_value(Characteristic characteristic, std::span<const std::u
 }
 
 bool Peripheral::subscribed(Characteristic characteristic) noexcept {
-  return characteristic.index < g_count && g_values[characteristic.index].subscribed;
+  return g_state != State::Failed && characteristic.index < g_count && g_values[characteristic.index].subscribed;
 }
 
 Peripheral::State Peripheral::state() noexcept { return g_state; }
