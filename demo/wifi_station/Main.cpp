@@ -185,11 +185,26 @@ int main() {
   auto had_address = false;
   auto power_save = true;
 
+#if CONSULATE_DEMO_BLE
+  using Peripheral = rp2040::ble::Peripheral;
+  auto sensor = demo::SensorServices{};
+  const auto bluetooth = radio && sensor.start();
+  auto shown_bluetooth = Peripheral::State::Starting;
+  auto shown_lit = false;
+  auto reading = consulate::time::Periodic{std::chrono::seconds{2}, timer.now_us()};
+#endif
+
   const auto print_status = [&] {
     if (!radio) {
       io::println("The wireless chip did not start: {}", wifi::name(radio.error()));
       return;
     }
+#if CONSULATE_DEMO_BLE
+    if (!bluetooth) {
+      io::println("Bluetooth did not start: {}",
+                  sensor.error() ? wifi::name(*sensor.error()) : "no room for the services");
+    }
+#endif
     switch (station.state()) {
       case Station::State::Off:
         io::println("Not connected");
@@ -389,15 +404,6 @@ int main() {
       io::print("Password (not shown, empty for an open network): ");
     }
   };
-
-#if CONSULATE_DEMO_BLE
-  using Peripheral = rp2040::ble::Peripheral;
-  auto sensor = demo::SensorServices{};
-  const auto bluetooth = radio && sensor.start();
-  auto shown_bluetooth = Peripheral::State::Starting;
-  auto shown_lit = false;
-  auto reading = consulate::time::Periodic{std::chrono::seconds{2}, timer.now_us()};
-#endif
 
   auto link = io::EdgeDetector{};
   auto greet_at = std::uint64_t{0u};  // 0 = nothing pending
