@@ -122,5 +122,6 @@ int main() {
         scan();
       }
     }
+    cyw43::Cyw43::wait(1000u);
   }
 }

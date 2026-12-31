@@ -57,6 +57,9 @@ int cyw43_hal_pin_read(cyw43_hal_pin_obj_t pin);
 void cyw43_hal_pin_low(cyw43_hal_pin_obj_t pin);
 void cyw43_hal_pin_high(cyw43_hal_pin_obj_t pin);
 
+// For Cyw43::wait(): sleeps until the chip raises CYW43_PIN_WL_HOST_WAKE, any interrupt comes, or this time is over.
+void cyw43_hal_wait_host_wake(uint32_t max_us);
+
 uint32_t cyw43_hal_ticks_us(void);
 uint32_t cyw43_hal_ticks_ms(void);
 void cyw43_delay_us(uint32_t us);

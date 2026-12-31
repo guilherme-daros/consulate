@@ -29,8 +29,8 @@ using pico::Uart0;
 using pico::Uart1;
 
 // What the CYW43439 is wired to, on pins that do not reach the header, and what its bus (hal/Gspi.hpp) takes of the
-// RP2040: PIO1 and the last DMA channels, away from where programs start counting. It has the first 6 words of that
-// block's program memory.
+// RP2040: PIO1, and the last DMA channels and TIMER alarm, away from where programs start counting. It has the first 6
+// words of that block's program memory.
 struct Radio {
   static constexpr unsigned kPowerPin = 23u;  // WL_REG_ON
   static constexpr unsigned kDataPin = 24u;   // gSPI data both ways, and the chip's interrupt request
@@ -41,6 +41,7 @@ struct Radio {
   static constexpr unsigned kPio = 1u;
   static constexpr unsigned kStateMachine = 0u;
   static constexpr unsigned kDmaChannel = 10u;  // and the next one
+  static constexpr unsigned kAlarm = 3u;        // only for Cyw43::wait()
 };
 
 // GPIOs of the CYW43439, not of the RP2040.

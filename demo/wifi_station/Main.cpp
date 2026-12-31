@@ -188,6 +188,8 @@ int main() {
   auto lit = false;
   auto had_address = false;
   auto power_save = true;
+  auto slept_us = std::uint64_t{0u};
+  auto counted_from_us = timer.now_us();
 
 #if CONSULATE_DEMO_BLE
   using Peripheral = ble::Peripheral;
@@ -238,6 +240,11 @@ int main() {
     }
     const auto counters = net::Net::counters();
     io::println("  Frames: {} received, {} sent, {} dropped", counters.received, counters.sent, counters.dropped);
+    const auto now = timer.now_us();
+    io::println("  The processor slept {} % of the time since the last status",
+                static_cast<unsigned>(slept_us * 100u / (now - counted_from_us + 1u)));
+    slept_us = 0u;
+    counted_from_us = now;
   };
 
   // Both look a name up, and there is one lookup at a time.
@@ -542,5 +549,8 @@ int main() {
       print_status();
       shown_state = station.state();
     }
+    const auto before = timer.now_us();
+    cyw43::Cyw43::wait(1000u);
+    slept_us += timer.now_us() - before;
   }
 }

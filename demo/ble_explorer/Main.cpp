@@ -326,5 +326,6 @@ int main() {
         io::print("{}", *c);
       }
     }
+    cyw43::Cyw43::wait(1000u);
   }
 }

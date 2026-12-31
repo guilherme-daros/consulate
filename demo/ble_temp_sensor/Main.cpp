@@ -119,5 +119,6 @@ int main() {
         io::println("{} C sent", io::Fixed<1>{*sent});
       }
     }
+    cyw43::Cyw43::wait(1000u);
   }
 }

@@ -12,7 +12,10 @@
 #include "rp2040/AtomicOps.hpp"
 #include "rp2040/hal/Dma.hpp"
 #include "rp2040/hal/Gpio.hpp"
+#include "rp2040/hal/Nvic.hpp"
+#include "rp2040/hal/PinWait.hpp"
 #include "rp2040/hal/Pio.hpp"
+#include "rp2040/hal/TimerAlarm.hpp"
 #include "rp2040/pio/gspi.pio.hpp"
 #include "rp2040/regs/types/IoBank0.hpp"
 
@@ -155,6 +158,11 @@ class Gspi {
 
   // The device's interrupt request, active high. Means something only between transfers.
   [[nodiscard]] bool irq_line() const noexcept { return data_.read_in(); }
+  // Sleeps until it comes, or as PinWait.hpp says. Transfers use the same line, so nothing may start one meanwhile.
+  template <unsigned AlarmNum>
+  void wait_irq(TimerAlarm<AlarmNum, AtomicOps>& alarm, std::uint32_t max_us) noexcept {
+    wait_for_high(data_, alarm, Nvic<AtomicOps>{}, max_us);
+  }
 
  private:
   // Selects the device and leaves the state machine stopped at the first bit, with the bit counts loaded.

@@ -50,6 +50,12 @@ struct Cyw43 {
   // once if there is nothing. Requests handle waiting reports too, so results may also arrive during those.
   static void poll() noexcept;
 
+  // For the end of the main loop: the processor sleeps until the chip has something to report, an interrupt comes that
+  // the program has enabled, or `max_us` have passed. What the loop only looks at from time to time, such as the timers
+  // of net::Net and of Bluetooth, waits that long: keep it to a millisecond or so. Returns at once while the chip does
+  // not run.
+  static void wait(std::uint32_t max_us) noexcept;
+
   // Turns the radio on as a station. Takes a quarter of a second the first time, and then does nothing: the country
   // stays the one given first, until stop(). The chip does not say if it knows the country.
   [[nodiscard]] static std::expected<void, wifi::Error> enable_station(wifi::Country country = {}) noexcept;
