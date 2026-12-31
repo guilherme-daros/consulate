@@ -125,14 +125,14 @@ class PageFetcher : public Client {
 
  private:
   void show() {
-    auto bytes = std::array<std::byte, 128>{};
+    auto bytes = std::array<std::byte, kShownAtOnce>{};
     while (const auto size = socket_.read(bytes)) {
       show(std::span{bytes}.first(size));
     }
   }
 
-  void show(std::span<const std::byte> bytes) {
-    auto text = std::array<char, 256>{};  // each byte may take two
+  void show(std::span<const std::byte> bytes) {  // at most kShownAtOnce
+    auto text = std::array<char, 2u * kShownAtOnce>{};
     auto length = std::size_t{0u};
     for (const auto byte : bytes) {
       const auto ch = static_cast<char>(byte);
@@ -158,6 +158,8 @@ class PageFetcher : public Client {
     socket_.abort();
     state_ = State::Idle;
   }
+
+  static constexpr std::size_t kShownAtOnce = 128u;
 
   net::TcpSocket socket_{};
   std::uint32_t received_{0u};

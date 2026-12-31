@@ -54,7 +54,7 @@ struct Cyw43 {
   // the program has enabled, or `max_us` have passed. What the loop only looks at from time to time, such as the timers
   // of net::Net and of Bluetooth, waits that long: keep it to a millisecond or so. Returns at once while the chip does
   // not run, and while there is something that only the next poll() handles: a loop that does not call poll(), or whose
-  // Bluetooth stack has failed and no longer does, never sleeps.
+  // Bluetooth stack has failed and no longer does, may not sleep any more.
   static void wait(std::uint32_t max_us) noexcept;
 
   // Turns the radio on as a station. Takes a quarter of a second the first time, and then does nothing: the country
