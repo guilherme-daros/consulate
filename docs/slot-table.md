@@ -46,7 +46,7 @@ How much of a slot the applications take: [app-size.md](app-size.md).
 ## The journal
 
 The table is a journal of 128-byte records (magic, sequence number, active, fallback, per-slot geometry / state / image
-size / CRC, CRC32) in two 4 KB sectors. The newest record with a valid CRC wins. A record goes into the next blank cell;
+size / CRC / version, the highest confirmed version, CRC32) in two 4 KB sectors. The newest record with a valid CRC wins. A record goes into the next blank cell;
 when a sector is full the other one is erased and the journal continues there. A power cut therefore leaves the previous
 record or the new one. A table that cannot be read (blank, or damaged) is reformatted on the next boot: both slots come
 back `Empty`, so the host has to flash again (the images themselves are not touched).
@@ -133,7 +133,7 @@ checks it before a slot can become Written.
   bootloader. It does not stop someone with physical access: the RP2040 has no secure boot, so BOOTSEL and the SWD pins
   can still write flash. The RP2350 has a hardware root of trust for that (see `rp2350-notes.md`).
   Also open to someone on the UART: `Erase`, `Activate` and `Rollback` (an attacker can wipe the inactive slot, or switch
-  back to an older image that was validly signed: there is no anti-rollback version check), and slots that were installed
+  back to the older image that is still in the other slot), and slots that were installed
   before `CONSULATE_BOOT_REQUIRE_SIGNED` was turned on stay bootable (the table does not record whether a slot was signed).
   With signatures required, `Boot` only starts a slot the table calls installed, and every signed page is read back from
   flash, so what runs is exactly the relocated bytes that were signed.
@@ -141,6 +141,32 @@ checks it before a slot can become Written.
   multiplications on a core with no 64-bit multiply; not yet timed on hardware). `Signature` waits that long for its
   reply, and the install is not complete before it.
 - `rpimg inspect --pubkey K file.rpimg` verifies a file against a public key; the exit status says whether it does.
+
+### Versions: no way back to an old image
+
+An old image with a known hole still has a good signature. So every signed image carries a version, a whole number, and the
+slot table remembers the highest one that was ever `Confirmed`. A signed image below it is refused with `TooOld`, before
+anything is erased.
+
+```bash
+./scripts/build --baremetal --app-version 7      # all the .rpimg files of this build are version 7
+./scripts/slot /dev/ttyACM0 status               # each slot's version, and the highest confirmed one
+```
+
+- **The default is 0**, and the same version can be installed again. So nothing changes for who does not set versions, and
+  development does not need a new number for every build.
+- **A trial does not count until it is confirmed.** If version 7 fails its trial, a repaired 6 still installs.
+- **`Rollback` still works.** It goes back to the image in the other slot, which is always an older one, and the highest
+  confirmed version stays as it is.
+- **An application refuses always, the bootloader only with `CONSULATE_BOOT_REQUIRE_SIGNED`.** Without that, anybody at the
+  cable can install unsigned images, so refusing an old one would protect nothing.
+- **It is one number for the board, not one per application.** After version 7 of one application, version 3 of another is
+  refused.
+- **To go below it on purpose**, take the table away: erase its two sectors with a debug probe or in BOOTSEL mode, and install
+  again over the cable. Anybody with that access can do the same: the RP2040 has nowhere to keep a number that cannot be
+  erased.
+- **Update the bootloader first** on a board that has an older one. That one starts the images as before, but writes the table
+  without versions, and so forgets them at the next change.
 
 ## Over-the-air updates (the application side)
 
@@ -169,9 +195,9 @@ update.finish(signature, /*trial=*/true);  // verify, mark Written, make it the 
 - **Things the caller must know.** `begin` erases the whole image area (about 45 ms per 4 KB sector); `finish` spends about a
   second verifying and does not yield (both figures are estimates, not measured on hardware); the object is about 0.7 KB
   and `finish` needs about 3 KB of stack; flash writes mask interrupts, and the second core must be held with
-  `hal::CoreLockout` first, as for `confirm()`. Updates are not rate-limited and there is no anti-rollback version
-  check (see "What it protects").
-- **Not done.** Downloading from a server and retrying, and a version policy: in both demos the PC sends the image.
+  `hal::CoreLockout` first, as for `confirm()`. Updates are not rate-limited.
+- **Versions.** An image below the highest confirmed version is refused (`TooOld`, see "Versions").
+- **Not done.** Downloading from a server and retrying: in both demos the PC sends the image.
 
 
 ### Trying it: the `Ota` demo over USB
@@ -211,8 +237,8 @@ them:
     the network can install anything. Make a pair with `./scripts/rpimg keygen`, set `CONSULATE_SIGNING_KEY` and
     `CONSULATE_BOOT_PUBLIC_KEY` to it, then build the bootloader and the application again and install both over the
     cable (see "Signed images").
-  - The signature does not cover how an image is installed. The sender chooses between trial and confirmed, and an older
-    signed image is accepted too.
+  - The signature does not cover how an image is installed. The sender chooses between trial and confirmed.
+  - An older signed image is refused only if you give your images versions (see "Versions").
   - An update that is started and left empties the other slot, and with it the way back. The slot is erased before the
     signature can be checked, so somebody who keeps starting updates also wears the flash out (some 100,000 erases).
   - Somebody can keep everybody else from updating: by holding the one connection that is served, or by filling the few

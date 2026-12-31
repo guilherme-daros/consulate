@@ -1068,6 +1068,43 @@ TEST(UartBootloaderSigned, AGoodSignedInstallBecomesWrittenInTheRelocatedSlot) {
   });
 }
 
+TEST(UartBootloaderSigned, OldVersionsAreRefusedOnlyWhereNothingUnsignedGetsIn) {
+  for (const auto require : {false, true}) {
+    auto rig = TableRig{};
+    auto next = rig.store->record();
+    next.min_version = kFixtureAppVersion + 1u;
+    ASSERT_TRUE(rig.store->commit(next));
+    with_signing_engine(rig, require, [&](auto& engine) {
+      auto job = SignedInstall{rig};
+      job.erase(engine);
+      EXPECT_EQ(rig.send(engine, Command::SignedBegin, job.prefix).status, require ? Status::TooOld : Status::Ok);
+      EXPECT_EQ(job.page(engine, 0).status, require ? Status::NotSigned : Status::Ok);
+    });
+  }
+}
+
+TEST(UartBootloaderSigned, TheTableTellsTheVersionsOnlyToWhoAsks) {
+  auto rig = TableRig{};
+  with_signing_engine(rig, true, [&](auto& engine) {
+    auto job = SignedInstall{rig};
+    job.erase(engine);
+    ASSERT_EQ(rig.send(engine, Command::SignedBegin, job.prefix).status, Status::Ok);
+    job.send_all_pages(engine);
+    ASSERT_EQ(rig.send(engine, Command::Signature, job.signature).status, Status::Ok);
+    ASSERT_EQ(job.verify(engine).status, Status::Ok);
+    ASSERT_EQ(rig.send(engine, Command::Activate, activate_payload(1u, false)).status, Status::Ok);
+
+    const auto old = rig.send(engine, Command::Table);
+    const auto old_size = kTableReplyHeaderBytes + 2u * kTableReplyEntryBytes;
+    ASSERT_EQ(old.payload.size(), old_size);
+    const auto reply = rig.send(engine, Command::Table, std::array<std::uint8_t, 1>{1u});
+    ASSERT_EQ(reply.payload.size(), old_size + 3u * kTableReplyVersionBytes);
+    EXPECT_EQ(read_u32_le(&reply.payload[old_size]), 0u);
+    EXPECT_EQ(read_u32_le(&reply.payload[old_size + 4u]), kFixtureAppVersion);
+    EXPECT_EQ(read_u32_le(&reply.payload[old_size + 8u]), kFixtureAppVersion);
+  });
+}
+
 TEST(UartBootloaderSigned, WithoutAKeyTheSignedCommandsDoNotExist) {
   auto rig = TableRig{};
   rig.reboot([&](auto& engine) {

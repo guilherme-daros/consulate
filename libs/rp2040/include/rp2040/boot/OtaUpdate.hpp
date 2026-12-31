@@ -66,6 +66,7 @@ enum class OtaStatus : std::uint8_t {
   TableFailed,   // the slot table could not be written
   BadSignature,  // the signature does not match the data
   BadImage,      // the image has no sane vector table
+  TooOld,        // a newer version has been confirmed on this device
 };
 
 template <typename FlashBackend>
@@ -135,6 +136,9 @@ class OtaUpdater {
 
     if (!store_.load()) {
       return OtaStatus::NoTable;
+    }
+    if (!is_new_enough(store_.record(), header->app_version)) {
+      return OtaStatus::TooOld;
     }
     // Running a slot that is not the active one (the GP15 override) is not a state to update from.
     const auto running = slot_containing(store_.record(), running_address_);
@@ -304,8 +308,12 @@ class OtaUpdater {
     if (slot_ >= next.slot_count || next.slots[slot_].state != SlotState::Empty) {
       return OtaStatus::BadState;
     }
+    if (!is_new_enough(next, header_.app_version)) {
+      return OtaStatus::TooOld;
+    }
     const auto crc = crc32(flash_.read_view(slot_offset_, header_.image_size));
-    if (mark_written(next, slot_, header_.image_size, crc, header_.link_base, header_.build_id) != TableError::None ||
+    if (mark_written(next, slot_, header_.image_size, crc, header_.link_base, header_.build_id, header_.app_version) !=
+            TableError::None ||
         activate(next, slot_, trial) != TableError::None) {
       return OtaStatus::BadState;
     }

@@ -233,11 +233,11 @@ OTHER_SEED = bytes(range(100, 132))
 PUBLIC = rpimg.ed25519.public_key(SEED)
 
 
-def signed(image, seed=SEED, sign_digest=None):
+def signed(image, seed=SEED, sign_digest=None, version=0):
     """The .rpimg bytes of `image`, signed by `seed` (or with a signature over `sign_digest`, to forge one)."""
     key_id = rpimg.key_id_of(rpimg.ed25519.public_key(seed))
     return rpimg.pack_rpimg(
-        image, build_id=0xABCD, key_id=key_id, sign=lambda digest: rpimg.ed25519.sign(seed, sign_digest or digest)
+        image, app_version=version, build_id=0xABCD, key_id=key_id, sign=lambda digest: rpimg.ed25519.sign(seed, sign_digest or digest)
     )
 
 
@@ -274,6 +274,34 @@ class SignedInstalls(BootloaderEndToEnd):
         other = self.write("other.rpimg", signed(self.image(), seed=OTHER_SEED))
         self.assertIn("BadSignature", self.flash(other, ok=False).stderr)
         self.assertEqual(self.table()["A"]["state"], "empty")
+
+    def test_a_refused_header_does_not_cost_the_image_that_is_in_the_slot(self):
+        good = self.write("signed.rpimg", signed(self.image()))
+        self.flash(good)
+        self.flash(good)
+        before = self.table()
+        self.assertEqual({row["state"] for row in before.values()}, {"confirmed"})
+        self.assertNotEqual(
+            self.flash(self.write("other.rpimg", signed(self.image(), seed=OTHER_SEED)), ok=False).returncode, 0
+        )
+        self.assertEqual(self.table(), before)
+
+    def test_an_older_version_is_refused_where_signatures_are_required(self):
+        self.flash(self.write("v5.rpimg", signed(self.image(), version=5)))
+        status = self.slot("status").stdout
+        self.assertIn("version 5", status)
+        self.assertIn("Highest confirmed version: 5", status)
+        old = self.write("v4.rpimg", signed(self.image(), version=4))
+        if not self.require:  # whoever can install unsigned images needs no old one
+            self.flash(old)
+            return
+        before = self.table()
+        refused = self.flash(old, ok=False)
+        self.assertIn("TooOld", refused.stderr)
+        self.assertIn("--app-version", refused.stderr)
+        self.assertEqual(self.table(), before)
+        self.flash(self.write("again.rpimg", signed(self.image(), version=5)))
+        self.assertEqual(self.table()["B"]["state"], "confirmed")
 
     def test_a_flipped_signature_bit_is_refused(self):
         blob = bytearray(signed(self.image()))

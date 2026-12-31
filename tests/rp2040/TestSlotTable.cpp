@@ -37,8 +37,9 @@ TEST(SlotTableRecord, RoundTripsEveryField) {
   rec.seq = 0x01020304u;
   rec.active = 1u;
   rec.fallback = 0u;
-  rec.slots[0] = SlotEntry{0x10000u, 0x10000u, 1234u, 0xDEADBEEFu, 0x10010000u, 77u, SlotState::Confirmed, 0u};
-  rec.slots[1] = SlotEntry{0x20000u, 0x10000u, 99u, 0x12345678u, 0x10020000u, 5u, SlotState::Trial, 2u};
+  rec.slots[0] = SlotEntry{0x10000u, 0x10000u, 1234u, 0xDEADBEEFu, 0x10010000u, 77u, SlotState::Confirmed, 0u, 9u};
+  rec.slots[1] = SlotEntry{0x20000u, 0x10000u, 99u, 0x12345678u, 0x10020000u, 5u, SlotState::Trial, 2u, 10u};
+  rec.min_version = 9u;
   const auto bytes = encode_record(rec);
   const auto back = decode_record(bytes, kFlashBytes);
   ASSERT_TRUE(back.has_value());
@@ -225,6 +226,29 @@ TEST(SlotTableMachine, ActivatingWhileATrialIsRunningKeepsTheEarlierFallback) {
   EXPECT_EQ(rec.active, 0u);
   EXPECT_EQ(rec.fallback, kNoSlot);
   EXPECT_EQ(rec.slots[1].state, SlotState::Written);
+}
+
+TEST(SlotTableMachine, OnlyAConfirmedVersionRaisesTheOldestAllowedOne) {
+  auto rec = fresh();
+  EXPECT_TRUE(is_new_enough(rec, 0u));
+  ASSERT_EQ(mark_written(rec, 0u, 100u, 1u, 0u, 0u, 5u), TableError::None);
+  EXPECT_EQ(rec.min_version, 0u);
+  ASSERT_EQ(activate(rec, 0u, false), TableError::None);
+  EXPECT_EQ(rec.min_version, 5u);
+  EXPECT_FALSE(is_new_enough(rec, 4u));
+  EXPECT_TRUE(is_new_enough(rec, 5u));
+
+  ASSERT_EQ(mark_written(rec, 1u, 100u, 1u, 0u, 0u, 7u), TableError::None);
+  ASSERT_EQ(activate(rec, 1u, true), TableError::None);
+  EXPECT_EQ(rec.min_version, 5u);  // a trial that fails must leave the way to a repaired version 6 open
+  ASSERT_EQ(confirm(rec), TableError::None);
+  EXPECT_EQ(rec.min_version, 7u);
+  ASSERT_EQ(rollback(rec), TableError::None);  // the way back is always an older image
+  EXPECT_EQ(rec.active, 0u);
+  EXPECT_EQ(rec.min_version, 7u);
+  ASSERT_EQ(begin_rewrite(rec, 1u, true), TableError::None);
+  EXPECT_EQ(rec.slots[1].app_version, 0u);
+  EXPECT_EQ(rec.min_version, 7u);  // erasing the image does not forget it
 }
 
 TEST(SlotTableMachine, ConfirmOnlyWorksOnATrial) {

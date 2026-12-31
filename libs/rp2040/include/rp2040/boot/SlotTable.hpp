@@ -25,6 +25,10 @@
 // Rollback: a trial slot that is not confirmed within `boots_left` boots, or whose image is invalid, is marked Bad and
 //           the previous Confirmed slot (`fallback`) becomes active again. Nothing is copied: both images stay in
 //           place, flipping `active` is a single table record.
+// Versions: once an image of version N is Confirmed, nothing below N is installed any more (`min_version`), so that an
+// old
+//           image with a known hole cannot be brought back with its good signature. Rollback is not held to that: the
+//           way back from an update is an older image.
 //
 // The table is a journal of 128-byte records in two 4 KB sectors. The newest record with a valid CRC wins. A record is
 // appended in the next blank 128-byte cell; when a sector is full the other one is erased and continues the journal.
@@ -57,7 +61,8 @@ struct SlotEntry {
   std::uint32_t link_base = 0u;   // address the image was linked for (0 until images are relocatable)
   std::uint32_t build_id = 0u;
   SlotState state = SlotState::Empty;
-  std::uint8_t boots_left = 0u;  // remaining boot attempts while Trial
+  std::uint8_t boots_left = 0u;    // remaining boot attempts while Trial
+  std::uint32_t app_version = 0u;  // of the signed header; 0 for an unsigned image
 
   [[nodiscard]] constexpr bool operator==(const SlotEntry&) const noexcept = default;
 };
@@ -68,6 +73,7 @@ struct TableRecord {
   std::uint8_t active = 0u;         // the slot the bootloader boots
   std::uint8_t fallback = kNoSlot;  // a Confirmed slot to return to, or kNoSlot
   std::array<SlotEntry, kTableMaxSlots> slots{};
+  std::uint32_t min_version = 0u;  // the highest version that was ever Confirmed
 
   [[nodiscard]] constexpr bool operator==(const TableRecord&) const noexcept = default;
 };
@@ -86,9 +92,10 @@ enum class TableError : std::uint8_t {
 
 // ---- Record encoding ---------------------------------------------------------------------------------------------
 
-// Layout (little-endian): magic u32 | seq u32 | version u8 | slot_count u8 | active u8 | fallback u8 | reserved u32 |
-// slots (32 bytes each: offset, size, image_size, image_crc, link_base, build_id u32, state u8, boots_left u8, pad) |
-// CRC32 of everything before it in the last four bytes.
+// Layout (little-endian): magic u32 | seq u32 | version u8 | slot_count u8 | active u8 | fallback u8 | min_version u32
+// | slots (32 bytes each: offset, size, image_size, image_crc, link_base, build_id u32, state u8, boots_left u8, pad
+// u16, app_version u32) | CRC32 of everything before it in the last four bytes. A bootloader from before the versions
+// writes zeros in their place, so it forgets them.
 inline constexpr std::size_t kSlotEntryBytes = 32u;
 inline constexpr std::size_t kSlotsOffset = 16u;
 inline constexpr std::size_t kRecordCrcOffset = kRecordSize - 4u;
@@ -102,6 +109,7 @@ static_assert(kSlotsOffset + kTableMaxSlots * kSlotEntryBytes <= kRecordCrcOffse
   out[9] = rec.slot_count;
   out[10] = rec.active;
   out[11] = rec.fallback;
+  write_u32_le(&out[12], rec.min_version);
   for (auto i = std::size_t{0u}; i < kTableMaxSlots; ++i) {
     const auto& slot = rec.slots[i];
     auto* p = &out[kSlotsOffset + i * kSlotEntryBytes];
@@ -113,6 +121,7 @@ static_assert(kSlotsOffset + kTableMaxSlots * kSlotEntryBytes <= kRecordCrcOffse
     write_u32_le(p + 20, slot.build_id);
     p[24] = static_cast<std::uint8_t>(slot.state);
     p[25] = slot.boots_left;
+    write_u32_le(p + 28, slot.app_version);
   }
   write_u32_le(&out[kRecordCrcOffset], crc32({out.data(), kRecordCrcOffset}));
   return out;
@@ -137,6 +146,7 @@ static_assert(kSlotsOffset + kTableMaxSlots * kSlotEntryBytes <= kRecordCrcOffse
   rec.slot_count = bytes[9];
   rec.active = bytes[10];
   rec.fallback = bytes[11];
+  rec.min_version = read_u32_le(&bytes[12]);
   if (rec.slot_count == 0u || rec.slot_count > kTableMaxSlots || rec.active >= rec.slot_count) {
     return std::nullopt;
   }
@@ -157,6 +167,7 @@ static_assert(kSlotsOffset + kTableMaxSlots * kSlotEntryBytes <= kRecordCrcOffse
     }
     slot.state = static_cast<SlotState>(p[24]);
     slot.boots_left = p[25];
+    slot.app_version = read_u32_le(p + 28);
     if (slot.offset < kFirstSlotOffset || (slot.offset % hal::kFlashSectorSize) != 0u || slot.size == 0u ||
         (slot.size % hal::kFlashSectorSize) != 0u || slot.offset > flash_size || slot.size > flash_size - slot.offset ||
         slot.image_size > slot.size) {
@@ -216,6 +227,7 @@ static_assert(kSlotsOffset + kTableMaxSlots * kSlotEntryBytes <= kRecordCrcOffse
   entry.image_crc = 0u;
   entry.link_base = 0u;
   entry.build_id = 0u;
+  entry.app_version = 0u;
   if (rec.fallback == slot) {
     rec.fallback = kNoSlot;
   }
@@ -226,7 +238,7 @@ static_assert(kSlotsOffset + kTableMaxSlots * kSlotEntryBytes <= kRecordCrcOffse
 // its state: verifying it again must not demote it).
 [[nodiscard]] constexpr TableError mark_written(TableRecord& rec, std::uint8_t slot, std::uint32_t image_size,
                                                 std::uint32_t image_crc, std::uint32_t link_base = 0u,
-                                                std::uint32_t build_id = 0u) noexcept {
+                                                std::uint32_t build_id = 0u, std::uint32_t app_version = 0u) noexcept {
   if (slot >= rec.slot_count) {
     return TableError::BadSlot;
   }
@@ -242,9 +254,25 @@ static_assert(kSlotsOffset + kTableMaxSlots * kSlotEntryBytes <= kRecordCrcOffse
   entry.image_crc = image_crc;
   entry.link_base = link_base;
   entry.build_id = build_id;
+  entry.app_version = app_version;
   entry.boots_left = 0u;
   return TableError::None;
 }
+
+// An image of this version may be installed. The same one again is fine.
+[[nodiscard]] constexpr bool is_new_enough(const TableRecord& rec, std::uint32_t app_version) noexcept {
+  return app_version >= rec.min_version;
+}
+
+namespace detail {
+constexpr void set_confirmed(TableRecord& rec, SlotEntry& entry) noexcept {
+  entry.state = SlotState::Confirmed;
+  entry.boots_left = 0u;
+  if (entry.app_version > rec.min_version) {
+    rec.min_version = entry.app_version;
+  }
+}
+}  // namespace detail
 
 // Makes `slot` the one to boot. `trial`: it must confirm itself within `boots` boots or the previous Confirmed slot
 // takes over again; without `trial` the slot is Confirmed straight away (development flashing).
@@ -280,8 +308,7 @@ static_assert(kSlotsOffset + kTableMaxSlots * kSlotEntryBytes <= kRecordCrcOffse
     target.state = SlotState::Trial;
     target.boots_left = boots;
   } else {
-    target.state = SlotState::Confirmed;
-    target.boots_left = 0u;
+    detail::set_confirmed(rec, target);
   }
   return TableError::None;
 }
@@ -295,8 +322,7 @@ static_assert(kSlotsOffset + kTableMaxSlots * kSlotEntryBytes <= kRecordCrcOffse
   if (entry.state != SlotState::Trial) {
     return TableError::BadState;
   }
-  entry.state = SlotState::Confirmed;
-  entry.boots_left = 0u;
+  detail::set_confirmed(rec, entry);
   return TableError::None;
 }
 

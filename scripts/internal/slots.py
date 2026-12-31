@@ -42,7 +42,7 @@ def list_slots(port: PosixSerial) -> list[tuple[int, int]]:
 def read_table(port: PosixSerial) -> dict | None:
     """The bootloader's slot table, or None for a bootloader without one (it answers UnknownCommand)."""
     try:
-        status, payload = send_command(port, CMD_TABLE, 1, b"")
+        status, payload = send_command(port, CMD_TABLE, 1, b"\x01")
     except (TimeoutError, RuntimeError):
         time.sleep(0.2)  # a late reply must not be taken for the answer to the next command
         port.flush_input()
@@ -50,7 +50,12 @@ def read_table(port: PosixSerial) -> dict | None:
     if status != 0 or len(payload) < 8:
         return None
     active, fallback, count, _, seq = struct.unpack_from("<BBBBI", payload, 0)
-    if len(payload) != 8 + 28 * count:
+    without_versions = 8 + 28 * count
+    if len(payload) == without_versions + 4 * count + 4:
+        *versions, oldest = struct.unpack_from(f"<{count + 1}I", payload, without_versions)
+    elif len(payload) == without_versions:  # a bootloader from before the versions
+        versions, oldest = [None] * count, None
+    else:
         return None
     slots = []
     for i in range(count):
@@ -67,9 +72,10 @@ def read_table(port: PosixSerial) -> dict | None:
                 "image_crc": image_crc,
                 "link_base": link_base,
                 "build_id": build_id,
+                "version": versions[i],
             }
         )
-    return {"active": active, "fallback": fallback, "seq": seq, "slots": slots}
+    return {"active": active, "fallback": fallback, "seq": seq, "slots": slots, "oldest": oldest}
 
 
 def state_text(slot: dict) -> str:
@@ -87,7 +93,10 @@ def print_table(table: dict) -> None:
             word for word, which in (("active", table["active"]), ("fallback", table["fallback"])) if which == i
         )
         image = (
-            f"{slot['image_size']} B  " + log.value(f"crc 0x{slot['image_crc']:08x}") if slot["image_size"] else ""
+            f"{slot['image_size']} B  " + log.value(f"crc 0x{slot['image_crc']:08x}")
+            + (f"  version {slot['version']}" if slot["version"] else "")
+            if slot["image_size"]
+            else ""
         )
         rows.append(
             [
@@ -101,6 +110,8 @@ def print_table(table: dict) -> None:
         )
     log.note("\n" + log.bold("Slot table") + log.dim(f" (record #{table['seq']})") + "\n")
     log.table(["SLOT", "ADDRESS", "SIZE", "STATE", "IMAGE", "ROLE"], rows, marker_width=0)
+    if table.get("oldest"):
+        log.note(f"\nHighest confirmed version: {table['oldest']}")
 
 
 def slot_letter(value: str) -> int:

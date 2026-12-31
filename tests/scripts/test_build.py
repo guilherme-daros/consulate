@@ -110,6 +110,11 @@ class Build(unittest.TestCase):
         # The build folder remembers it, so going back must say so.
         self.assertNotIn("pico_w", configured())
 
+        self.assertIn("-DCONSULATE_APP_VERSION=7", configured("--app-version", "7"))
+        self.assertRegex(configured(), r"-DCONSULATE_APP_VERSION=0\s")
+        for wrong in ("-1", "1.2", str(2**32)):
+            self.assertEqual(self.run_build("--baremetal", f"--app-version={wrong}").returncode, 2, wrong)
+
     def jobs(self, *args, mode="--tests", **env):
         """The jobs that cmake is given, which the builds inside it must get too."""
         (self.work / "demo").mkdir(exist_ok=True)

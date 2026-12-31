@@ -103,6 +103,8 @@ TEST(OtaUpdate, AGoodUpdateInstallsRelocatedIntoTheOtherSlotAndStartsAsATrial) {
     EXPECT_EQ(rec.slots[1].image_crc, crc32(expected));
     EXPECT_EQ(rec.slots[1].link_base, kFixtureLinkBase);
     EXPECT_EQ(rec.slots[1].build_id, kFixtureBuildId);
+    EXPECT_EQ(rec.slots[1].app_version, kFixtureAppVersion);
+    EXPECT_EQ(rec.min_version, 0u);                       // not before it is confirmed
     EXPECT_EQ(rec.slots[0].state, SlotState::Confirmed);  // the way back is untouched
   }
 }
@@ -115,6 +117,25 @@ TEST(OtaUpdate, WithoutTrialTheNewImageIsConfirmedAtOnce) {
   ASSERT_EQ(job.stream(updater, 256), OtaStatus::Ok);
   ASSERT_EQ(job.finish(updater, false), OtaStatus::Ok);
   EXPECT_EQ(device.table().slots[1].state, SlotState::Confirmed);
+}
+
+TEST(OtaUpdate, AnImageOlderThanTheConfirmedVersionIsRefusedBeforeAnythingIsErased) {
+  for (const auto min_version : {kFixtureAppVersion, kFixtureAppVersion + 1u}) {
+    auto device = Device{};
+    auto next = device.store->record();
+    next.min_version = min_version;
+    ASSERT_TRUE(device.store->commit(next));
+    const auto before = device.table();
+    auto updater = make_updater(device);
+    auto job = Update{};
+    if (min_version == kFixtureAppVersion) {
+      EXPECT_EQ(job.begin(updater), OtaStatus::Ok);  // the same version again is fine
+      continue;
+    }
+    EXPECT_EQ(job.begin(updater), OtaStatus::TooOld);
+    EXPECT_FALSE(updater.busy());
+    EXPECT_EQ(device.table(), before);
+  }
 }
 
 TEST(OtaUpdate, AnUpdateRunningFromSlotBGoesToSlotA) {
