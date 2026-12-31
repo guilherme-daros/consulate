@@ -6,6 +6,6 @@ The Infineon CYW43439, a Wi-Fi and Bluetooth chip, for `consulate::wifi`, `consu
 - `cyw43/Bluetooth.hpp` — `Bluetooth`: starts the Bluetooth side. `cyw43::kController` is its `ble::Controller`.
 - `cyw43/BtBus.hpp` — how HCI packets travel over the bus that Wi-Fi uses too.
 
-`Cyw43.cpp` is compiled together with `cyw43-driver`, configured by `config/`. The processor's library gives the driver the rest: the bus, the power pin, a clock and the MAC address.
+`Cyw43.cpp` is compiled together with `cyw43-driver`, configured by `config/`. The processor's library gives the driver the rest: the bus, the power pin, a clock and the MAC address. Its build also has to link with `-Wl,--wrap=cyw43_cb_process_async_event`. Without that the linker says nothing, but an access point that does not answer is reported as another error.
 
 `cyw43-driver` and the firmware it carries have a licence of their own: non-commercial use only, except with the processors that its `LICENSE.RP` names.
