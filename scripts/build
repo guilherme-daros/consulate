@@ -6,7 +6,7 @@ a failing step shows its error. `--raw` (or CI=true in the environment) streams 
 
 It compiles with two CPUs less than there are, and with no more compilers than the free memory has room for: ninja would
 start more than one for each CPU, which can take a small machine or WSL down. `--jobs` or CMAKE_BUILD_PARALLEL_LEVEL says
-otherwise.
+otherwise. In CI (CI=true) it uses all the CPUs.
 """
 import argparse
 import os
@@ -38,6 +38,13 @@ def in_ci() -> bool:
     return os.environ.get("CI", "").lower() not in ("", "0", "false", "no")
 
 
+def usable_cpus() -> int:
+    """The CPUs that this process may run on: a container or taskset can allow fewer than there are."""
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 1
+
+
 def free_memory_mb():
     """What new programs can take without swapping; None where there is no /proc/meminfo."""
     try:
@@ -61,10 +68,10 @@ def choose_jobs(wanted) -> int:
     if wanted:
         return wanted
     level = os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL", "")
-    if level.isdigit() and int(level) > 0:
+    if level.isdecimal() and int(level) > 0:
         return int(level)
     # A CI machine has nothing else to do.
-    return default_jobs(os.cpu_count() or 1, free_memory_mb(), 0 if in_ci() else SPARE_CPUS)
+    return default_jobs(usable_cpus(), free_memory_mb(), 0 if in_ci() else SPARE_CPUS)
 
 
 def run_command(command, check=True):
@@ -214,6 +221,7 @@ def configure_baremetal(board="pico", build_type="MinSizeRel", tinyusb_dir=None,
 def build(build_dir=HOST_BUILD_DIR, target=None, jobs=None):
     jobs = choose_jobs(jobs)
     log.debug(f"{ui.plural(jobs, 'job')} at once")
+    os.environ["CMAKE_BUILD_PARALLEL_LEVEL"] = str(jobs)  # for the builds inside it: pico-sdk builds picotool and pioasm
     cmd = f"cmake --build {build_dir} --parallel {jobs}"
     if target:
         cmd += f" --target {target}"
@@ -274,7 +282,7 @@ def main():
         "--jobs",
         type=int,
         default=None,
-        help=f"Compilers at once (default: the CPUs less {SPARE_CPUS}, or fewer if memory is short).",
+        help=f"Compilers at once (default: the CPUs less {SPARE_CPUS}, or fewer if memory is short; in CI all of them).",
     )
     parser.add_argument("--release", action="store_true", help="Build in Release mode.")
     parser.add_argument(

@@ -9,16 +9,23 @@ import tempfile
 import unittest
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
+from unittest import mock
 
 os.environ.pop("FORCE_COLOR", None)  # the scripts are run in a pipe: plain lines, whatever the machine sets
 os.environ["NO_COLOR"] = "1"
 
 BUILD = Path(__file__).resolve().parents[2] / "scripts" / "build"
 
+sys.dont_write_bytecode = True
+_loader = SourceFileLoader("consulate_build", str(BUILD))
+build = importlib.util.module_from_spec(importlib.util.spec_from_loader("consulate_build", _loader))
+_loader.exec_module(build)
+
 FAKE_CMAKE = """#!/usr/bin/env python3
 import os, sys
 if "--build" in sys.argv:
     print("args:", *sys.argv[1:])
+    print("level:", os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL"))
     print("[1/3] Building CXX object a.o")
     print("[2/3] Building CXX object b.o")
     print("b.cpp:7:3: warning: unused variable 'x' [-Wunused-variable]")
@@ -103,33 +110,45 @@ class Build(unittest.TestCase):
         # The build folder remembers it, so going back must say so.
         self.assertNotIn("pico_w", configured())
 
-    def jobs(self, *args, **env):
-        environment = {"CMAKE_BUILD_PARALLEL_LEVEL": "", **env}
-        result = self.run_build("--tests", *args, **environment)
+    def jobs(self, *args, mode="--tests", **env):
+        """The jobs that cmake is given, which the builds inside it must get too."""
+        (self.work / "demo").mkdir(exist_ok=True)
+        result = self.run_build(mode, *args, **{"CMAKE_BUILD_PARALLEL_LEVEL": "", **env})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        log = (self.work / "build" / "compile-host.log").read_text()
-        return int(log.split("--parallel ")[1].split()[0])
+        folder = {"--tests": "host", "--baremetal": "baremetal", "--picosdk": "pico"}[mode]
+        log = (self.work / "build" / f"compile-{folder}.log").read_text()
+        jobs = log.split("--parallel ")[1].split()[0]
+        self.assertIn(f"level: {jobs}\n", log)
+        return int(jobs)
 
     def test_the_jobs_leave_two_cpus_and_fit_in_the_memory(self):
-        loader = SourceFileLoader("consulate_build", str(BUILD))
-        module = importlib.util.module_from_spec(importlib.util.spec_from_loader("consulate_build", loader))
-        sys.dont_write_bytecode, before = True, sys.dont_write_bytecode
-        try:
-            loader.exec_module(module)
-        finally:
-            sys.dont_write_bytecode = before
-        self.assertEqual(module.default_jobs(16, 64_000), 14)
-        self.assertEqual(module.default_jobs(16, 6300), 9)
-        self.assertEqual(module.default_jobs(16, 300), 1)
-        self.assertEqual(module.default_jobs(2, 64_000), 1)
-        self.assertEqual(module.default_jobs(16, None), 14)
-        self.assertEqual(module.default_jobs(4, 64_000, spare_cpus=0), 4)
+        self.assertEqual(build.default_jobs(16, 64_000), 14)
+        self.assertEqual(build.default_jobs(16, 6300), 9)
+        self.assertEqual(build.default_jobs(16, 300), 1)
+        self.assertEqual(build.default_jobs(2, 64_000), 1)
+        self.assertEqual(build.default_jobs(16, None), 14)
+
+    def test_the_default_comes_from_the_machine_and_ci_uses_it_all(self):
+        def chosen(memory_mb, **env):
+            meminfo = f"MemTotal: 99999999 kB\nMemAvailable:   {memory_mb * 1024} kB\n"
+            with (
+                mock.patch.object(build, "usable_cpus", return_value=16),
+                mock.patch("builtins.open", mock.mock_open(read_data=meminfo)),
+                mock.patch.dict(os.environ, {"CI": "", "CMAKE_BUILD_PARALLEL_LEVEL": "", **env}),
+            ):
+                return build.choose_jobs(None)
+
+        self.assertEqual(chosen(64_000), 14)
+        self.assertEqual(chosen(64_000, CI="true"), 16)
+        self.assertEqual(chosen(6300), 9)
+        self.assertEqual(chosen(6300, CI="true"), 9)
 
     def test_the_jobs_can_be_chosen(self):
-        self.assertGreaterEqual(self.jobs(), 1)
-        self.assertEqual(self.jobs("--jobs", "3"), 3)
+        for mode in ("--tests", "--baremetal", "--picosdk"):
+            self.assertEqual(self.jobs("--jobs", "3", mode=mode), 3)
         self.assertEqual(self.jobs(CMAKE_BUILD_PARALLEL_LEVEL="5"), 5)
         self.assertEqual(self.jobs("-j", "3", CMAKE_BUILD_PARALLEL_LEVEL="5"), 3)
+        self.assertGreaterEqual(self.jobs(CMAKE_BUILD_PARALLEL_LEVEL="\u00b2"), 1)  # a digit, but no number
         self.assertEqual(self.run_build("--tests", "--jobs", "0").returncode, 2)
 
     def test_a_compile_failure_shows_the_cause_and_where_the_log_is(self):
