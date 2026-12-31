@@ -336,14 +336,15 @@ TEST_F(BleCentralTest, ALostConnectionEndsTheRequestAndThePairing) {
   EXPECT_TRUE(Central::pair());
 }
 
+// BTstack reports the end of a request once more for an answer about descriptors, even if none is running.
 TEST_F(BleCentralTest, AnAnswerThatComesTooLateDoesNotHideTheTimeout) {
   connect_to_it();
-  ASSERT_TRUE(Central::read(0u));
+  ASSERT_TRUE(Central::subscribe(0u));
   run();
   g_now_ms += 30'000u;
   run();
   ASSERT_EQ(Central::error(), 0x7fu);
-  request({0x0bu, 0x34u, 0x08u});
+  request({0x05u, 1u, 4u, 0u, 0x02u, 0x29u});
   run();
 
   EXPECT_EQ(Central::error(), 0x7fu);
