@@ -198,9 +198,12 @@ def configure_picosdk(board="pico", build_type="Release"):
 
 def parse_app_version(text):
     """A version that fits the image header; argparse names the option in the error."""
-    version = int(text)
+    try:
+        version = int(text)
+    except ValueError:
+        version = -1
     if not 0 <= version < 2**32:
-        raise ValueError
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number from 0 to {2**32 - 1}")
     return version
 
 

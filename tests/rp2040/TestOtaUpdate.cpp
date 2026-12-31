@@ -152,7 +152,7 @@ TEST(OtaUpdate, AVersionConfirmedWhileTheUpdateArrivesCounts) {
   auto job = Update{};
   ASSERT_EQ(job.begin(updater), OtaStatus::Ok);
   ASSERT_EQ(job.stream(updater, 256), OtaStatus::Ok);
-  static_cast<void>(device.table());  // the updater has written it since
+  static_cast<void>(device.table());  // reload: the updater wrote the table
   set_min_version(device, kFixtureAppVersion + 1u);
   EXPECT_EQ(job.finish(updater), OtaStatus::TooOld);
   EXPECT_EQ(device.table().active, 0u);

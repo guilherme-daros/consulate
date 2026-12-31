@@ -12,7 +12,8 @@
   flash --swd build/baremetal/UartBootloaderDemoBareMetal.elf   # through a debug probe (OpenOCD), no BOOTSEL needed
 
 With --swd an .elf or .uf2 is written straight to flash, past the bootloader's slot table and signature check
-(scripts/internal/swd.py). Otherwise a .uf2 goes to the BOOTSEL drive. A .bin or .rpimg goes over serial to whatever answers there: the bootloader
+(scripts/internal/swd.py). OpenOCD erases 64 KB at a time, so writing the bootloader empties the slot table and the
+spare flash too: install the apps again after it (docs/slot-table.md). Otherwise a .uf2 goes to the BOOTSEL drive. A .bin or .rpimg goes over serial to whatever answers there: the bootloader
 (libs/rp2040/include/rp2040/boot/UartBootProtocol.hpp) or, for a signed .rpimg, the OTA demo app (OtaReceiver.hpp), told
 apart by a probe; --via bootloader|ota skips the probe. --host sends a signed .rpimg over the network instead. Slot table commands (status, confirm, rollback) are `slot`.
 

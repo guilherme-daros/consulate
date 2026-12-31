@@ -1,7 +1,8 @@
 """Flashing over SWD with OpenOCD and a CMSIS-DAP probe (Raspberry Pi Debug Probe, or a Pico running debugprobe).
 
 SWD writes flash directly: no bootloader, no slot table, no signature check. An .elf is programmed as it is; OpenOCD
-cannot read a .uf2, so that is unpacked into one raw binary per contiguous run of blocks.
+cannot read a .uf2, so that is unpacked into one raw binary per contiguous run of blocks. It erases 64 KB at a time, so
+writing the bootloader empties the slot table as well.
 """
 
 import contextlib

@@ -782,8 +782,7 @@ class UartBootloaderEngine {
       send_response(ctx, Status::BadState, seq, {});  // not the image that was signed
       return;
     }
-    const auto is_signed = ctx.auth == Context::Auth::Verified;
-    // Again: a trial that was confirmed since SignedBegin may have raised it.
+    // Checked again: a Confirm or an Activate since SignedBegin may have raised min_version.
     if (ctx.require_signed && ctx.table != nullptr && !is_new_enough(ctx.table->record(), ctx.auth_app_version)) {
       send_response(ctx, Status::TooOld, seq, {});
       return;
@@ -801,6 +800,7 @@ class UartBootloaderEngine {
       // Verifying an image that is Written already does not make it another one.
       const auto& now = next.slots[ctx.target];
       const auto same = now.state == SlotState::Written && now.image_size == size && now.image_crc == actual_crc;
+      const auto is_signed = ctx.auth == Context::Auth::Verified;
       const auto app_version = is_signed ? ctx.auth_app_version : same ? now.app_version : 0u;
       if (mark_written(next, static_cast<std::uint8_t>(ctx.target), size, actual_crc, link_base, build_id,
                        app_version) == TableError::None &&

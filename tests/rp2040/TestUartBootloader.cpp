@@ -1028,7 +1028,7 @@ struct SignedInstall {
     for (const auto reloc : kFixtureRelocs) {
       write_u32_le(&relocated[reloc], read_u32_le(&relocated[reloc]) + 0x10000u);
     }
-    write_u32_le(&request[4], crc32(relocated));
+    write_u32_le(&request[4], crc32(std::span{relocated}.first(size)));
     write_u32_le(&request[8], link_base);
     write_u32_le(&request[12], build_id);
     return rig.send(engine, Command::Verify, request);
@@ -1125,6 +1125,9 @@ TEST(UartBootloaderSigned, OnlyAVerifiedImageHasAVersionAndKeepsIt) {
     pick_slot(rig, engine, 1u);  // ends the signed session
     ASSERT_EQ(job.verify(engine).status, Status::Ok);
     EXPECT_EQ(version_of_slot_b(rig, engine), kFixtureAppVersion);
+    // Another size is another image, and nobody signed that one.
+    ASSERT_EQ(job.verify(engine, kFixtureLinkBase, kFixtureBuildId, kFixtureImage.size() - 4u).status, Status::Ok);
+    EXPECT_EQ(version_of_slot_b(rig, engine), 0u);
   });
 }
 
