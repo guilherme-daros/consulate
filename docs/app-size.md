@@ -10,15 +10,15 @@ that `./scripts/rpimg inspect` prints; RAM is static data, without the stack.
 | --- | --- | ---: | ---: | ---: |
 | `UsbSerialApp` | USB, no wireless chip | 16,300 | 1.6 % | 2,920 |
 | `OtaApp` | USB, updates | 23,500 | 2.3 % | 20,584 |
-| `BlinkApp` | the on-board LED | 236,272 | 23.3 % | 2,852 |
-| `WifiScanApp` | Wi-Fi, no TCP/IP | 252,000 | 24.8 % | 6,604 |
-| `BleBeaconApp` | Bluetooth, advertising only | 260,512 | 25.6 % | 4,156 |
+| `BlinkApp` | the on-board LED | 236,288 | 23.3 % | 2,852 |
+| `WifiScanApp` | Wi-Fi, no TCP/IP | 252,360 | 24.8 % | 6,604 |
+| `BleBeaconApp` | Bluetooth, advertising only | 260,528 | 25.6 % | 4,156 |
 | `WifiApApp` | Wi-Fi as an access point, TCP/IP | 288,600 | 28.4 % | 38,136 |
-| `WifiStationApp` | Wi-Fi, TCP/IP | 298,716 | 29.4 % | 39,492 |
-| `WifiOtaApp` | Wi-Fi, TCP/IP, updates | 301,912 | 29.7 % | 55,852 |
-| `BleTempSensorApp` | Bluetooth peripheral | 306,224 | 30.1 % | 8,752 |
-| `BleExplorerApp` | Bluetooth central | 316,984 | 31.2 % | 12,856 |
-| `WifiBleStationApp` | Wi-Fi, TCP/IP and Bluetooth | 356,760 | 35.1 % | 42,924 |
+| `WifiStationApp` | Wi-Fi, TCP/IP | 299,356 | 29.5 % | 39,492 |
+| `WifiOtaApp` | Wi-Fi, TCP/IP, updates | 302,336 | 29.8 % | 55,852 |
+| `BleTempSensorApp` | Bluetooth peripheral | 306,240 | 30.1 % | 8,752 |
+| `BleExplorerApp` | Bluetooth central | 317,000 | 31.2 % | 12,856 |
+| `WifiBleStationApp` | Wi-Fi, TCP/IP and Bluetooth | 357,364 | 35.2 % | 42,924 |
 
 ## The wireless chip's firmware
 

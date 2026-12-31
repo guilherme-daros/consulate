@@ -27,5 +27,7 @@ TEST(Cyw43Test, SecurityFromTheBeacon) {
   static_assert(security_of(5u, {}) == Security::Wpa2);
   static_assert(security_of(7u, beacon(1u)) == Security::Other);  // a password is no use with its WPA either
   static_assert(security_of(7u, beacon(2u)) == Security::WpaWpa2);
+  static_assert(security_of(7u, beacon(8u)) == Security::Wpa3);  // not allowed next to WPA, but the stronger one
+  static_assert(security_of(7u, {}) == Security::WpaWpa2);
   static_assert(security_of(0u, beacon(8u)) == Security::Open);
 }

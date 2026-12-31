@@ -117,10 +117,15 @@ wifi::ScanResults g_results;
 [[nodiscard]] Choices list_networks() {
   auto choices = Choices{};
   for (const auto& network : g_results.networks()) {  // strongest first
+    if (network.ssid_length == 0u) {
+      continue;
+    }
     const auto shown = std::span{choices.networks}.first(choices.count);
-    if (network.ssid_length != 0u &&
-        std::ranges::none_of(shown, [&](const auto* other) { return other->ssid() == network.ssid(); })) {
+    const auto same = std::ranges::find_if(shown, [&](const auto* other) { return other->ssid() == network.ssid(); });
+    if (same == shown.end()) {
       choices.networks[choices.count++] = &network;
+    } else if (network.security == wifi::Security::Wpa3 && (*same)->security != wifi::Security::Wpa3) {
+      *same = &network;  // what it will be joined with, whatever a stronger one with its name says
     }
   }
   io::println(" {:>2}  {:<32}  {:>4}  {}", "#", "Name", "dBm", "Security");
