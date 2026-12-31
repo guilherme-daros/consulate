@@ -33,7 +33,7 @@ USES = {"net": ["core"], "cyw43": ["drivers", "wifi", "net", "ble"]}
 # Library -> what its sources, but not its headers in include/, get from the upstream code that they are built on.
 UPSTREAM = {
     "net": r"(lwip|netif)/\w+\.h",
-    "ble": r"(ble/)?[a-z0-9_]+\.h|Stack\.hpp",
+    "ble": r"(ble/)?((att|gatt|le_device|bluetooth|btstack)_\w+|ad_parser|gap|hci|l2cap|sm)\.h|Stack\.hpp",
     "cyw43": r"cyw43\w*\.h",
 }
 C_HEADERS = {"stddef.h", "stdint.h"}  # for the configuration files in C
@@ -42,7 +42,7 @@ INCLUDE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]', re.MULTILINE)
 # Case-sensitive parts are words with an everyday meaning: arm a timer, a rule of thumb.
 CHIP = re.compile(
     # Chips, boards and their SDKs.
-    r"rp2\d{3}|raspberry|\bpicos?\b|\bpico[_-]\w+|\bhw_(write_masked|(set|clear|xor)_bits)\b|tinyusb|stm32|esp32|\bnrf5\d|atmega|\bavr\b|"
+    r"rp2\d{3}|raspberry|\bpicos?\b|\bpico[_-]\w+|\bhw_(write_masked|(set|clear|xor)_bits)\b|tinyusb|stm32|esp32|\besp[-_]|espressif|\bnrf5\d|atmega|\bavr\b|"
     # CPU architectures.
     r"cortex|armv\d|\barm-none|(?-i:\bARM\b|\bThumb\b)|\bM\d+\+|risc-?v|xtensa|"
     r"__arm\w*|__thumb\w*|__riscv\w*|__avr\w*|"
@@ -172,7 +172,7 @@ class LibraryBoundaries(unittest.TestCase):
         for text in (
             'asm volatile("nop");', "#if defined(__arm__)", "__ARMEL__", "__ARM_ARCH", "__AVR__", "// the RP2040's bus",
             "Cortex-M0+", "an M0+ core", "on ARM", "Thumb code", "arm-none-eabi-gcc", "a Pico", "pico_stdlib", "pico-sdk",
-            "#ifdef PICO_ON_DEVICE", "hw_write_masked", "STM32F4", "esp32", "nRF52840", "SysTick", "HardFault", "VTOR",
+            "#ifdef PICO_ON_DEVICE", "hw_write_masked", "STM32F4", "esp32", "esp_wifi_connect()", "ESP-IDF", "nRF52840", "SysTick", "HardFault", "VTOR",
             "dmb", "cpsie i", "PL011", "UARTICR", "TIMER_INTR", "GPIO0",
         ):
             self.assertTrue(CHIP.search(text), text)
@@ -192,6 +192,8 @@ class LibraryBoundaries(unittest.TestCase):
         self.assertEqual(bad_includes("net", '#include "wifi/Station.hpp"\n'), ["wifi/Station.hpp"])
         self.assertEqual(bad_includes("net", '#include "lwip/tcp.h"\n'), ["lwip/tcp.h"])
         self.assertEqual(bad_includes("net", '#include "lwip/tcp.h"\n', public=False), [])
+        self.assertEqual(bad_includes("ble", '#include "l2cap.h"\n#include "ble/att_db.h"\n', public=False), [])
+        self.assertEqual(bad_includes("ble", '#include "esp_bt.h"\n', public=False), ["esp_bt.h"])
         self.assertEqual(bad_includes("cyw43", '#include "rp2040/hal/Gspi.hpp"\n', public=False), ["rp2040/hal/Gspi.hpp"])
 
 

@@ -41,10 +41,7 @@ struct Port {
 
 // Made on first use, so the pins are not claimed in a program that never starts the chip.
 Port& port() noexcept {
-  static auto instance = [] {
-    rp2040::hal::Resets{}.unreset_block_blocking<kPioReset, rp2040::hal::ResetBlock::Dma>();
-    return Port{};
-  }();
+  static auto instance = Port{};
   return instance;
 }
 
@@ -90,7 +87,9 @@ extern "C" {
 
 // --- Bus: cyw43_spi.h ---
 
+// The driver calls this first at every start, also after a stop.
 int cyw43_spi_init(cyw43_int_t* self) {
+  rp2040::hal::Resets{}.unreset_block_blocking<kPioReset, rp2040::hal::ResetBlock::Dma>();
   self->bus_data = &port();
   return port().bus.init().has_value() ? 0 : -CYW43_EIO;
 }

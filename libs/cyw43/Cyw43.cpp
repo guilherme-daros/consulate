@@ -153,8 +153,7 @@ void cyw43_hal_get_mac(int, std::uint8_t buf[6]) { std::memcpy(buf, cyw43_state.
 // Nothing runs in the background: the work waits for Cyw43::poll().
 void cyw43_schedule_internal_poll_dispatch(void (*)(void)) {}
 
-// --- The driver's events on their way to it (--wrap in cmake/backend_baremetal.cmake), as it does not keep this one
-// ---
+// --- The driver's events on their way to it (--wrap, see README.md), as it does not keep them ---
 
 void __real_cyw43_cb_process_async_event(void* cb_data, const cyw43_async_event_t* event);
 

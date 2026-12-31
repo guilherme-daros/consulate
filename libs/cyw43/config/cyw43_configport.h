@@ -1,8 +1,8 @@
 #ifndef CONSULATE_CYW43_CONFIGPORT_H
 #define CONSULATE_CYW43_CONFIGPORT_H
 
-// cyw43-driver includes this file to learn about its host. C, because the driver is. The functions are in
-// Cyw43Port.cpp.
+// cyw43-driver includes this file to learn about its host. C, because the driver is. Cyw43.cpp has the
+// functions that need nothing of the processor; the processor's library has the rest.
 
 #include <stddef.h>
 #include <stdint.h>
@@ -42,7 +42,8 @@ extern "C" {
 #define CYW43_SDPCM_SEND_COMMON_WAIT cyw43_delay_us(10);
 #define CYW43_DO_IOCTL_WAIT cyw43_delay_us(10);
 
-// Names for the pins that the driver touches by itself, not their numbers: Cyw43Port.cpp knows which they are.
+// Names for the pins that the driver touches by itself, not their numbers: the processor's library knows which they
+// are.
 #define CYW43_PIN_WL_REG_ON 0
 #define CYW43_PIN_WL_HOST_WAKE 1
 
