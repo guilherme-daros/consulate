@@ -10,6 +10,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "internal"))
 
 import bootproto
+import slots
 
 
 class BadValue(unittest.TestCase):
@@ -63,6 +64,38 @@ class Report(unittest.TestCase):
         lines = self.lines()
         self.assertTrue(lines[0].startswith("pc=0x10010100"), lines[0])
         self.assertTrue(lines[-1].endswith("<app>.elf 0x10010100"), lines[-1])
+
+
+class SlotTable(unittest.TestCase):
+    ENTRY = struct.pack("<BBBBIIIIII", 3, 0, 0, 0, 0x10000, 0xF8000, 100, 1, 0x10010000, 2)
+    OLD = struct.pack("<BBBBI", 0, 255, 2, 0, 7) + 2 * ENTRY  # what a bootloader from before the versions sends
+
+    def read(self, payload):
+        with mock.patch.object(slots, "send_command", return_value=(0, payload)):
+            return slots.read_table(mock.Mock())
+
+    def printed(self, table):
+        with mock.patch.object(slots.log, "note") as note, mock.patch.object(slots.log, "table") as rows:
+            slots.print_table(table)
+        return str(rows.call_args) + str(note.call_args_list)
+
+    def test_a_reply_without_versions_is_read_too(self):
+        table = self.read(self.OLD)
+        self.assertEqual([slot["version"] for slot in table["slots"]], [None, None])
+        self.assertIsNone(table["min_version"])
+        self.assertNotIn("version", self.printed(table))
+
+    def test_versions_are_read_and_a_zero_is_shown_once_there_are_others(self):
+        table = self.read(self.OLD + struct.pack("<III", 0, 7, 7))
+        self.assertEqual([slot["version"] for slot in table["slots"]], [0, 7])
+        self.assertEqual(table["min_version"], 7)
+        shown = self.printed(table)
+        for text in ("version 0", "version 7", "Highest confirmed version: 7"):
+            self.assertIn(text, shown)
+        self.assertNotIn("version", self.printed(self.read(self.OLD + bytes(12))))
+
+    def test_a_reply_of_another_length_is_no_table(self):
+        self.assertIsNone(self.read(self.OLD + b"\0"))
 
 
 if __name__ == "__main__":

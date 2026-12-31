@@ -243,7 +243,7 @@ TEST(SlotTableMachine, OnlyAConfirmedVersionRaisesTheOldestAllowedOne) {
   EXPECT_EQ(rec.min_version, 5u);  // a trial that fails must leave the way to a repaired version 6 open
   ASSERT_EQ(confirm(rec), TableError::None);
   EXPECT_EQ(rec.min_version, 7u);
-  ASSERT_EQ(rollback(rec), TableError::None);  // the way back is always an older image
+  ASSERT_EQ(rollback(rec), TableError::None);  // the way back is not checked
   EXPECT_EQ(rec.active, 0u);
   EXPECT_EQ(rec.min_version, 7u);
   ASSERT_EQ(begin_rewrite(rec, 1u, true), TableError::None);
@@ -507,6 +507,22 @@ TEST(SlotTableStoreTest, ATornCellIsSkippedAndTheNewestValidRecordWins) {
   auto third = SlotTableStore{flash};
   ASSERT_TRUE(third.load());
   EXPECT_EQ(third.record().slots[0].build_id, 8u);
+}
+
+TEST(SlotTableStoreTest, AnOldProgramThatWroteTheNewestRecordDoesNotMakeItForgetTheHighestVersion) {
+  auto flash = TestFlash{};
+  auto store = SlotTableStore{flash};
+  ASSERT_TRUE(store.load_or_format(kSlots));
+  auto rec = store.record();
+  rec.min_version = 9u;
+  ASSERT_TRUE(store.commit(rec));
+  rec.min_version = 0u;  // what one from before the versions writes
+  ASSERT_TRUE(store.commit(rec));
+
+  auto reloaded = SlotTableStore{flash};
+  ASSERT_TRUE(reloaded.load());
+  EXPECT_EQ(reloaded.record().seq, store.record().seq);
+  EXPECT_EQ(reloaded.record().min_version, 9u);
 }
 
 TEST(SlotTableStoreTest, DamagedTableIsReformattedNotTrusted) {

@@ -52,9 +52,9 @@ def read_table(port: PosixSerial) -> dict | None:
     active, fallback, count, _, seq = struct.unpack_from("<BBBBI", payload, 0)
     without_versions = 8 + 28 * count
     if len(payload) == without_versions + 4 * count + 4:
-        *versions, oldest = struct.unpack_from(f"<{count + 1}I", payload, without_versions)
+        *versions, min_version = struct.unpack_from(f"<{count + 1}I", payload, without_versions)
     elif len(payload) == without_versions:  # a bootloader from before the versions
-        versions, oldest = [None] * count, None
+        versions, min_version = [None] * count, None
     else:
         return None
     slots = []
@@ -75,7 +75,7 @@ def read_table(port: PosixSerial) -> dict | None:
                 "version": versions[i],
             }
         )
-    return {"active": active, "fallback": fallback, "seq": seq, "slots": slots, "oldest": oldest}
+    return {"active": active, "fallback": fallback, "seq": seq, "slots": slots, "min_version": min_version}
 
 
 def state_text(slot: dict) -> str:
@@ -94,7 +94,7 @@ def print_table(table: dict) -> None:
         )
         image = (
             f"{slot['image_size']} B  " + log.value(f"crc 0x{slot['image_crc']:08x}")
-            + (f"  version {slot['version']}" if slot["version"] else "")
+            + (f"  version {slot['version']}" if slot["version"] or table["min_version"] else "")
             if slot["image_size"]
             else ""
         )
@@ -110,8 +110,8 @@ def print_table(table: dict) -> None:
         )
     log.note("\n" + log.bold("Slot table") + log.dim(f" (record #{table['seq']})") + "\n")
     log.table(["SLOT", "ADDRESS", "SIZE", "STATE", "IMAGE", "ROLE"], rows, marker_width=0)
-    if table.get("oldest"):
-        log.note(f"\nHighest confirmed version: {table['oldest']}")
+    if table["min_version"]:
+        log.note(f"\nHighest confirmed version: {table['min_version']}")
 
 
 def slot_letter(value: str) -> int:

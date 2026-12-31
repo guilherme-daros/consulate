@@ -1083,6 +1083,51 @@ TEST(UartBootloaderSigned, OldVersionsAreRefusedOnlyWhereNothingUnsignedGetsIn) 
   }
 }
 
+TEST(UartBootloaderSigned, AVersionConfirmedDuringTheInstallCounts) {
+  auto rig = TableRig{};
+  auto next = rig.store->record();  // slot A holds a trial of a newer version
+  ASSERT_EQ(mark_written(next, 0u, 100u, 1u, 0u, 0u, kFixtureAppVersion + 1u), TableError::None);
+  next.slots[0].state = SlotState::Trial;
+  next.slots[0].boots_left = 3u;
+  ASSERT_TRUE(rig.store->commit(next));
+  with_signing_engine(rig, true, [&](auto& engine) {
+    auto job = SignedInstall{rig};
+    job.erase(engine);
+    ASSERT_EQ(rig.send(engine, Command::SignedBegin, job.prefix).status, Status::Ok);
+    ASSERT_EQ(rig.send(engine, Command::Confirm).status, Status::Ok);
+    job.send_all_pages(engine);
+    ASSERT_EQ(rig.send(engine, Command::Signature, job.signature).status, Status::Ok);
+    EXPECT_EQ(job.verify(engine).status, Status::TooOld);
+  });
+}
+
+TEST(UartBootloaderSigned, OnlyAVerifiedImageHasAVersionAndKeepsIt) {
+  const auto version_of_slot_b = [](TableRig& rig, auto& engine) {
+    const auto reply = rig.send(engine, Command::Table, std::array<std::uint8_t, 1>{1u});
+    return read_u32_le(&reply.payload[kTableReplyHeaderBytes + 2u * kTableReplyEntryBytes + 4u]);
+  };
+  auto rig = TableRig{};
+  with_signing_engine(rig, false, [&](auto& engine) {
+    auto job = SignedInstall{rig};
+    // A header that nothing was checked against says nothing about the unsigned image after it.
+    ASSERT_EQ(rig.send(engine, Command::SignedBegin, job.prefix).status, Status::Ok);
+    job.erase(engine);
+    job.send_all_pages(engine);
+    ASSERT_EQ(job.verify(engine).status, Status::Ok);
+    EXPECT_EQ(version_of_slot_b(rig, engine), 0u);
+
+    job.erase(engine);
+    ASSERT_EQ(rig.send(engine, Command::SignedBegin, job.prefix).status, Status::Ok);
+    job.send_all_pages(engine);
+    ASSERT_EQ(rig.send(engine, Command::Signature, job.signature).status, Status::Ok);
+    ASSERT_EQ(job.verify(engine).status, Status::Ok);
+    EXPECT_EQ(version_of_slot_b(rig, engine), kFixtureAppVersion);
+    pick_slot(rig, engine, 1u);  // ends the signed session
+    ASSERT_EQ(job.verify(engine).status, Status::Ok);
+    EXPECT_EQ(version_of_slot_b(rig, engine), kFixtureAppVersion);
+  });
+}
+
 TEST(UartBootloaderSigned, TheTableTellsTheVersionsOnlyToWhoAsks) {
   auto rig = TableRig{};
   with_signing_engine(rig, true, [&](auto& engine) {

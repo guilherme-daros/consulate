@@ -45,7 +45,7 @@ inline constexpr std::uintptr_t kSramEnd = 0x20042000u;
 // The Table reply: a fixed header and one entry per table slot.
 inline constexpr std::size_t kTableReplyHeaderBytes = 8u;
 inline constexpr std::size_t kTableReplyEntryBytes = 28u;
-inline constexpr std::size_t kTableReplyVersionBytes = 4u;  // per slot, and once more for the oldest allowed
+inline constexpr std::size_t kTableReplyVersionBytes = 4u;  // per slot, and once more for min_version
 inline constexpr std::size_t kTableReplyBytes = kTableReplyHeaderBytes +
                                                 kTableMaxSlots * (kTableReplyEntryBytes + kTableReplyVersionBytes) +
                                                 kTableReplyVersionBytes;
@@ -782,6 +782,12 @@ class UartBootloaderEngine {
       send_response(ctx, Status::BadState, seq, {});  // not the image that was signed
       return;
     }
+    const auto is_signed = ctx.auth == Context::Auth::Verified;
+    // Again: a trial that was confirmed since SignedBegin may have raised it.
+    if (ctx.require_signed && ctx.table != nullptr && !is_new_enough(ctx.table->record(), ctx.auth_app_version)) {
+      send_response(ctx, Status::TooOld, seq, {});
+      return;
+    }
     const auto view = ctx.flash.read_view(ctx.app_offset, size);
     const auto actual_crc = crc32(view);
     auto crc_reply = std::array<std::uint8_t, 4>{};
@@ -792,7 +798,10 @@ class UartBootloaderEngine {
     }
     if (ctx.table != nullptr) {
       auto next = ctx.table->record();
-      const auto app_version = ctx.auth == Context::Auth::Verified ? ctx.auth_app_version : 0u;
+      // Verifying an image that is Written already does not make it another one.
+      const auto& now = next.slots[ctx.target];
+      const auto same = now.state == SlotState::Written && now.image_size == size && now.image_crc == actual_crc;
+      const auto app_version = is_signed ? ctx.auth_app_version : same ? now.app_version : 0u;
       if (mark_written(next, static_cast<std::uint8_t>(ctx.target), size, actual_crc, link_base, build_id,
                        app_version) == TableError::None &&
           !(next == ctx.table->record()) && !ctx.table->commit(next)) {

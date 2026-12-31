@@ -196,7 +196,7 @@ def configure_picosdk(board="pico", build_type="Release"):
     run_step("Configure", cmd, "configure-pico")
 
 
-def app_version(text):
+def parse_app_version(text):
     """A version that fits the image header; argparse names the option in the error."""
     version = int(text)
     if not 0 <= version < 2**32:
@@ -285,7 +285,13 @@ def main():
     parser.add_argument("--tinyusb-dir", type=str, default=None, help="Optional local upstream TinyUSB checkout.")
     parser.add_argument("--cyw43-dir", type=str, default=None, help="Optional local upstream cyw43-driver checkout.")
     parser.add_argument("--lwip-dir", type=str, default=None, help="Optional local upstream lwIP checkout.")
-    parser.add_argument("--app-version", type=app_version, default=0, metavar="N", help="Version of the apps' .rpimg files (default 0): a board refuses updates below the highest version it has confirmed.")
+    parser.add_argument(
+        "--app-version",
+        type=parse_app_version,
+        default=0,
+        metavar="N",
+        help="Version of the apps' .rpimg files (default 0): a board refuses updates below the highest it has confirmed.",
+    )
     parser.add_argument("--compiler", type=str, default=None, help="Host C++ compiler (e.g. clang++, g++).")
     parser.add_argument(
         "-j",

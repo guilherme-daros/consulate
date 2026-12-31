@@ -12,7 +12,7 @@ journal), `UartBootProtocol.hpp` (host commands), `AppSlot.hpp` (what an applica
 
 | Region | Address | Size |
 | --- | --- | --- |
-| Bootloader (boot2 + code) | `0x10000000` | 48 KB (about 26 KB used, 8 KB of it the signature check) |
+| Bootloader (boot2 + code) | `0x10000000` | 48 KB (about 28 KB used, 8 KB of it the signature check) |
 | Slot table (two sectors) | `0x1000C000` | 8 KB |
 | Spare: an application's own data (`demo/ota_wifi` keeps its network there) | `0x1000E000` | 8 KB |
 | Slot A (`<Name>App`) | `0x10010000` | 992 KB |
@@ -45,10 +45,10 @@ How much of a slot the applications take: [app-size.md](app-size.md).
 
 ## The journal
 
-The table is a journal of 128-byte records (magic, sequence number, active, fallback, per-slot geometry / state / image
-size / CRC / version, the highest confirmed version, CRC32) in two 4 KB sectors. The newest record with a valid CRC wins. A record goes into the next blank cell;
-when a sector is full the other one is erased and the journal continues there. A power cut therefore leaves the previous
-record or the new one. A table that cannot be read (blank, or damaged) is reformatted on the next boot: both slots come
+The table is a journal of 128-byte records (magic, sequence number, active, fallback, the highest confirmed version,
+per-slot geometry / state / image size / CRC / version, CRC32) in two 4 KB sectors. The newest record with a valid CRC wins.
+A record goes into the next blank cell; when a sector is full the other one is erased and the journal continues there. A
+power cut therefore leaves the previous record or the new one. A table that cannot be read (blank, or damaged) is reformatted on the next boot: both slots come
 back `Empty`, so the host has to flash again (the images themselves are not touched).
 
 A record is only accepted if its geometry is sane (sector aligned, inside flash, above the table, slots not overlapping),
@@ -120,8 +120,8 @@ checks it before a slot can become Written.
   `libs/rp2040/boot/keys/dev.pub`, **marked INSECURE: the private half is public.** CMake signs every application with it
   and builds it into the bootloader by default (`CONSULATE_SIGNING_KEY`, `CONSULATE_BOOT_PUBLIC_KEY`; an empty value
   leaves signing out). Use your own pair for anything that matters.
-- **Install flow.** `flash` sends `SignedBegin` (the 64 header bytes the digest covers), then the pages as usual (each
-  page's `Relocs` too, even when the slot is the link base), then `Signature`, then `Verify`. The bootloader hashes what it
+- **Install flow.** `flash` sends `SignedBegin` (the 64 header bytes the digest covers) to learn whether the bootloader takes
+  this image, erases the slot, sends `SignedBegin` again to start, then the pages as usual (each page's `Relocs` too, even when the slot is the link base), then `Signature`, then `Verify`. The bootloader hashes what it
   receives (the page as sent, before relocation; the relocation offsets as absolute image offsets), insists on
   pages in order, whole except the last, the link base and counts the header named, and only a good signature lets
   `Verify` make the slot Written, with the size, link base and build id of the signed header. Any `Write`, `Erase` or slot
@@ -133,8 +133,8 @@ checks it before a slot can become Written.
   bootloader. It does not stop someone with physical access: the RP2040 has no secure boot, so BOOTSEL and the SWD pins
   can still write flash. The RP2350 has a hardware root of trust for that (see `rp2350-notes.md`).
   Also open to someone on the UART: `Erase`, `Activate` and `Rollback` (an attacker can wipe the inactive slot, or switch
-  back to the older image that is still in the other slot), and slots that were installed
-  before `CONSULATE_BOOT_REQUIRE_SIGNED` was turned on stay bootable (the table does not record whether a slot was signed).
+  back to an older image that is still in the other slot), and slots that were installed before
+  `CONSULATE_BOOT_REQUIRE_SIGNED` was turned on stay bootable (the table does not record whether a slot was signed).
   With signatures required, `Boot` only starts a slot the table calls installed, and every signed page is read back from
   flash, so what runs is exactly the relocated bytes that were signed.
 - **Cost.** About 8 KB of bootloader code and a verification of 2.7 s at 125 MHz, measured on a Pico W (two 256-bit scalar
@@ -145,28 +145,40 @@ checks it before a slot can become Written.
 ### Versions: no way back to an old image
 
 An old image with a known hole still has a good signature. So every signed image carries a version, a whole number, and the
-slot table remembers the highest one that was ever `Confirmed`. A signed image below it is refused with `TooOld`, before
-anything is erased.
+slot table remembers the highest one that was ever `Confirmed`. A signed image below it is refused with `TooOld`.
 
 ```bash
 ./scripts/build --baremetal --app-version 7      # all the .rpimg files of this build are version 7
 ./scripts/slot /dev/ttyACM0 status               # each slot's version, and the highest confirmed one
 ```
 
-- **The default is 0**, and the same version can be installed again. So nothing changes for who does not set versions, and
-  development does not need a new number for every build.
+- **The default is 0**, and the same version can be installed again. So nothing changes for anyone who does not set
+  versions, and development does not need a new number for every build. With `--target` only the images of that target get
+  the version; the others keep the one they were built with.
 - **A trial does not count until it is confirmed.** If version 7 fails its trial, a repaired 6 still installs.
-- **`Rollback` still works.** It goes back to the image in the other slot, which is always an older one, and the highest
-  confirmed version stays as it is.
+- **`Rollback` still works.** It goes to the image in the other slot, which may be an older one: its version is not checked.
+  The highest confirmed version stays as it is.
 - **An application refuses always, the bootloader only with `CONSULATE_BOOT_REQUIRE_SIGNED`.** Without that, anybody at the
   cable can install unsigned images, so refusing an old one would protect nothing.
+- **Nothing is erased for an image that is refused.** Over the cable that needs this version of `scripts/flash`: an older one
+  erases first and asks then.
 - **It is one number for the board, not one per application.** After version 7 of one application, version 3 of another is
   refused.
+- **Count up in small steps.** After a version like 20261231, or 4294967295 by mistake, every smaller one is refused, and
+  only somebody at the board can change that.
 - **To go below it on purpose**, take the table away: erase its two sectors with a debug probe or in BOOTSEL mode, and install
   again over the cable. Anybody with that access can do the same: the RP2040 has nowhere to keep a number that cannot be
   erased.
-- **Update the bootloader first** on a board that has an older one. That one starts the images as before, but writes the table
-  without versions, and so forgets them at the next change.
+
+**On a board from before the versions**, everything that writes the table has to be new: the bootloader, and the application
+too, which writes it when it confirms, rolls back or takes an update. An old one writes zeros in place of the versions, and
+an old application takes any signed image.
+
+1. Install the new bootloader.
+2. Install the new application over the cable. If you can only send it over the air, send it twice: the first time the old
+   application writes the table.
+3. Install it once more, so that the other slot does not hold the old application either: a rollback would start that.
+4. Look at `./scripts/slot status`: both slots and the highest confirmed version must show your number.
 
 ## Over-the-air updates (the application side)
 
