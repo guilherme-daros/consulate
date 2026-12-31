@@ -61,49 +61,47 @@ struct MidiTriadPlayer {
       return;
     }
 
-    // 1. Drain any pending NoteOff packets first (retrying on next step if MIDI TX FIFO is full).
-    for (auto i = std::size_t{0u}; i < kNotes.size(); ++i) {
-      const auto bit = static_cast<std::uint8_t>(std::uint8_t{1u} << i);
-      if ((pending_note_off_mask & bit) != 0u) {
-        if (!rp2040::usb::UsbMidi::note_off(0u, kNotes[i], 0u)) {
-          return;
-        }
-        pending_note_off_mask = static_cast<std::uint8_t>(pending_note_off_mask & ~bit);
-        sounding_mask = static_cast<std::uint8_t>(sounding_mask & ~bit);
-      }
+    // NoteOffs first. What the MIDI TX FIFO has no room for is tried again on the next step.
+    if (!send_note_offs() || !send_note_ons()) {
+      return;
     }
 
-    // 2. Drain any pending NoteOn packets.
-    for (auto i = std::size_t{0u}; i < kNotes.size(); ++i) {
-      const auto bit = static_cast<std::uint8_t>(std::uint8_t{1u} << i);
-      if ((pending_note_on_mask & bit) != 0u) {
-        if (!rp2040::usb::UsbMidi::note_on(0u, kNotes[i], 100u)) {
-          return;
-        }
-        pending_note_on_mask = static_cast<std::uint8_t>(pending_note_on_mask & ~bit);
-        sounding_mask = static_cast<std::uint8_t>(sounding_mask | bit);
-      }
-    }
-
-    // 3. Once the hold interval elapses, queue NoteOff and only clear `active` after all NoteOffs succeed.
+    // Once the hold interval elapses, queue NoteOff and only clear `active` after all NoteOffs succeed.
     if (active && now_us >= release_at_us) {
-      if (sounding_mask != 0u) {
-        pending_note_off_mask = static_cast<std::uint8_t>(pending_note_off_mask | sounding_mask);
-        for (auto i = std::size_t{0u}; i < kNotes.size(); ++i) {
-          const auto bit = static_cast<std::uint8_t>(std::uint8_t{1u} << i);
-          if ((pending_note_off_mask & bit) != 0u) {
-            if (!rp2040::usb::UsbMidi::note_off(0u, kNotes[i], 0u)) {
-              return;
-            }
-            pending_note_off_mask = static_cast<std::uint8_t>(pending_note_off_mask & ~bit);
-            sounding_mask = static_cast<std::uint8_t>(sounding_mask & ~bit);
-          }
-        }
-      }
-      if (sounding_mask == 0u && pending_note_off_mask == 0u && pending_note_on_mask == 0u) {
-        active = false;
-      }
+      pending_note_off_mask = static_cast<std::uint8_t>(pending_note_off_mask | sounding_mask);
+      active = !send_note_offs();
     }
+  }
+
+  // These two return false if some of the notes are still to be sent.
+  [[nodiscard]] bool send_note_offs() noexcept {
+    for (auto i = std::size_t{0u}; i < kNotes.size(); ++i) {
+      const auto bit = static_cast<std::uint8_t>(std::uint8_t{1u} << i);
+      if ((pending_note_off_mask & bit) == 0u) {
+        continue;
+      }
+      if (!rp2040::usb::UsbMidi::note_off(0u, kNotes[i], 0u)) {
+        return false;
+      }
+      pending_note_off_mask = static_cast<std::uint8_t>(pending_note_off_mask & ~bit);
+      sounding_mask = static_cast<std::uint8_t>(sounding_mask & ~bit);
+    }
+    return true;
+  }
+
+  [[nodiscard]] bool send_note_ons() noexcept {
+    for (auto i = std::size_t{0u}; i < kNotes.size(); ++i) {
+      const auto bit = static_cast<std::uint8_t>(std::uint8_t{1u} << i);
+      if ((pending_note_on_mask & bit) == 0u) {
+        continue;
+      }
+      if (!rp2040::usb::UsbMidi::note_on(0u, kNotes[i], 100u)) {
+        return false;
+      }
+      pending_note_on_mask = static_cast<std::uint8_t>(pending_note_on_mask & ~bit);
+      sounding_mask = static_cast<std::uint8_t>(sounding_mask | bit);
+    }
+    return true;
   }
 };
 

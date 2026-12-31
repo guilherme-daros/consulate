@@ -130,6 +130,16 @@ void print_devices() noexcept {
   }
 }
 
+void print_uuid(const auto& characteristic) noexcept {
+  if (characteristic.uuid != 0u) {
+    io::print("{:04x}", characteristic.uuid);
+    return;
+  }
+  for (const auto byte : characteristic.uuid128) {
+    io::print("{:02x}", byte);
+  }
+}
+
 void print_characteristics() noexcept {
   const auto characteristics = Central::characteristics();
   io::println("{} characteristic(s): number, service, characteristic, what it allows", characteristics.size());
@@ -141,13 +151,7 @@ void print_characteristics() noexcept {
     } else {
       io::print("long  ");
     }
-    if (c.uuid != 0u) {
-      io::print("{:04x}", c.uuid);
-    } else {
-      for (const auto byte : c.uuid128) {
-        io::print("{:02x}", byte);
-      }
-    }
+    print_uuid(c);
     io::println("  {}{}{}", c.read ? "read " : "", c.write ? "write " : "", c.notify ? "notify" : "");
   }
   if (Central::truncated()) {
@@ -176,11 +180,7 @@ struct Explorer {
     if (const auto passkey = number(command); passkey && Central::passkey_wanted()) {
       report(Central::enter_passkey(*passkey));
     } else if (command == "scan") {
-      const auto started = Central::scan();
-      if (started) {
-        scan_started_ms = now_ms;
-      }
-      report(started);
+      scan(now_ms);
     } else if (command == "d") {
       Central::disconnect();
     } else if (command == "pair") {
@@ -188,16 +188,39 @@ struct Explorer {
     } else if (command == "forget") {
       io::println("{}", Central::forget_bonds() ? "Forgotten" : demo::kNotForgotten);
     } else if (command == "c") {
-      const auto n = number(word(line));
-      report(n && *n < Central::devices().size() && Central::connect(Central::devices()[*n]));
-    } else if (command == "r" || command == "n") {
-      const auto n = number(word(line));
-      report(n && (command == "r" ? Central::read(*n) : Central::subscribe(*n)));
+      connect(line);
+    } else if (command == "r") {
+      read(line);
+    } else if (command == "n") {
+      subscribe(line);
     } else if (command == "w") {
       write(line);
     } else {
       help();
     }
+  }
+
+  void scan(std::uint32_t now_ms) noexcept {
+    const auto started = Central::scan();
+    if (started) {
+      scan_started_ms = now_ms;
+    }
+    report(started);
+  }
+
+  static void read(std::string_view line) noexcept {
+    const auto n = number(word(line));
+    report(n && Central::read(*n));
+  }
+
+  static void subscribe(std::string_view line) noexcept {
+    const auto n = number(word(line));
+    report(n && Central::subscribe(*n));
+  }
+
+  static void connect(std::string_view line) noexcept {
+    const auto n = number(word(line));
+    report(n && *n < Central::devices().size() && Central::connect(Central::devices()[*n]));
   }
 
   static void write(std::string_view line) noexcept {
@@ -227,6 +250,126 @@ struct Explorer {
   }
 };
 
+// Says what has changed since the last time.
+class Reporter {
+ public:
+  void report_state() noexcept {
+    const auto state = Central::state();
+    if (state == shown_) {
+      return;
+    }
+    if (state == State::Idle) {
+      report_idle();
+    } else if (state == State::Connecting) {
+      io::println("Connecting");
+    } else if (state == State::Connected) {
+      print_characteristics();
+      report_known_device();
+      was_busy_ = false;  // the end of the discovery is not a request's
+    } else if (state == State::Failed) {
+      io::println("Bluetooth failed: reset the board");
+    }
+    shown_ = state;
+  }
+
+  void report_request() noexcept {
+    const auto busy = Central::busy();
+    if (busy == was_busy_) {
+      return;
+    }
+    was_busy_ = busy;
+    if (busy || Central::state() != State::Connected) {
+      return;
+    }
+    const auto error = Central::error();
+    if (error == 0u) {
+      io::println("Done");
+    } else {
+      io::println("Refused, ATT error {:#04x}{}", error, error == 0x05u || error == 0x0fu ? ": try \"pair\"" : "");
+    }
+  }
+
+  void report_pairing() noexcept {
+    if (const auto wanted = Central::passkey_wanted(); wanted != asked_for_passkey_) {
+      asked_for_passkey_ = wanted;
+      if (wanted) {
+        io::println("Type the passkey that the other side shows");
+      }
+    }
+    if (const auto kept = Central::bonds_kept(); kept != were_kept_) {
+      were_kept_ = kept;
+      if (!kept) {
+        io::println("{}", demo::kNotKept);
+      }
+    }
+    if (const auto pairing = Central::pairing(); pairing != was_pairing_) {
+      was_pairing_ = pairing;
+      if (!pairing && Central::state() == State::Connected) {
+        io::println("{}", Central::encrypted() ? "Encrypted" : "Pairing failed");
+      }
+    }
+  }
+
+ private:
+  // What being idle means depends on what came before.
+  void report_idle() const noexcept {
+    if (shown_ == State::Starting) {
+      help();
+    } else if (shown_ == State::Connecting) {
+      io::println("Not connected");
+    } else if (shown_ == State::Connected || shown_ == State::Discovering) {
+      io::println("Disconnected");
+    }
+  }
+
+  static void report_known_device() noexcept {
+    if (Central::encrypted()) {
+      io::println("Encrypted");  // with a device that has paired before
+    } else if (Central::lost_bond()) {
+      io::println("Not encrypted: this device has paired before, and refuses now. Try \"pair\"");
+    }
+  }
+
+  State shown_ = State::Starting;
+  bool was_busy_ = false;
+  bool was_pairing_ = false;
+  bool were_kept_ = true;
+  bool asked_for_passkey_ = false;
+};
+
+// The line being typed, echoed as it comes.
+class LineInput {
+ public:
+  // Returns the line that `c` completes, unless it is empty. It is good until the next call.
+  [[nodiscard]] std::optional<std::string_view> feed(char c) noexcept {
+    if (c == '\r' || c == '\n') {
+      return finish();
+    }
+    if ((c == '\b' || c == 0x7f) && length_ != 0u) {
+      --length_;
+      io::print("\b \b");
+    } else if (c >= ' ' && c < 0x7f && length_ < line_.size()) {
+      line_[length_++] = c;
+      io::print("{}", c);
+    }
+    return std::nullopt;
+  }
+
+ private:
+  [[nodiscard]] std::optional<std::string_view> finish() noexcept {
+    if (length_ == 0u) {
+      return std::nullopt;
+    }
+    io::println();
+    const auto line = std::string_view{line_.data(), length_};
+    length_ = 0u;
+    return line;
+  }
+
+  std::array<char, 64> line_{};
+  std::size_t length_ = 0u;
+};
+
 }  // namespace
 
 int main() {
@@ -245,85 +388,22 @@ int main() {
   }
 
   auto explorer = Explorer{};
-  auto shown = State::Starting;
-  auto line = std::array<char, 64>{};
-  auto length = std::size_t{0u};
-  auto was_busy = false;
-  auto was_pairing = false;
-  auto were_kept = true;
-  auto asked_for_passkey = false;
+  auto reporter = Reporter{};
+  auto input = LineInput{};
   while (true) {
     Central::poll(now_ms());
 
-    if (const auto state = Central::state(); state != shown) {
-      if (state == State::Idle && shown == State::Starting) {
-        help();
-      } else if (state == State::Idle && shown == State::Connecting) {
-        io::println("Not connected");
-      } else if (state == State::Idle && (shown == State::Connected || shown == State::Discovering)) {
-        io::println("Disconnected");
-      } else if (state == State::Connecting) {
-        io::println("Connecting");
-      } else if (state == State::Connected) {
-        print_characteristics();
-        if (Central::encrypted()) {
-          io::println("Encrypted");  // with a device that has paired before
-        } else if (Central::lost_bond()) {
-          io::println("Not encrypted: this device has paired before, and refuses now. Try \"pair\"");
-        }
-        was_busy = false;  // the end of the discovery is not a request's
-      } else if (state == State::Failed) {
-        io::println("Bluetooth failed: reset the board");
-      }
-      shown = state;
-    }
+    reporter.report_state();
     if (Central::state() == State::Scanning && now_ms() - explorer.scan_started_ms >= kScanMs) {
       Central::stop_scan();
       print_devices();
     }
-    if (const auto busy = Central::busy(); busy != was_busy) {
-      was_busy = busy;
-      if (!busy && Central::state() == State::Connected) {
-        const auto error = Central::error();
-        if (error == 0u) {
-          io::println("Done");
-        } else {
-          io::println("Refused, ATT error {:#04x}{}", error, error == 0x05u || error == 0x0fu ? ": try \"pair\"" : "");
-        }
-      }
-    }
-    if (const auto wanted = Central::passkey_wanted(); wanted != asked_for_passkey) {
-      asked_for_passkey = wanted;
-      if (wanted) {
-        io::println("Type the passkey that the other side shows");
-      }
-    }
-    if (const auto kept = Central::bonds_kept(); kept != were_kept) {
-      were_kept = kept;
-      if (!kept) {
-        io::println("{}", demo::kNotKept);
-      }
-    }
-    if (const auto pairing = Central::pairing(); pairing != was_pairing) {
-      was_pairing = pairing;
-      if (!pairing && Central::state() == State::Connected) {
-        io::println("{}", Central::encrypted() ? "Encrypted" : "Pairing failed");
-      }
-    }
+    reporter.report_request();
+    reporter.report_pairing();
 
     while (const auto c = Console::read()) {
-      if (*c == '\r' || *c == '\n') {
-        if (length != 0u) {
-          io::println();
-          explorer.run({line.data(), length}, now_ms());
-          length = 0u;
-        }
-      } else if ((*c == '\b' || *c == 0x7f) && length != 0u) {
-        --length;
-        io::print("\b \b");
-      } else if (*c >= ' ' && *c < 0x7f && length < line.size()) {
-        line[length++] = *c;
-        io::print("{}", *c);
+      if (const auto line = input.feed(*c)) {
+        explorer.run(*line, now_ms());
       }
     }
     cyw43::Cyw43::wait(1000u);

@@ -30,6 +30,40 @@ void print_banner(const auto& wdt, std::uint32_t boot_count) {
   std::printf("Commands: [h]ang (starve watchdog), [r]eboot now, [s]tatus\r\n");
 }
 
+void run_command(int ch, auto& watchdog, std::uint32_t boot_count, bool& simulate_hang) {
+  switch (ch) {
+    case 'h':
+    case 'H':
+      simulate_hang = true;
+      std::printf("Simulating hang — stopped feeding watchdog! Expect reboot in ~3s...\r\n");
+      break;
+    case 'r':
+    case 'R':
+      std::printf("Triggering clean software watchdog reboot in 100 ms...\r\n");
+      watchdog.reboot(100u);
+      break;
+    case 's':
+    case 'S':
+      std::printf("boot=#%lu remaining=%lu ms | hanging=%s\r\n", static_cast<unsigned long>(boot_count),
+                  static_cast<unsigned long>(watchdog.time_remaining_ms()), simulate_hang ? "YES" : "NO");
+      break;
+    default:
+      break;
+  }
+}
+
+// Counts the boots in SCRATCH0, which watchdog resets leave alone; SCRATCH1 tells whether there is a count.
+std::uint32_t count_boot(auto& watchdog) {
+  std::uint32_t boot_count = 1u;
+  if (watchdog.template read_scratch<1>() == kScratchMagic) {
+    boot_count = watchdog.template read_scratch<0>() + 1u;
+  } else {
+    watchdog.template write_scratch<1>(kScratchMagic);
+  }
+  watchdog.template write_scratch<0>(boot_count);
+  return boot_count;
+}
+
 }  // namespace
 
 namespace info = rp2040::binary_info;
@@ -46,13 +80,7 @@ int main() {
   rp2040::hal::Timer timer;
   rp2040::hal::Watchdog watchdog;
 
-  std::uint32_t boot_count = 1u;
-  if (watchdog.read_scratch<1>() == kScratchMagic) {
-    boot_count = watchdog.read_scratch<0>() + 1u;
-  } else {
-    watchdog.write_scratch<1>(kScratchMagic);
-  }
-  watchdog.write_scratch<0>(boot_count);
+  const std::uint32_t boot_count = count_boot(watchdog);
 
   watchdog.enable(3000ms, /*pause_on_debug=*/true);
 
@@ -66,32 +94,12 @@ int main() {
     const bool connected = stdio_usb_connected();
 
     if (connected && !was_connected) {
-      was_connected = true;
       print_banner(watchdog, boot_count);
-    } else if (!connected && was_connected) {
-      was_connected = false;
     }
+    was_connected = connected;
 
     for (int ch = getchar_timeout_us(0); ch != PICO_ERROR_TIMEOUT; ch = getchar_timeout_us(0)) {
-      switch (ch) {
-        case 'h':
-        case 'H':
-          simulate_hang = true;
-          std::printf("Simulating hang — stopped feeding watchdog! Expect reboot in ~3s...\r\n");
-          break;
-        case 'r':
-        case 'R':
-          std::printf("Triggering clean software watchdog reboot in 100 ms...\r\n");
-          watchdog.reboot(100u);
-          break;
-        case 's':
-        case 'S':
-          std::printf("boot=#%lu remaining=%lu ms | hanging=%s\r\n", static_cast<unsigned long>(boot_count),
-                      static_cast<unsigned long>(watchdog.time_remaining_ms()), simulate_hang ? "YES" : "NO");
-          break;
-        default:
-          break;
-      }
+      run_command(ch, watchdog, boot_count, simulate_hang);
     }
 
     if (!simulate_hang && (now - last_feed_us) >= 500'000u) {

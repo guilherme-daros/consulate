@@ -32,6 +32,34 @@ void on_rtc_irq() {
   led.toggle();
 }
 
+void arm_alarm_in_5_s(auto& rtc) {
+  if (const auto cur = rtc.get_datetime()) {
+    const std::uint8_t target_sec = static_cast<std::uint8_t>((cur->sec + 5u) % 60u);
+    (void)rtc.set_alarm(rp2040::hal::RtcAlarm{.sec = target_sec});
+    std::printf("Armed repeating alarm at sec=:%02u\r\n", target_sec);
+  }
+}
+
+void run_commands(auto& rtc) {
+  for (int ch = getchar_timeout_us(0); ch != PICO_ERROR_TIMEOUT; ch = getchar_timeout_us(0)) {
+    if (ch == 'a' || ch == 'A') {
+      arm_alarm_in_5_s(rtc);
+    }
+  }
+}
+
+// Counts the alarms that went off, and says so if somebody is there to read it.
+void report_alarms(std::uint32_t& alarm_count, bool connected) {
+  while (const auto ev = g_alarm_events.try_pop()) {
+    ++alarm_count;
+    if (connected) {
+      std::printf("*** RTC ALARM #%lu FIRED at %04u-%02u-%02u %s %02u:%02u:%02u ***\r\n",
+                  static_cast<unsigned long>(alarm_count), ev->year, ev->month, ev->day, kDayNames[ev->dotw % 7u],
+                  ev->hour, ev->min, ev->sec);
+    }
+  }
+}
+
 }  // namespace
 
 namespace info = rp2040::binary_info;
@@ -76,31 +104,13 @@ int main() {
     const bool connected = stdio_usb_connected();
 
     if (connected && !was_connected) {
-      was_connected = true;
       std::printf("\r\n=== Consulate pico-sdk RP2040 RTC + Alarm IRQ Demo ===\r\n");
       std::printf("Repeating alarm armed at :00 every minute. Press [a] to set an alarm +5s from now.\r\n");
-    } else if (!connected && was_connected) {
-      was_connected = false;
     }
+    was_connected = connected;
 
-    for (int ch = getchar_timeout_us(0); ch != PICO_ERROR_TIMEOUT; ch = getchar_timeout_us(0)) {
-      if (ch == 'a' || ch == 'A') {
-        if (const auto cur = rtc.get_datetime()) {
-          const std::uint8_t target_sec = static_cast<std::uint8_t>((cur->sec + 5u) % 60u);
-          (void)rtc.set_alarm(rp2040::hal::RtcAlarm{.sec = target_sec});
-          std::printf("Armed repeating alarm at sec=:%02u\r\n", target_sec);
-        }
-      }
-    }
-
-    while (const auto ev = g_alarm_events.try_pop()) {
-      ++alarm_count;
-      if (connected) {
-        std::printf("*** RTC ALARM #%lu FIRED at %04u-%02u-%02u %s %02u:%02u:%02u ***\r\n",
-                    static_cast<unsigned long>(alarm_count), ev->year, ev->month, ev->day, kDayNames[ev->dotw % 7u],
-                    ev->hour, ev->min, ev->sec);
-      }
-    }
+    run_commands(rtc);
+    report_alarms(alarm_count, connected);
 
     if (connected && (now_us - last_print_us) >= 1'000'000u) {
       last_print_us = now_us;

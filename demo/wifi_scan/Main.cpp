@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 
 #include "consulate/io/Commands.hpp"
 #include "consulate/io/EdgeDetector.hpp"
@@ -39,6 +40,58 @@ void print_results() {
               g_results.truncated() ? ", the strongest of more" : "");
 }
 
+[[nodiscard]] std::expected<void, wifi::Error> start_radio() {
+  const auto started = cyw43::Cyw43::start();
+  return started ? cyw43::Cyw43::enable_station() : started;
+}
+
+// True if a scan is under way.
+[[nodiscard]] bool start_scan(const std::expected<void, wifi::Error>& radio, auto& led) {
+  if (!radio) {
+    io::println("The wireless chip did not start: {}", wifi::name(radio.error()));
+    return false;
+  }
+  if (const auto started = cyw43::Cyw43::start_scan(g_results); !started) {
+    io::println("Cannot scan: {}", wifi::name(started.error()));
+    return false;
+  }
+  io::println("Scanning...");
+  led.on();
+  return true;
+}
+
+// True once the scan has ended, one way or the other.
+[[nodiscard]] bool finish_scan(auto& led) {
+  const auto finished = cyw43::Cyw43::scan_finished();
+  if (finished && !*finished) {
+    return false;
+  }
+  led.off();
+  if (finished) {
+    print_results();
+  } else {
+    io::println("The scan failed: {}", wifi::name(finished.error()));
+  }
+  return true;
+}
+
+void print_banner() {
+  const auto mac = cyw43::Cyw43::mac_address();
+  io::println();
+  io::println("=== Consulate Wi-Fi scan ===");
+  io::println("Address {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+}
+
+// What arrives before the terminal has settled is not typed, and is dropped.
+void read_commands(rp2040::usb::UsbSerial& usb, auto& commands, bool settled) {
+  if (settled) {
+    commands.poll(usb);
+    return;
+  }
+  while (usb.read_byte()) {
+  }
+}
+
 namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
@@ -50,10 +103,7 @@ constexpr auto kInfo =
 
 int main() {
   // Before USB: starting the chip blocks for longer than a host waits for a new device to answer.
-  auto radio = cyw43::Cyw43::start();
-  if (radio) {
-    radio = cyw43::Cyw43::enable_station();
-  }
+  const auto radio = start_radio();
   auto led = rp2040::board::pico_w::OnboardLed{};
   if (radio) {
     led.init();
@@ -63,19 +113,8 @@ int main() {
   auto usb = rp2040::usb::UsbSerial{};
   auto scanning = false;
 
-  const auto scan = [&] {
-    if (!radio) {
-      io::println("The wireless chip did not start: {}", wifi::name(radio.error()));
-      return;
-    }
-    if (const auto started = cyw43::Cyw43::start_scan(g_results); !started) {
-      io::println("Cannot scan: {}", wifi::name(started.error()));
-      return;
-    }
-    io::println("Scanning...");
-    scanning = true;
-    led.on();
-  };
+  // A failed one leaves a scan that is under way alone.
+  const auto scan = [&] { scanning = start_scan(radio, led) || scanning; };
 
   auto commands = io::CommandTable{
       io::Command{"s", "scan", scan},
@@ -88,35 +127,18 @@ int main() {
     usb.poll();
     cyw43::Cyw43::poll();
 
-    if (scanning) {
-      const auto finished = cyw43::Cyw43::scan_finished();
-      if (!finished || *finished) {
-        scanning = false;
-        led.off();
-        if (!finished) {
-          io::println("The scan failed: {}", wifi::name(finished.error()));
-        } else {
-          print_results();
-        }
-      }
+    if (scanning && finish_scan(led)) {
+      scanning = false;
     }
 
     const auto connected = usb.connected();
     if (link.update(connected) == io::Edge::Rising) {
       greet_at = timer.now_us() + kSettleUs;
     }
-    if (!connected || greet_at != 0u) {
-      while (usb.read_byte()) {
-      }
-    } else {
-      commands.poll(usb);
-    }
+    read_commands(usb, commands, connected && greet_at == 0u);
     if (connected && greet_at != 0u && timer.now_us() >= greet_at) {
       greet_at = 0u;
-      const auto mac = cyw43::Cyw43::mac_address();
-      io::println();
-      io::println("=== Consulate Wi-Fi scan ===");
-      io::println("Address {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+      print_banner();
       commands.print_help();
       if (!scanning) {
         scan();

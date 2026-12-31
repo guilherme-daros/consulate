@@ -64,6 +64,17 @@ constexpr auto kRetryUs = std::uint64_t{5'000'000u};  // after the advertising f
   return data;
 }
 
+template <typename Advertiser>
+void print_state(const Advertiser& advertiser, const ble::Address& address) noexcept {
+  using State = typename Advertiser::State;
+  if (advertiser.state() == State::Advertising) {
+    io::println("Advertising as \"{}\" from {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", kName, address[0], address[1],
+                address[2], address[3], address[4], address[5]);
+  } else if (advertiser.state() == State::Failed) {
+    io::println("Advertising failed: {}", ble::name(advertiser.error()));
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -101,11 +112,8 @@ int main() {
 
     if (advertiser.state() != shown) {
       shown = advertiser.state();
-      if (shown == State::Advertising) {
-        io::println("Advertising as \"{}\" from {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", kName, address[0],
-                    address[1], address[2], address[3], address[4], address[5]);
-      } else if (shown == State::Failed) {
-        io::println("Advertising failed: {}", ble::name(advertiser.error()));
+      print_state(advertiser, address);
+      if (shown == State::Failed) {
         retry_at = timer.now_us() + kRetryUs;
       }
     }

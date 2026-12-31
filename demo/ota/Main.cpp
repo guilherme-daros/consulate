@@ -54,6 +54,57 @@ bool this_slot_is_a_trial() {
   return table.has_value() && table->slots[table->active].state == rp2040::boot::SlotState::Trial;
 }
 
+void discard_input(rp2040::usb::UsbSerial& usb) {
+  while (usb.read_byte().has_value()) {
+  }
+}
+
+// Notes since when a host has had the port open. Without one an update that was coming in is over.
+void follow_connection(rp2040::usb::UsbSerial& usb, Receiver& receiver, std::uint64_t now,
+                       std::optional<std::uint64_t>& connected_since) {
+  if (!usb.connected()) {
+    connected_since.reset();
+    receiver.reset();
+  } else if (!connected_since.has_value()) {
+    connected_since = now;
+    discard_input(usb);  // what a terminal or ModemManager sends as the port opens
+  }
+}
+
+// Feeds the receiver what has arrived and sends its replies. True if a reply was that the update is installed.
+[[nodiscard]] bool receive(rp2040::usb::UsbSerial& usb, Receiver& receiver, std::uint64_t now,
+                           std::uint64_t& last_byte_us) {
+  auto installed = false;
+  while (const auto byte = usb.read_byte()) {
+    last_byte_us = now;
+    if (const auto reply = receiver.feed(*byte)) {
+      const auto data = std::array{static_cast<std::byte>(*reply)};
+      (void)usb.write(data);
+      usb.flush();
+      installed = installed || receiver.installed();
+    }
+  }
+  if (receiver.in_frame() && now - last_byte_us > kFrameTimeoutUs) {
+    receiver.reset();
+  }
+  return installed;
+}
+
+// Once: reboot() restarts the countdown every time it is called, so calling it from the main loop would keep pushing
+// the reset 50 ms into the future. This just keeps USB serviced until the watchdog fires.
+[[noreturn]] void restart(rp2040::usb::UsbSerial& usb) {
+  rp2040::hal::Watchdog{}.reboot(50u);
+  while (true) {
+    usb.poll();
+  }
+}
+
+// 200 ms steps in a 2.4 s cycle: a flash at step 0, and at step 2 for slot B.
+constexpr bool is_flashing(std::uint64_t now, std::uint32_t flashes) {
+  const auto step = (now / 200'000u) % 12u;
+  return step == 0u || (flashes >= 2u && step == 2u) || (flashes >= 3u && step == 4u);
+}
+
 }  // namespace
 
 namespace info = rp2040::binary_info;
@@ -83,51 +134,22 @@ int main() {
     usb.poll();
     const auto now = timer.now_us();
 
-    if (usb.connected()) {
-      if (!connected_since.has_value()) {
-        connected_since = now;
-        while (usb.read_byte().has_value()) {  // what a terminal or ModemManager sends as the port opens
-        }
-      }
-    } else {
-      connected_since.reset();
-      receiver.reset();
-    }
+    follow_connection(usb, receiver, now, connected_since);
 
     if (connected_since.has_value() && now - *connected_since >= kSettleUs) {
       if (confirm_pending) {
         confirm_pending = false;
         (void)rp2040::boot::confirm();
       }
-      while (const auto byte = usb.read_byte()) {
-        last_byte_us = now;
-        if (const auto reply = receiver.feed(*byte)) {
-          const auto data = std::array{static_cast<std::byte>(*reply)};
-          (void)usb.write(data);
-          usb.flush();
-          if (receiver.installed() && !reboot_at.has_value()) {
-            reboot_at = now + kRebootDelayUs;
-          }
-        }
-      }
-      if (receiver.in_frame() && now - last_byte_us > kFrameTimeoutUs) {
-        receiver.reset();
+      if (receive(usb, receiver, now, last_byte_us) && !reboot_at.has_value()) {
+        reboot_at = now + kRebootDelayUs;
       }
     }
 
     if (reboot_at.has_value() && now >= *reboot_at) {
-      // Once: reboot() restarts the countdown every time it is called, so calling it from the loop would keep pushing
-      // the reset 50 ms into the future. Then just keep USB serviced until the watchdog fires.
-      rp2040::hal::Watchdog{}.reboot(50u);
-      while (true) {
-        usb.poll();
-      }
+      restart(usb);
     }
 
-    // 200 ms steps in a 2.4 s cycle: a flash at step 0, and at step 2 for slot B.
-    const auto step = (now / 200'000u) % 12u;
-    const auto lit =
-        receiver.receiving() || (step == 0u) || (flashes >= 2u && step == 2u) || (flashes >= 3u && step == 4u);
-    led.set(lit);
+    led.set(receiver.receiving() || is_flashing(now, flashes));
   }
 }

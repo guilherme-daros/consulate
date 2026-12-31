@@ -59,6 +59,12 @@ constexpr std::uint32_t wheel(std::uint32_t step) {
   return grb(up, 0u, down);
 }
 
+void draw_rainbow(std::uint32_t step) {
+  for (auto i = std::size_t{0}; i < kLeds; ++i) {
+    g_frame[i] = wheel(step + static_cast<std::uint32_t>(i) * 3u);
+  }
+}
+
 void send(Sm& sm, Dma& dma) {
   auto cfg = Dma::default_config();
   cfg.incr_write = false;
@@ -78,6 +84,11 @@ void time_frame(Sm& sm, Dma& dma) {
   const auto want = std::uint64_t{(kLeds - 1u) * 30u};
   const auto ok = took + 5u >= want && took <= want + 10u;
   io::println("  {} LEDs: {} us (want about {}) {}", kLeds, took, want, ok ? "ok" : "FAIL");
+}
+
+void discard_input(rp2040::usb::UsbSerial& usb) {
+  while (usb.read_byte()) {
+  }
 }
 
 }  // namespace
@@ -132,8 +143,7 @@ int main() {
       greet_at = timer.now_us() + kSettleUs;
     }
     if (!connected || greet_at != 0u) {
-      while (usb.read_byte()) {
-      }
+      discard_input(usb);
     } else {
       commands.poll(usb);
     }
@@ -144,9 +154,7 @@ int main() {
       commands.print_help();
     }
     if (animate.due(timer.now_us()) && !dma.is_busy()) {
-      for (auto i = std::size_t{0}; i < kLeds; ++i) {
-        g_frame[i] = wheel(step + static_cast<std::uint32_t>(i) * 3u);
-      }
+      draw_rainbow(step);
       send(sm, dma);
       ++step;
     }

@@ -141,77 +141,71 @@ static_assert(ticks_in(kChorus) == 8u * kTicksPerBar);
 static_assert(ticks_in(kBridge) == 4u * kTicksPerBar);
 static_assert(ticks_in(kOutro) == 2u * kTicksPerBar);
 
-consteval Score build() {
-  auto score = Score{};
+// General MIDI drums.
+inline constexpr std::uint8_t kKick = 36u;
+inline constexpr std::uint8_t kSnare = 38u;
+inline constexpr std::uint8_t kHat = 42u;
+inline constexpr std::uint8_t kCrash = 49u;
 
-  const auto melody = [&](const auto& phrase, std::size_t first_bar) {
-    auto tick = first_bar * kTicksPerBar;
-    for (const auto& note : phrase) {
-      if (note.key != 0u) {
-        score[kLead][tick] = note;
-      }
-      tick += note.ticks;
+consteval void write_melody(Score& score, const auto& phrase, std::size_t first_bar) {
+  auto tick = first_bar * kTicksPerBar;
+  for (const auto& note : phrase) {
+    if (note.key != 0u) {
+      score[kLead][tick] = note;
     }
-  };
-  melody(kVerse, 4u);
-  melody(kChorus, 12u);
-  melody(kBridge, 20u);
-  melody(kChorus, 24u);
-  melody(kOutro, 32u);
+    tick += note.ticks;
+  }
+}
 
-  constexpr std::uint8_t kKick = 36u;
-  constexpr std::uint8_t kSnare = 38u;
-  constexpr std::uint8_t kHat = 42u;
-  constexpr std::uint8_t kCrash = 49u;
+// Writes the voices that follow from the chord of one bar.
+struct BarWriter {
+  Score& score;
+  std::size_t bar;
 
-  for (auto bar = std::size_t{0u}; bar < kBars; ++bar) {
+  consteval void put(Voice voice, std::size_t pos, int key, std::size_t ticks) const {
+    score[voice][bar * kTicksPerBar + pos] = {static_cast<std::uint8_t>(key), static_cast<std::uint8_t>(ticks)};
+  }
+
+  [[nodiscard]] consteval bool is_last() const { return bar + 1u == kBars; }
+  [[nodiscard]] consteval bool has_beat() const {
+    return kForm[bar].section == Section::Verse || kForm[bar].section == Section::Chorus;
+  }
+
+  // Sixteenths in the intro and chorus, eighths in the verse, quarters in the bridge.
+  consteval void write_arpeggio() const {
+    if (is_last()) {
+      return;
+    }
     const auto& [section, root, third] = kForm[bar];
-    const auto first = bar * kTicksPerBar;
-    const auto last_bar = bar + 1u == kBars;
-    const auto arp = std::array<int, 4>{0, third, 7, 12};
-    const auto walk = std::array<int, 8>{0, 0, 12, 0, 7, 0, 12, 7};
-
-    const auto put = [&](Voice voice, std::size_t pos, int key, std::size_t ticks) {
-      score[voice][first + pos] = {static_cast<std::uint8_t>(key), static_cast<std::uint8_t>(ticks)};
-    };
-
-    // Arpeggio: sixteenths in the intro and chorus, eighths in the verse, quarters in the bridge.
-    if (!last_bar) {
-      const auto step = section == Section::Verse ? 2u : section == Section::Bridge ? 4u : 1u;
-      for (auto pos = 0u; pos < kTicksPerBar; pos += step) {
-        put(kArp, pos, root + 24 + arp[(pos / step) % arp.size()], step);
-      }
+    const auto notes = std::array<int, 4>{0, third, 7, 12};
+    const auto step = section == Section::Verse ? 2u : section == Section::Bridge ? 4u : 1u;
+    for (auto pos = 0u; pos < kTicksPerBar; pos += step) {
+      put(kArp, pos, root + 24 + notes[(pos / step) % notes.size()], step);
     }
+  }
 
-    // Bass: eighths under the verse and chorus, one long note elsewhere.
-    if (section == Section::Verse || section == Section::Chorus) {
+  // Eighths under the verse and chorus, one long note elsewhere.
+  consteval void write_bass() const {
+    const auto root = kForm[bar].root;
+    if (has_beat()) {
+      const auto walk = kForm[bar].section == Section::Verse ? std::array<int, 8>{0, 12, 0, 12, 0, 12, 0, 12}
+                                                             : std::array<int, 8>{0, 0, 12, 0, 7, 0, 12, 7};
       for (auto pos = 0u; pos < kTicksPerBar; pos += 2u) {
-        const auto jump = section == Section::Verse ? ((pos % 4u) == 0u ? 0 : 12) : walk[pos / 2u];
-        put(kBass, pos, root + jump, 2u);
+        put(kBass, pos, root + walk[pos / 2u], 2u);
       }
     } else if (bar >= 2u) {
       put(kBass, 0u, root, kTicksPerBar);
     }
+  }
 
-    // Drums.
-    if (section == Section::Verse || section == Section::Chorus) {
-      for (const auto pos : {0u, 8u, 10u}) {
-        put(kDrum, pos, kKick, 1u);
-      }
-      for (const auto pos : {4u, 12u}) {
-        put(kDrum, pos, kSnare, 1u);
-      }
-      for (auto pos = 0u; pos < kTicksPerBar; pos += 2u) {
-        put(kCymbal, pos, kHat, 1u);
-      }
-      if (bar == 12u || bar == 24u) {
-        put(kCymbal, 0u, kCrash, 4u);
-      }
+  consteval void write_drums() const {
+    if (has_beat()) {
+      write_beat();
     } else if (bar == 3u || bar == 23u) {  // fill into the next section
       for (auto pos = 8u; pos < kTicksPerBar; ++pos) {
         put(kDrum, pos, kSnare, 1u);
       }
-    } else if (last_bar) {
+    } else if (is_last()) {
       put(kDrum, 0u, kKick, 1u);
       put(kCymbal, 0u, kCrash, kTicksPerBar);
     } else if (bar >= 2u) {
@@ -220,6 +214,36 @@ consteval Score build() {
         put(kCymbal, pos, kHat, 1u);
       }
     }
+  }
+
+  consteval void write_beat() const {
+    for (const auto pos : {0u, 8u, 10u}) {
+      put(kDrum, pos, kKick, 1u);
+    }
+    for (const auto pos : {4u, 12u}) {
+      put(kDrum, pos, kSnare, 1u);
+    }
+    for (auto pos = 0u; pos < kTicksPerBar; pos += 2u) {
+      put(kCymbal, pos, kHat, 1u);
+    }
+    if (bar == 12u || bar == 24u) {
+      put(kCymbal, 0u, kCrash, 4u);
+    }
+  }
+};
+
+consteval Score build() {
+  auto score = Score{};
+  write_melody(score, kVerse, 4u);
+  write_melody(score, kChorus, 12u);
+  write_melody(score, kBridge, 20u);
+  write_melody(score, kChorus, 24u);
+  write_melody(score, kOutro, 32u);
+  for (auto bar = std::size_t{0u}; bar < kBars; ++bar) {
+    const auto writer = BarWriter{score, bar};
+    writer.write_arpeggio();
+    writer.write_bass();
+    writer.write_drums();
   }
   return score;
 }
@@ -263,35 +287,43 @@ class Player {
       return;
     }
     if (ticking_ && now_us >= next_us_ - kGapUs) {
-      // Shortly before the next tick: end the notes that run out there.
-      ticking_ = false;
-      for (auto voice = std::size_t{0u}; voice < kVoices; ++voice) {
-        if (sounding_[voice] != 0u && --remaining_[voice] == 0u) {
-          release(voice);
-        }
-      }
+      end_notes();
     } else if (!ticking_ && now_us >= next_us_) {
       if (tick_ == kTicks) {
         playing_ = false;
         return;
       }
-      for (auto voice = std::size_t{0u}; voice < kVoices; ++voice) {
-        const auto note = kScore[voice][tick_];
-        if (note.key != 0u) {
-          release(voice);
-          push(rp2040::usb::MidiEventPacket::note_on(kChannels[voice], note.key, kVelocities[voice]));
-          sounding_[voice] = note.key;
-          remaining_[voice] = note.ticks;
-        }
-      }
-      ++tick_;
-      next_us_ += kTickUs;
-      ticking_ = true;
+      start_notes();
     }
     (void)flush(send);
   }
 
  private:
+  // Shortly before the next tick: ends the notes that run out there.
+  void end_notes() noexcept {
+    ticking_ = false;
+    for (auto voice = std::size_t{0u}; voice < kVoices; ++voice) {
+      if (sounding_[voice] != 0u && --remaining_[voice] == 0u) {
+        release(voice);
+      }
+    }
+  }
+
+  void start_notes() noexcept {
+    for (auto voice = std::size_t{0u}; voice < kVoices; ++voice) {
+      const auto note = kScore[voice][tick_];
+      if (note.key != 0u) {
+        release(voice);
+        push(rp2040::usb::MidiEventPacket::note_on(kChannels[voice], note.key, kVelocities[voice]));
+        sounding_[voice] = note.key;
+        remaining_[voice] = note.ticks;
+      }
+    }
+    ++tick_;
+    next_us_ += kTickUs;
+    ticking_ = true;
+  }
+
   void push(const rp2040::usb::MidiEventPacket& packet) noexcept {
     if (count_ < queue_.size()) {
       queue_[count_++] = packet;

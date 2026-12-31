@@ -147,15 +147,7 @@ void print_banner() {
   io::println("================================================");
 }
 
-void probe_all(BoundedI2c0Bus& bus, SensorRig& rig) {
-  rig.bme.reset();
-  rig.ina.reset();
-  rig.imu.reset();
-  rig.oled.reset();
-
-  io::println();
-  io::println("Probing I2C0 peripherals...");
-
+void probe_bme(BoundedI2c0Bus& bus, SensorRig& rig) {
   // BME280 / BMP280 at 0x76 or 0x77
   for (const auto addr : std::array<std::uint8_t, 2>{drivers::Bme280<BoundedI2c0Bus>::kDefaultAddr,
                                                      drivers::Bme280<BoundedI2c0Bus>::kSecondaryAddr}) {
@@ -170,6 +162,38 @@ void probe_all(BoundedI2c0Bus& bus, SensorRig& rig) {
   if (!rig.bme.has_value()) {
     io::println("  [ -- ] BME280/BMP280 not found (0x76/0x77)");
   }
+}
+
+// SSD1306 128x64 OLED at 0x3C
+void probe_oled(BoundedI2c0Bus& bus, SensorRig& rig) {
+  auto& candidate = rig.oled.emplace(bus);
+  if (const auto res = candidate.init(); !res.has_value()) {
+    io::println("  [ -- ] SSD1306 @ 0x3c: {}", drivers::name(res.error()));
+    rig.oled.reset();
+    return;
+  }
+  candidate.clear(false);
+  candidate.draw_text(0, 0, "Consulate Sensors");
+  candidate.draw_hline(0, 10, 128, true);
+  candidate.draw_text(0, 16, "Ready on I2C0");
+  if (const auto fl = candidate.flush(); fl.has_value()) {
+    io::println("  [ ok ] SSD1306 128x64 @ {:#04x}", candidate.address());
+  } else {
+    io::println("  [ -- ] SSD1306 @ 0x3c flush failed: {}", drivers::name(fl.error()));
+    rig.oled.reset();
+  }
+}
+
+void probe_all(BoundedI2c0Bus& bus, SensorRig& rig) {
+  rig.bme.reset();
+  rig.ina.reset();
+  rig.imu.reset();
+  rig.oled.reset();
+
+  io::println();
+  io::println("Probing I2C0 peripherals...");
+
+  probe_bme(bus, rig);
 
   // INA219 at 0x40
   {
@@ -193,30 +217,73 @@ void probe_all(BoundedI2c0Bus& bus, SensorRig& rig) {
     }
   }
 
-  // SSD1306 128x64 OLED at 0x3C
-  {
-    auto& candidate = rig.oled.emplace(bus);
-    if (const auto res = candidate.init(); res.has_value()) {
-      candidate.clear(false);
-      candidate.draw_text(0, 0, "Consulate Sensors");
-      candidate.draw_hline(0, 10, 128, true);
-      candidate.draw_text(0, 16, "Ready on I2C0");
-      if (const auto fl = candidate.flush(); fl.has_value()) {
-        io::println("  [ ok ] SSD1306 128x64 @ {:#04x}", candidate.address());
-      } else {
-        io::println("  [ -- ] SSD1306 @ 0x3c flush failed: {}", drivers::name(fl.error()));
-        rig.oled.reset();
-      }
-    } else {
-      io::println("  [ -- ] SSD1306 @ 0x3c: {}", drivers::name(res.error()));
-      rig.oled.reset();
-    }
+  probe_oled(bus, rig);
+}
+
+// The row that the next line of text goes to on the OLED.
+struct OledRow {
+  int y = 16;
+};
+
+// Below the line that is there already. Nothing happens without an OLED, or with one that is full.
+void add_oled_line(SensorRig& rig, OledRow& row, std::string_view text) {
+  if (rig.oled.has_value() && row.y <= 52) {
+    rig.oled->draw_text(0, row.y, text);
+    row.y += 12;
   }
 }
 
-void read_and_display(SensorRig& rig) {
+void show_bme(SensorRig& rig, OledRow& row) {
+  const auto r = rig.bme->read();
+  if (!r.has_value()) {
+    io::println("BME280 read error: {}", drivers::name(r.error()));
+    return;
+  }
+  const auto rh_x10 = static_cast<std::int32_t>((static_cast<std::uint64_t>(r->humidity_pct_x1024) * 10u) >> 10u);
+  if (r->has_humidity) {
+    io::println("BME280: T={} C  P={} Pa  RH={}%", io::Fixed<2>{r->temp_c_x100}, r->pressure_pa, io::Fixed<1>{rh_x10});
+  } else {
+    io::println("BMP280: T={} C  P={} Pa", io::Fixed<2>{r->temp_c_x100}, r->pressure_pa);
+  }
   auto line = io::BufferSink<24>{};
-  auto oled_row = 16;
+  io::print(line, "T:{}C P:{}hPa", io::Fixed<2>{r->temp_c_x100}, r->pressure_pa / 100u);
+  add_oled_line(rig, row, line.view());
+}
+
+void show_ina(SensorRig& rig, OledRow& row) {
+  const auto r = rig.ina->read();
+  if (!r.has_value()) {
+    io::println("INA219 read error: {}", drivers::name(r.error()));
+    return;
+  }
+  io::println("INA219: Vbus={} mV  I={} mA  P={} mW  shunt={} uV{}", r->bus_mv, r->current_ma, r->power_mw, r->shunt_uv,
+              r->overflow ? " [OVF]" : "");
+  auto line = io::BufferSink<24>{};
+  io::print(line, "V:{}mV I:{}mA", r->bus_mv, r->current_ma);
+  add_oled_line(rig, row, line.view());
+}
+
+void show_imu(SensorRig& rig, OledRow& row) {
+  const auto s = rig.imu->read();
+  if (!s.has_value()) {
+    io::println("MPU6050 read error: {}", drivers::name(s.error()));
+    return;
+  }
+  const auto ax = drivers::accel_to_mg(s->accel_x, rig.imu->accel_range());
+  const auto ay = drivers::accel_to_mg(s->accel_y, rig.imu->accel_range());
+  const auto az = drivers::accel_to_mg(s->accel_z, rig.imu->accel_range());
+  const auto gx = drivers::gyro_to_mdps(s->gyro_x, rig.imu->gyro_range());
+  const auto gy = drivers::gyro_to_mdps(s->gyro_y, rig.imu->gyro_range());
+  const auto gz = drivers::gyro_to_mdps(s->gyro_z, rig.imu->gyro_range());
+  io::println("MPU6050: A=({},{},{}) mg  G=({},{},{}) mdps  T={} C", ax, ay, az, gx, gy, gz,
+              io::Fixed<2>{s->temp_c_x100});
+  auto line = io::BufferSink<24>{};
+  io::print(line, "A:{},{},{}", ax, ay, az);
+  add_oled_line(rig, row, line.view());
+}
+
+void read_and_display(SensorRig& rig) {
+  auto row = OledRow{};
 
   if (rig.oled.has_value()) {
     rig.oled->clear(false);
@@ -224,75 +291,18 @@ void read_and_display(SensorRig& rig) {
     rig.oled->draw_hline(0, 10, 128, true);
   }
 
-  auto any_sensor = false;
-
   if (rig.bme.has_value()) {
-    any_sensor = true;
-    const auto r = rig.bme->read();
-    if (r.has_value()) {
-      const auto rh_x10 = static_cast<std::int32_t>((static_cast<std::uint64_t>(r->humidity_pct_x1024) * 10u) >> 10u);
-      if (r->has_humidity) {
-        io::println("BME280: T={} C  P={} Pa  RH={}%", io::Fixed<2>{r->temp_c_x100}, r->pressure_pa,
-                    io::Fixed<1>{rh_x10});
-      } else {
-        io::println("BMP280: T={} C  P={} Pa", io::Fixed<2>{r->temp_c_x100}, r->pressure_pa);
-      }
-      if (rig.oled.has_value()) {
-        line.clear();
-        io::print(line, "T:{}C P:{}hPa", io::Fixed<2>{r->temp_c_x100}, r->pressure_pa / 100u);
-        rig.oled->draw_text(0, oled_row, line.view());
-        oled_row += 12;
-      }
-    } else {
-      io::println("BME280 read error: {}", drivers::name(r.error()));
-    }
+    show_bme(rig, row);
   }
-
   if (rig.ina.has_value()) {
-    any_sensor = true;
-    const auto r = rig.ina->read();
-    if (r.has_value()) {
-      io::println("INA219: Vbus={} mV  I={} mA  P={} mW  shunt={} uV{}", r->bus_mv, r->current_ma, r->power_mw,
-                  r->shunt_uv, r->overflow ? " [OVF]" : "");
-      if (rig.oled.has_value() && oled_row <= 52) {
-        line.clear();
-        io::print(line, "V:{}mV I:{}mA", r->bus_mv, r->current_ma);
-        rig.oled->draw_text(0, oled_row, line.view());
-        oled_row += 12;
-      }
-    } else {
-      io::println("INA219 read error: {}", drivers::name(r.error()));
-    }
+    show_ina(rig, row);
   }
-
   if (rig.imu.has_value()) {
-    any_sensor = true;
-    const auto s = rig.imu->read();
-    if (s.has_value()) {
-      const auto ax = drivers::accel_to_mg(s->accel_x, rig.imu->accel_range());
-      const auto ay = drivers::accel_to_mg(s->accel_y, rig.imu->accel_range());
-      const auto az = drivers::accel_to_mg(s->accel_z, rig.imu->accel_range());
-      const auto gx = drivers::gyro_to_mdps(s->gyro_x, rig.imu->gyro_range());
-      const auto gy = drivers::gyro_to_mdps(s->gyro_y, rig.imu->gyro_range());
-      const auto gz = drivers::gyro_to_mdps(s->gyro_z, rig.imu->gyro_range());
-      io::println("MPU6050: A=({},{},{}) mg  G=({},{},{}) mdps  T={} C", ax, ay, az, gx, gy, gz,
-                  io::Fixed<2>{s->temp_c_x100});
-      if (rig.oled.has_value() && oled_row <= 52) {
-        line.clear();
-        io::print(line, "A:{},{},{}", ax, ay, az);
-        rig.oled->draw_text(0, oled_row, line.view());
-        oled_row += 12;
-      }
-    } else {
-      io::println("MPU6050 read error: {}", drivers::name(s.error()));
-    }
+    show_imu(rig, row);
   }
-
-  if (!any_sensor) {
+  if (!rig.bme.has_value() && !rig.ina.has_value() && !rig.imu.has_value()) {
     io::println("No sensors detected (press 'p' to re-probe I2C0).");
-    if (rig.oled.has_value()) {
-      rig.oled->draw_text(0, oled_row, "No sensors found");
-    }
+    add_oled_line(rig, row, "No sensors found");
   }
 
   if (rig.oled.has_value()) {

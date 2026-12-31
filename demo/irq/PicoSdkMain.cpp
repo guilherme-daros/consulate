@@ -36,6 +36,11 @@ void on_io_bank0_irq() {
   });
 }
 
+void print_event(std::uint32_t count, const rp2040::hal::GpioIrqEvent& ev, bool led_on) {
+  std::printf("IRQ #%lu | pin=GP%u | events=0x%lx | LED=%s\r\n", static_cast<unsigned long>(count), ev.pin,
+              static_cast<unsigned long>(ev.events), led_on ? "ON " : "OFF");
+}
+
 }  // namespace
 
 static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::hal::GpioPin<kButtonPin>>());
@@ -90,8 +95,7 @@ int main() {
     while (const auto ev = g_irq_events.try_pop()) {
       ++irq_count;
       if (stdio_usb_connected()) {
-        std::printf("IRQ #%lu | pin=GP%u | events=0x%lx | LED=%s\r\n", static_cast<unsigned long>(irq_count), ev->pin,
-                    static_cast<unsigned long>(ev->events), led.is_on() ? "ON " : "OFF");
+        print_event(irq_count, *ev, led.is_on());
       }
     }
 
