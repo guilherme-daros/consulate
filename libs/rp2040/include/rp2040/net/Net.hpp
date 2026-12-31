@@ -9,8 +9,9 @@
 
 #include "rp2040/wifi/Cyw43.hpp"
 
-// IPv4 over the Pico W's wireless chip, by the upstream lwIP (libs/rp2040/net/). Link rp2040_net to use it. It gets an
-// address by DHCP, answers pings and looks names up. net/Sockets.hpp has TCP and UDP.
+// IPv4 over the Pico W's wireless chip, by the upstream lwIP (libs/rp2040/net/). Link rp2040_net to use it, or
+// rp2040_net_bt with Bluetooth. It gets an address by DHCP, answers pings and looks names up. net/Sockets.hpp has TCP
+// and UDP.
 //
 //   Cyw43::start(); Cyw43::enable_station(); Net::start("my-pico");
 //   while (true) {

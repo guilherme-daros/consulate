@@ -15,8 +15,9 @@ document where the work is described. For what is already built see
 
 | Item | Where | Status |
 |------|-------|--------|
-| The remaining `pico-examples` parity phases: 2.4 leftovers (`hello_resus`, `xip_stream`, `ssi_dma`), 5.3-5.4 Pico W (the rest of TCP/IP; BLE pairing, the GATT client and Wi-Fi together with Bluetooth) | [../parity-roadmap.md](../parity-roadmap.md) | planned |
+| The remaining `pico-examples` parity phases: 2.4 leftovers (`hello_resus`, `xip_stream`, `ssi_dma`), 5.3-5.4 Pico W (the rest of TCP/IP; BLE pairing and the GATT client) | [../parity-roadmap.md](../parity-roadmap.md) | planned |
 | Play a tone and pass audio through a codec with `demo/i2s` (its self-checks, and the `dma`, `adc_dma`, `pio_blink`, `ws2812` and `counters` demos, are verified on a board) | [../parity-roadmap.md](../parity-roadmap.md) (Phase 2.5) | not started, needs a codec |
+| Check `WifiBleStation` on a Pico W with a network joined: the LED page and BLE at once | [../parity-roadmap.md](../parity-roadmap.md) (Phase 5.4) | not started, needs the network's password |
 | Check `demo/wifi_station` on a Pico W: why nothing reaches it from outside on a phone's hotspot, the message when the access point is too far away, and coming back after it was off (the rest is verified) | [../parity-roadmap.md](../parity-roadmap.md) (Phase 5.3) | partly done |
 | `multicore_lockout` and the function-pointer runner queue | [../parity-roadmap.md](../parity-roadmap.md) (Phase 1.1) | open |
 | Run the whole USB stack and the Track 4 demos on a board: I2C/SPI slave and bus scan, sensor and display drivers, USB HID/MSC/MIDI, USB host, the `cafe:xxxx` IDs and the bootloader-skipping re-attach. The I2C bus scan with its own slave, USB HID and USB MSC/MIDI have passed on a board | [../parity-roadmap.md](../parity-roadmap.md) (Phases 3 and 4), [../usb-ids.md](../usb-ids.md) | partly done |
