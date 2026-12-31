@@ -228,7 +228,7 @@ TEST(SlotTableMachine, ActivatingWhileATrialIsRunningKeepsTheEarlierFallback) {
   EXPECT_EQ(rec.slots[1].state, SlotState::Written);
 }
 
-TEST(SlotTableMachine, OnlyAConfirmedVersionRaisesTheOldestAllowedOne) {
+TEST(SlotTableMachine, OnlyAConfirmedVersionRaisesTheMinimum) {
   auto rec = fresh();
   EXPECT_TRUE(is_new_enough(rec, 0u));
   ASSERT_EQ(mark_written(rec, 0u, 100u, 1u, 0u, 0u, 5u), TableError::None);

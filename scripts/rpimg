@@ -169,9 +169,12 @@ def cmd_inspect(args: argparse.Namespace) -> int:
 
 def u32(text: str) -> int:
     """A number that fits a header field, for argparse."""
-    value = int(text, 0)
+    try:
+        value = int(text, 0)
+    except ValueError:
+        value = -1
     if not 0 <= value < 2**32:
-        raise ValueError
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number from 0 to {2**32 - 1}")
     return value
 
 

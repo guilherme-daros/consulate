@@ -48,8 +48,8 @@ How much of a slot the applications take: [app-size.md](app-size.md).
 The table is a journal of 128-byte records (magic, sequence number, active, fallback, the highest confirmed version,
 per-slot geometry / state / image size / CRC / version, CRC32) in two 4 KB sectors. The newest record with a valid CRC wins.
 A record goes into the next blank cell; when a sector is full the other one is erased and the journal continues there. A
-power cut therefore leaves the previous record or the new one. A table that cannot be read (blank, or damaged) is reformatted on the next boot: both slots come
-back `Empty`, so the host has to flash again (the images themselves are not touched).
+power cut therefore leaves the previous record or the new one. A table that cannot be read (blank, or damaged) is reformatted
+on the next boot: both slots come back `Empty`, so the host has to flash again (the images themselves are not touched).
 
 A record is only accepted if its geometry is sane (sector aligned, inside flash, above the table, slots not overlapping),
 so a corrupt record cannot make the bootloader erase or boot the wrong place.
@@ -121,11 +121,11 @@ checks it before a slot can become Written.
   and builds it into the bootloader by default (`CONSULATE_SIGNING_KEY`, `CONSULATE_BOOT_PUBLIC_KEY`; an empty value
   leaves signing out). Use your own pair for anything that matters.
 - **Install flow.** `flash` sends `SignedBegin` (the 64 header bytes the digest covers) to learn whether the bootloader takes
-  this image, erases the slot, sends `SignedBegin` again to start, then the pages as usual (each page's `Relocs` too, even when the slot is the link base), then `Signature`, then `Verify`. The bootloader hashes what it
-  receives (the page as sent, before relocation; the relocation offsets as absolute image offsets), insists on
-  pages in order, whole except the last, the link base and counts the header named, and only a good signature lets
-  `Verify` make the slot Written, with the size, link base and build id of the signed header. Any `Write`, `Erase` or slot
-  change after the signature ends the session.
+  this image, erases the slot, and sends `SignedBegin` again to start. Then come the pages as usual (each page's `Relocs` too,
+  even when the slot is the link base), then `Signature`, then `Verify`. The bootloader hashes what it receives (the page as
+  sent, before relocation; the relocation offsets as absolute image offsets), insists on pages in order, whole except the
+  last, the link base and counts the header named, and only a good signature lets `Verify` make the slot Written, with the
+  size, link base and build id of the signed header. Any `Write`, `Erase` or slot change after the signature ends the session.
 - **`CONSULATE_BOOT_REQUIRE_SIGNED`** (default off) makes the bootloader refuse every `Write` that is not part of a signed
   install. Without it, unsigned images still install (the development loop), but a signed image that does not verify is
   rejected with `BadSignature`.
@@ -160,8 +160,8 @@ slot table remembers the highest one that was ever `Confirmed`. A signed image b
   The highest confirmed version stays as it is.
 - **An application refuses always, the bootloader only with `CONSULATE_BOOT_REQUIRE_SIGNED`.** Without that, anybody at the
   cable can install unsigned images, so refusing an old one would protect nothing.
-- **Nothing is erased for an image that is refused.** Over the cable that needs this version of `scripts/flash`: an older one
-  erases first and asks then.
+- **An image that is too old when the install starts is refused before anything is erased.** Over the cable that needs the
+  `scripts/flash` that came with the versions: an older one erases first and asks then.
 - **It is one number for the board, not one per application.** After version 7 of one application, version 3 of another is
   refused.
 - **Count up in small steps.** After a version like 20261231, or 4294967295 by mistake, every smaller one is refused, and
@@ -176,9 +176,10 @@ an old application takes any signed image.
 
 1. Install the new bootloader. Through a debug probe this empties the slot table too, and the spare flash after it: OpenOCD
    0.12 erases 64 KB at a time. Both applications have to be installed again then.
-2. Install the new application over the cable. If you can only send it over the air, send it twice: the first time the old
-   application writes the table.
-3. Install it once more, so that the other slot does not hold the old application either: a rollback would start that.
+2. Install the new application over the cable, built with `--app-version`. If you can only send it over the air, send it
+   twice: the first time the old application writes the table. It must have confirmed itself before the second time.
+3. Install it once more after it has confirmed itself, so that the other slot does not hold the old application either: a
+   rollback would start that.
 4. Look at `./scripts/slot status`: both slots and the highest confirmed version must show your number.
 
 ## Over-the-air updates (the application side)

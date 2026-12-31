@@ -150,7 +150,8 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 
 # Or write flash over SWD with a debug probe (Raspberry Pi Debug Probe, or a Pico running debugprobe) and OpenOCD 0.12+:
 # no BOOTSEL needed. Takes an .elf or .uf2; with --attach (WSL2) it attaches the probe. It bypasses the slot table and
-# the signature check, so use it for the bootloader and *DemoBareMetal builds and install apps over serial.
+# the signature check, so use it for the bootloader and *DemoBareMetal builds and install apps over serial. OpenOCD 0.12
+# erases 64 KB at a time: writing the bootloader empties the slot table and the spare flash too (docs/slot-table.md).
 ./scripts/flash --swd --attach build/baremetal/UartBootloaderDemoBareMetal.elf
 
 # With the probe's UART wired to GP0 / GP1, --reset (flash, slot, monitor) restarts the board over SWD and uses that UART:
