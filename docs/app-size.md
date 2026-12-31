@@ -42,8 +42,8 @@ The parts that only updates need (server, receiver, signature check, slot table,
 | The application has | Flash it grows by, about | Of a slot |
 | --- | ---: | ---: |
 | Wi-Fi and TCP/IP | 12 KB | 1.2 % |
-| the wireless chip, for its LED only | 65 KB | 6.4 % |
-| no wireless chip | 285 KB | 28 % |
+| the wireless chip, for its LED only | 64 KB | 6.4 % |
+| no wireless chip | 279 KB | 28 % |
 
 The last two are the difference to `BlinkApp` and `UsbSerialApp`, so they include the console of `WifiOtaApp`.
 

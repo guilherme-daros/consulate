@@ -207,7 +207,9 @@ them:
   or can install code on it, can read it. `f` in the console forgets it.
 - **Who can send.** Anyone on the network can connect, and only the signature decides what is installed. So:
   - **Use a key of your own.** The default is the development key of this repository, which is public: with it anyone on
-    the network can install anything (`./scripts/rpimg keygen`, see "Signed images").
+    the network can install anything. Make a pair with `./scripts/rpimg keygen`, set `CONSULATE_SIGNING_KEY` and
+    `CONSULATE_BOOT_PUBLIC_KEY` to it, then build the bootloader and the application again and install both over the
+    cable (see "Signed images").
   - The signature does not cover how an image is installed. The sender chooses between trial and confirmed, and an older
     signed image is accepted too.
   - An update that is started and left empties the other slot, and with it the way back. The slot is erased before the

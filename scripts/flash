@@ -69,12 +69,12 @@ def swd_refused_options(args: argparse.Namespace) -> list[str]:
     return bootloader_only_options(args) + [flag for flag, given in others if given]
 
 
-def host_refused_options(args: argparse.Namespace, defaults: argparse.ArgumentParser) -> list[str]:
+def host_refused_options(args: argparse.Namespace, parser: argparse.ArgumentParser) -> list[str]:
     """The options that mean nothing over the network: refused, so none is silently ignored."""
     others = [("--via bootloader", args.via == "bootloader"), ("--attach", args.attach), ("--reset", args.reset), ("--swd", args.swd),
               ("--monitor", args.monitor), ("--monitor-uart", args.monitor_uart), ("--drive", args.drive), ("--no-uac", args.no_uac),
-              ("--baud", args.baud != defaults.get_default("baud")), ("--swd-speed", args.swd_speed != defaults.get_default("swd_speed")),
-              ("--timeout without --wait", args.timeout != defaults.get_default("timeout") and not args.wait)]
+              ("--baud", args.baud != parser.get_default("baud")), ("--swd-speed", args.swd_speed != parser.get_default("swd_speed")),
+              ("--timeout without --wait", args.timeout != parser.get_default("timeout") and not args.wait)]
     return bootloader_only_options(args) + [flag for flag, given in others if given]
 
 

@@ -49,6 +49,26 @@ class RadioTest(unittest.TestCase):
             console.wait.side_effect = None
             console.wait.return_value = None
             self.assertFalse(radiotest.forget_network(mock.Mock(), console))
+            # Neither a probe nor a UART that fails may hide that the password is still there.
+            reset.side_effect = radiotest.ToolError("openocd failed")
+            self.assertFalse(radiotest.forget_network(mock.Mock(), console))
+            console.port.write_all.side_effect = OSError(5, "Input/output error")
+            self.assertFalse(radiotest.forget_network(mock.Mock(), console))
+
+    def test_the_first_error_survives_a_network_that_is_not_forgotten(self):
+        board = mock.Mock()
+        board.start.return_value = mock.Mock(text="Running from slot A\n")
+        for error in (radiotest.ToolError("no address", "come closer"), KeyboardInterrupt()):
+            board.start.return_value.ask.side_effect = error
+            with (
+                mock.patch.object(radiotest, "PosixSerial"),
+                mock.patch.object(radiotest, "forget_network", return_value=False),
+                mock.patch.object(radiotest.log, "error") as said,
+                self.assertRaises(type(error)) as raised,
+            ):
+                radiotest.check_ota(board, None)
+            self.assertIs(raised.exception, error)
+            said.assert_called_once_with(radiotest.NOT_FORGOTTEN)
 
     def test_the_nearest_device_with_the_service_is_the_pc(self):
         listing = (
