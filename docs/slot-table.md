@@ -15,7 +15,7 @@ journal), `UartBootProtocol.hpp` (host commands), `AppSlot.hpp` (what an applica
 | --- | --- | --- |
 | Bootloader (boot2 + code) | `0x10000000` | 48 KB (about 28 KB used, 8 KB of it the signature check) |
 | Slot table (two sectors) | `0x1000C000` | 8 KB |
-| Spare: an application's own data (`demo/ota_wifi` keeps its network in the first sector, the Bluetooth demos their bonds in the second). Not there for a `.uf2` that runs without the bootloader: that one has its own code here (`has_spare_flash()`) | `0x1000E000` | 8 KB |
+| Spare: an application's own data (`demo/ota_wifi` keeps its network and its update server in the first sector, the Bluetooth demos their bonds in the second). Not there for a `.uf2` that runs without the bootloader: that one has its own code here (`has_spare_flash()`) | `0x1000E000` | 8 KB |
 | Slot A (`<Name>App`) | `0x10010000` | 992 KB |
 | Slot B (`<Name>AppB`) | `0x10108000` | 992 KB |
 
@@ -227,16 +227,26 @@ python3 -m http.server --directory output   # then "u" on the console, and http:
 - **When.** At every start and every hour, or with `c`. Not while the running image is on trial: the other slot is the way
   back then.
 - **What.** Whatever the server has, if its build id is not that of the running image. The server decides, so it can also go
-  back to an older image. Not taken is an image that failed its trial here, for as long as the slot table remembers it: until
-  something else is written to that slot.
+  back to an older image, and it undoes an update that was sent from the PC: take the server out first (`u`, then `-`).
+  Not taken is an image that failed its trial here, for as long as the slot table remembers it: until
+  something else is written to that slot, which a download that is broken off does too.
 - **How.** The header first (160 bytes), then the relocation offsets, then the image, each as an HTTP range. A server that
   does not know ranges sends the file from its beginning each time; what is not needed is dropped.
 - **Retries.** After 5 seconds, then twice as long each time, up to 5 minutes. The image goes on where it stopped. After
-  eight tries in a row that brought nothing of it, the next look is an hour later. So it is after an image that was refused.
+  eight tries in a row that brought less than a sixteenth of it, the next look is an hour later. So it is after an image
+  that was refused. If the file changes in the middle and its size with it, the board starts over, once. One of the same
+  size is refused for its signature, and fetched an hour later.
+- **Nobody is there.** An image that starts but never gets on the network does not confirm itself, and nothing restarts the
+  board: it is off the network until somebody does. Three restarts bring the old image back. Try an image on a board at hand
+  before putting it on the server.
 - **Safety.** There is no encryption and nobody checks who the server is. The signature is what counts: whoever is in
   between can keep updates away, or offer another image that was signed with the same key, but not one of their own. They
-  also see what is fetched. Each refused image costs the slot's flash an erase, at most one an hour.
-- A push from `scripts/flash --host` comes first: it ends an update that is being fetched.
+  also see what is fetched. Each image that is refused or given up costs the slot's flash an erase: one or two an
+  hour, and one more at every restart, `c` or `u`.
+- **An update from the PC** (`scripts/flash --host`) that begins ends one that is being fetched. Other connections to its
+  port leave it alone.
+- **In flash.** The address is in the same sector as the network. Changing one writes both anew, and without power at that
+  moment both are lost. A `WifiOtaApp` from before this feature erases the address when it saves or forgets a network.
 
 ### Trying it: the `Ota` demo over USB
 

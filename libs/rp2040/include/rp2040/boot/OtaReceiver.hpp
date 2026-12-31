@@ -69,10 +69,10 @@ class OtaReceiver {
   [[nodiscard]] bool in_frame() const noexcept { return header_fill_ != 0u; }
   // Drops a half-received frame (the host went quiet); the update itself is left as it is.
   void reset() noexcept { header_fill_ = 0u; }
-  // The host is gone: drops the update too. The next one starts with 'P'.
+  // The host is gone: drops its update too, but not one that somebody else began. The next one starts with 'P'.
   void abort() noexcept {
     reset();
-    updater_.abort();
+    drop_update();
     have_prefix_ = false;
   }
 
@@ -82,6 +82,22 @@ class OtaReceiver {
   [[nodiscard]] bool receiving() const noexcept { return updater_.busy(); }
 
  private:
+  // The updater may be shared (OtaFetcher). An update that somebody else began ends only with 'S', which begins this
+  // one.
+  [[nodiscard]] bool owns_update() const noexcept { return updater_.busy() && session_ == updater_.session(); }
+  void drop_update() noexcept {
+    if (owns_update()) {
+      updater_.abort();
+    }
+  }
+  [[nodiscard]] OtaStatus begin() noexcept {
+    const auto status = updater_.begin(prefix_, std::span<const std::uint32_t>{relocs_.data(), reloc_count_});
+    if (status == OtaStatus::Ok) {
+      session_ = updater_.session();
+    }
+    return status;
+  }
+
   [[nodiscard]] std::uint8_t complete() noexcept {
     header_fill_ = 0u;
     const auto payload = std::span<const std::uint8_t>{payload_.data(), payload_size_};
@@ -90,7 +106,7 @@ class OtaReceiver {
         if (payload.size() != prefix_.size()) {
           return static_cast<std::uint8_t>(OtaReply::BadFrame);
         }
-        updater_.abort();
+        drop_update();
         std::copy(payload.begin(), payload.end(), prefix_.begin());
         reloc_count_ = 0u;
         have_prefix_ = true;
@@ -115,13 +131,15 @@ class OtaReceiver {
           return static_cast<std::uint8_t>(OtaReply::BadOrder);
         }
         have_prefix_ = false;
-        return static_cast<std::uint8_t>(
-            updater_.begin(prefix_, std::span<const std::uint32_t>{relocs_.data(), reloc_count_}));
+        return static_cast<std::uint8_t>(begin());
       case 'W':
-        return static_cast<std::uint8_t>(updater_.write(payload));
+        return static_cast<std::uint8_t>(owns_update() ? updater_.write(payload) : OtaStatus::BadState);
       case 'F': {
         if (payload.size() != ed25519::kSignatureBytes + 1u) {
           return static_cast<std::uint8_t>(OtaReply::BadFrame);
+        }
+        if (!owns_update()) {
+          return static_cast<std::uint8_t>(OtaStatus::BadState);
         }
         const auto status = updater_.finish(
             std::span<const std::uint8_t, ed25519::kSignatureBytes>{payload.data(), ed25519::kSignatureBytes},
@@ -133,7 +151,7 @@ class OtaReceiver {
         if (!payload.empty()) {
           return static_cast<std::uint8_t>(OtaReply::BadFrame);
         }
-        updater_.abort();
+        drop_update();
         have_prefix_ = false;
         return 0u;
       default:
@@ -151,6 +169,7 @@ class OtaReceiver {
   bool have_prefix_ = false;
   std::array<std::uint32_t, MaxRelocs> relocs_{};
   std::size_t reloc_count_ = 0u;
+  std::optional<std::uint32_t> session_{};  // of the update that this one began
   bool installed_ = false;
 };
 

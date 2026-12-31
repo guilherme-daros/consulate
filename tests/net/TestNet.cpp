@@ -753,6 +753,7 @@ struct FakeUpdater {
 
   void abort() noexcept { open = false; }
   [[nodiscard]] bool busy() const noexcept { return open; }
+  [[nodiscard]] std::uint32_t session() const noexcept { return static_cast<std::uint32_t>(erased); }
   rp2040::boot::OtaStatus begin(std::span<const std::uint8_t, 64>, std::span<const std::uint32_t>) noexcept {
     ++erased;
     g_now_ms += erase_ms;
@@ -927,7 +928,7 @@ TEST_F(NetTest, SilentVisitorsDoNotBlockTheLedPageForLong) {
 
 TEST_F(NetTest, FetchesAPartOfAFile) {
   join();
-  auto http = net::HttpGet{};
+  auto http = net::HttpGet<net::LwipStack>{};
   ASSERT_TRUE(http.set_url("http://192.168.7.1/app.rpimg"));
   const auto now_us = [] { return std::uint64_t{g_now_ms} * 1000u; };
   const auto step = [&] {

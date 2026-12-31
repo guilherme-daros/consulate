@@ -186,6 +186,21 @@ TEST_F(HttpGetTest, SaysWhatTheServerAnswered) {
   answer("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */7\r\n\r\n");
   EXPECT_EQ(http.error(), HttpError::Refused);
   EXPECT_EQ(http.status(), 416u);
+  // How the page that explains it is sent does not matter.
+  answer("HTTP/1.1 404 Not Found\r\nTransfer-Encoding: chunked\r\n\r\n");
+  EXPECT_EQ(http.error(), HttpError::Refused);
+  EXPECT_EQ(http.status(), 404u);
+  answer("HTTP/1.1 301 Moved\r\nContent-Encoding: gzip\r\n\r\n");
+  EXPECT_EQ(http.error(), HttpError::Refused);
+  EXPECT_EQ(http.status(), 301u);
+}
+
+TEST_F(HttpGetTest, WaitsForTheAnswerAfterAContinue) {
+  answer("HTTP/1.1 100 Continue\r\n\r\n");
+  EXPECT_FALSE(http.error());
+  FakeStack::arriving = "HTTP/1.1 206 P\r\nContent-Range: bytes 10-14/200\r\n\r\nabcde";
+  update();
+  EXPECT_EQ(read(), "abcde");
 }
 
 TEST_F(HttpGetTest, RefusesWhatIsNotThePart) {
@@ -200,17 +215,21 @@ TEST_F(HttpGetTest, RefusesWhatIsNotThePart) {
            part + "bytes 9-14/200\r\n\r\n",
            part + "bytes 10-13/200\r\n\r\n",
            part + "bytes 10-15/200\r\n\r\n",
-           part + "bytes 10-14\r\n",
-           part + "bytes 10-14/2x\r\n",
-           part + "bytes 10-14/99999999999\r\n",
-           part + "lines 10-14/200\r\n",
+           part + "bytes 10-14\r\n\r\n",
+           part + "bytes 10-14/2x\r\n\r\n",
+           part + "bytes 10-14/99999999999\r\n\r\n",
+           part + "lines 10-14/200\r\n\r\n",
            std::string{"HTTP/1.1 200 OK\r\nContent-Length: 14\r\n\r\n"},  // too short
            std::string{"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n"},
-           std::string{"HTTP/1.1 200 OK\r\nContent-Length: 1x\r\n"},
-           std::string{"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n"},
-           std::string{"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n"},
-           std::string{"HTTP/1.1 200 OK\r\nnonsense\r\n"},
+           std::string{"HTTP/1.1 200 OK\r\nContent-Length: 1x\r\n\r\n"},
+           std::string{"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"},
+           std::string{"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\n"},
+           std::string{"HTTP/1.1 200 OK\r\nnonsense\r\n\r\n"},
            "HTTP/1.1 200 OK\r\n" + std::string(10'000u, 'x'),
+           // Lines longer than what is looked at.
+           "HTTP/1.1 200 OK\r\nContent-Length:" + std::string(100u, ' ') + "15\r\n\r\n",
+           "HTTP/1.1 200 OK\r\nContent-Length: 15" + std::string(100u, ' ') + "0\r\n\r\n",
+           part + "bytes 10-14/200" + std::string(100u, ' ') + "0\r\n\r\n",
        }) {
     answer(bad);
     EXPECT_EQ(http.error(), HttpError::BadResponse) << bad.substr(0u, 60u);
@@ -298,8 +317,74 @@ TEST_F(HttpGetTest, GivesUpOnlyWhenNothingComes) {
     EXPECT_FALSE(http.error());
   }
   now += kSilence + 1u;
+  FakeStack::arriving = "b";  // the program was busy, not the server
+  update();
+  EXPECT_EQ(read(), "b");
+  EXPECT_TRUE(http.finished());
+
+  answer("HTTP/1.1 206 P\r\nContent-Range: bytes 10-14/200\r\n\r\na");
+  EXPECT_EQ(read(), "a");
+  now += kSilence + 1u;
+  EXPECT_EQ(read(), "");
+  EXPECT_EQ(http.error(), HttpError::TooSlow);
+
+  // Bytes that are only skipped count too.
+  answer("HTTP/1.1 200 OK\r\n\r\n");
+  for (auto i = 0; i < 9; ++i) {
+    now += kSilence;
+    FakeStack::arriving = "x";
+    EXPECT_EQ(read(), "");
+    EXPECT_FALSE(http.error()) << i;
+  }
+
+  // Each step has its own time.
+  FakeStack::reset();
+  FakeStack::is_connected = false;
+  http.start(10u, 5u, now);
+  now += kSilence;
+  update();
+  FakeStack::is_connected = true;
+  FakeStack::room = 0u;
+  update();
+  now += kSilence;
+  update();
+  EXPECT_FALSE(http.error());
+  FakeStack::room = 1000u;
+  update();
+  now += kSilence;
+  update();
+  EXPECT_FALSE(http.error());
+  now += 1u;
   update();
   EXPECT_EQ(http.error(), HttpError::TooSlow);
+}
+
+TEST_F(HttpGetTest, GivesUpOnAServerThatTakesForever) {
+  constexpr auto kLongest = net::HttpGet<FakeStack>::kLongestUs;
+  FakeStack::arriving.clear();
+  const auto begun = now;
+  http.start(10u, 5u, now);
+  update();
+  FakeStack::arriving = "HTTP/1.1 206 P\r\nX: ";
+  while (!http.error() && now - begun < 2u * kLongest) {
+    update();
+    now += 19'000'000u;
+    FakeStack::arriving = "x";
+  }
+  EXPECT_EQ(http.error(), HttpError::TooSlow);
+  EXPECT_GT(now - begun, kLongest);
+  EXPECT_LT(now - begun, kLongest + 60'000'000u);
+}
+
+TEST_F(HttpGetTest, NoticesAConnectionThatEndsBeforeTheRequestIsOut) {
+  FakeStack::room = 3u;
+  http.start(10u, 5u, now);
+  update();
+  EXPECT_FALSE(http.error());
+  FakeStack::room = 0u;
+  FakeStack::is_connected = false;
+  update();
+  EXPECT_EQ(http.error(), HttpError::Cut);
 }
 
 TEST_F(HttpGetTest, StoppingEndsTheConnection) {
