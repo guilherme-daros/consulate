@@ -181,7 +181,7 @@ void __real_cyw43_cb_process_async_event(void* cb_data, const cyw43_async_event_
 
 void __wrap_cyw43_cb_process_async_event(void* cb_data, const cyw43_async_event_t* event) {
   g_poll_wanted = true;  // it may come during a request, after the loop has looked at what this changes
-  // The driver takes those of the access point for the joined network's: a phone that leaves would end that. All it
+  // The driver takes those of the access point for the joined network's: a phone that leaves could end that. All it
   // needs of them is whether there is a link.
   if (event->interface == CYW43_ITF_AP && event->event_type != CYW43_EV_LINK) {
     return;
@@ -452,13 +452,13 @@ std::expected<void, wifi::Error> Cyw43::start_access_point(std::string_view ssid
   if (!access_point_runs()) {
     return std::unexpected(wifi::Error::NoResponse);
   }
-  // The first says how frames are encrypted, the second how a device proves that it knows the password.
-  const auto as_asked = std::ranges::all_of(std::array<std::string_view, 2>{"bsscfg:wsec", "bsscfg:wpa_auth"},
-                                            [&](std::string_view name) {
-                                              const auto value = access_point_setting(name);
-                                              return value && (*value == 0u) == password.empty();
-                                            });
-  if (access_point_setting("bss") != 1u || !as_asked) {
+  // How frames are encrypted, with AES, and how a device proves that it knows the password, for WPA and for WPA2. The
+  // values matter: the driver does not tell if the chip refuses to answer.
+  constexpr auto kAes = std::uint32_t{4u};
+  constexpr auto kWpaOrWpa2 = std::uint32_t{0x84u};
+  const auto is_open = password.empty();
+  if (access_point_setting("bss") != 1u || access_point_setting("bsscfg:wsec") != (is_open ? 0u : kAes) ||
+      access_point_setting("bsscfg:wpa_auth") != (is_open ? 0u : kWpaOrWpa2)) {
     stop_access_point();
     return std::unexpected(wifi::Error::NoResponse);
   }
@@ -488,7 +488,15 @@ std::expected<std::size_t, wifi::Error> Cyw43::access_point_clients() noexcept {
   }
   auto count = std::uint32_t{0u};
   std::memcpy(&count, buffer.data(), sizeof(count));
-  return std::min(count, kMost);
+  count = std::min(count, kMost);
+  // The chip's refusal is not reported either. Then this is the question again: eight devices without addresses.
+  for (auto i = std::uint32_t{0u}; i < count; ++i) {
+    const auto address = std::span{buffer}.subspan(4u + 6u * i, 6u);
+    if (std::ranges::all_of(address, [](std::uint8_t byte) { return byte == 0u; })) {
+      return std::unexpected(wifi::Error::NoResponse);
+    }
+  }
+  return count;
 }
 
 std::array<std::uint8_t, 6> Cyw43::mac_address() noexcept {

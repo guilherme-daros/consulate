@@ -228,6 +228,36 @@ TEST_F(DhcpLeasesTest, AnOfferIsKeptForItsDeviceAndFreeAgainIfItIsNotTaken) {
   EXPECT_EQ(wants(6u), address(5u));
 }
 
+TEST_F(DhcpLeasesTest, AnOfferAfterALeaseIsNotOneYet) {
+  join(1u);
+  now += kHourUs;
+  EXPECT_EQ(ask({.type = kDiscover, .phone = 1u}), (Answer{kOffer, address(2u)}));
+  EXPECT_EQ(leases.active(now), 0u);
+}
+
+TEST_F(DhcpLeasesTest, AnAddressLeftForAnotherIsNoNewerForThat) {
+  for (auto phone = std::uint8_t{1u}; phone <= DhcpLeases::kMaxClients; ++phone) {
+    join(phone);
+    now += 1'000'000u;
+  }
+  now += 2u * kHourUs;
+  EXPECT_EQ(ask({.type = kRequest, .phone = 1u, .requested = address(6u)}), (Answer{kAck, address(6u)}));
+  EXPECT_EQ(join(21u), address(2u));  // free for longest
+}
+
+TEST_F(DhcpLeasesTest, WhatADeviceAsksForCountsMoreThanWhatItHas) {
+  EXPECT_EQ(ask({.type = kRequest, .phone = 1u, .requested = address(5u), .current = address(3u)}),
+            (Answer{kAck, address(5u)}));
+}
+
+TEST_F(DhcpLeasesTest, RepeatsTheAddressOfARelay) {
+  auto request = message({.type = kDiscover, .phone = 1u});
+  request[24] = 10u;
+  request[27] = 9u;
+  const auto offer = give(request);
+  EXPECT_EQ(Bytes(offer.bytes.begin() + 24, offer.bytes.begin() + 28), (Bytes{10u, 0u, 0u, 9u}));
+}
+
 TEST_F(DhcpLeasesTest, AnAddressInUseIsNotOfferedToOneThatAsksForIt) {
   join(1u);
   EXPECT_EQ(ask({.type = kDiscover, .phone = 2u, .requested = address(2u)}), (Answer{kOffer, address(3u)}));
@@ -260,6 +290,8 @@ TEST_F(DhcpLeasesTest, AnAddressThatSomebodyElseHasIsLeftAlone) {
   EXPECT_EQ(leases.active(now), 0u);
   EXPECT_EQ(join(1u), address(3u));
   EXPECT_NE(ask({.type = kDiscover, .phone = 5u, .requested = address(2u)}).yours, address(2u));
+  EXPECT_EQ(ask({.type = kDecline, .phone = 1u, .requested = address(3u)}), Answer{});  // it need not say to whom
+  EXPECT_EQ(leases.active(now), 0u);
   now += DhcpLeases::kDeclinedUs;
   EXPECT_EQ(ask({.type = kDiscover, .phone = 6u, .requested = address(2u)}).yours, address(2u));
 }
@@ -292,6 +324,10 @@ TEST_F(DhcpLeasesTest, NonsenseGetsNoAnswer) {
   auto long_address = Bytes{good.begin(), good.end() - 1};
   put(long_address, Bytes{50u, 5u, 192u, 168u, 4u, 5u, 0u});  // so it is no address
   EXPECT_EQ(give(long_address).yours, address(2u));
+  auto long_server = message({.type = kRequest, .phone = 1u, .requested = address(2u)});
+  long_server.pop_back();
+  put(long_server, Bytes{54u, 5u, 10u, 0u, 0u, 1u, 0u});
+  EXPECT_EQ(give(long_server).type, kAck);
   leases.clear();
   auto nobody = good;
   std::fill_n(nobody.begin() + 28, 6u, std::uint8_t{0u});
@@ -371,7 +407,8 @@ extern "C" unsigned int consulate_lwip_rand(void) {
 TEST(AccessPointTest, ServesAPhoneThatHasNoAddressYet) {
   auto dhcp = net::DhcpServer{};
   EXPECT_EQ(dhcp.start().error(), NetError::NotReady);
-  for (const auto bad : {Ipv4Address{}, address(0u), address(255u)}) {
+  for (const auto bad : {Ipv4Address{}, address(0u), address(255u), Ipv4Address{{0u, 1u, 2u, 3u}},
+                         Ipv4Address{{127u, 0u, 0u, 1u}}, Ipv4Address{{224u, 0u, 0u, 1u}}}) {
     EXPECT_EQ(Net::serve(kLink, "pico", bad).error(), NetError::InvalidArg);
   }
   ASSERT_TRUE(Net::serve(kLink, "pico", kOwn));
