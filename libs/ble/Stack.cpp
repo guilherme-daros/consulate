@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <span>
+#include <utility>
 
 extern "C" {
 #include "ble/le_device_db.h"
@@ -146,7 +147,7 @@ const btstack_chipset_t kChipset = {
 
 // BTstack derives keys of its own from two root keys, ER and IR. It makes random ones at each start if it has a store
 // to ask for them; without one it uses constants that anyone can read in its source, from which a stranger can work out
-// a key that encrypts a link without pairing. This store keeps nothing: the bonds do not outlast a reset either.
+// a key that encrypts a link without pairing. This store keeps nothing: a bond has its key with it and needs neither.
 int no_tag(void*, std::uint32_t, std::uint8_t*, std::uint32_t) { return 0; }
 int keep_nothing(void*, std::uint32_t, const std::uint8_t*, std::uint32_t) { return 0; }
 void delete_nothing(void*, std::uint32_t) {}
@@ -154,6 +155,75 @@ const btstack_tlv_t kNoStore = {.get_tag = no_tag, .store_tag = keep_nothing, .d
 
 std::array<std::uint32_t, MAX_NR_LE_DEVICE_DB_ENTRIES> g_bonded_at{};  // the order in which the bonds were made
 std::uint32_t g_bonds_made = 0u;
+const BondStorage* g_storage = nullptr;
+bool g_bonds_changed = false;
+bool g_bonds_forgotten = false;  // since the last poll(), which erases the storage then
+auto g_pairing = Pairing::Refused;
+
+static_assert(MAX_NR_LE_DEVICE_DB_ENTRIES == kMaxBonds + 1u);  // and a place for the next
+
+[[nodiscard]] bool is_used(int index) noexcept {
+  auto type = int{};
+  le_device_db_info(index, &type, nullptr, nullptr);
+  return type != BD_ADDR_TYPE_UNKNOWN;
+}
+
+// In the storage: how many, and then each bond, the oldest first: address type | address (6) | identity key (16) |
+// link key (16) | whether it was made with a passkey.
+constexpr auto kAddressAt = std::size_t{1u};
+constexpr auto kIdentityAt = kAddressAt + 6u;
+constexpr auto kLinkKeyAt = kIdentityAt + 16u;
+constexpr auto kPasskeyAt = kLinkKeyAt + 16u;
+static_assert(kPasskeyAt + 1u == BondStorage::kBytesPerBond);
+
+void save_bonds() noexcept {
+  auto bytes = std::array<std::uint8_t, BondStorage::kSize>{};
+  auto after = std::uint32_t{0u};
+  while (bytes[0] < kMaxBonds) {
+    auto next = -1;
+    for (auto i = 0; i < le_device_db_max_count(); ++i) {
+      const auto made = g_bonded_at[static_cast<std::size_t>(i)];
+      if (is_used(i) && made > after && (next < 0 || made < g_bonded_at[static_cast<std::size_t>(next)])) {
+        next = i;
+      }
+    }
+    if (next < 0) {
+      break;
+    }
+    after = g_bonded_at[static_cast<std::size_t>(next)];
+    auto* const bond = &bytes[1u + bytes[0] * BondStorage::kBytesPerBond];
+    auto type = int{};
+    auto passkey = int{};
+    le_device_db_info(next, &type, bond + kAddressAt, bond + kIdentityAt);
+    le_device_db_encryption_get(next, nullptr, nullptr, bond + kLinkKeyAt, nullptr, &passkey, nullptr, nullptr);
+    bond[0] = static_cast<std::uint8_t>(type);
+    bond[kPasskeyAt] = passkey != 0 ? 1u : 0u;
+    ++bytes[0];
+  }
+  g_storage->save(bytes);
+}
+
+void load_bonds() noexcept {
+  auto bytes = std::array<std::uint8_t, BondStorage::kSize>{};
+  if (g_pairing == Pairing::Refused || !g_storage->load(bytes) || bytes[0] > kMaxBonds) {
+    return;
+  }
+  for (auto i = std::size_t{0u}; i < bytes[0]; ++i) {
+    auto* const bond = &bytes[1u + i * BondStorage::kBytesPerBond];
+    const auto passkey = bond[kPasskeyAt] != 0u;
+    // The program may have asked for less when the bond was made.
+    if (g_pairing == Pairing::Passkey && !passkey) {
+      continue;
+    }
+    const auto index = le_device_db_add(bond[0], bond + kAddressAt, bond + kIdentityAt);
+    if (index < 0) {
+      return;
+    }
+    auto none = std::array<std::uint8_t, 8>{};  // these are for legacy pairing
+    le_device_db_encryption_set(index, 0u, none.data(), bond + kLinkKeyAt, 16, passkey ? 1 : 0, 0, 1);
+    g_bonded_at[static_cast<std::size_t>(index)] = ++g_bonds_made;
+  }
+}
 
 }  // namespace
 
@@ -167,6 +237,7 @@ void tidy_bonds(hci_con_handle_t connection) noexcept {
   bd_addr_t address;
   le_device_db_info(latest, &type, address, nullptr);
   g_bonded_at[static_cast<std::size_t>(latest)] = ++g_bonds_made;
+  g_bonds_changed = true;
 
   auto oldest = -1;
   for (auto i = 0; i < le_device_db_max_count(); ++i) {
@@ -229,11 +300,38 @@ bool init(const Controller& controller) noexcept {
   return true;
 }
 
-void start() noexcept { g_started = true; }
+void start() noexcept {
+  g_started = true;
+  if (g_storage != nullptr) {
+    load_bonds();
+  }
+}
+
+void keep_bonds(const BondStorage& storage) noexcept { g_storage = &storage; }
+
+void forget_bonds() noexcept {
+  for (auto i = 0; i < le_device_db_max_count(); ++i) {
+    le_device_db_remove(i);
+  }
+  g_bonds_changed = false;
+  g_bonds_forgotten = true;
+}
+
+std::size_t bond_count() noexcept { return static_cast<std::size_t>(le_device_db_count()); }
 
 void poll(std::uint32_t now_ms) noexcept {
   g_now_ms = now_ms;
-  if (!g_started || g_failed) {
+  if (!g_started) {
+    return;
+  }
+  // Here and not where they change, which is deep inside BTstack: this can take a while. Also if the controller failed.
+  if (std::exchange(g_bonds_forgotten, false) && g_storage != nullptr) {
+    g_storage->erase();
+  }
+  if (std::exchange(g_bonds_changed, false) && g_storage != nullptr) {
+    save_bonds();
+  }
+  if (g_failed) {
     return;
   }
   // Not in start(): the stack's timers need the clock, which comes with the first call here.
@@ -257,6 +355,7 @@ bool working() noexcept { return g_working; }
 bool failed() noexcept { return g_failed; }
 
 void set_pairing(Pairing pairing, bool shows) noexcept {
+  g_pairing = pairing;
   auto capability = IO_CAPABILITY_NO_INPUT_NO_OUTPUT;
   if (pairing == Pairing::Passkey) {
     capability = shows ? IO_CAPABILITY_DISPLAY_ONLY : IO_CAPABILITY_KEYBOARD_ONLY;

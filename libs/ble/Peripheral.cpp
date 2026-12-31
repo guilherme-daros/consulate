@@ -262,6 +262,22 @@ bool Peripheral::allow_pairing(Pairing pairing) noexcept {
   return true;
 }
 
+bool Peripheral::keep_bonds(const BondStorage& storage) noexcept {
+  if (!g_initialised || stack::started()) {
+    return false;
+  }
+  stack::keep_bonds(storage);
+  return true;
+}
+
+void Peripheral::forget_bonds() noexcept {
+  if (g_initialised && stack::started()) {
+    stack::forget_bonds();
+  }
+}
+
+std::size_t Peripheral::bond_count() noexcept { return g_initialised ? stack::bond_count() : 0u; }
+
 bool Peripheral::add_service(std::uint16_t uuid) noexcept {
   // A service takes 10 bytes of the database, which BTstack drops without a word if they do not fit.
   if (!g_initialised || stack::started() || att_db_util_get_size() + 10u > MAX_ATT_DB_SIZE) {

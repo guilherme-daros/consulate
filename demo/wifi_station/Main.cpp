@@ -286,6 +286,12 @@ int main() {
                     editor.reset();
                     io::print("Country, two letters (now {}{}, Enter to go back): ", country.first, country.second);
                   }},
+#else
+      io::Command{"f", "forget the Bluetooth devices",
+                  [&] {
+                    Peripheral::forget_bonds();
+                    io::println("Forgotten");
+                  }},
 #endif
       io::Command{"p", "power saving on or off",
                   [&] {

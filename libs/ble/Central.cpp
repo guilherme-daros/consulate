@@ -114,6 +114,7 @@ struct CentralMachine {
   struct Idle {};
   struct Scanning {};
   struct Connecting {};
+  struct Securing {};  // a bonded device may answer nothing before the link is encrypted, so that comes first
   struct Discovering {};
   struct Ending {};  // the device did not list what it has
   struct Connected {};
@@ -133,6 +134,9 @@ struct CentralMachine {
   struct NotOpened {};
   struct Opened {
     hci_con_handle_t connection;
+  };
+  struct Identified {
+    bool bonded;
   };
   struct Closed {};
   struct Asked {};  // a request of the program's
@@ -161,6 +165,7 @@ struct CentralMachine {
     constexpr auto idle = state<Idle>;
     constexpr auto scanning = state<Scanning>;
     constexpr auto connecting = state<Connecting>;
+    constexpr auto securing = state<Securing>;
     constexpr auto discovering = state<Discovering>;
     constexpr auto ending = state<Ending>;
     constexpr auto connected = state<Connected>;
@@ -191,11 +196,14 @@ struct CentralMachine {
       btstack_run_loop_add_timer(&g_connect_timer);
     };
     constexpr auto stop_timer = []() noexcept { btstack_run_loop_remove_timer(&g_connect_timer); };
-    constexpr auto discover = [](const Opened& ev) noexcept {
+    constexpr auto keep_connection = [](const Opened& ev) noexcept {
       btstack_run_loop_remove_timer(&g_connect_timer);
       g_connection = ev.connection;
-      ask_for_services();
     };
+    constexpr auto bonded = [](const Identified& ev) noexcept { return ev.bonded; };
+    // With a bond this pairs only if the bond is weaker than what pairing takes now, and there are none of those.
+    constexpr auto encrypt = []() noexcept { sm_request_pairing(g_connection); };
+    constexpr auto discover = []() noexcept { ask_for_services(); };
     constexpr auto ask_next = []() noexcept { ask_for_next_characteristics(); };
     constexpr auto hang_up = []() noexcept { give_up(); };
     constexpr auto start_listening = []() noexcept { listen(); };
@@ -223,7 +231,12 @@ struct CentralMachine {
          scanning       + event<StopScan>                    / end_scan        = idle,
          idle           + event<Connect>                     / start_timer     = connecting,
          connecting     + event<NotOpened>                   / stop_timer      = idle,
-         connecting     + event<Opened>                      / discover        = discovering,
+         connecting     + event<Opened>                      / keep_connection = securing,
+         securing       + event<Identified>    [bonded]      / encrypt,
+         securing       + event<Identified>    [!bonded]     / discover        = discovering,
+         // Also if it failed, as the device may have forgotten this side: then the two can pair again.
+         securing       + event<Reencrypted>                 / discover        = discovering,
+         securing       + event<Closed>                      / forget          = idle,
          discovering    + event<QueryDone>     [has_more]    / ask_next,
          discovering    + event<QueryDone>     [was_last]    / start_listening = connected,
          discovering    + event<QueryDone>     [was_refused] / hang_up         = ending,
@@ -395,7 +408,13 @@ void on_event(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint1
         break;
       }
       if (hci_subevent_le_connection_complete_get_status(packet) == ERROR_CODE_SUCCESS) {
-        g_machine.process_event(Machine::Opened{hci_subevent_le_connection_complete_get_connection_handle(packet)});
+        const auto connection = hci_subevent_le_connection_complete_get_connection_handle(packet);
+        g_machine.process_event(Machine::Opened{connection});
+        // The security manager heard of the connection first, and may have looked for the bond already.
+        if (const auto lookup = sm_identity_resolving_state(connection);
+            lookup == IRK_LOOKUP_SUCCEEDED || lookup == IRK_LOOKUP_FAILED) {
+          g_machine.process_event(Machine::Identified{lookup == IRK_LOOKUP_SUCCEEDED});
+        }
       } else {
         g_machine.process_event(Machine::NotOpened{});  // cancelled, or refused
       }
@@ -404,6 +423,12 @@ void on_event(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint1
       if (hci_event_disconnection_complete_get_connection_handle(packet) == g_connection) {
         g_machine.process_event(Machine::Closed{});
       }
+      break;
+    case SM_EVENT_IDENTITY_RESOLVING_SUCCEEDED:
+      g_machine.process_event(Machine::Identified{true});
+      break;
+    case SM_EVENT_IDENTITY_RESOLVING_FAILED:
+      g_machine.process_event(Machine::Identified{false});
       break;
     case SM_EVENT_JUST_WORKS_REQUEST:
       g_machine.process_event(Machine::JustWorksAsked{sm_event_just_works_request_get_handle(packet)});
@@ -474,6 +499,22 @@ bool Central::allow_pairing(Pairing pairing) noexcept {
   return true;
 }
 
+bool Central::keep_bonds(const BondStorage& storage) noexcept {
+  if (!g_initialised || stack::started()) {
+    return false;
+  }
+  stack::keep_bonds(storage);
+  return true;
+}
+
+void Central::forget_bonds() noexcept {
+  if (g_initialised && stack::started()) {
+    stack::forget_bonds();
+  }
+}
+
+std::size_t Central::bond_count() noexcept { return g_initialised ? stack::bond_count() : 0u; }
+
 bool Central::start() noexcept {
   if (!g_initialised || stack::started()) {
     return false;
@@ -506,7 +547,7 @@ Central::State Central::state() noexcept {
   if (is<Machine::Connecting>()) {
     return State::Connecting;
   }
-  if (is<Machine::Discovering>() || is<Machine::Ending>()) {
+  if (is<Machine::Securing>() || is<Machine::Discovering>() || is<Machine::Ending>()) {
     return State::Discovering;
   }
   return is<Machine::Connected>() ? State::Connected : State::Idle;
@@ -596,7 +637,9 @@ bool Central::subscribe(std::size_t n) noexcept {
   return asked(gatt_client_write_client_characteristic_configuration(on_gatt, g_connection, &g_handles[n], what));
 }
 
-bool Central::busy() noexcept { return !stack::failed() && (is<Machine::Requesting>() || is<Machine::Discovering>()); }
+bool Central::busy() noexcept {
+  return !stack::failed() && (is<Machine::Requesting>() || is<Machine::Securing>() || is<Machine::Discovering>());
+}
 std::uint8_t Central::error() noexcept { return g_error; }
 
 bool Central::pair() noexcept {

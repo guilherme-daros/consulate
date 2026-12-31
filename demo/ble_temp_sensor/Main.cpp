@@ -1,7 +1,8 @@
 // A Bluetooth LE temperature sensor on a Pico W (scripts/build --baremetal --board pico_w), for a phone's BLE app such
 // as nRF Connect. It advertises the name "consulate" and takes one connection; SensorServices.hpp says what it offers.
-// Anyone in range can connect and read the temperature; to pair, type in the passkey that the console shows. The
-// console is UART0, GP0 (TX) / GP1 (RX), 115200 8N1.
+// Anyone in range can connect and read the temperature; to pair, type in the passkey that the console shows. It
+// remembers the last four devices, also after a reset; f on the console makes it forget them. The console is UART0,
+// GP0 (TX) / GP1 (RX), 115200 8N1.
 
 #include <cstdint>
 #include <optional>
@@ -23,11 +24,12 @@ namespace {
 struct Console {
   static constexpr std::string_view kLineEnding = "\r\n";
 
-  static void write(std::string_view text) noexcept {
-    static auto uart = rp2040::board::pico_w::Uart0{};
-    [[maybe_unused]] static const auto baud = uart.init({.baudrate = 115200u});  // once
-    uart.puts(text);
+  static auto& uart() noexcept {
+    static auto instance = rp2040::board::pico_w::Uart0{};
+    [[maybe_unused]] static const auto baud = instance.init({.baudrate = 115200u, .rx_pull_up = true});  // once
+    return instance;
   }
+  static void write(std::string_view text) noexcept { uart().puts(text); }
 };
 
 }  // namespace
@@ -66,6 +68,8 @@ int main() {
   auto led = rp2040::board::pico_w::OnboardLed{};
   led.init();
 
+  io::println("{} device(s) remembered; f forgets them", ble::Peripheral::bond_count());
+
   using State = ble::Peripheral::State;
   auto shown = State::Starting;
   auto reading = consulate::time::Periodic{2s, timer.now_us()};
@@ -99,6 +103,10 @@ int main() {
     if (const auto lit = sensor.take_led_write(); lit && *lit != led.is_on()) {
       led.toggle();
       io::println("LED {}", *lit ? "on" : "off");
+    }
+    if (Console::uart().is_readable() && Console::uart().read_frame_blocking().data == 'f') {
+      ble::Peripheral::forget_bonds();
+      io::println("Forgotten");
     }
     if (reading.due(timer.now_us())) {
       if (const auto sent = sensor.update_temperature()) {

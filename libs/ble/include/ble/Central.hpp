@@ -8,6 +8,7 @@
 #include <span>
 #include <string_view>
 
+#include "ble/BondStorage.hpp"
 #include "ble/Controller.hpp"
 #include "ble/Pairing.hpp"
 
@@ -30,7 +31,7 @@
 //   more.
 // - A device that asks for pairing does not get it: pair() is what starts it.
 // - A device that fails to list its services, or leaves a request unanswered for 30 seconds, is disconnected.
-// - Bonds are kept in RAM.
+// - The last four bonds are kept, in RAM, or with keep_bonds() where a reset leaves them.
 
 namespace ble {
 
@@ -47,7 +48,7 @@ struct Central {
     Idle,
     Scanning,
     Connecting,
-    Discovering,  // connected, and asking for the services
+    Discovering,  // connected, encrypting if the device is bonded, and asking for the services
     Connected,    // characteristics() is complete
     Failed,       // the controller cannot be reached; a reset of the board is the way out
   };
@@ -83,6 +84,12 @@ struct Central {
   static void on_value(ValueHandler handler) noexcept;
   // Before start(). Without it pairing is refused. With Passkey, pair with enter_passkey().
   [[nodiscard]] static bool allow_pairing(Pairing pairing) noexcept;
+  // Between init() and start(). Keeps the bonds in `storage`, which must outlive the program, and start() takes up
+  // those that are in it. Not those that were made without a passkey, if allow_pairing() wants one now.
+  [[nodiscard]] static bool keep_bonds(const BondStorage& storage) noexcept;
+  // After start(). A connection that is there stays as it is until it ends.
+  static void forget_bonds() noexcept;
+  [[nodiscard]] static std::size_t bond_count() noexcept;
   [[nodiscard]] static bool start() noexcept;
   static void poll(std::uint32_t now_ms) noexcept;
 
@@ -107,7 +114,8 @@ struct Central {
   // How the last request ended: 0 if it went well, otherwise the ATT error. 0x05 and 0x0f ask for pairing.
   [[nodiscard]] static std::uint8_t error() noexcept;
 
-  // Asks the device to pair, or to encrypt again if it is bonded already. False on a link that is encrypted.
+  // Asks the device to pair. False on a link that is encrypted, as that to a bonded device is from the start, unless
+  // the device has forgotten the bond.
   [[nodiscard]] static bool pair() noexcept;
   [[nodiscard]] static bool pairing() noexcept;  // under way
   // While the other side shows a passkey that is wanted here.

@@ -6,7 +6,8 @@ confirm itself, the bootloader boots the previous slot again. Nothing is copied:
 is one table record.
 
 Code: `libs/rp2040/include/rp2040/boot/` — `Layout.hpp` (addresses), `SlotTable.hpp` (records, state machine, flash
-journal), `UartBootProtocol.hpp` (host commands), `AppSlot.hpp` (what an application calls). Host tool: `scripts/flash`.
+journal), `UartBootProtocol.hpp` (host commands), `AppSlot.hpp` (what an application calls),
+`SavedRecord.hpp` (an application's own data in the spare flash). Host tool: `scripts/flash`.
 
 ## Flash layout
 
@@ -14,7 +15,7 @@ journal), `UartBootProtocol.hpp` (host commands), `AppSlot.hpp` (what an applica
 | --- | --- | --- |
 | Bootloader (boot2 + code) | `0x10000000` | 48 KB (about 28 KB used, 8 KB of it the signature check) |
 | Slot table (two sectors) | `0x1000C000` | 8 KB |
-| Spare: an application's own data (`demo/ota_wifi` keeps its network there) | `0x1000E000` | 8 KB |
+| Spare: an application's own data (`demo/ota_wifi` keeps its network in the first sector, the Bluetooth demos their bonds in the second) | `0x1000E000` | 8 KB |
 | Slot A (`<Name>App`) | `0x10010000` | 992 KB |
 | Slot B (`<Name>AppB`) | `0x10108000` | 992 KB |
 

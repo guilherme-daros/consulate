@@ -249,10 +249,11 @@ def client_problem(facts: dict[str, str]) -> str:
     return ""
 
 
-def use_from_pc(ble: WindowsBle, console: Console, passkey: str, meanwhile=lambda: None) -> dict[str, str]:
-    """This PC as the client of ble_temp_sensor's services, while the console is watched for the passkey."""
+def use_from_pc(ble: WindowsBle, console: Console, passkey: str, meanwhile=lambda: None, between=lambda: None) -> dict[str, str]:
+    """This PC as the client of ble_temp_sensor's services, while the console is watched for the passkey. It connects twice
+    and pairs once; `between` is called when the first connection has ended."""
     start = len(console.text)
-    told = False
+    told = went_on = False
     with ble.run("client") as pc:
         deadline = time.monotonic() + 150
         while pc.process.poll() is None and time.monotonic() < deadline:
@@ -261,6 +262,10 @@ def use_from_pc(ble: WindowsBle, console: Console, passkey: str, meanwhile=lambd
             if shown:
                 pc.tell(shown[1])
                 told = True
+            if not went_on and "ready-for-again" in pc.facts:
+                between()
+                pc.tell("go on")
+                went_on = True
             meanwhile()
         in_time = pc.process.poll() is not None
         last = pc.lines[-1] if pc.lines else "nothing"
@@ -277,9 +282,19 @@ def check_peripheral(board: Board, ble: WindowsBle) -> str:
     board.flash(IMAGES["peripheral"])
     with PosixSerial(board.port, 115200) as port:
         console = board.start(port, r"^Advertising as")
-        use_from_pc(ble, console, r"^Passkey: (\d{6})$")
-        expect("\nEncrypted\n" in console.text, "the board did not report an encrypted link")
-    return "read, subscribed, refused before pairing, paired, encrypted again on a new connection"
+        after_reset = []
+
+        def reset() -> None:
+            swd.reset_board(board.args, quiet=True)
+            after_reset.append(len(console.text))
+            console.ask("", r"^Advertising as", 20.0, "the demo did not start again")
+
+        use_from_pc(ble, console, r"^Passkey: (\d{6})$", between=reset)
+        first, again = console.text[: after_reset[0]], console.text[after_reset[0] :]
+        expect("\nEncrypted\n" in first, "the board did not report an encrypted link")
+        expect("\nEncrypted\n" in again and "Passkey" not in again, "the board did not know this PC any more after a reset")
+        console.ask("f", r"^Forgotten$", 5.0, "the board did not forget this PC")
+    return "read, subscribed, refused before pairing, paired, encrypted again after a reset of the board"
 
 
 def strongest_with_service(listing: str) -> str | None:
@@ -340,7 +355,16 @@ def check_central(board: Board, ble: WindowsBle) -> str:
         console.ask(passkey + "\r", r"^Encrypted$", 25.0, "pairing failed")
         console.ask(f"r {number['c0d3']}\r", rf"^{number['c0d3']}: 33\n{done}", 8.0, "the protected value cannot be read after pairing")
         console.ask("d\r", r"^Disconnected$", 8.0, "the board did not disconnect")
-    return "read, wrote, notified, refused before pairing, paired from the board"
+
+        swd.reset_board(board.args, quiet=True)
+        console.ask("", r"^Commands:", 20.0, "the demo did not start again")
+        start = len(console.text)
+        number = explore(console)
+        expect(console.wait(r"^Encrypted$", 5.0, start) is not None, "the board did not know this PC any more after a reset")
+        console.ask(f"r {number['c0d3']}\r", rf"^{number['c0d3']}: 33\n{done}", 8.0, "the protected value cannot be read after a reset")
+        console.ask("d\r", r"^Disconnected$", 8.0, "the board did not disconnect")
+        console.ask("forget\r", r"^Forgotten$", 5.0, "the board did not forget this PC")
+    return "read, wrote, notified, refused before pairing, paired from the board, encrypted again after a reset"
 
 
 def network_number(listing: str, name: str) -> str | None:

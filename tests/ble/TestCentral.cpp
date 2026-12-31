@@ -363,4 +363,80 @@ TEST_F(BleCentralTest, GivesUpOnADeviceThatDoesNotAnswer) {
   EXPECT_EQ(Central::state(), Phase::Idle);
 }
 
+// A program that has a bond with the device from before a reset.
+class BleCentralWithABondTest : public testing::Test {
+ protected:
+  static constexpr auto kKey = std::uint8_t{0x5au};
+
+  void SetUp() override {
+    static constexpr auto kStorage = ble::BondStorage{
+        .load =
+            [](std::span<std::uint8_t, ble::BondStorage::kSize> bytes) noexcept {
+              std::ranges::fill(bytes, std::uint8_t{0u});
+              bytes[0] = 1u;  // one bond, as Stack.cpp writes it
+              std::copy(kAddress.rbegin(), kAddress.rend(), bytes.begin() + 2);
+              std::fill_n(bytes.begin() + 24, 16u, kKey);
+              bytes[40] = 1u;  // made with a passkey
+              return true;
+            },
+        .save = [](std::span<const std::uint8_t, ble::BondStorage::kSize>) noexcept {},
+        .erase = []() noexcept {},
+    };
+    g_poll = &Central::poll;
+    if (!Central::init(kController, "pico")) {
+      GTEST_SKIP() << "BTstack is set up already";
+    }
+    ASSERT_TRUE(Central::allow_pairing(Pairing::Passkey));
+    ASSERT_TRUE(Central::keep_bonds(kStorage));
+    ASSERT_TRUE(Central::start());
+    run();
+    ASSERT_EQ(Central::bond_count(), 1u);
+    ASSERT_TRUE(Central::scan());
+    run();
+    advertise({2u, 0x01u, 0x06u});
+    run();
+    ASSERT_TRUE(Central::connect(Central::devices().front()));
+    run();
+    connected();
+    run();
+  }
+
+  static void encryption_changed(std::uint8_t status) {
+    event(0x08u, {status, 0x40u, 0x00u, status == 0u ? std::uint8_t{1u} : std::uint8_t{0u}});
+  }
+};
+
+TEST_F(BleCentralWithABondTest, EncryptsBeforeItAsksForAnything) {
+  const auto* const encrypt = command(0x2019u);
+  ASSERT_NE(encrypt, nullptr);
+  EXPECT_EQ(Bytes(encrypt->end() - 16, encrypt->end()), Bytes(16u, kKey));
+  EXPECT_TRUE(g_att_sent.empty());
+  EXPECT_EQ(Central::state(), Phase::Discovering);
+  EXPECT_TRUE(Central::busy());
+
+  encryption_changed(0u);
+  exchange();
+  EXPECT_EQ(Central::state(), Phase::Connected);
+  EXPECT_EQ(Central::characteristics().size(), 2u);
+}
+
+TEST_F(BleCentralWithABondTest, PairsAgainWithADeviceThatHasForgottenTheBond) {
+  encryption_changed(0x06u);  // it has no key
+  exchange();
+  ASSERT_EQ(Central::state(), Phase::Connected);
+  EXPECT_FALSE(Central::encrypted());
+
+  ASSERT_TRUE(Central::pair());
+  run();
+  ASSERT_EQ(g_att_sent.size(), 1u);
+  EXPECT_EQ(g_att_sent[0].at(0), 0x01u);  // a pairing request
+}
+
+TEST_F(BleCentralWithABondTest, AConnectionThatEndsBeforeItIsEncryptedLeavesItIdle) {
+  disconnect();
+  run();
+  EXPECT_EQ(Central::state(), Phase::Idle);
+  EXPECT_FALSE(Central::busy());
+}
+
 }  // namespace

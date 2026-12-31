@@ -1,8 +1,8 @@
 #ifndef CONSULATE_BTSTACK_CONFIG_H
 #define CONSULATE_BTSTACK_CONFIG_H
 
-// BTstack as Peripheral.cpp and Central.cpp use it: LE only, one connection, no heap, no logging, no pairing data kept
-// in flash.
+// BTstack as Peripheral.cpp and Central.cpp use it: LE only, one connection, no heap, no logging. Stack.cpp keeps
+// the bonds, not BTstack's own store.
 
 #define ENABLE_BLE
 #define ENABLE_LE_PERIPHERAL

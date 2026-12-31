@@ -3,6 +3,7 @@
 //
 //   WindowsBle probe    says whether this PC has Bluetooth: "bluetooth on", or why not
 //   WindowsBle client   uses demo/ble_temp_sensor: connects, pairs with the passkey, connects again
+//                       once it is told to go on
 //   WindowsBle server   is a device for demo/ble_explorer, until a line or the end of the input comes
 //
 // It prints one "key value" for a line. The client reads the passkey that the board shows from its input; the server
@@ -111,10 +112,13 @@ public static class Program {
   static int Client() {
     new Thread(ReadPasskeys).Start();
     var address = FindBoard();
-    Unpair(address);  // of an earlier run: the board forgets its side with every reset
+    Unpair(address);  // of an earlier run
     try {
       UseBoard(address, "first", true);
       Thread.Sleep(5000);  // for Windows to let go of the connection
+      Say("ready-for-again", "yes");
+      string line;  // the board may get a reset now
+      if (!g_passkeys.TryTake(out line, 60000)) throw new Exception("nobody said to go on");
       UseBoard(address, "again", false);
     } finally {
       g_cleaning_up = true;
