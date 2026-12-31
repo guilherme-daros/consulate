@@ -118,6 +118,10 @@ add_executable(consulate-net-tests net/TestNet.cpp)
 target_link_libraries(consulate-net-tests PRIVATE consulate-net-host consulate::rp2040 gtest_main)
 target_compile_options(consulate-net-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-net-tests)
+add_executable(consulate-net-access-point-tests net/TestAccessPoint.cpp)
+target_link_libraries(consulate-net-access-point-tests PRIVATE consulate-net-host gtest_main)
+target_compile_options(consulate-net-access-point-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+gtest_discover_tests(consulate-net-access-point-tests)
 
 # The real BTstack with the firmware's configuration, on a controller that the test plays.
 include("${PROJECT_SOURCE_DIR}/cmake/btstack.cmake")

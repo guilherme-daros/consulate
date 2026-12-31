@@ -48,6 +48,7 @@ consulate/
 │   ├── {dma,adc_dma,pio_blink,ws2812,i2s}/Main.cpp  # self-checking; wiring is described at the top of each
 │   ├── wifi_scan/Main.cpp     # Pico W only
 │   ├── wifi_station/Main.cpp  # Pico W only
+│   ├── wifi_ap/Main.cpp       # Pico W only
 │   ├── ota/Main.cpp           # takes a signed update over USB (docs/slot-table.md)
 │   ├── ota_wifi/Main.cpp      # the same over Wi-Fi; Pico W only
 │   ├── ble_beacon/Main.cpp    # Pico W only
@@ -124,6 +125,7 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 ./scripts/build --baremetal --board pico_w --target UartBootloaderDemoBareMetal   # status LED on GP16 (docs/slot-table.md)
 ./scripts/build --baremetal --board pico_w --target WifiScanDemoBareMetal   # lists the networks nearby over USB
 ./scripts/build --baremetal --board pico_w --target WifiStationDemoBareMetal   # joins one, fetches a page, serves one for the LED
+./scripts/build --baremetal --board pico_w --target WifiApDemoBareMetal   # a network of its own, with a page for the LED
 ./scripts/build --baremetal --board pico_w --target WifiBleStationDemoBareMetal   # the same and Bluetooth at once (console on UART0)
 ./scripts/build --baremetal --board pico_w --target BleBeaconDemoBareMetal   # Bluetooth LE beacon with the temperature (console on UART0)
 ./scripts/build --baremetal --board pico_w --target BleTempSensorDemoBareMetal   # takes a connection: temperature and LED over GATT

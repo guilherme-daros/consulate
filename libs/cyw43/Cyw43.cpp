@@ -35,8 +35,28 @@ bool g_no_answer = false;    // to the last join
 bool g_poll_wanted = false;  // there is work that no report of the chip will bring
 std::uint32_t g_scan_started_us = 0u;
 cyw43::Cyw43::FrameReceiver g_receiver = nullptr;
+cyw43::Cyw43::FrameReceiver g_access_point_receiver = nullptr;
 
 constexpr auto kScanTimeoutUs = std::uint32_t{10'000'000u};
+
+const std::uint8_t* bytes_of(std::string_view text) noexcept {
+  return reinterpret_cast<const std::uint8_t*>(text.data());
+}
+
+// Whether a network can have this name and this password; none if it is empty.
+bool is_network(std::string_view ssid, std::string_view password) noexcept {
+  return !ssid.empty() && ssid.size() <= wifi::kMaxSsidLength &&
+         (password.empty() ||
+          (password.size() >= wifi::kMinPasswordLength && password.size() <= wifi::kMaxPasswordLength));
+}
+
+bool is_country(wifi::Country country) noexcept {
+  const auto is_capital = [](char ch) { return ch >= 'A' && ch <= 'Z'; };
+  return is_capital(country.first) && is_capital(country.second);
+}
+std::uint32_t driver_country(wifi::Country country) noexcept {
+  return static_cast<std::uint32_t>(CYW43_COUNTRY(country.first, country.second, 0));
+}
 
 // Runs inside poll() or any request, so it must not make a request itself.
 int on_scan_result(void* env, const cyw43_ev_scan_result_t* found) noexcept {
@@ -185,8 +205,9 @@ void cyw43_cb_tcpip_set_link_down(cyw43_t*, int itf) {
 
 void cyw43_cb_process_ethernet(void*, int itf, std::size_t len, const std::uint8_t* buf) {
   g_poll_wanted = true;  // the same
-  if (itf == CYW43_ITF_STA && g_receiver != nullptr) {
-    g_receiver({buf, len});
+  const auto receiver = itf == CYW43_ITF_AP ? g_access_point_receiver : g_receiver;
+  if (receiver != nullptr) {
+    receiver({buf, len});
   }
 }
 
@@ -263,15 +284,13 @@ void Cyw43::wait(std::uint32_t max_us) noexcept {
 }
 
 std::expected<void, wifi::Error> Cyw43::enable_station(wifi::Country country) noexcept {
-  const auto is_capital = [](char ch) { return ch >= 'A' && ch <= 'Z'; };
-  if (!is_capital(country.first) || !is_capital(country.second)) {
+  if (!is_country(country)) {
     return std::unexpected(wifi::Error::InvalidArg);
   }
   if (!g_started) {
     return std::unexpected(wifi::Error::NotStarted);
   }
-  cyw43_wifi_set_up(&cyw43_state, CYW43_ITF_STA, true,
-                    static_cast<std::uint32_t>(CYW43_COUNTRY(country.first, country.second, 0)));
+  cyw43_wifi_set_up(&cyw43_state, CYW43_ITF_STA, true, driver_country(country));
   if ((cyw43_state.itf_state & (1u << CYW43_ITF_STA)) == 0u) {
     return std::unexpected(wifi::Error::NoResponse);
   }
@@ -307,9 +326,7 @@ std::expected<bool, wifi::Error> Cyw43::scan_finished() noexcept {
 }
 
 std::expected<void, wifi::Error> Cyw43::join(std::string_view ssid, std::string_view password) noexcept {
-  if (ssid.empty() || ssid.size() > wifi::kMaxSsidLength ||
-      (!password.empty() &&
-       (password.size() < wifi::kMinPasswordLength || password.size() > wifi::kMaxPasswordLength))) {
+  if (!is_network(ssid, password)) {
     return std::unexpected(wifi::Error::InvalidArg);
   }
   if (!g_started || (cyw43_state.itf_state & (1u << CYW43_ITF_STA)) == 0u) {
@@ -317,9 +334,8 @@ std::expected<void, wifi::Error> Cyw43::join(std::string_view ssid, std::string_
   }
   g_joined = false;
   g_no_answer = false;
-  const auto bytes = [](std::string_view text) { return reinterpret_cast<const std::uint8_t*>(text.data()); };
   if (const auto result =
-          cyw43_wifi_join(&cyw43_state, ssid.size(), bytes(ssid), password.size(), bytes(password),
+          cyw43_wifi_join(&cyw43_state, ssid.size(), bytes_of(ssid), password.size(), bytes_of(password),
                           password.empty() ? CYW43_AUTH_OPEN : CYW43_AUTH_WPA2_MIXED_PSK, nullptr, CYW43_CHANNEL_NONE);
       result != 0) {
     return std::unexpected(to_error(result));
@@ -364,15 +380,84 @@ wifi::JoinStatus Cyw43::join_status() noexcept {
 
 void Cyw43::set_receiver(FrameReceiver receiver) noexcept { g_receiver = receiver; }
 
-std::expected<void, wifi::Error> Cyw43::send_frame(std::span<const std::uint8_t> frame) noexcept {
+namespace {
+
+std::expected<void, wifi::Error> send(int itf, std::span<const std::uint8_t> frame) noexcept {
   if (!g_started) {
     return std::unexpected(wifi::Error::NotStarted);
   }
-  if (const auto result = cyw43_send_ethernet(&cyw43_state, CYW43_ITF_STA, frame.size(), frame.data(), false);
-      result != 0) {
+  if (const auto result = cyw43_send_ethernet(&cyw43_state, itf, frame.size(), frame.data(), false); result != 0) {
     return std::unexpected(to_error(result));
   }
   return {};
+}
+
+// What the chip says. The driver reports no failure to start the access point.
+bool access_point_is_up() noexcept {
+  auto name = std::array<std::uint8_t, 8>{'b', 's', 's', 0u, CYW43_ITF_AP, 0u, 0u, 0u};
+  return cyw43_ioctl(&cyw43_state, CYW43_IOCTL_GET_VAR, name.size(), name.data(), CYW43_ITF_STA) == 0 && name[0] == 1u;
+}
+
+}  // namespace
+
+std::expected<void, wifi::Error> Cyw43::send_frame(std::span<const std::uint8_t> frame) noexcept {
+  return send(CYW43_ITF_STA, frame);
+}
+
+void Cyw43::set_access_point_receiver(FrameReceiver receiver) noexcept { g_access_point_receiver = receiver; }
+std::expected<void, wifi::Error> Cyw43::send_access_point_frame(std::span<const std::uint8_t> frame) noexcept {
+  return send(CYW43_ITF_AP, frame);
+}
+
+std::expected<void, wifi::Error> Cyw43::start_access_point(std::string_view ssid, std::string_view password,
+                                                           std::uint8_t channel, wifi::Country country) noexcept {
+  if (!is_network(ssid, password) || channel == 0u || channel > kLastChannel || !is_country(country)) {
+    return std::unexpected(wifi::Error::InvalidArg);
+  }
+  if (!g_started) {
+    return std::unexpected(wifi::Error::NotStarted);
+  }
+  if (access_point_runs()) {
+    return std::unexpected(wifi::Error::Busy);
+  }
+  cyw43_wifi_ap_set_ssid(&cyw43_state, ssid.size(), bytes_of(ssid));
+  cyw43_wifi_ap_set_password(&cyw43_state, password.size(), bytes_of(password));
+  cyw43_wifi_ap_set_auth(&cyw43_state, password.empty() ? CYW43_AUTH_OPEN : CYW43_AUTH_WPA2_AES_PSK);
+  cyw43_wifi_ap_set_channel(&cyw43_state, channel);
+  cyw43_wifi_set_up(&cyw43_state, CYW43_ITF_AP, true, driver_country(country));
+  std::ranges::fill(cyw43_state.ap_key, std::uint8_t{0u});
+  if (!access_point_runs()) {
+    return std::unexpected(wifi::Error::NoResponse);
+  }
+  if (!access_point_is_up()) {
+    stop_access_point();
+    return std::unexpected(wifi::Error::NoResponse);
+  }
+  return {};
+}
+
+void Cyw43::stop_access_point() noexcept {
+  if (access_point_runs()) {
+    cyw43_wifi_set_up(&cyw43_state, CYW43_ITF_AP, false, 0u);
+  }
+}
+
+bool Cyw43::access_point_runs() noexcept { return g_started && (cyw43_state.itf_state & (1u << CYW43_ITF_AP)) != 0u; }
+
+std::expected<std::size_t, wifi::Error> Cyw43::access_point_clients() noexcept {
+  if (!access_point_runs()) {
+    return std::unexpected(wifi::Error::NotStarted);
+  }
+  constexpr auto kMost = std::size_t{8u};
+  auto addresses = std::array<std::uint8_t, 6u * kMost>{};
+  auto count = static_cast<int>(kMost);
+  cyw43_wifi_ap_get_stas(&cyw43_state, &count, addresses.data());
+  // It reports no failure, but leaves both as they are then.
+  if (count == static_cast<int>(kMost) &&
+      std::ranges::all_of(addresses, [](std::uint8_t byte) { return byte == 0u; })) {
+    return std::unexpected(wifi::Error::Timeout);
+  }
+  return static_cast<std::size_t>(count);
 }
 
 std::array<std::uint8_t, 6> Cyw43::mac_address() noexcept {

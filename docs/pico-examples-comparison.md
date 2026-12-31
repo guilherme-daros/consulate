@@ -65,7 +65,7 @@ All underlying register maps already exist in `libs/rp2040/include/rp2040/regs/s
 | `pico-examples` Category | Examples | What It Needs in Consulate |
 | --- | --- | --- |
 | `status_led`, `blink` (Pico W) | `status_blink`, `pico_w` onboard LED | Implemented (`board/PicoW.hpp`, `hal::Gspi`, `cyw43::Cyw43`, `demo/blink` built with `--board pico_w`), verified on a Pico W |
-| `pico_w/wifi` | `wifi_scan`, `tcp_client`, `tcp_server`, `http_client`, `ntp_client`, `access_point`, `freertos` | `wifi_scan` is implemented (`demo/wifi_scan`), verified on a Pico W. Joining a network, DHCP and answering pings are verified on a Pico W (`demo/wifi_station`). So are TCP and UDP clients, a TCP server and name lookups. The others: an access point on `lwip` TCP/IP stack (and optional `mbedtls` for TLS) |
+| `pico_w/wifi` | `wifi_scan`, `tcp_client`, `tcp_server`, `http_client`, `ntp_client`, `access_point`, `freertos` | `wifi_scan` is implemented (`demo/wifi_scan`), verified on a Pico W. Joining a network, DHCP and answering pings are verified on a Pico W (`demo/wifi_station`). So are TCP and UDP clients, a TCP server and name lookups. An access point with a DHCP server is in `demo/wifi_ap`; that a device joins it is not verified. Open: TLS |
 | `bluetooth` | `ble_temp_sensor`, `ble_doorbell`, `ble_pointer`, `ble_wifi_provisioner`, `btstack_examples` | HCI works (`cyw43::Bluetooth`, with a beacon in `demo/ble_beacon`, verified on a Pico W). A peripheral with GATT services (`ble::Peripheral`, BTstack) covers `ble_temp_sensor`'s server, `demo/ble_temp_sensor`, verified on a Pico W. It can require pairing. `ble::Central` is a GATT client (`demo/ble_explorer`), for what its client does. The others: HID, provisioning |
 
 ---

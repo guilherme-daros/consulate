@@ -13,6 +13,7 @@ that `./scripts/rpimg inspect` prints; RAM is static data, without the stack.
 | `BlinkApp` | the on-board LED | 236,248 | 23.3 % | 2,848 |
 | `WifiScanApp` | Wi-Fi, no TCP/IP | 251,976 | 24.8 % | 6,600 |
 | `BleBeaconApp` | Bluetooth, advertising only | 260,488 | 25.6 % | 4,152 |
+| `WifiApApp` | Wi-Fi as an access point, TCP/IP | 288,088 | 28.4 % | 38,136 |
 | `WifiStationApp` | Wi-Fi, TCP/IP | 298,572 | 29.4 % | 39,484 |
 | `WifiOtaApp` | Wi-Fi, TCP/IP, updates | 301,696 | 29.7 % | 55,844 |
 | `BleTempSensorApp` | Bluetooth peripheral | 306,192 | 30.1 % | 8,748 |
