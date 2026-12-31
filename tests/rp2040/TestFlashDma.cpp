@@ -77,7 +77,7 @@ class FlashStreamTest : public testing::Test {
 TEST_F(FlashStreamTest, StartsTheDmaAndThenTheStream) {
   auto stream = Stream{xip, dma};
   ASSERT_TRUE(stream.start(0x1234u, block).has_value());
-  EXPECT_EQ(FifoOps::order, (Order{"requests", "dma", "go"}));
+  EXPECT_EQ(FifoOps::order, (Order{"halt", "requests", "dma", "go"}));
   EXPECT_EQ(xip.stream_addr.read(), 0x10001234u);
   EXPECT_EQ(xip.stream_ctr.read(), 4u);
 
@@ -100,19 +100,20 @@ TEST_F(FlashStreamTest, StoppingHaltsItFirstAndEmptiesTheFifo) {
     FifoOps::order.clear();
     // A second start ends the first.
     ASSERT_TRUE(stream.start(8u, block).has_value());
-    EXPECT_EQ(FifoOps::order, (Order{"halt", "abort", "drain", "drain", "requests", "dma", "go"}));
+    EXPECT_EQ(FifoOps::order, (Order{"halt", "abort", "halt", "drain", "drain", "halt", "requests", "dma", "go"}));
     EXPECT_EQ(FifoOps::waiting, 0u);
 
     mmio::simulate_hw_state(dma.ch3_ctrl_trig, kBusy);
     FifoOps::order.clear();
   }
-  EXPECT_EQ(FifoOps::order, (Order{"halt", "abort"}));  // and so does the destructor
+  EXPECT_EQ(FifoOps::order, (Order{"halt", "abort", "halt"}));  // and so does the destructor
 }
 
 // The chip has one stream for all channels.
 TEST_F(FlashStreamTest, AnotherStreamCannotStartOrStopTheOneThatRuns) {
   auto running = Stream{xip, dma};
   ASSERT_TRUE(running.start(0u, block).has_value());
+  mmio::simulate_hw_state(dma.ch3_ctrl_trig, dma.ch3_ctrl_trig.read() | kBusy);
   FifoOps::order.clear();
   {
     auto other = hal::FlashStream<5, FifoOps>{xip, dma};
@@ -124,11 +125,28 @@ TEST_F(FlashStreamTest, AnotherStreamCannotStartOrStopTheOneThatRuns) {
   EXPECT_EQ(dma.ch5_ctrl_trig.read(), 0u);
 }
 
-TEST_F(FlashStreamTest, WordsLeftByAnEarlierProgramAreDropped) {
+// The stream has read everything from flash, and its DMA has not taken all of it.
+TEST_F(FlashStreamTest, TheLastWordsOfAStreamAreNotTakenFromIt) {
+  auto running = Stream{xip, dma};
+  ASSERT_TRUE(running.start(0u, block).has_value());
+  mmio::simulate_hw_state(dma.ch3_ctrl_trig, dma.ch3_ctrl_trig.read() | kBusy);
+  mmio::simulate_hw_state(xip.stream_ctr, 0u);
+  FifoOps::waiting = 1u;
+  auto other = hal::FlashStream<5, FifoOps>{xip, dma};
+  EXPECT_EQ(other.start(8u, block), std::unexpected(FlashReadError::Busy));
+  EXPECT_EQ(FifoOps::waiting, 1u);
+  mmio::simulate_hw_state(dma.ch3_ctrl_trig, dma.ch3_ctrl_trig.read() & ~kBusy);
+  FifoOps::waiting = 0u;
+  EXPECT_TRUE(other.start(8u, block).has_value());
+}
+
+TEST_F(FlashStreamTest, WhatAnEarlierProgramLeftIsDropped) {
   FifoOps::waiting = 2u;
+  mmio::simulate_hw_state(xip.stream_ctr, 7u);
+  mmio::simulate_hw_state(dma.ch5_ctrl_trig, kBusy);  // a channel that has nothing to do with the stream
   auto stream = Stream{xip, dma};
   ASSERT_TRUE(stream.start(0u, block).has_value());
-  EXPECT_EQ(FifoOps::order, (Order{"drain", "drain", "requests", "dma", "go"}));
+  EXPECT_EQ(FifoOps::order, (Order{"halt", "drain", "drain", "requests", "dma", "go"}));
 }
 
 TEST_F(FlashStreamTest, WhatIsNotInFlashOrNotWholeWordsIsRefusedAndTouchesNothing) {
@@ -145,7 +163,8 @@ TEST_F(FlashStreamTest, WhatIsNotInFlashOrNotWholeWordsIsRefusedAndTouchesNothin
 
 TEST(FlashDmaTest, ABulkReadIsNoLongerThanTheSsiCanCount) {
   using hal::flash_detail::check_read;
-  constexpr auto kMost = std::size_t{65536u};
+  constexpr auto kMost = hal::kFlashBulkMaxWords;
+  static_assert(kMost == 65536u);  // CTRLR1 has 16 bits, for one less
   static_assert(!check_read(0u, kMost, kMost).has_value());
   static_assert(check_read(0u, kMost + 1u, kMost) == FlashReadError::TooLong);
   SUCCEED();

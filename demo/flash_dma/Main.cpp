@@ -125,10 +125,10 @@ void check_bulk(const hal::Timer<>& timer) {
   g_copy.fill(kNothing);
   const auto one = hal::read_flash_bulk(dma, data_offset(), std::span{g_copy}.first(1u));
   check("one word too", one.has_value() && copied(1u));
+  // The stream's words are others, so none of them can pass for the read's.
   auto stream = hal::FlashStream<1>{};
   const auto streaming = stream.start(data_offset() + 4u, g_copy).has_value();
   stream.stop();
-  g_copy.fill(kNothing);
   const auto after = hal::read_flash_bulk(dma, data_offset(), g_copy);
   check("and right after a stream is stopped", streaming && after.has_value() && copied(kWords));
   check("past the end is refused", hal::read_flash_bulk(dma, hal::kFlashSizeBytes - 4u, g_copy) ==
