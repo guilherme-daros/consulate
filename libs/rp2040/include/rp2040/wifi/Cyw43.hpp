@@ -108,6 +108,7 @@ struct Cyw43 {
   [[nodiscard]] static std::expected<void, Cyw43Error> start() noexcept;
   [[nodiscard]] static bool started() noexcept;
   // Powers the chip down, which forgets everything, its GPIOs included. A scan that runs is given up.
+  // Bluetooth goes down with it: not for a program that runs a Bluetooth stack.
   static void stop() noexcept;
 
   // The chip's own GPIOs, WL_GPIO0..2. A write that the chip does not confirm is not reported.

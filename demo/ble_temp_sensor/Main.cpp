@@ -1,25 +1,19 @@
 // A Bluetooth LE temperature sensor on a Pico W (scripts/build --baremetal --board pico_w), for a phone's BLE app such
-// as nRF Connect. It advertises the name "consulate" and takes one connection. It offers:
-//   - Environmental Sensing (0x181A) / Temperature (0x2A6E): read, or subscribe. Hundredths of a degree C, signed.
-//   - Automation IO (0x1815) / Digital (0x2A56): write 1 or 0 to light the LED or not, and read it back.
+// as nRF Connect. It advertises the name "consulate" and takes one connection; SensorServices.hpp says what it offers.
 // Anyone in range can connect. The console is UART0, GP0 (TX) / GP1 (RX), 115200 8N1.
 
-#include <array>
 #include <cstdint>
-#include <span>
 #include <string_view>
+
+#include "SensorServices.hpp"
 
 #include "consulate/io/Format.hpp"
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/BinaryInfo.hpp"
-#include "rp2040/ble/Advertiser.hpp"
 #include "rp2040/ble/Peripheral.hpp"
 #include "rp2040/board/PicoW.hpp"
-#include "rp2040/hal/Adc.hpp"
-#include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Uart.hpp"
-#include "rp2040/regs/types/Resets.hpp"
 
 namespace {
 
@@ -51,21 +45,6 @@ namespace info = rp2040::binary_info;
 constexpr auto kInfo = info::entries<info::Description<"A temperature sensor over Bluetooth LE">,
                                      info::Pins<"CYW43 power|CYW43 data|CYW43 CS|CYW43 clock", wifi::Cyw43>>;
 
-constexpr auto kName = std::string_view{"consulate"};
-constexpr auto kEnvironmentalSensing = std::uint16_t{0x181au};
-constexpr auto kTemperature = std::uint16_t{0x2a6eu};
-constexpr auto kAutomationIo = std::uint16_t{0x1815u};
-constexpr auto kDigital = std::uint16_t{0x2a56u};
-
-bool g_led_wanted = false;
-
-void on_led_write(std::span<const std::uint8_t> value) noexcept { g_led_wanted = !value.empty() && value[0] != 0u; }
-
-[[nodiscard]] std::array<std::uint8_t, 2> hundredths(std::int32_t temp_c_x10) noexcept {
-  const auto value = static_cast<std::uint16_t>(temp_c_x10 * 10);
-  return {static_cast<std::uint8_t>(value), static_cast<std::uint8_t>(value >> 8u)};
-}
-
 }  // namespace
 
 int main() {
@@ -74,42 +53,18 @@ int main() {
   io::println();
   io::println("=== Consulate BLE temperature sensor ===");
 
-  rp2040::hal::Resets{}.reset_unreset_block_blocking<rp2040::hal::ResetBlock::Adc>();
-  auto adc = rp2040::hal::Adc{};
-  adc.enable().set_temp_sensor_enabled(true);
-  const auto temperature_x10 = [&] { return adc.raw_to_temp_c_x10(adc.read_input(rp2040::hal::AdcInput::TempSensor)); };
-
-  const auto radio = ble::Peripheral::init(kName);
-  if (!radio) {
-    io::println("Bluetooth did not start: {}", wifi::name(radio.error()));
+  auto sensor = demo::SensorServices{};
+  if (!sensor.start()) {
+    io::println("Bluetooth did not start: {}",
+                sensor.error() ? wifi::name(*sensor.error()) : "no room for the services");
     while (true) {
     }
   }
   auto led = rp2040::board::pico_w::OnboardLed{};
   led.init();
 
-  const auto off = std::array{std::uint8_t{0u}};
-  auto added = ble::Peripheral::add_service(kEnvironmentalSensing);
-  const auto temperature =
-      ble::Peripheral::add_characteristic(kTemperature, {.read = true, .notify = true}, hundredths(temperature_x10()));
-  added = ble::Peripheral::add_service(kAutomationIo) && added;
-  const auto light = ble::Peripheral::add_characteristic(kDigital, {.read = true, .write = true}, off, on_led_write);
-
-  auto advertisement = ble::AdvertisingData{};
-  added = advertisement.add_flags() && added;
-  added = advertisement.add_name(kName) && added;
-  constexpr auto kServices = std::array<std::uint8_t, 2>{0x1au, 0x18u};
-  added = advertisement.add(0x03u, kServices) && added;  // the complete list of 16-bit services
-
-  if (!added || !temperature || !light || !ble::Peripheral::start(advertisement.bytes())) {
-    io::println("The services do not fit");
-    while (true) {
-    }
-  }
-
   using State = ble::Peripheral::State;
   auto shown = State::Starting;
-  auto lit = false;
   auto reading = consulate::time::Periodic{2s, timer.now_us()};
   while (true) {
     ble::Peripheral::poll(now_ms());
@@ -119,21 +74,18 @@ int main() {
       if (state == State::Connected) {
         io::println("Connected");
       } else if (state == State::Advertising) {
-        io::println("Advertising as \"{}\"", kName);
+        io::println("Advertising as \"{}\"", demo::SensorServices::kName);
       } else if (state == State::Failed) {
         io::println("Bluetooth failed: reset the board");
       }
     }
-    if (g_led_wanted != lit) {
-      lit = g_led_wanted;
-      lit ? led.on() : led.off();
-      io::println("LED {}", lit ? "on" : "off");
+    if (const auto lit = sensor.take_led_write(); lit && *lit != led.is_on()) {
+      led.toggle();
+      io::println("LED {}", *lit ? "on" : "off");
     }
     if (reading.due(timer.now_us())) {
-      const auto temp_c_x10 = temperature_x10();
-      static_cast<void>(ble::Peripheral::set_value(*temperature, hundredths(temp_c_x10)));
-      if (ble::Peripheral::subscribed(*temperature)) {
-        io::println("{} C sent", io::Fixed<1>{temp_c_x10});
+      if (const auto sent = sensor.update_temperature()) {
+        io::println("{} C sent", io::Fixed<1>{*sent});
       }
     }
   }

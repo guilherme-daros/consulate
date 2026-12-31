@@ -1,6 +1,10 @@
 // Joins a Wi-Fi network, gets an address, answers pings, fetches a web page and the time, and serves a page that
 // switches the LED, on a Pico W (scripts/build --baremetal --board pico_w). The network is picked from a list on the
 // USB console, and its password is kept in RAM only. The LED goes on with an address and off without one.
+//
+// Built with CONSULATE_DEMO_BLE (WifiBleStation), it is a BLE device at the same time, with the services of
+// ble_temp_sensor, and the console is UART0, GP0 (TX) / GP1 (RX), 115200 8N1. The country cannot be changed then, as
+// that takes restarting the chip, which Bluetooth is running on.
 
 #include <algorithm>
 #include <array>
@@ -20,12 +24,46 @@
 #include "rp2040/board/PicoW.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/net/Net.hpp"
-#include "rp2040/usb/UsbSerial.hpp"
 #include "rp2040/wifi/Cyw43.hpp"
 #include "rp2040/wifi/Station.hpp"
+#if CONSULATE_DEMO_BLE
+#include "../ble_temp_sensor/SensorServices.hpp"
+#include "consulate/time/Periodic.hpp"
+#include "rp2040/hal/Uart.hpp"
+#else
+#include "rp2040/usb/UsbSerial.hpp"
+#endif
+
+namespace {
+
+#if CONSULATE_DEMO_BLE
+// UART0, with the calls of UsbSerial that this program makes. Nobody can tell whether a terminal is there.
+struct Serial {
+  static constexpr std::string_view kLineEnding = "\r\n";
+
+  static auto& uart() noexcept {
+    static auto instance = rp2040::board::pico_w::Uart0{};
+    return instance;
+  }
+  static void write(std::string_view text) noexcept { uart().puts(text); }
+  static void write_all(std::string_view text) noexcept { uart().puts(text); }
+  static void poll() noexcept {}
+  [[nodiscard]] static bool connected() noexcept { return true; }
+  [[nodiscard]] static std::optional<std::uint8_t> read_byte() noexcept {
+    if (!uart().is_readable()) {
+      return std::nullopt;
+    }
+    return uart().read_frame_blocking().data;
+  }
+};
+#else
+using Serial = rp2040::usb::UsbSerial;
+#endif
+
+}  // namespace
 
 struct consulate::io::DefaultSink {
-  using type = rp2040::usb::UsbSerial;
+  using type = Serial;
 };
 
 namespace io = consulate::io;
@@ -113,7 +151,7 @@ wifi::ScanResults g_results;
 }  // namespace
 
 int main() {
-  // Before USB: starting the chip blocks for longer than a host waits for a new device to answer.
+  // Before the console: starting the chip blocks for longer than a host waits for a new device to answer.
   auto radio = wifi::Cyw43::start();
   if (radio) {
     radio = wifi::Cyw43::enable_station();
@@ -128,7 +166,7 @@ int main() {
 
   using Station = wifi::Station<wifi::Cyw43>;
   const auto timer = rp2040::hal::Timer{};
-  auto usb = rp2040::usb::UsbSerial{};
+  auto usb = Serial{};
   auto station = Station{};
   auto shown_state = Station::State::Off;
   auto shown_config = std::optional<net::Ipv4Config>{};
@@ -221,12 +259,14 @@ int main() {
                       clock.fetch(timer.now_us());
                     }
                   }},
+#if !CONSULATE_DEMO_BLE
       io::Command{"c", "set the country",
                   [&] {
                     prompt = Prompt::Country;
                     editor.reset();
                     io::print("Country, two letters (now {}{}, Enter to go back): ", country.first, country.second);
                   }},
+#endif
       io::Command{"p", "power saving on or off",
                   [&] {
                     if (const auto set = wifi::Cyw43::set_power_save(!power_save); !set) {
@@ -319,8 +359,7 @@ int main() {
     const auto echo =
         prompt == Prompt::Password
             ? io::OutputStream{}
-            : io::OutputStream{[](void*, std::string_view text) noexcept { rp2040::usb::UsbSerial::write_all(text); },
-                               nullptr};
+            : io::OutputStream{[](void*, std::string_view text) noexcept { Serial::write_all(text); }, nullptr};
     const auto event = editor.feed(byte, echo);
     if (event == shell::LineEvent::Cancel) {
       prompt = Prompt::None;
@@ -351,6 +390,15 @@ int main() {
     }
   };
 
+#if CONSULATE_DEMO_BLE
+  using Peripheral = rp2040::ble::Peripheral;
+  auto sensor = demo::SensorServices{};
+  const auto bluetooth = radio && sensor.start();
+  auto shown_bluetooth = Peripheral::State::Starting;
+  auto shown_lit = false;
+  auto reading = consulate::time::Periodic{std::chrono::seconds{2}, timer.now_us()};
+#endif
+
   auto link = io::EdgeDetector{};
   auto greet_at = std::uint64_t{0u};  // 0 = nothing pending
 
@@ -360,6 +408,17 @@ int main() {
       station.update(timer.now_us());
     }
     net::Net::poll();
+#if CONSULATE_DEMO_BLE
+    if (bluetooth) {
+      Peripheral::poll(static_cast<std::uint32_t>(timer.now_us() / 1000u));
+      if (const auto written = sensor.take_led_write()) {
+        lit = *written;
+      }
+      if (reading.due(timer.now_us())) {
+        static_cast<void>(sensor.update_temperature());
+      }
+    }
+#endif
 
     if (prompt == Prompt::Scanning) {
       const auto finished = wifi::Cyw43::scan_finished();
@@ -385,7 +444,25 @@ int main() {
       }
     }
     led_page.update(timer.now_us(), lit);
+#if CONSULATE_DEMO_BLE
+    if (bluetooth && lit != shown_lit) {
+      shown_lit = lit;
+      sensor.show_led(lit);
+    }
+#endif
 
+#if CONSULATE_DEMO_BLE
+    if (const auto state = Peripheral::state(); prompt == Prompt::None && greet_at == 0u && state != shown_bluetooth) {
+      shown_bluetooth = state;
+      if (state == Peripheral::State::Connected) {
+        io::println("Bluetooth: connected");
+      } else if (state == Peripheral::State::Advertising) {
+        io::println("Bluetooth: advertising as \"{}\"", demo::SensorServices::kName);
+      } else if (state == Peripheral::State::Failed) {
+        io::println("Bluetooth failed: reset the board");
+      }
+    }
+#endif
     // News waits while something is being typed.
     if (prompt == Prompt::None && greet_at == 0u && usb.connected()) {
       const auto config = net::Net::config();
