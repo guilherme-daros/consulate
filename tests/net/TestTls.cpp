@@ -500,6 +500,29 @@ TEST_F(TlsTest, SaysSoIfItCouldNotSendAll) {
   std::ranges::for_each(taken, mem_free);
 }
 
+TEST_F(TlsTest, SaysSoIfItCouldNotSayGoodbye) {
+  connect(kPeer);
+  ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+  const auto taken = take_all_memory();
+  socket.close();
+  EXPECT_EQ(socket.error(), TlsError::Cut);
+  std::ranges::for_each(taken, mem_free);
+}
+
+TEST_F(TlsTest, TakesAGoodbyeFromAServerThatIsGoneByNow) {
+  connect(kPeer);
+  ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+  EXPECT_NE(server->send("bye"), 0u);
+  server->say_goodbye();
+  run_until([] { return false; }, 100);  // TCP waits for the answer to what it sent before
+  server->tcp.abort();
+  run_until([] { return false; }, 5);
+  EXPECT_TRUE(socket.network_error());
+  EXPECT_EQ(read(), "bye");
+  EXPECT_TRUE(socket.finished());
+  EXPECT_FALSE(socket.error());
+}
+
 TEST_F(TlsTest, SendsLaterWhatLwipHadNoMemoryFor) {
   connect(kPeer);
   ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
@@ -642,8 +665,10 @@ TEST_F(TlsTest, RefusesACertificateThatIsNotForServers) {
   expect_error(kPeer, TlsError::Untrusted, {.shown = test_certificates::kEcClient});
 }
 
-TEST_F(TlsTest, SaysThatItDoesNotKnowASignature) {
+TEST_F(TlsTest, SaysThatItDoesNotKnowTheKindOfCertificate) {
   expect_error(kPeer, TlsError::NoAgreement, {.shown = test_certificates::kPss});
+  expect_error(kPeer, TlsError::NoAgreement, {.shown = test_certificates::kP521});
+  expect_error(kPeer, TlsError::NoAgreement, {.shown = test_certificates::kEd25519});
 }
 
 TEST_F(TlsTest, SaysThatTheServerDoesNotWantTo) {

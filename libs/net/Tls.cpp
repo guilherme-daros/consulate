@@ -277,10 +277,11 @@ std::size_t TlsSocket::read(std::span<std::byte> out) noexcept {
 
 void TlsSocket::close() noexcept {
   if (state_ == State::Connected) {
-    if (mbedtls_ssl_flush_output(&g_session.ssl) != 0) {
+    // Nobody misses the goodbye if the other side is gone.
+    if (mbedtls_ssl_flush_output(&g_session.ssl) != 0 ||
+        (tcp_.connected() && mbedtls_ssl_close_notify(&g_session.ssl) != 0)) {
       error_ = TlsError::Cut;
     }
-    static_cast<void>(mbedtls_ssl_close_notify(&g_session.ssl));
   }
   end();
   release();
