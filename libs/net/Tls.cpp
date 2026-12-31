@@ -266,7 +266,11 @@ std::size_t TlsSocket::read(std::span<std::byte> out) noexcept {
     return static_cast<std::size_t>(code);
   }
   if (code == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
+    const auto is_all_sent = mbedtls_ssl_flush_output(&g_session.ssl) == 0;
     close();
+    if (is_all_sent) {
+      error_.reset();  // the server does not wait for our goodbye
+    }
   } else if (code == 0 && tcp_.finished()) {  // also 0 after two empty records, though more may come
     fail(MBEDTLS_ERR_SSL_CONN_EOF);
   } else if (code != 0 && !is_unfinished(code)) {

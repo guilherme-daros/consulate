@@ -8,18 +8,18 @@ that `./scripts/rpimg inspect` prints; RAM is static data, without the stack.
 
 | Application | What it uses | Flash (bytes) | Of a slot | RAM (bytes) |
 | --- | --- | ---: | ---: | ---: |
-| `UsbSerialApp` | USB, no wireless chip | 16,300 | 1.6 % | 2,920 |
-| `OtaApp` | USB, updates | 23,652 | 2.3 % | 20,584 |
-| `BlinkApp` | the on-board LED | 236,288 | 23.3 % | 2,852 |
-| `WifiScanApp` | Wi-Fi, no TCP/IP | 252,360 | 24.8 % | 6,604 |
-| `BleBeaconApp` | Bluetooth, advertising only | 260,528 | 25.6 % | 4,156 |
-| `WifiApApp` | Wi-Fi as an access point, TCP/IP | 288,600 | 28.4 % | 38,136 |
-| `WifiStationApp` | Wi-Fi, TCP/IP | 299,412 | 29.5 % | 39,492 |
-| `BleTempSensorApp` | Bluetooth peripheral | 306,240 | 30.1 % | 8,752 |
-| `WifiOtaApp` | Wi-Fi, TCP/IP, updates | 314,480 | 31.0 % | 72,508 |
-| `BleExplorerApp` | Bluetooth central | 317,000 | 31.2 % | 12,856 |
-| `WifiBleStationApp` | Wi-Fi, TCP/IP and Bluetooth | 357,404 | 35.2 % | 42,924 |
-| `WifiTlsStationApp` | Wi-Fi, TCP/IP, TLS | 383,512 | 37.8 % | 89,968 |
+| `UsbSerialApp` | USB, no wireless chip | 16,380 | 1.6 % | 2,920 |
+| `OtaApp` | USB, updates | 23,908 | 2.4 % | 20,584 |
+| `BlinkApp` | the on-board LED | 236,416 | 23.3 % | 2,856 |
+| `WifiScanApp` | Wi-Fi, no TCP/IP | 252,928 | 24.9 % | 6,608 |
+| `BleBeaconApp` | Bluetooth, advertising only | 260,704 | 25.7 % | 4,160 |
+| `WifiApApp` | Wi-Fi as an access point, TCP/IP | 288,808 | 28.4 % | 38,140 |
+| `WifiStationApp` | Wi-Fi, TCP/IP | 300,320 | 29.6 % | 39,496 |
+| `BleTempSensorApp` | Bluetooth peripheral | 309,244 | 30.4 % | 8,756 |
+| `WifiOtaApp` | Wi-Fi, TCP/IP, updates | 315,264 | 31.0 % | 72,512 |
+| `BleExplorerApp` | Bluetooth central | 320,516 | 31.6 % | 12,860 |
+| `WifiBleStationApp` | Wi-Fi, TCP/IP and Bluetooth | 360,532 | 35.5 % | 42,928 |
+| `WifiTlsStationApp` | Wi-Fi, TCP/IP, TLS | 385,176 | 37.9 % | 89,980 |
 
 ## The wireless chip's firmware
 

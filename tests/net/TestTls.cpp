@@ -523,6 +523,19 @@ TEST_F(TlsTest, TakesAGoodbyeFromAServerThatIsGoneByNow) {
   EXPECT_FALSE(socket.error());
 }
 
+TEST_F(TlsTest, NeedsNoMemoryToTakeAGoodbye) {
+  connect(kPeer);
+  ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+  server->say_goodbye();
+  run_until([] { return false; }, 100);
+  const auto taken = take_all_memory();
+  auto buffer = std::array<std::byte, 8>{};
+  EXPECT_EQ(socket.read(buffer), 0u);
+  EXPECT_TRUE(socket.finished());
+  EXPECT_FALSE(socket.error());
+  std::ranges::for_each(taken, mem_free);
+}
+
 TEST_F(TlsTest, SendsLaterWhatLwipHadNoMemoryFor) {
   connect(kPeer);
   ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
