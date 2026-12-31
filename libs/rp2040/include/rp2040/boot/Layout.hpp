@@ -11,6 +11,7 @@
 //   0x10000000 .. 0x1000BFFF  (48 KB)   bootloader (boot2 + vectors + code; headroom for CRC / signature code)
 //   0x1000C000 .. 0x1000DFFF  (8 KB)    slot table journal: two 4 KB sectors (rp2040/boot/SlotTable.hpp)
 //   0x1000E000 .. 0x1000FFFF  (8 KB)    spare: an application's own data, which updates leave alone
+//                                       (only under the bootloader: has_spare_flash() in AppSlot.hpp)
 //   0x10010000 .. 0x10107FFF  (992 KB)  application slot A
 //   0x10108000 .. 0x101FFFFF  (992 KB)  application slot B
 //

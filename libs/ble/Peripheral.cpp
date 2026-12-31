@@ -270,11 +270,9 @@ bool Peripheral::keep_bonds(const BondStorage& storage) noexcept {
   return true;
 }
 
-void Peripheral::forget_bonds() noexcept {
-  if (g_initialised && stack::started()) {
-    stack::forget_bonds();
-  }
-}
+bool Peripheral::forget_bonds() noexcept { return g_initialised && stack::started() && stack::forget_bonds(); }
+
+bool Peripheral::bonds_kept() noexcept { return stack::bonds_kept(); }
 
 std::size_t Peripheral::bond_count() noexcept { return g_initialised ? stack::bond_count() : 0u; }
 

@@ -32,6 +32,10 @@
 // - A device that asks for pairing does not get it: pair() is what starts it.
 // - A device that fails to list its services, or leaves a request unanswered for 30 seconds, is disconnected.
 // - The last four bonds are kept, in RAM, or with keep_bonds() where a reset leaves them.
+// - The link to a bonded device is encrypted before the services are asked for. CONNECTED DOES NOT MEAN ENCRYPTED: a
+//   stranger can take the device's address and refuse. Ask encrypted() before sending or believing what matters.
+// - If only one side has kept the newest pairing (the power went while it was saved), the keys differ and every
+//   connection ends at once. forget_bonds() and pairing again help.
 
 namespace ble {
 
@@ -85,10 +89,14 @@ struct Central {
   // Before start(). Without it pairing is refused. With Passkey, pair with enter_passkey().
   [[nodiscard]] static bool allow_pairing(Pairing pairing) noexcept;
   // Between init() and start(). Keeps the bonds in `storage`, which must outlive the program, and start() takes up
-  // those that are in it. Not those that were made without a passkey, if allow_pairing() wants one now.
+  // those that are in it. If allow_pairing() wants a passkey, those that were made without one are left out, and the
+  // next pairing removes them from the storage too.
   [[nodiscard]] static bool keep_bonds(const BondStorage& storage) noexcept;
-  // After start(). A connection that is there stays as it is until it ends.
-  static void forget_bonds() noexcept;
+  // False if the storage failed to save the last pairing, which is lost at a reset then.
+  [[nodiscard]] static bool bonds_kept() noexcept;
+  // After start(), and not from a handler that is called by poll(). A link that is encrypted stays so until it ends,
+  // and a pairing that is under way goes on and is kept. False if the storage failed: after a reset the bonds are back.
+  [[nodiscard]] static bool forget_bonds() noexcept;
   [[nodiscard]] static std::size_t bond_count() noexcept;
   [[nodiscard]] static bool start() noexcept;
   static void poll(std::uint32_t now_ms) noexcept;
@@ -114,14 +122,16 @@ struct Central {
   // How the last request ended: 0 if it went well, otherwise the ATT error. 0x05 and 0x0f ask for pairing.
   [[nodiscard]] static std::uint8_t error() noexcept;
 
-  // Asks the device to pair. False on a link that is encrypted, as that to a bonded device is from the start, unless
-  // the device has forgotten the bond.
+  // Asks the device to pair. False on a link that is encrypted, or may become so by itself in a moment (Discovering).
   [[nodiscard]] static bool pair() noexcept;
   [[nodiscard]] static bool pairing() noexcept;  // under way
   // While the other side shows a passkey that is wanted here.
   [[nodiscard]] static bool passkey_wanted() noexcept;
   [[nodiscard]] static bool enter_passkey(std::uint32_t passkey) noexcept;
   [[nodiscard]] static bool encrypted() noexcept;
+  // Connected to a bonded device, and not encrypted: it has refused. It may have forgotten this side, and pair() makes
+  // a new bond then. Until that, subscribe() is refused.
+  [[nodiscard]] static bool lost_bond() noexcept;
 };
 
 }  // namespace ble

@@ -4,7 +4,8 @@
 //
 // Built with CONSULATE_DEMO_BLE (WifiBleStation), it is a BLE device at the same time, with the services of
 // ble_temp_sensor, and the console is UART0, GP0 (TX) / GP1 (RX), 115200 8N1. The country cannot be changed then, as
-// that takes restarting the chip, which Bluetooth is running on.
+// that takes restarting the chip, which Bluetooth is running on. The devices that have paired are remembered in flash,
+// and f forgets them.
 
 #include <algorithm>
 #include <array>
@@ -195,6 +196,7 @@ int main() {
   const auto bluetooth = bluetooth_radio && sensor.start(cyw43::kController);
   auto shown_bluetooth = Peripheral::State::Starting;
   auto shown_lit = false;
+  auto were_kept = true;
   auto shown_passkey = std::optional<std::uint32_t>{};
   auto reading = consulate::time::Periodic{std::chrono::seconds{2}, timer.now_us()};
 #endif
@@ -288,10 +290,7 @@ int main() {
                   }},
 #else
       io::Command{"f", "forget the Bluetooth devices",
-                  [&] {
-                    Peripheral::forget_bonds();
-                    io::println("Forgotten");
-                  }},
+                  [&] { io::println("{}", Peripheral::forget_bonds() ? "Forgotten" : demo::kNotForgotten); }},
 #endif
       io::Command{"p", "power saving on or off",
                   [&] {
@@ -431,6 +430,12 @@ int main() {
         shown_passkey = passkey;
         if (passkey) {
           io::println("Bluetooth passkey: {:0>6}", *passkey);
+        }
+      }
+      if (const auto kept = Peripheral::bonds_kept(); kept != were_kept) {
+        were_kept = kept;
+        if (!kept) {
+          io::println("{}", demo::kNotKept);
         }
       }
       if (const auto written = sensor.take_led_write()) {

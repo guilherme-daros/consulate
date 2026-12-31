@@ -8,6 +8,8 @@ MEMORY {
 ENTRY(Reset_Handler)
 
 SECTIONS {
+  __flash_image_start = ORIGIN(FLASH);  /* AppSlot.hpp */
+
   /* 1. Stage-2 bootloader at 0x10000000 (exact 256 bytes including RP2040 CRC32) */
   .boot2 ORIGIN(FLASH) : {
     KEEP(*(.boot2))

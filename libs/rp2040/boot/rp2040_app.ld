@@ -19,6 +19,8 @@ MEMORY {
 ENTRY(Reset_Handler)
 
 SECTIONS {
+  __flash_image_start = ORIGIN(FLASH);  /* AppSlot.hpp */
+
   /* 1. Cortex-M0+ vector table directly at the start of the slot (256-byte aligned for VTOR) */
   .vectors ORIGIN(FLASH) : ALIGN(256) {
     KEEP(*(.vectors))

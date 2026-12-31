@@ -22,6 +22,7 @@ for `ota` to its flash until the check ends. It is never printed; the password f
 """
 
 import argparse
+import contextlib
 import getpass
 import os
 import re
@@ -278,6 +279,17 @@ def use_from_pc(ble: WindowsBle, console: Console, passkey: str, meanwhile=lambd
 # --- the checks ---
 
 
+@contextlib.contextmanager
+def forgetting(console: Console, command: str):
+    """The board keeps its bonds in flash. This leaves none with this PC there, also if a check fails."""
+    try:
+        yield
+    except BaseException:
+        console.port.write_all(command.encode())  # what went wrong first is what counts
+        raise
+    console.ask(command, r"^Forgotten$", 5.0, "the board did not forget this PC")
+
+
 def check_peripheral(board: Board, ble: WindowsBle) -> str:
     board.flash(IMAGES["peripheral"])
     with PosixSerial(board.port, 115200) as port:
@@ -289,11 +301,11 @@ def check_peripheral(board: Board, ble: WindowsBle) -> str:
             after_reset.append(len(console.text))
             console.ask("", r"^Advertising as", 20.0, "the demo did not start again")
 
-        use_from_pc(ble, console, r"^Passkey: (\d{6})$", between=reset)
+        with forgetting(console, "f"):
+            use_from_pc(ble, console, r"^Passkey: (\d{6})$", between=reset)
         first, again = console.text[: after_reset[0]], console.text[after_reset[0] :]
         expect("\nEncrypted\n" in first, "the board did not report an encrypted link")
         expect("\nEncrypted\n" in again and "Passkey" not in again, "the board did not know this PC any more after a reset")
-        console.ask("f", r"^Forgotten$", 5.0, "the board did not forget this PC")
     return "read, subscribed, refused before pairing, paired, encrypted again after a reset of the board"
 
 
@@ -338,32 +350,32 @@ def check_central(board: Board, ble: WindowsBle) -> str:
     done = r"(?:.*\n)*?Done\n"
     with PosixSerial(board.port, 115200) as port, ble.run("server") as pc:
         console = board.start(port, r"^Commands:")
-        expect(pc.wait_for("advertising", 15.0) == "yes", f"this PC does not advertise: {pc.facts.get('error', 'no reason given')}")
-        number = explore(console)
-        console.ask(f"r {number['c0d1']}\r", rf"^{number['c0d1']}: 12 34\n{done}", 8.0, "reading failed")
-        console.ask(f"w {number['c0d2']} 0102ab\r", r"^Done$", 8.0, "writing failed")
-        written = pc.wait_for("written", 3.0)
-        expect(written == "01-02-AB", f"this PC got {written or 'nothing'}, not 01-02-AB")
-        console.ask(f"n {number['c0d1']}\r", done, 8.0, "subscribing failed")
-        console.ask("", rf"^{number['c0d1']}: [0-9a-f]{{2}}\n", 8.0, "no notification came")
-        refused = console.ask(f"r {number['c0d3']}\r", answered, 8.0, "no answer about the protected value")
-        expect(refused[1].startswith("Refused"), "the protected value was read without pairing")
+        with forgetting(console, "forget\r"):
+            expect(pc.wait_for("advertising", 15.0) == "yes", f"this PC does not advertise: {pc.facts.get('error', 'no reason given')}")
+            number = explore(console)
+            console.ask(f"r {number['c0d1']}\r", rf"^{number['c0d1']}: 12 34\n{done}", 8.0, "reading failed")
+            console.ask(f"w {number['c0d2']} 0102ab\r", r"^Done$", 8.0, "writing failed")
+            written = pc.wait_for("written", 3.0)
+            expect(written == "01-02-AB", f"this PC got {written or 'nothing'}, not 01-02-AB")
+            console.ask(f"n {number['c0d1']}\r", done, 8.0, "subscribing failed")
+            console.ask("", rf"^{number['c0d1']}: [0-9a-f]{{2}}\n", 8.0, "no notification came")
+            refused = console.ask(f"r {number['c0d3']}\r", answered, 8.0, "no answer about the protected value")
+            expect(refused[1].startswith("Refused"), "the protected value was read without pairing")
 
-        console.ask("pair\r", r"^Type the passkey", 15.0, "the board did not ask for the passkey")
-        passkey = pc.wait_for("passkey", 15.0, console.pump)
-        expect(passkey != "", "this PC gave no passkey")
-        console.ask(passkey + "\r", r"^Encrypted$", 25.0, "pairing failed")
-        console.ask(f"r {number['c0d3']}\r", rf"^{number['c0d3']}: 33\n{done}", 8.0, "the protected value cannot be read after pairing")
-        console.ask("d\r", r"^Disconnected$", 8.0, "the board did not disconnect")
+            console.ask("pair\r", r"^Type the passkey", 15.0, "the board did not ask for the passkey")
+            passkey = pc.wait_for("passkey", 15.0, console.pump)
+            expect(passkey != "", "this PC gave no passkey")
+            console.ask(passkey + "\r", r"^Encrypted$", 25.0, "pairing failed")
+            console.ask(f"r {number['c0d3']}\r", rf"^{number['c0d3']}: 33\n{done}", 8.0, "the protected value cannot be read after pairing")
+            console.ask("d\r", r"^Disconnected$", 8.0, "the board did not disconnect")
 
-        swd.reset_board(board.args, quiet=True)
-        console.ask("", r"^Commands:", 20.0, "the demo did not start again")
-        start = len(console.text)
-        number = explore(console)
-        expect(console.wait(r"^Encrypted$", 5.0, start) is not None, "the board did not know this PC any more after a reset")
-        console.ask(f"r {number['c0d3']}\r", rf"^{number['c0d3']}: 33\n{done}", 8.0, "the protected value cannot be read after a reset")
-        console.ask("d\r", r"^Disconnected$", 8.0, "the board did not disconnect")
-        console.ask("forget\r", r"^Forgotten$", 5.0, "the board did not forget this PC")
+            swd.reset_board(board.args, quiet=True)
+            console.ask("", r"^Commands:", 20.0, "the demo did not start again")
+            start = len(console.text)
+            number = explore(console)
+            expect(console.wait(r"^Encrypted$", 5.0, start) is not None, "the board did not know this PC any more after a reset")
+            console.ask(f"r {number['c0d3']}\r", rf"^{number['c0d3']}: 33\n{done}", 8.0, "the protected value cannot be read after a reset")
+            console.ask("d\r", r"^Disconnected$", 8.0, "the board did not disconnect")
     return "read, wrote, notified, refused before pairing, paired from the board, encrypted again after a reset"
 
 
@@ -444,7 +456,8 @@ def check_wifi(board: Board, ble: WindowsBle | None) -> str:
                     page.count()
                     last[0] = time.monotonic()
 
-            use_from_pc(ble, console, r"^Bluetooth passkey: (\d{6})$", keep_fetching)
+            with forgetting(console, "f"):
+                use_from_pc(ble, console, r"^Bluetooth passkey: (\d{6})$", keep_fetching)
             expect(page.failed == 0 and page.fetched > 0,
                    f"during Bluetooth {page.failed} of {page.fetched + page.failed} fetches of the page failed")
             detail += f", and {page.fetched} fetches during Bluetooth"

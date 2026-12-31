@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <expected>
+#include <span>
 #include <vector>
 
 #include "rp2040/boot/SavedRecord.hpp"
@@ -90,4 +92,26 @@ TEST(SavedRecordTest, EraseLeavesNothingOfAnySaveAndNoOtherSectorIsTouched) {
   EXPECT_TRUE(std::ranges::all_of(flash.read_view(kOffset, 4096u), [](auto byte) { return byte == 0xffu; }));
   EXPECT_TRUE(std::ranges::equal(flash.read_view(kOffset - 256u, 256u), page));
   EXPECT_TRUE(std::ranges::equal(flash.read_view(kOffset + 4096u, 256u), page));
+}
+
+TEST(SavedRecordTest, ErasingABlankSectorCostsNoErase) {
+  auto flash = Flash{};
+  EXPECT_TRUE((Record{flash, kOffset, kMagic}.erase()));
+  EXPECT_EQ(flash.erase_count(), 0u);
+}
+
+TEST(SavedRecordTest, SaysSoIfTheFlashDidNotDoIt) {
+  // Takes every order, and does nothing.
+  struct WornOut : Flash {
+    std::expected<void, rp2040::hal::FlashError> erase(std::uint32_t, std::uint32_t) noexcept { return {}; }
+    std::expected<void, rp2040::hal::FlashError> program(std::uint32_t, std::span<const std::uint8_t>) noexcept {
+      return {};
+    }
+  };
+  auto flash = WornOut{};
+  auto record = rp2040::boot::SavedRecord<WornOut>{flash, kOffset, kMagic};
+  EXPECT_FALSE(record.save(Bytes{1u, 2u, 3u}));
+  auto page = std::array<std::uint8_t, 256>{};
+  ASSERT_TRUE(flash.Flash::program(kOffset, page));
+  EXPECT_FALSE(record.erase());
 }

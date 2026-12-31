@@ -2,12 +2,14 @@
 #define CONSULATE_DEMO_SAVED_BONDS_HPP
 
 // The Bluetooth bonds of the BLE demos, in the second sector of the spare flash: they share them, and an update leaves
-// them alone. demo/ota_wifi has the first sector. NOT ENCRYPTED: whoever has the board can read the keys.
+// them alone. demo/ota_wifi has the first sector. A demo that runs without the bootloader has no such place, and its
+// bonds are gone at a reset. NOT ENCRYPTED: whoever has the board can read the keys.
 
 #include <cstdint>
 #include <span>
 
 #include "ble/BondStorage.hpp"
+#include "rp2040/boot/AppSlot.hpp"
 #include "rp2040/boot/Layout.hpp"
 #include "rp2040/boot/SavedRecord.hpp"
 #include "rp2040/hal/Flash.hpp"
@@ -30,14 +32,17 @@ inline rp2040::hal::Flash g_flash{};
 inline constexpr auto kSavedBonds = ble::BondStorage{
     .load =
         [](std::span<std::uint8_t, ble::BondStorage::kSize> bytes) noexcept {
-          return saved_bonds_detail::record().load(bytes);
+          return rp2040::boot::has_spare_flash() && saved_bonds_detail::record().load(bytes);
         },
     .save =
         [](std::span<const std::uint8_t, ble::BondStorage::kSize> bytes) noexcept {
-          static_cast<void>(saved_bonds_detail::record().save(bytes));
+          return rp2040::boot::has_spare_flash() && saved_bonds_detail::record().save(bytes);
         },
-    .erase = []() noexcept { static_cast<void>(saved_bonds_detail::record().erase()); },
+    .erase = []() noexcept { return !rp2040::boot::has_spare_flash() || saved_bonds_detail::record().erase(); },
 };
+
+inline constexpr auto kNotKept = "This pairing is lost at a reset: there is no place in flash for it, or it failed";
+inline constexpr auto kNotForgotten = "The flash was not erased: the devices are back after a reset";
 
 }  // namespace demo
 

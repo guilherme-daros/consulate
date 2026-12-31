@@ -73,10 +73,14 @@ struct Peripheral {
   [[nodiscard]] static bool allow_pairing(Pairing pairing) noexcept;
 
   // Between init() and start(). Keeps the bonds in `storage`, which must outlive the program, and start() takes up
-  // those that are in it. Not those that were made without a passkey, if allow_pairing() wants one now.
+  // those that are in it. If allow_pairing() wants a passkey, those that were made without one are left out, and the
+  // next pairing removes them from the storage too.
   [[nodiscard]] static bool keep_bonds(const BondStorage& storage) noexcept;
-  // After start(). A connection that is there stays as it is until it ends.
-  static void forget_bonds() noexcept;
+  // False if the storage failed to save the last pairing, which is lost at a reset then.
+  [[nodiscard]] static bool bonds_kept() noexcept;
+  // After start(), and not from a handler that is called by poll(). A link that is encrypted stays so until it ends,
+  // and a pairing that is under way goes on and is kept. False if the storage failed: after a reset the bonds are back.
+  [[nodiscard]] static bool forget_bonds() noexcept;
   [[nodiscard]] static std::size_t bond_count() noexcept;
 
   // Between init() and start(). Characteristics belong to the service added last. UUIDs are the 16-bit ones that the

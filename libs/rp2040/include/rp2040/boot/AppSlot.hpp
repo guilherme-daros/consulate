@@ -79,6 +79,14 @@ template <typename FlashBackend>
   return store.commit(next);
 }
 
+extern "C" const std::uint8_t __flash_image_start[];  // of the linker scripts
+
+// Whether the spare flash (Layout.hpp) is there for this program. Only an application that a bootloader starts has it:
+// a program that is linked for the start of the flash may have its own code in that place.
+[[nodiscard]] inline bool has_spare_flash() noexcept {
+  return reinterpret_cast<std::uintptr_t>(&__flash_image_start[0]) >= hal::kFlashXipBase + kFirstSlotOffset;
+}
+
 // An address inside the running image: where this function itself lives in flash. It identifies the slot the code was
 // started from, whatever SCB.VTOR points at (the startup code relocates the vector table to SRAM).
 [[nodiscard]] inline std::uint32_t running_image_address() noexcept {
