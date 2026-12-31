@@ -1,13 +1,14 @@
 // Core 1 as a worker, checked by itself: it runs the functions that core 0 hands it (hal::CoreRunner), and is held
-// still while core 0 has the flash off (hal::CoreLockout). No wiring. The console is UART0, GP0 (TX) / GP1 (RX), 115200
-// 8N1. The checks run once a second; every line ends in ok or FAIL. The LED changes with each round, and stops after a
-// failure.
+// still while core 0 has the flash off (hal::CoreLockout). No wiring. The console is UART0, GP0 (TX) / GP1 (RX),
+// 115200 8N1. There is a round of checks every second, and none after a failure. Every check prints ok or FAIL, and no
+// answer from core 1 within a few seconds is a FAIL too. A Pico's LED changes with each round.
 //
 // Core 1 runs from flash all the time, so without the hold it would crash as soon as the flash goes off.
 
-#include <array>
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
-#include <span>
+#include <optional>
 #include <string_view>
 
 #include "consulate/io/Format.hpp"
@@ -53,6 +54,7 @@ constexpr auto kInfo = info::entries<info::Description<"Hands work to core 1, an
 
 constexpr auto kJobs = std::size_t{4u};
 constexpr auto kHoldUs = std::uint64_t{10'000u};  // core 1 answers in microseconds
+constexpr auto kAnswerUs = std::uint64_t{5'000'000u};
 constexpr auto kFlashReads = 200u;
 
 struct Range {
@@ -61,14 +63,14 @@ struct Range {
 };
 
 hal::CoreRunner<std::uint32_t(Range), kJobs> g_runner;
-hal::CoreLockout<> g_lockout;
+hal::CoreLockout g_lockout;
 hal::Core1Stack<512> g_core1_stack;
 std::uint32_t volatile g_steps = 0u;  // counted by core 1 while it works
 
 // --- Core 1 ---
 
 void on_core1_fifo() {
-  const auto fifo = hal::SioFifo<>{};
+  const auto fifo = hal::SioFifo{};
   while (const auto word = fifo.try_pop()) {
     static_cast<void>(g_lockout.on_word(*word));
   }
@@ -76,7 +78,9 @@ void on_core1_fifo() {
 }
 
 [[noreturn]] void core1_main() {
-  hal::Nvic<>{}.attach(hal::Multicore<>{}.fifo_irq(), on_core1_fifo);
+  const auto irq = hal::Multicore{}.fifo_irq();
+  hal::Nvic{}.set_priority(irq, hal::IrqPriority::Highest);
+  hal::Nvic{}.attach(irq, on_core1_fifo);
   g_runner.run();
 }
 
@@ -89,7 +93,15 @@ std::uint32_t sum(Range range) {
   return total;
 }
 
-std::uint32_t core_of(Range) { return hal::Multicore<>{}.core_num(); }
+std::uint32_t core_of(Range) { return hal::Multicore{}.core_num(); }
+
+// Longer than a hold waits, and out of its reach.
+std::uint32_t mask_interrupts(Range) {
+  const auto quiet = hal::ScopedIrqDisable{};
+  g_steps = g_steps + 1u;
+  hal::Timer{}.busy_wait_us(static_cast<std::uint32_t>(3u * kHoldUs));
+  return 7u;
+}
 
 // --- Core 0 ---
 
@@ -100,33 +112,48 @@ void check(std::string_view what, bool ok) {
   io::println("  {} {}", what, ok ? "ok" : "FAIL");
 }
 
-[[nodiscard]] auto hold_core1(const hal::Timer<>& timer) {
+[[nodiscard]] auto hold_core1(const auto& timer) {
   return g_lockout.hold([&timer, until = timer.now_us() + kHoldUs] { return timer.now_us() < until; });
 }
 
-void check_runner() {
+[[nodiscard]] std::optional<std::uint32_t> take(const auto& timer) {
+  const auto until = timer.now_us() + kAnswerUs;
+  auto result = g_runner.try_take();
+  while (!result.has_value() && timer.now_us() < until) {
+    result = g_runner.try_take();
+  }
+  return result;
+}
+
+// False if core 1 does not get to work.
+[[nodiscard]] bool wait_for_step(const auto& timer, std::uint32_t before) {
+  const auto until = timer.now_us() + kAnswerUs;
+  while (g_steps == before && timer.now_us() < until) {
+  }
+  return g_steps != before;
+}
+
+void check_runner(const auto& timer) {
   auto submitted = g_runner.try_submit(core_of, Range{});
   for (auto i = 1u; i < kJobs; ++i) {
     submitted = g_runner.try_submit(sum, Range{1u, i * 1000u}) && submitted;
   }
   check("four jobs are taken on", submitted);
   check("a fifth is refused", !g_runner.try_submit(sum, Range{}));
-  check("they run on core 1", g_runner.take() == 1u);
+  check("they run on core 1", take(timer) == 1u);
   auto right = true;
   for (auto i = 1u; i < kJobs; ++i) {
     const auto n = i * 1000u;
-    right = g_runner.take() == n * (n + 1u) / 2u && right;
+    right = take(timer) == n * (n + 1u) / 2u && right;
   }
   check("the results are right and in order", right);
-  check("nothing is left over", !g_runner.take().has_value());
+  check("nothing is left over", !g_runner.try_take().has_value() && g_runner.under_way() == 0u);
 }
 
-void check_lockout(const hal::Timer<>& timer) {
+void check_lockout(const auto& timer) {
   constexpr auto kLast = std::uint32_t{2'000'000u};  // longer than all the flash reads
-  check("a long job is taken on", g_runner.try_submit(sum, Range{1u, kLast}));
   const auto begin = g_steps;
-  while (g_steps == begin) {
-  }
+  check("a long job is started", g_runner.try_submit(sum, Range{1u, kLast}) && wait_for_step(timer, begin));
 
   auto held = 0u;
   auto moved = 0u;
@@ -157,16 +184,28 @@ void check_lockout(const hal::Timer<>& timer) {
   check("it stood still every time", moved == 0u);
   check("the flash was off and on every time", read == kFlashReads && same_id);
   check("the job was still running after that", !g_runner.try_take().has_value());
-  check("and its result is right",
-        g_runner.take() == static_cast<std::uint32_t>(std::uint64_t{kLast} * (kLast + 1u) / 2u));
+  check("and its result is right", take(timer) == static_cast<std::uint32_t>(std::uint64_t{kLast} * (kLast + 1u) / 2u));
 }
 
-// Core 1 with its FIFO interrupt off cannot be held, and must be able to go on.
-void check_no_answer(const hal::Timer<>& timer, const hal::Multicore<>& multicore) {
+// A hold that is given up: core 1 finds its word later, and must not stop for it.
+void check_late_answer(const auto& timer) {
+  const auto begin = g_steps;
+  check("a job without interrupts is started",
+        g_runner.try_submit(mask_interrupts, Range{}) && wait_for_step(timer, begin));
+  check("core 1 cannot be held in it", !hold_core1(timer));
+  check("the job ends", take(timer) == 7u);
+  check("core 1 goes on after it", g_runner.try_submit(core_of, Range{}) && take(timer) == 1u);
+  const auto hold = hold_core1(timer);
+  check("and can be held again", static_cast<bool>(hold));
+  check("but not twice at once", !hold_core1(timer));
+}
+
+void check_restart(const auto& timer, const auto& multicore) {
   multicore.reset_core1();
-  check("a core that does not answer is not held", !hold_core1(timer));
+  g_runner.reset();
+  check("a core in reset is not held", !hold_core1(timer));
   check("core 1 starts again", multicore.launch_core1(core1_main, g_core1_stack).has_value());
-  check("and works", g_runner.try_submit(core_of, Range{}) && g_runner.take() == 1u);
+  check("and works", g_runner.try_submit(core_of, Range{}) && take(timer) == 1u);
   check("and can be held", static_cast<bool>(hold_core1(timer)));
 }
 
@@ -174,7 +213,7 @@ void check_no_answer(const hal::Timer<>& timer, const hal::Multicore<>& multicor
 
 int main() {
   const auto timer = hal::Timer{};
-  const auto multicore = hal::Multicore<>{};
+  const auto multicore = hal::Multicore{};
   auto led = rp2040::board::pico::OnboardLed{};
   led.init(/*initial_on=*/false);
   io::println();
@@ -184,9 +223,10 @@ int main() {
   auto round = consulate::time::Periodic{1s, timer.now_us()};
   for (auto count = 1u; g_failures == 0u; ++count) {
     io::println("Round {}", count);
-    check_runner();
+    check_runner(timer);
     check_lockout(timer);
-    check_no_answer(timer, multicore);
+    check_late_answer(timer);
+    check_restart(timer, multicore);
     io::println("Round {}: {} failures", count, g_failures);
     led.toggle();
     while (!round.due(timer.now_us())) {

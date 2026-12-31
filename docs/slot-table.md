@@ -168,8 +168,8 @@ update.finish(signature, /*trial=*/true);  // verify, mark Written, make it the 
   the active one (the GP15 override) is refused.
 - **Things the caller must know.** `begin` erases the whole image area (about 45 ms per 4 KB sector); `finish` spends about a
   second verifying and does not yield (both figures are estimates, not measured on hardware); the object is about 0.7 KB
-  and `finish` needs about 3 KB of stack; flash writes mask interrupts and the second core must be parked first, like
-  `confirm()`. Updates are not rate-limited and there is no anti-rollback version check (see "What it protects").
+  and `finish` needs about 3 KB of stack; flash writes mask interrupts, and the second core must be held
+  with `hal::CoreLockout` first, like for `confirm()`. Updates are not rate-limited and there is no anti-rollback version check (see "What it protects").
 - **Not done.** Downloading from a server and retrying, and a version policy: in both demos the PC sends the image.
 
 
@@ -228,6 +228,7 @@ other, back on the network, confirmed. It has passed on a Pico W.
 ## Notes
 
 - Flash writes from an application (`confirm()`, later the OTA writer) mask interrupts for a few milliseconds per
-  erase/program, and the second core must not be executing from flash meanwhile: park it first.
+  erase/program, and the second core must not be executing from flash meanwhile: hold it with
+  `hal::CoreLockout` first.
 - The table counts trial boots with one record per boot; flash endurance (100k cycles per sector, spread over 2 sectors of
   32 records) is not a concern for this.
