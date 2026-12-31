@@ -67,7 +67,7 @@ target_compile_features(consulate-drivers INTERFACE cxx_std_23)
 add_library(consulate::drivers ALIAS consulate-drivers)
 
 # consulate::wifi, consulate::net, consulate::ble: networks and Bluetooth LE over any radio. net and ble have sources too,
-# which cmake/lwip.cmake and cmake/btstack.cmake build. consulate::cyw43: the CYW43439, whose sources the board's backend
+# which cmake/lwip.cmake, cmake/mbedtls.cmake and cmake/btstack.cmake build. consulate::cyw43: the CYW43439, whose sources the board's backend
 # builds, as they need its bus.
 foreach(LIB wifi net ble cyw43)
   add_library(consulate-${LIB} INTERFACE)

@@ -37,7 +37,7 @@ USES_SML = ("wifi", "ble")
 SML_INCLUDE_DIR = os.environ.get("SML_INCLUDE_DIR", str(ROOT / "build" / "host" / "_deps" / "sml-src" / "include"))
 # Library -> what its sources, but not its headers in include/, get from the upstream code that they are built on.
 UPSTREAM = {
-    "net": r"(lwip|netif)/\w+\.h",
+    "net": r"(lwip|netif|mbedtls)/\w+\.h",
     "ble": r"(ble/)?((att|gatt|le_device|bluetooth|btstack)_\w+|ad_parser|gap|hci|l2cap|sm)\.h|Stack\.hpp",
     "cyw43": r"cyw43\w*\.h",
 }

@@ -207,7 +207,7 @@ def parse_app_version(text):
     return version
 
 
-def configure_baremetal(board="pico", build_type="MinSizeRel", tinyusb_dir=None, cyw43_dir=None, lwip_dir=None, app_version=0):
+def configure_baremetal(board="pico", build_type="MinSizeRel", tinyusb_dir=None, cyw43_dir=None, lwip_dir=None, mbedtls_dir=None, app_version=0):
     os.makedirs(BAREMETAL_BUILD_DIR, exist_ok=True)
     toolchain = os.path.abspath(os.path.join("cmake", "toolchains", "rp2040.cmake"))
     cmd = (
@@ -224,6 +224,8 @@ def configure_baremetal(board="pico", build_type="MinSizeRel", tinyusb_dir=None,
         cmd += f' -DCYW43_DIR="{os.path.abspath(cyw43_dir)}"'
     if lwip_dir:
         cmd += f' -DLWIP_DIR="{os.path.abspath(lwip_dir)}"'
+    if mbedtls_dir:
+        cmd += f' -DMBEDTLS_DIR="{os.path.abspath(mbedtls_dir)}"'
     run_step("Configure", cmd, "configure-baremetal")
     ensure_symlink(
         os.path.join("demo", "compile_commands.json"), f"../{BAREMETAL_BUILD_DIR}/compile_commands.json"
@@ -288,6 +290,7 @@ def main():
     parser.add_argument("--tinyusb-dir", type=str, default=None, help="Optional local upstream TinyUSB checkout.")
     parser.add_argument("--cyw43-dir", type=str, default=None, help="Optional local upstream cyw43-driver checkout.")
     parser.add_argument("--lwip-dir", type=str, default=None, help="Optional local upstream lwIP checkout.")
+    parser.add_argument("--mbedtls-dir", type=str, default=None, help="Optional local upstream mbedTLS checkout.")
     parser.add_argument(
         "--app-version",
         type=parse_app_version,
@@ -341,6 +344,7 @@ def main():
             tinyusb_dir=args.tinyusb_dir,
             cyw43_dir=args.cyw43_dir,
             lwip_dir=args.lwip_dir,
+            mbedtls_dir=args.mbedtls_dir,
             app_version=args.app_version,
         )
         build(build_dir=BAREMETAL_BUILD_DIR, target=args.target, jobs=args.jobs)

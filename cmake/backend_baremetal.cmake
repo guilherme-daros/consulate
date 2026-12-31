@@ -285,16 +285,23 @@ if(CONSULATE_BOARD STREQUAL "pico_w")
   consulate_add_lwip(rp2040_net "${CONSULATE_ROOT}/libs/rp2040/net/NetPort.cpp")
   target_link_libraries(rp2040_net PUBLIC consulate::rp2040 PRIVATE gcc)
 
+  # Encrypted connections (TLS below): upstream mbedTLS, Apache licence. Override with -DMBEDTLS_DIR=/path/to/mbedtls.
+  include("${CONSULATE_ROOT}/cmake/mbedtls.cmake")
+  consulate_add_tls(rp2040_tls rp2040_net "${CONSULATE_ROOT}/libs/rp2040/net/TlsPort.cpp")
+
   # Connections and GATT over Bluetooth (BLE below): upstream BTstack. Override with -DBTSTACK_DIR=/path/to/btstack.
   include("${CONSULATE_ROOT}/cmake/btstack.cmake")
   consulate_add_btstack(rp2040_ble)
   target_link_libraries(rp2040_ble PUBLIC consulate::rp2040 PRIVATE gcc)
 endif()
 
-# Appends to OUT what a program with these of the options NETWORK, BLUETOOTH and BLE links: the protocols, and one of the
-# two libraries of the wireless chip.
-function(consulate_wireless_libs OUT NETWORK BLUETOOTH BLE)
+# Appends to OUT what a program with these of the options NETWORK, BLUETOOTH, BLE and TLS links: the protocols, and one of
+# the two libraries of the wireless chip. TLS goes with NETWORK.
+function(consulate_wireless_libs OUT NETWORK BLUETOOTH BLE TLS)
   set(LIBS ${${OUT}})
+  if(TLS)
+    list(APPEND LIBS rp2040_tls)
+  endif()
   if(NETWORK)
     list(APPEND LIBS rp2040_net)
   endif()
@@ -320,7 +327,7 @@ endfunction()
 
 # Defines <BaseName>DemoBareMetal -> output/<BaseName>DemoBareMetal.uf2.
 function(add_rp2040_demo BASE_NAME)
-  cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY;FAULT_REPORT;BOARD_LED;NETWORK;BLUETOOTH;BLE" "BAREMETAL;PICOSDK;IMAGE_LIMIT;USB_LIB" "SOURCES;PICO_LIBS" ${ARGN})
+  cmake_parse_arguments(DEMO "USB_STDIO;BAREMETAL_ONLY;FAULT_REPORT;BOARD_LED;NETWORK;BLUETOOTH;BLE;TLS" "BAREMETAL;PICOSDK;IMAGE_LIMIT;USB_LIB" "SOURCES;PICO_LIBS" ${ARGN})
   if((DEMO_BLUETOOTH OR DEMO_BLE) AND DEMO_BOARD_LED)
     message(FATAL_ERROR "add_rp2040_demo(${BASE_NAME}): BLUETOOTH and BLE have their own wireless library: no BOARD_LED")
   endif()
@@ -354,7 +361,7 @@ function(add_rp2040_demo BASE_NAME)
   if(DEMO_BOARD_LED)
     list(APPEND EXTRA_LIBS ${BOARD_LED_LIBS})
   endif()
-  consulate_wireless_libs(EXTRA_LIBS "${DEMO_NETWORK}" "${DEMO_BLUETOOTH}" "${DEMO_BLE}")
+  consulate_wireless_libs(EXTRA_LIBS "${DEMO_NETWORK}" "${DEMO_BLUETOOTH}" "${DEMO_BLE}" "${DEMO_TLS}")
 
   consulate_program_info(${TARGET_NAME} ${TARGET_NAME})
   target_link_libraries(${TARGET_NAME} PRIVATE consulate::rp2040 consulate::core ${EXTRA_LIBS} gcc)
@@ -398,7 +405,7 @@ endfunction()
 # Only the .rpimg goes to output/. The two .bin files stay in the build directory; they still work on their own, and
 # scripts/flash picks the slot from the image's reset vector.
 function(add_rp2040_bootloaded_app BASE_NAME)
-  cmake_parse_arguments(APP "USB_STDIO;FAULT_REPORT;BOARD_LED;NETWORK;BLUETOOTH;BLE" "USB_LIB" "SOURCES" ${ARGN})
+  cmake_parse_arguments(APP "USB_STDIO;FAULT_REPORT;BOARD_LED;NETWORK;BLUETOOTH;BLE;TLS" "USB_LIB" "SOURCES" ${ARGN})
   if((APP_BLUETOOTH OR APP_BLE) AND APP_BOARD_LED)
     message(FATAL_ERROR "add_rp2040_bootloaded_app(${BASE_NAME}): BLUETOOTH and BLE have their own wireless library: no BOARD_LED")
   endif()
@@ -415,7 +422,7 @@ function(add_rp2040_bootloaded_app BASE_NAME)
   if(APP_BOARD_LED)
     list(APPEND EXTRA_LIBS ${BOARD_LED_LIBS})
   endif()
-  consulate_wireless_libs(EXTRA_LIBS "${APP_NETWORK}" "${APP_BLUETOOTH}" "${APP_BLE}")
+  consulate_wireless_libs(EXTRA_LIBS "${APP_NETWORK}" "${APP_BLUETOOTH}" "${APP_BLE}" "${APP_TLS}")
 
   set(OBJ_TARGET "${BASE_NAME}AppObjects")
   add_library(${OBJ_TARGET} OBJECT ${APP_SOURCES})

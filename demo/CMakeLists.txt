@@ -115,6 +115,9 @@ if(CONSULATE_BOARD STREQUAL "pico_w")
   # Wi-Fi and Bluetooth at once: wifi_station, with the services of ble_temp_sensor.
   add_rp2040_demo(WifiBleStation NETWORK BLE BAREMETAL_ONLY FAULT_REPORT SOURCES wifi_station/Main.cpp)
   target_compile_definitions(WifiBleStationDemoBareMetal PRIVATE CONSULATE_DEMO_BLE=1)
+  # wifi_station with a page over TLS.
+  add_rp2040_demo(WifiTlsStation BOARD_LED USB_STDIO NETWORK TLS BAREMETAL_ONLY FAULT_REPORT SOURCES wifi_station/Main.cpp)
+  target_compile_definitions(WifiTlsStationDemoBareMetal PRIVATE CONSULATE_DEMO_TLS=1)
 endif()
 
 # --- UART-Bootloaded App Slot Binaries (one output/*App.rpimg each, installs into either slot) ---
@@ -158,6 +161,8 @@ if(DEMO_BACKEND STREQUAL "baremetal")
     add_rp2040_bootloaded_app(BleExplorer BLE FAULT_REPORT SOURCES ble_explorer/Main.cpp)
     add_rp2040_bootloaded_app(WifiBleStation NETWORK BLE FAULT_REPORT SOURCES wifi_station/Main.cpp)
     target_compile_definitions(WifiBleStationAppObjects PRIVATE CONSULATE_DEMO_BLE=1)
+    add_rp2040_bootloaded_app(WifiTlsStation BOARD_LED USB_STDIO NETWORK TLS FAULT_REPORT SOURCES wifi_station/Main.cpp)
+    target_compile_definitions(WifiTlsStationAppObjects PRIVATE CONSULATE_DEMO_TLS=1)
   endif()
   # Installs signed .rpimg files sent over USB (scripts/flash); needs the key the bootloader trusts.
   if(CONSULATE_BOOT_PUBLIC_KEY)

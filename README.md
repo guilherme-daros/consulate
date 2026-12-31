@@ -127,6 +127,7 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 ./scripts/build --baremetal --board pico_w --target WifiStationDemoBareMetal   # joins one, fetches a page, serves one for the LED
 ./scripts/build --baremetal --board pico_w --target WifiApDemoBareMetal   # a network of its own, with a page for the LED
 ./scripts/build --baremetal --board pico_w --target WifiBleStationDemoBareMetal   # the same and Bluetooth at once (console on UART0)
+./scripts/build --baremetal --board pico_w --target WifiTlsStationDemoBareMetal   # the same and a page over TLS
 ./scripts/build --baremetal --board pico_w --target BleBeaconDemoBareMetal   # Bluetooth LE beacon with the temperature (console on UART0)
 ./scripts/build --baremetal --board pico_w --target BleTempSensorDemoBareMetal   # takes a connection: temperature and LED over GATT
 ./scripts/build --baremetal --board pico_w --target BleExplorerDemoBareMetal   # connects to other devices (console on UART0)

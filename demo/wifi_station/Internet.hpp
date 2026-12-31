@@ -1,7 +1,7 @@
 #ifndef CONSULATE_DEMO_WIFI_STATION_INTERNET_HPP
 #define CONSULATE_DEMO_WIFI_STATION_INTERNET_HPP
 
-// Two small clients: a web page over TCP, and the time over UDP.
+// Two small clients: a web page over TCP or TLS (SecurePage.hpp), and the time over UDP.
 
 #include <array>
 #include <cstddef>
@@ -70,9 +70,26 @@ class Client {
   std::uint64_t started_us_{0u};
 };
 
+// Where a page is, and how to get there.
+struct PlainPage {
+  using Socket = net::TcpSocket;
+  static constexpr std::string_view kHost = "example.com";
+  static constexpr std::string_view kRequest = "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n";
+
+  [[nodiscard]] static auto connect(Socket& socket, net::Ipv4Address address) noexcept {
+    return socket.connect(address, 80u);
+  }
+  static void update(Socket&) noexcept {}
+  // Why the connection ended, or nullptr if the server just ended it.
+  [[nodiscard]] static const char* failure(const Socket& socket) noexcept {
+    return socket.error() ? net::name(*socket.error()) : nullptr;
+  }
+};
+
+template <typename Page>
 class PageFetcher : public Client {
  public:
-  static constexpr std::string_view kHost = "example.com";
+  static constexpr auto kHost = Page::kHost;
   static constexpr std::size_t kShown = 600u;  // characters; the rest is only counted
 
   void fetch(std::uint64_t now_us) {
@@ -84,7 +101,7 @@ class PageFetcher : public Client {
   void update(std::uint64_t now_us) {
     if (const auto found = address(kHost)) {
       found_ms_ = elapsed_ms(now_us);
-      if (const auto connecting = socket_.connect(*found, 80u); !connecting) {
+      if (const auto connecting = Page::connect(socket_, *found); !connecting) {
         io::println("Cannot connect: {}", net::name(connecting.error()));
         state_ = State::Idle;
         return;
@@ -97,11 +114,11 @@ class PageFetcher : public Client {
     if (state_ != State::Working) {
       return;
     }
+    Page::update(socket_);
     if (socket_.connected() && !asked_) {
       asked_ = true;
       connected_ms_ = elapsed_ms(now_us);
-      constexpr auto kRequest = std::string_view{"GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n"};
-      static_cast<void>(socket_.write(std::as_bytes(std::span{kRequest})));  // a new connection has room for it
+      static_cast<void>(socket_.write(std::as_bytes(std::span{Page::kRequest})));  // a new connection has room for it
       socket_.flush();
     }
     const auto is_first = received_ == 0u;
@@ -110,8 +127,8 @@ class PageFetcher : public Client {
       answered_ms_ = elapsed_ms(now_us);
     }
     if (socket_.finished()) {
-      if (const auto error = socket_.error()) {
-        stop(net::name(*error));
+      if (const auto* failure = Page::failure(socket_)) {
+        stop(failure);
       } else {
         io::println();
         io::println("=== {} bytes in {} ms ===", received_, elapsed_ms(now_us));
@@ -161,7 +178,7 @@ class PageFetcher : public Client {
 
   static constexpr std::size_t kShownAtOnce = 128u;
 
-  net::TcpSocket socket_{};
+  typename Page::Socket socket_{};
   std::uint32_t received_{0u};
   std::uint32_t found_ms_{0u};
   std::uint32_t connected_ms_{0u};
