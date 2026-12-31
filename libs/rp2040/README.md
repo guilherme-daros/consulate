@@ -41,7 +41,7 @@ The times are at 125 MHz, with the network over a serial cable:
 The RP2040 has no certified source of random numbers. `TlsPort.cpp` reads the ring oscillator, four times as often as needed, and mbedTLS hashes that. What was measured, on one board at room temperature:
 
 - Of 262,144 bits in a row, 49.5 % were ones. That is too few for perfect randomness, by far more than chance explains, but costs little: 1.5 % of the randomness, counted strictly. There was no correlation between bits up to 32 apart.
-- After each of eight resets through the debug probe, the first 4,096 bits were different: any two of the eight samples differed in 48 to 51 % of their bits.
+- After each of eight resets through the debug probe, the first 4,096 bits were different: any two of the eight samples differed in 48 to 51 % of their bits. The samples had 47.4 to 50.4 % ones.
 
 Not measured: switching the power off and on, other temperatures and voltages, and other boards. The program notices an oscillator that is stuck, but not one that has become predictable. So do not protect anything valuable with it.
 

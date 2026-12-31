@@ -108,8 +108,9 @@ class TlsSocket {
   // Nothing more will come, and everything has been read. Only read() finds that out.
   [[nodiscard]] bool finished() const noexcept { return state_ == State::Closed; }
 
-  // Sends what write() took, says goodbye and ends the connection; see TcpSocket::close() and abort(). Afterwards
-  // error() is Cut if lwIP had no memory left for all of it.
+  // Sends what write() took, says goodbye and ends the connection; see TcpSocket::close() and abort(). Read the answer
+  // first: if more arrives after this, the rest may be lost. Afterwards error() is Cut if lwIP had no memory left for
+  // all of it.
   void close() noexcept;
   void abort() noexcept;
 
