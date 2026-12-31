@@ -100,13 +100,13 @@ TEST_F(FlashStreamTest, StoppingHaltsItFirstAndEmptiesTheFifo) {
     FifoOps::order.clear();
     // A second start ends the first.
     ASSERT_TRUE(stream.start(8u, block).has_value());
-    EXPECT_EQ(FifoOps::order, (Order{"halt", "abort", "halt", "drain", "drain", "halt", "requests", "dma", "go"}));
+    EXPECT_EQ(FifoOps::order, (Order{"halt", "abort", "drain", "drain", "halt", "requests", "dma", "go"}));
     EXPECT_EQ(FifoOps::waiting, 0u);
 
     mmio::simulate_hw_state(dma.ch3_ctrl_trig, kBusy);
     FifoOps::order.clear();
   }
-  EXPECT_EQ(FifoOps::order, (Order{"halt", "abort", "halt"}));  // and so does the destructor
+  EXPECT_EQ(FifoOps::order, (Order{"halt", "abort"}));  // and so does the destructor
 }
 
 // The chip has one stream for all channels.
@@ -138,6 +138,18 @@ TEST_F(FlashStreamTest, TheLastWordsOfAStreamAreNotTakenFromIt) {
   mmio::simulate_hw_state(dma.ch3_ctrl_trig, dma.ch3_ctrl_trig.read() & ~kBusy);
   FifoOps::waiting = 0u;
   EXPECT_TRUE(other.start(8u, block).has_value());
+}
+
+// A stream may run on any of the twelve channels, and only their control registers say so.
+TEST_F(FlashStreamTest, LooksAtTheControlRegisterOfEveryChannel) {
+  const auto streaming = kBusy | (static_cast<std::uint32_t>(hal::DmaDreq::XipStream) << 15u);
+  auto stream = Stream{xip, dma};
+  mmio::simulate_hw_state(dma.ch11_ctrl_trig, streaming);
+  EXPECT_EQ(stream.start(0u, block), std::unexpected(FlashReadError::Busy));
+  mmio::simulate_hw_state(dma.ch11_ctrl_trig, 0u);
+  mmio::simulate_hw_state(dma.ch1_read_addr, streaming);
+  mmio::simulate_hw_state(dma.ch1_al1_ctrl, 0u);
+  EXPECT_TRUE(stream.start(0u, block).has_value());
 }
 
 TEST_F(FlashStreamTest, WhatAnEarlierProgramLeftIsDropped) {

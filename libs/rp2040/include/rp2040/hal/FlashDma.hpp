@@ -106,6 +106,7 @@ class FlashStream {
 
   // Fills `block` from `offset`. It must stay alive and untouched until busy() is false. If this one is still running,
   // it is stopped first, unless what it is asked for is refused. Busy if another one runs.
+  // Not from an interrupt handler or the other core while another start() may be under way.
   [[nodiscard]] std::expected<void, FlashReadError> start(std::uint32_t offset,
                                                           std::span<std::uint32_t> block) noexcept {
     if (const auto wrong = flash_detail::check_read(offset, block.size(), kFlashSizeBytes / 4u); wrong.has_value()) {
@@ -115,7 +116,8 @@ class FlashStream {
     if (flash_detail::stream_running(dma_regs_)) {
       return std::unexpected(FlashReadError::Busy);
     }
-    halt();  // what an earlier program left
+    regs_.stream_ctr.write_raw(0u);  // what an earlier program left
+    empty_fifo();
     dma_.clear_dreq_counter();
     auto config = Dma::default_config();
     config.incr_read = false;
@@ -137,13 +139,12 @@ class FlashStream {
     }
     regs_.stream_ctr.write_raw(0u);
     dma_.abort();
-    halt();
+    empty_fifo();
   }
 
  private:
   // Only while no channel takes words out.
-  void halt() noexcept {
-    regs_.stream_ctr.write_raw(0u);
+  void empty_fifo() noexcept {
     while (!regs_.stat.template read<typename XipRegs::Stat::FifoEmpty>()) {
       static_cast<void>(regs_.stream_fifo.read());
     }
@@ -185,7 +186,7 @@ namespace flash_detail {
   }
   // The rest of the SSI's settings for running code are right for this too.
   reg(kSsienr) = 0u;
-  [[maybe_unused]] auto old_overrun = reg(kRxoicr);  // reading forgets it
+  static_cast<void>(std::uint32_t{reg(kRxoicr)});  // reading it clears the overrun flag
   reg(kCtrlr1) = words - 1u;
   reg(kDmacr) = Ssi::Dmacr::Tdmae::shifted_mask | Ssi::Dmacr::Rdmae::shifted_mask;
   reg(kSsienr) = 1u;
@@ -212,7 +213,7 @@ namespace flash_detail {
   reg(kSsienr) = 0u;
   reg(kCtrlr1) = 0u;  // one word at a time again
   reg(kDmacr) = 0u;
-  old_overrun = reg(kRxoicr);
+  static_cast<void>(std::uint32_t{reg(kRxoicr)});  // reading it clears the overrun flag
   reg(kSsienr) = 1u;
   return complete;
 }
