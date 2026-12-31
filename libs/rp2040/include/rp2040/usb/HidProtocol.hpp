@@ -352,6 +352,46 @@ struct HidConsumerReport {
   }
 }
 
+// What a US-ANSI key other than A..Z and 1..9 types, without and with Shift; '\0' if nothing.
+[[nodiscard]] constexpr std::array<char, 2> hid_symbol(std::uint8_t keycode) noexcept {
+  switch (keycode) {
+    case HidKey::Num0:
+      return {'0', ')'};
+    case HidKey::Enter:
+      return {'\n', '\n'};
+    case HidKey::Backspace:
+      return {'\b', '\b'};
+    case HidKey::Tab:
+      return {'\t', '\t'};
+    case HidKey::Space:
+      return {' ', ' '};
+    case HidKey::Minus:
+      return {'-', '_'};
+    case HidKey::Equal:
+      return {'=', '+'};
+    case HidKey::BracketLeft:
+      return {'[', '{'};
+    case HidKey::BracketRight:
+      return {']', '}'};
+    case HidKey::Backslash:
+      return {'\\', '|'};
+    case HidKey::Semicolon:
+      return {';', ':'};
+    case HidKey::Apostrophe:
+      return {'\'', '"'};
+    case HidKey::Grave:
+      return {'`', '~'};
+    case HidKey::Comma:
+      return {',', '<'};
+    case HidKey::Period:
+      return {'.', '>'};
+    case HidKey::Slash:
+      return {'/', '?'};
+    default:
+      return {'\0', '\0'};
+  }
+}
+
 // Inverse US-ANSI mapper: converts a HID Keyboard/Keypad Page (0x07) keycode + modifier bitmask
 // back to ASCII (' '..'~', '\b', '\t', '\n'), or '\0' for non-printable / special keys.
 [[nodiscard]] constexpr char hid_keycode_to_ascii(std::uint8_t keycode, std::uint8_t modifier = 0u) noexcept {
@@ -368,42 +408,7 @@ struct HidConsumerReport {
     return shifted ? kShiftedDigits[idx] : static_cast<char>('1' + idx);
   }
 
-  switch (keycode) {
-    case HidKey::Num0:
-      return shifted ? ')' : '0';
-    case HidKey::Enter:
-      return '\n';
-    case HidKey::Backspace:
-      return '\b';
-    case HidKey::Tab:
-      return '\t';
-    case HidKey::Space:
-      return ' ';
-    case HidKey::Minus:
-      return shifted ? '_' : '-';
-    case HidKey::Equal:
-      return shifted ? '+' : '=';
-    case HidKey::BracketLeft:
-      return shifted ? '{' : '[';
-    case HidKey::BracketRight:
-      return shifted ? '}' : ']';
-    case HidKey::Backslash:
-      return shifted ? '|' : '\\';
-    case HidKey::Semicolon:
-      return shifted ? ':' : ';';
-    case HidKey::Apostrophe:
-      return shifted ? '"' : '\'';
-    case HidKey::Grave:
-      return shifted ? '~' : '`';
-    case HidKey::Comma:
-      return shifted ? '<' : ',';
-    case HidKey::Period:
-      return shifted ? '>' : '.';
-    case HidKey::Slash:
-      return shifted ? '?' : '/';
-    default:
-      return '\0';
-  }
+  return hid_symbol(keycode)[shifted ? 1u : 0u];
 }
 
 }  // namespace rp2040::usb

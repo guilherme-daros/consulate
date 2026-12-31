@@ -127,6 +127,19 @@ int check_dates(void*, mbedtls_x509_crt* certificate, int, std::uint32_t* flags)
          code == MBEDTLS_ERR_SSL_CRYPTO_IN_PROGRESS;
 }
 
+// Returns mbedTLS's error, or 0.
+[[nodiscard]] int parse_roots(mbedtls_x509_crt& chain, std::span<const Certificate> roots) noexcept {
+  if (roots.empty()) {
+    return MBEDTLS_ERR_X509_BAD_INPUT_DATA;
+  }
+  for (const auto root : roots) {
+    if (const auto code = mbedtls_x509_crt_parse_der_nocopy(&chain, root.data(), root.size()); code != 0) {
+      return code;
+    }
+  }
+  return 0;
+}
+
 }  // namespace
 
 // mbedTLS's way to the TcpSocket.
@@ -180,13 +193,7 @@ std::expected<void, NetError> TlsSocket::connect(Ipv4Address address, std::uint1
   mbedtls_x509_crt_init(&session.roots);
   mbedtls_ecp_set_max_ops(kOpsPerUpdate);
 
-  auto bad_roots = peer.roots.empty() ? MBEDTLS_ERR_X509_BAD_INPUT_DATA : 0;
-  for (const auto root : peer.roots) {
-    if (bad_roots == 0) {
-      bad_roots = mbedtls_x509_crt_parse_der_nocopy(&session.roots, root.data(), root.size());
-    }
-  }
-  if (bad_roots != 0) {
+  if (const auto bad_roots = parse_roots(session.roots, peer.roots); bad_roots != 0) {
     const auto error = to_error(bad_roots, false) == TlsError::NoMemory ? TlsError::NoMemory : TlsError::BadRoots;
     abort();
     error_ = error;

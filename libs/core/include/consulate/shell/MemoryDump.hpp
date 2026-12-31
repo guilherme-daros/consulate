@@ -132,18 +132,41 @@ int memory_display(Args args, io::OutputStream out) {
   return display_memory(Map.regions(), args, out);
 }
 
+namespace detail {
+
+[[nodiscard]] inline const MemoryRegion* find_region(std::span<const MemoryRegion> regions,
+                                                     std::uintptr_t address) noexcept {
+  for (const auto& region : regions) {
+    if (address >= region.first && address <= region.last) {
+      return &region;
+    }
+  }
+  return nullptr;
+}
+
+// Prints `count` words, four per line.
+inline void dump_words(io::OutputStream out, std::uintptr_t address, std::uint32_t count) {
+  for (auto index = std::uint32_t{0u}; index < count; ++index) {
+    const auto word_address = address + index * 4u;
+    if (index % 4u == 0u) {
+      io::print(out, "{:08x}:", word_address);
+    }
+    const auto value = *reinterpret_cast<const volatile std::uint32_t*>(word_address);
+    io::print(out, " {:08x}", value);
+    if (index % 4u == 3u || index + 1u == count) {
+      out.write("\r\n");
+    }
+  }
+}
+
+}  // namespace detail
+
 inline int display_memory(std::span<const MemoryRegion> regions, Args args, io::OutputStream out) {
   const auto address = parse_integer<std::uintptr_t>(args[0]);
   if (!address.has_value() || (*address % 4u) != 0u) {
     return invalid_value(out, "addr", args[0], "a 4-byte aligned address");
   }
-  const MemoryRegion* region = nullptr;
-  for (const auto& candidate : regions) {
-    if (*address >= candidate.first && *address <= candidate.last) {
-      region = &candidate;
-      break;
-    }
-  }
+  const auto* const region = detail::find_region(regions, *address);
   if (region == nullptr) {
     return invalid_value(out, "addr", args[0], "an address inside a readable region (see 'help md')");
   }
@@ -161,17 +184,7 @@ inline int display_memory(std::span<const MemoryRegion> regions, Args args, io::
     return invalid_value(out, args.size() > 1u ? "count" : "addr", args[args.size() - 1u],
                          "a range that stays inside one region");
   }
-  for (auto index = std::uint32_t{0u}; index < count; ++index) {
-    const auto word_address = *address + index * 4u;
-    if (index % 4u == 0u) {
-      io::print(out, "{:08x}:", word_address);
-    }
-    const auto value = *reinterpret_cast<const volatile std::uint32_t*>(word_address);
-    io::print(out, " {:08x}", value);
-    if (index % 4u == 3u || index + 1u == count) {
-      out.write("\r\n");
-    }
-  }
+  detail::dump_words(out, *address, count);
   return kOk;
 }
 

@@ -197,15 +197,41 @@ class EnvBase {
     }
   }
 
+  // True if `text` starts inside the pool.
+  [[nodiscard]] bool in_pool(std::string_view text) const noexcept {
+    const auto pool_begin = reinterpret_cast<std::uintptr_t>(pool_.data());
+    const auto begin = reinterpret_cast<std::uintptr_t>(text.data());
+    return !text.empty() && begin >= pool_begin && begin < pool_begin + pool_.size();
+  }
+
+  // Where in the pool `text` starts, which must be inside it.
+  [[nodiscard]] std::size_t pool_offset(std::string_view text) const noexcept {
+    return static_cast<std::size_t>(reinterpret_cast<std::uintptr_t>(text.data()) -
+                                    reinterpret_cast<std::uintptr_t>(pool_.data()));
+  }
+
+  // True unless [begin, end) lies wholly before, inside or after the value at [value_begin, value_end).
+  [[nodiscard]] static constexpr bool straddles(std::size_t begin, std::size_t end, std::size_t value_begin,
+                                                std::size_t value_end) noexcept {
+    const auto before = end <= value_begin;
+    const auto within = begin >= value_begin && end <= value_end;
+    const auto after = begin >= value_end;
+    return !before && !within && !after;
+  }
+
+  // Corrects the entries stored after entry `index` once its value has grown by `growth` (modulo 2^n if it shrank).
+  void shift_entries_after(std::size_t index, std::size_t growth) noexcept {
+    for (auto i = std::size_t{0u}; i < count_; ++i) {
+      if (slots_[i].offset > slots_[index].offset) {
+        slots_[i].offset = static_cast<std::uint16_t>(slots_[i].offset + growth);
+      }
+    }
+  }
+
   // True when `text` points into the pool at or past the used part, i.e. a view kept across `unset`/`clear` that no
   // longer refers to live text. Views returned by `get`/`key_at`/`value_at` are invalidated by `unset` and `clear`.
   [[nodiscard]] bool is_stale_view(std::string_view text) const noexcept {
-    const auto pool_begin = reinterpret_cast<std::uintptr_t>(pool_.data());
-    const auto begin = reinterpret_cast<std::uintptr_t>(text.data());
-    if (text.empty() || begin < pool_begin || begin >= pool_begin + pool_.size()) {
-      return false;
-    }
-    return (begin - pool_begin) + text.size() > used_;
+    return in_pool(text) && pool_offset(text) + text.size() > used_;
   }
 
   // Replaces the value of entry `index`, shifting the entries stored after it. `value` may point into the pool (for
@@ -219,18 +245,10 @@ class EnvBase {
     const auto value_offset = std::size_t{slots_[index].offset} + slots_[index].key_len;
     const auto tail_start = value_offset + old_length;
 
-    const auto pool_begin = reinterpret_cast<std::uintptr_t>(pool_.data());
-    const auto text_begin = reinterpret_cast<std::uintptr_t>(value.data());
-    const auto inside = !value.empty() && text_begin >= pool_begin && text_begin < pool_begin + pool_.size();
-    auto source = inside ? static_cast<std::size_t>(text_begin - pool_begin) : std::size_t{0u};
-    if (inside) {
-      const auto source_end = source + value.size();
-      const auto before = source_end <= value_offset;
-      const auto within = source >= value_offset && source_end <= tail_start;
-      const auto after = source >= tail_start;
-      if (!before && !within && !after) {
-        return EnvError::Aliased;
-      }
+    const auto inside = in_pool(value);
+    auto source = inside ? pool_offset(value) : std::size_t{0u};
+    if (inside && straddles(source, source + value.size(), value_offset, tail_start)) {
+      return EnvError::Aliased;
     }
 
     if (value.size() > old_length) {
@@ -253,11 +271,7 @@ class EnvBase {
       used_ -= old_length - value.size();
     }
 
-    for (auto i = std::size_t{0u}; i < count_; ++i) {
-      if (slots_[i].offset > slots_[index].offset) {
-        slots_[i].offset = static_cast<std::uint16_t>(slots_[i].offset + value.size() - old_length);
-      }
-    }
+    shift_entries_after(index, value.size() - old_length);
     slots_[index].value_len = static_cast<std::uint16_t>(value.size());
     return EnvError::None;
   }

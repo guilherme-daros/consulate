@@ -95,13 +95,8 @@ class CorePark {
       }
     }
     for (;;) {
-      while (const auto received = fifo_.try_pop()) {
-        if (*received == word(Kind::Ack, seq)) {
-          return true;
-        }
-        if ((*received >> 24u) != kTag) {
-          other(*received);
-        }
+      if (pop_until_ack(seq, other)) {
+        return true;
       }
       if (!keep_waiting()) {
         // It may still take the request later; the resume behind it lets it straight out again.
@@ -159,6 +154,20 @@ class CorePark {
   }
 
  private:
+  // Empties the mailbox, or stops at the answer to request `seq` and returns true.
+  template <typename Other>
+  [[nodiscard]] bool pop_until_ack(std::uint16_t seq, Other& other) noexcept {
+    while (const auto received = fifo_.try_pop()) {
+      if (*received == word(Kind::Ack, seq)) {
+        return true;
+      }
+      if ((*received >> 24u) != kTag) {
+        other(*received);
+      }
+    }
+    return false;
+  }
+
   template <typename FeedFn, typename WaitFn>
   void park(FeedFn&& feed, WaitFn& wait) noexcept {
     if (!requested()) {

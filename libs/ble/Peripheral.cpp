@@ -97,6 +97,35 @@ std::uint16_t on_read(hci_con_handle_t, std::uint16_t handle, std::uint16_t offs
   return 0u;
 }
 
+// These two return the ATT error, or 0.
+[[nodiscard]] int write_value(Value& value, std::uint16_t offset, std::span<const std::uint8_t> bytes) {
+  if (offset != 0u) {
+    return ATT_ERROR_INVALID_OFFSET;
+  }
+  if (bytes.size() > value.bytes.size()) {
+    return ATT_ERROR_INVALID_ATTRIBUTE_VALUE_LENGTH;
+  }
+  std::copy_n(bytes.begin(), bytes.size(), value.bytes.begin());
+  value.length = static_cast<std::uint16_t>(bytes.size());
+  if (value.on_write != nullptr) {
+    value.on_write(value.view());
+  }
+  return 0;
+}
+
+[[nodiscard]] int write_subscription(Value& value, std::span<const std::uint8_t> bytes) noexcept {
+  if (bytes.size() != 2u) {
+    return ATT_ERROR_INVALID_ATTRIBUTE_VALUE_LENGTH;
+  }
+  const auto setting = little_endian_read_16(bytes.data(), 0);
+  if (setting != 0u && setting != GATT_CLIENT_CHARACTERISTICS_CONFIGURATION_NOTIFICATION) {
+    return ATT_ERROR_VALUE_NOT_ALLOWED;  // indications are not offered
+  }
+  value.subscribed = setting != 0u;
+  value.pending = value.pending && value.subscribed;
+  return 0;
+}
+
 int on_write(hci_con_handle_t, std::uint16_t handle, std::uint16_t mode, std::uint16_t offset, std::uint8_t* buffer,
              std::uint16_t size) {
   // Long and reliable writes are not offered: no value is longer than one packet. Refused when they are prepared; the
@@ -105,29 +134,10 @@ int on_write(hci_con_handle_t, std::uint16_t handle, std::uint16_t mode, std::ui
     return mode == ATT_TRANSACTION_MODE_ACTIVE ? ATT_ERROR_REQUEST_NOT_SUPPORTED : 0;
   }
   if (auto* value = find(handle)) {
-    if (offset != 0u) {
-      return ATT_ERROR_INVALID_OFFSET;
-    }
-    if (size > value->bytes.size()) {
-      return ATT_ERROR_INVALID_ATTRIBUTE_VALUE_LENGTH;
-    }
-    std::copy_n(buffer, size, value->bytes.begin());
-    value->length = size;
-    if (value->on_write != nullptr) {
-      value->on_write(value->view());
-    }
-    return 0;
+    return write_value(*value, offset, std::span{buffer, size});
   }
   if (auto* value = find(static_cast<std::uint16_t>(handle - 1u)); value != nullptr && value->access.notify) {
-    if (size != 2u) {
-      return ATT_ERROR_INVALID_ATTRIBUTE_VALUE_LENGTH;
-    }
-    const auto setting = little_endian_read_16(buffer, 0);
-    if (setting != 0u && setting != GATT_CLIENT_CHARACTERISTICS_CONFIGURATION_NOTIFICATION) {
-      return ATT_ERROR_VALUE_NOT_ALLOWED;  // indications are not offered
-    }
-    value->subscribed = setting != 0u;
-    value->pending = value->pending && value->subscribed;
+    return write_subscription(*value, std::span{buffer, size});
   }
   return 0;
 }

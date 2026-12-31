@@ -184,12 +184,8 @@ class OtaUpdater {
       return OtaStatus::BadHeader;
     }
     // An early look; flush() checks and hashes each offset again as it is applied, because the caller owns the list.
-    auto minimum = std::uint64_t{0u};
-    for (const auto offset : relocs) {
-      if ((offset & 3u) != 0u || offset < minimum || static_cast<std::uint64_t>(offset) + 4u > header->image_size) {
-        return OtaStatus::BadRelocs;
-      }
-      minimum = static_cast<std::uint64_t>(offset) + 1u;
+    if (!relocs_are_valid(relocs, header->image_size)) {
+      return OtaStatus::BadRelocs;
     }
 
     if (!store_.load()) {
@@ -306,6 +302,19 @@ class OtaUpdater {
   void abort() noexcept { state_ = State::Idle; }
 
  private:
+  // Word aligned, in order without repeats, and inside the image.
+  [[nodiscard]] static constexpr bool relocs_are_valid(std::span<const std::uint32_t> relocs,
+                                                       std::uint32_t image_size) noexcept {
+    auto minimum = std::uint64_t{0u};
+    for (const auto offset : relocs) {
+      if ((offset & 3u) != 0u || offset < minimum || static_cast<std::uint64_t>(offset) + 4u > image_size) {
+        return false;
+      }
+      minimum = static_cast<std::uint64_t>(offset) + 1u;
+    }
+    return true;
+  }
+
   enum class State : std::uint8_t { Idle, Receiving };
 
   static constexpr std::uint32_t kSramBase = 0x20000000u;

@@ -370,15 +370,7 @@ class UsbHostController {
     }
 
     // Reuse an existing slot for (dev_addr, ep_addr) or allocate the first free interrupt slot.
-    auto slot_idx = find_int_ep_index(dev_addr, ep_addr);
-    if (slot_idx == kUsbHostInterruptEndpoints) {
-      for (auto i = std::size_t{0u}; i < kUsbHostInterruptEndpoints; ++i) {
-        if (!int_eps_[i].configured) {
-          slot_idx = i;
-          break;
-        }
-      }
-    }
+    const auto slot_idx = find_or_choose_int_ep(dev_addr, ep_addr);
     if (slot_idx == kUsbHostInterruptEndpoints) {
       return false;
     }
@@ -589,42 +581,13 @@ class UsbHostController {
     auto epx_completed_this_irq = false;
 
     // 1. Root-hub connect / disconnect speed change.
-    // Read SIE_STATUS.SPEED BEFORE clearing RW1C flags so host simulation and real silicon behave identically.
     if ((status & UsbRegs::Ints::HostConnDis::shifted_mask) != 0u) {
-      const auto speed = decode_live_speed();
-      usb_.sie_status.clear_flags_mask(UsbRegs::SieStatus::Speed::shifted_mask);
-
-      if (speed != UsbHostSpeed::Disconnected) {
-        port_sm_.on_attach(speed);
-        sink.on_device_attach(speed);
-      } else {
-        port_sm_.on_detach();
-        if (epx_.active) {
-          abort_epx_hardware();
-          epx_completed_this_irq = true;
-        }
-        sink.on_device_remove();
-      }
+      handle_connection_change(sink, epx_completed_this_irq);
     }
 
     // 2. STALL received (must be processed BEFORE BUFF_STATUS and TRANS_COMPLETE).
     if ((status & UsbRegs::Ints::Stall::shifted_mask) != 0u) {
-      usb_.sie_status.template clear_flags<typename UsbRegs::SieStatus::StallRec>();
-
-      if (epx_.active) {
-        const auto dev_addr = epx_.dev_addr;
-        const auto ep_addr = epx_.ep_addr;
-        const auto xferred = epx_.xferred_len;
-        usb_.buff_status.clear_flags_mask(kEpxBuffMask);
-        usb_.sie_status.template clear_flags<typename UsbRegs::SieStatus::TransComplete>();
-        dpram_.epx_buf_ctrl = 0u;
-        reset_transfer(epx_);
-        epx_completed_this_irq = true;
-        sink.on_xfer_complete(dev_addr, ep_addr, xferred, UsbHostXferResult::Stalled);
-      }
-      // A STALL on an interrupt endpoint is not reported: EP_STATUS_STALL_NAK exists in device mode only and the host
-      // controller does not say which slot was stalled. Such a transfer stays pending (TinyUSB 0.18 has no timeout for
-      // it either) until the endpoint is aborted, the device is closed, or it is unplugged.
+      handle_stall(sink, epx_completed_this_irq);
     }
 
     // 3. Buffer completion interrupts (EPX bits 0..1, Interrupt EPs 1..15 bits 2..31).
@@ -634,52 +597,13 @@ class UsbHostController {
 
     // 4. Transaction complete (used for 8-byte SETUP packet completion on EPX).
     if ((status & UsbRegs::Ints::TransComplete::shifted_mask) != 0u) {
-      usb_.sie_status.template clear_flags<typename UsbRegs::SieStatus::TransComplete>();
-      const auto send_setup_set = (usb_.sie_ctrl.read() & UsbRegs::SieCtrl::SendSetup::shifted_mask) != 0u;
-      if (!epx_completed_this_irq && epx_.active && (epx_.sending_setup || send_setup_set)) {
-        const auto dev_addr = epx_.dev_addr;
-        reset_transfer(epx_);
-        epx_completed_this_irq = true;
-        sink.on_xfer_complete(dev_addr, 0x00u, 8u, UsbHostXferResult::Success);
-      }
+      handle_trans_complete(sink, epx_completed_this_irq);
     }
 
-    // 5. RX timeout / data-sequence errors (SIE-wide flags: they do not say which endpoint they belong to), then the
-    //    deadline of an error that could not be pinned on EPX yet (see epx_error_is_epxs()).
-    const auto rx_timeout = (status & UsbRegs::Ints::ErrorRxTimeout::shifted_mask) != 0u;
-    const auto data_seq = (status & UsbRegs::Ints::ErrorDataSeq::shifted_mask) != 0u;
-    if (rx_timeout) {
-      usb_.sie_status.template clear_flags<typename UsbRegs::SieStatus::RxTimeout>();
-    }
-    if (data_seq) {
-      usb_.sie_status.template clear_flags<typename UsbRegs::SieStatus::DataSeqError>();
-    }
-    auto epx_failed = false;
-    if ((rx_timeout || data_seq) && !epx_completed_this_irq && epx_.active) {
-      epx_failed = epx_error_is_epxs();
-    }
-    if (epx_error_pending_ || (status & UsbRegs::Ints::HostSof::shifted_mask) != 0u) {
-      // Reading SOF_RD acknowledges the SOF interrupt, so it is read whenever that interrupt fired: one that nobody
-      // acknowledges would re-enter this handler forever and starve the stack.
-      const auto elapsed = (frame_number() - epx_error_frame_) & kFrameMask;
-      if (!epx_error_pending_ || !epx_.active) {
-        clear_epx_error();  // nothing is waiting for a deadline any more (or a stray SOF is switched off)
-        usb_.inte.template clear<typename UsbRegs::Inte::HostSof>();
-      } else if (!epx_completed_this_irq && elapsed >= kEpxErrorFrames) {
-        epx_failed = true;
-      }
-    }
-    if (epx_failed) {
-      const auto dev_addr = epx_.dev_addr;
-      const auto ep_addr = epx_.ep_addr;
-      const auto xferred = epx_.xferred_len;
-      abort_epx_hardware();
-      epx_completed_this_irq = true;
-      sink.on_xfer_complete(dev_addr, ep_addr, xferred,
-                            (rx_timeout || !data_seq) ? UsbHostXferResult::Timeout : UsbHostXferResult::Failed);
-    }
+    // 5. RX timeout / data-sequence errors, then the deadline of an error that could not be pinned on EPX yet.
+    handle_errors(sink, status, epx_completed_this_irq);
 
-    // 7. Remote wakeup resume signaling from attached device.
+    // 6. Remote wakeup resume signaling from attached device.
     if ((status & UsbRegs::Ints::HostResume::shifted_mask) != 0u) {
       usb_.sie_status.template clear_flags<typename UsbRegs::SieStatus::Resume>();
       sink.on_resume();
@@ -1001,6 +925,127 @@ class UsbHostController {
     return false;
   }
 
+  // The slot of (dev_addr, ep_addr), else the first free one; kUsbHostInterruptEndpoints if there is none.
+  [[nodiscard]] std::size_t find_or_choose_int_ep(std::uint8_t dev_addr, std::uint8_t ep_addr) const noexcept {
+    const auto known = find_int_ep_index(dev_addr, ep_addr);
+    if (known != kUsbHostInterruptEndpoints) {
+      return known;
+    }
+    auto free = std::size_t{0u};
+    while (free < kUsbHostInterruptEndpoints && int_eps_[free].configured) {
+      ++free;
+    }
+    return free;
+  }
+
+  // Ends the transfer of `ep` and reports it.
+  template <typename EventSink>
+  void complete_transfer(EventSink& sink, UsbHostEndpointState& ep, UsbHostXferResult result) noexcept {
+    const auto dev_addr = ep.dev_addr;
+    const auto ep_addr = ep.ep_addr;
+    const auto xferred = ep.xferred_len;
+    reset_transfer(ep);
+    sink.on_xfer_complete(dev_addr, ep_addr, xferred, result);
+  }
+
+  // The parts of handle_irq(). `epx_completed_this_irq` keeps two of them from ending the same EPX transfer.
+
+  template <typename EventSink>
+  void handle_connection_change(EventSink& sink, bool& epx_completed_this_irq) noexcept {
+    // Read SIE_STATUS.SPEED BEFORE clearing RW1C flags so host simulation and real silicon behave identically.
+    const auto speed = decode_live_speed();
+    usb_.sie_status.clear_flags_mask(UsbRegs::SieStatus::Speed::shifted_mask);
+
+    if (speed != UsbHostSpeed::Disconnected) {
+      port_sm_.on_attach(speed);
+      sink.on_device_attach(speed);
+      return;
+    }
+    port_sm_.on_detach();
+    if (epx_.active) {
+      abort_epx_hardware();
+      epx_completed_this_irq = true;
+    }
+    sink.on_device_remove();
+  }
+
+  // A STALL on an interrupt endpoint is not reported: EP_STATUS_STALL_NAK exists in device mode only and the host
+  // controller does not say which slot was stalled. Such a transfer stays pending (TinyUSB 0.18 has no timeout for
+  // it either) until the endpoint is aborted, the device is closed, or it is unplugged.
+  template <typename EventSink>
+  void handle_stall(EventSink& sink, bool& epx_completed_this_irq) noexcept {
+    usb_.sie_status.template clear_flags<typename UsbRegs::SieStatus::StallRec>();
+    if (!epx_.active) {
+      return;
+    }
+    usb_.buff_status.clear_flags_mask(kEpxBuffMask);
+    usb_.sie_status.template clear_flags<typename UsbRegs::SieStatus::TransComplete>();
+    dpram_.epx_buf_ctrl = 0u;
+    epx_completed_this_irq = true;
+    complete_transfer(sink, epx_, UsbHostXferResult::Stalled);
+  }
+
+  template <typename EventSink>
+  void handle_trans_complete(EventSink& sink, bool& epx_completed_this_irq) noexcept {
+    usb_.sie_status.template clear_flags<typename UsbRegs::SieStatus::TransComplete>();
+    const auto send_setup_set = (usb_.sie_ctrl.read() & UsbRegs::SieCtrl::SendSetup::shifted_mask) != 0u;
+    if (!epx_completed_this_irq && epx_.active && (epx_.sending_setup || send_setup_set)) {
+      const auto dev_addr = epx_.dev_addr;
+      reset_transfer(epx_);
+      epx_completed_this_irq = true;
+      sink.on_xfer_complete(dev_addr, 0x00u, 8u, UsbHostXferResult::Success);
+    }
+  }
+
+  // The flags are SIE-wide: they do not say which endpoint they belong to (see epx_error_is_epxs()).
+  template <typename EventSink>
+  void handle_errors(EventSink& sink, std::uint32_t status, bool& epx_completed_this_irq) noexcept {
+    const auto rx_timeout = (status & UsbRegs::Ints::ErrorRxTimeout::shifted_mask) != 0u;
+    const auto data_seq = (status & UsbRegs::Ints::ErrorDataSeq::shifted_mask) != 0u;
+    if (rx_timeout) {
+      usb_.sie_status.template clear_flags<typename UsbRegs::SieStatus::RxTimeout>();
+    }
+    if (data_seq) {
+      usb_.sie_status.template clear_flags<typename UsbRegs::SieStatus::DataSeqError>();
+    }
+    auto epx_failed = false;
+    if ((rx_timeout || data_seq) && !epx_completed_this_irq && epx_.active) {
+      epx_failed = epx_error_is_epxs();
+    }
+    if ((epx_error_pending_ || (status & UsbRegs::Ints::HostSof::shifted_mask) != 0u) &&
+        epx_deadline_passed(epx_completed_this_irq)) {
+      epx_failed = true;
+    }
+    if (epx_failed) {
+      const auto dev_addr = epx_.dev_addr;
+      const auto ep_addr = epx_.ep_addr;
+      const auto xferred = epx_.xferred_len;
+      abort_epx_hardware();
+      epx_completed_this_irq = true;
+      sink.on_xfer_complete(dev_addr, ep_addr, xferred,
+                            (rx_timeout || !data_seq) ? UsbHostXferResult::Timeout : UsbHostXferResult::Failed);
+    }
+  }
+
+  // Reading SOF_RD acknowledges the SOF interrupt, so it is read whenever that interrupt fired: one that nobody
+  // acknowledges would re-enter the handler forever and starve the stack.
+  [[nodiscard]] bool epx_deadline_passed(bool epx_completed_this_irq) noexcept {
+    const auto elapsed = (frame_number() - epx_error_frame_) & kFrameMask;
+    if (!epx_error_pending_ || !epx_.active) {
+      clear_epx_error();  // nothing is waiting for a deadline any more (or a stray SOF is switched off)
+      usb_.inte.template clear<typename UsbRegs::Inte::HostSof>();
+      return false;
+    }
+    return !epx_completed_this_irq && elapsed >= kEpxErrorFrames;
+  }
+
+  template <typename EventSink>
+  void advance_slot(EventSink& sink, UsbHostEndpointState& slot) noexcept {
+    if (slot.configured && continue_transfer(slot)) {
+      complete_transfer(sink, slot, UsbHostXferResult::Success);
+    }
+  }
+
   template <typename EventSink>
   void handle_buff_status(EventSink& sink, bool& epx_completed_this_irq) noexcept {
     auto remaining = usb_.buff_status.read();
@@ -1013,12 +1058,8 @@ class UsbHostController {
       clear_epx_error();  // EPX moved: whatever timed out before was not it
 
       if (!epx_completed_this_irq && continue_transfer(epx_)) {
-        const auto dev_addr = epx_.dev_addr;
-        const auto ep_addr = epx_.ep_addr;
-        const auto xferred = epx_.xferred_len;
-        reset_transfer(epx_);
         epx_completed_this_irq = true;
-        sink.on_xfer_complete(dev_addr, ep_addr, xferred, UsbHostXferResult::Success);
+        complete_transfer(sink, epx_, UsbHostXferResult::Success);
       }
     }
 
@@ -1030,14 +1071,7 @@ class UsbHostController {
           remaining &= ~bit;
           usb_.buff_status.clear_flags_mask(bit);
 
-          auto& slot = int_eps_[slot_idx];
-          if (slot.configured && continue_transfer(slot)) {
-            const auto dev_addr = slot.dev_addr;
-            const auto ep_addr = slot.ep_addr;
-            const auto xferred = slot.xferred_len;
-            reset_transfer(slot);
-            sink.on_xfer_complete(dev_addr, ep_addr, xferred, UsbHostXferResult::Success);
-          }
+          advance_slot(sink, int_eps_[slot_idx]);
         }
       }
     }

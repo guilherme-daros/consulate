@@ -175,24 +175,54 @@ class Group {
 
 // ---- Argument parsing helpers ---------------------------------------------------------------------------------------
 
+namespace detail {
+
+// Removes a sign from `text` and tells whether it was '-'.
+[[nodiscard]] constexpr bool take_sign(std::string_view& text) noexcept {
+  if (text.empty() || (text.front() != '-' && text.front() != '+')) {
+    return false;
+  }
+  const auto negative = text.front() == '-';
+  text.remove_prefix(1u);
+  return negative;
+}
+
+// Removes a 0x or 0b prefix from `text` and returns the base it stands for.
+[[nodiscard]] constexpr int take_base(std::string_view& text) noexcept {
+  if (text.size() <= 2u || text[0] != '0') {
+    return 10;
+  }
+  const auto base = (text[1] == 'x' || text[1] == 'X') ? 16 : (text[1] == 'b' || text[1] == 'B') ? 2 : 10;
+  if (base != 10) {
+    text.remove_prefix(2u);
+  }
+  return base;
+}
+
+// The number of that sign and magnitude, or nullopt if T cannot hold it.
+template <std::integral T>
+[[nodiscard]] constexpr std::optional<T> with_sign(std::uint64_t magnitude, bool negative) noexcept {
+  if (!negative) {
+    const auto fits = magnitude <= static_cast<std::uint64_t>(std::numeric_limits<T>::max());
+    return fits ? std::optional<T>{static_cast<T>(magnitude)} : std::nullopt;
+  }
+  // Magnitude of the most negative value of T, computed without overflow.
+  const auto limit = static_cast<std::uint64_t>(-(std::numeric_limits<T>::min() + 1)) + 1u;
+  if (magnitude > limit) {
+    return std::nullopt;
+  }
+  return magnitude == limit ? std::numeric_limits<T>::min() : static_cast<T>(-static_cast<T>(magnitude));
+}
+
+}  // namespace detail
+
 // Parses an integer written in decimal, or in hexadecimal / binary with a 0x / 0b prefix, optionally negative for
 // signed types. Returns nullopt if the text is not a number or the value is outside [min, max].
 template <std::integral T>
 [[nodiscard]] std::optional<T> parse_integer(std::string_view text, T min = std::numeric_limits<T>::min(),
                                              T max = std::numeric_limits<T>::max()) noexcept {
-  auto negative = false;
-  if (!text.empty() && (text.front() == '-' || text.front() == '+')) {
-    negative = text.front() == '-';
-    text.remove_prefix(1u);
-  }
-  auto base = 10;
-  if (text.size() > 2u && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
-    base = 16;
-    text.remove_prefix(2u);
-  } else if (text.size() > 2u && text[0] == '0' && (text[1] == 'b' || text[1] == 'B')) {
-    base = 2;
-    text.remove_prefix(2u);
-  }
+  const auto negative = detail::take_sign(text);
+  const auto base = detail::take_base(text);
   if (text.empty() || (negative && !std::is_signed_v<T>)) {
     return std::nullopt;
   }
@@ -205,20 +235,8 @@ template <std::integral T>
     return std::nullopt;
   }
 
-  if (negative) {
-    // Magnitude of the most negative value of T, computed without overflow.
-    const auto limit = static_cast<std::uint64_t>(-(std::numeric_limits<T>::min() + 1)) + 1u;
-    if (magnitude > limit) {
-      return std::nullopt;
-    }
-    const auto value = magnitude == limit ? std::numeric_limits<T>::min() : static_cast<T>(-static_cast<T>(magnitude));
-    return (value >= min && value <= max) ? std::optional<T>{value} : std::nullopt;
-  }
-  if (magnitude > static_cast<std::uint64_t>(std::numeric_limits<T>::max())) {
-    return std::nullopt;
-  }
-  const auto value = static_cast<T>(magnitude);
-  return (value >= min && value <= max) ? std::optional<T>{value} : std::nullopt;
+  const auto value = detail::with_sign<T>(magnitude, negative);
+  return (value.has_value() && *value >= min && *value <= max) ? value : std::nullopt;
 }
 
 // Index of `text` in `choices`, or nullopt. `parse_choice("on", {"off", "on"})` is 1.

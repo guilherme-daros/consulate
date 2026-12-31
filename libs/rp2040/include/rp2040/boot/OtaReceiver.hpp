@@ -99,6 +99,19 @@ class OtaReceiver {
     return status;
   }
 
+  [[nodiscard]] std::uint8_t add_relocs(std::span<const std::uint8_t> payload) noexcept {
+    if (payload.size() % 4u != 0u) {
+      return static_cast<std::uint8_t>(OtaReply::BadFrame);
+    }
+    if (reloc_count_ + payload.size() / 4u > relocs_.size()) {
+      return static_cast<std::uint8_t>(OtaReply::TooManyRelocs);
+    }
+    for (auto i = std::size_t{0u}; i < payload.size(); i += 4u) {
+      relocs_[reloc_count_++] = read_u32_le(&payload[i]);
+    }
+    return 0u;
+  }
+
   [[nodiscard]] std::uint8_t complete() noexcept {
     header_fill_ = 0u;
     const auto payload = std::span<const std::uint8_t>{payload_.data(), payload_size_};
@@ -112,18 +125,8 @@ class OtaReceiver {
         reloc_count_ = 0u;
         have_prefix_ = true;
         return 0u;
-      case 'R': {
-        if (payload.size() % 4u != 0u) {
-          return static_cast<std::uint8_t>(OtaReply::BadFrame);
-        }
-        if (reloc_count_ + payload.size() / 4u > relocs_.size()) {
-          return static_cast<std::uint8_t>(OtaReply::TooManyRelocs);
-        }
-        for (auto i = std::size_t{0u}; i < payload.size(); i += 4u) {
-          relocs_[reloc_count_++] = read_u32_le(&payload[i]);
-        }
-        return 0u;
-      }
+      case 'R':
+        return add_relocs(payload);
       case 'S':
         if (!payload.empty()) {
           return static_cast<std::uint8_t>(OtaReply::BadFrame);

@@ -105,107 +105,21 @@ class Bme280 {
   [[nodiscard]] std::expected<void, SensorError> init(const Bme280Config& cfg = {}) noexcept {
     initialized_ = false;
 
-    const auto id_res = detail::i2c_read_reg(bus_, addr_, kRegId);
-    if (!id_res.has_value()) {
-      return std::unexpected(to_sensor_error(id_res.error()));
+    if (const auto res = identify(cfg); !res.has_value()) {
+      return res;
     }
-    const auto id = *id_res;
-    if (id == kChipIdBme280) {
-      has_humidity_ = true;
-    } else if (id == kChipIdBmp280) {
-      has_humidity_ = false;
-    } else {
-      return std::unexpected(SensorError::DeviceIdMismatch);
+    if (const auto res = wait_for_calibration(); !res.has_value()) {
+      return res;
     }
-    chip_id_ = id;
-    if (!has_humidity_ && (cfg.standby == Bme280Standby::Ms10 || cfg.standby == Bme280Standby::Ms20)) {
-      return std::unexpected(SensorError::InvalidArg);  // the BMP280's t_sb codes 6 and 7 are 2 s and 4 s
+    if (const auto res = read_temp_press_calibration(); !res.has_value()) {
+      return res;
     }
-
-    // Wait for NVM-to-image-register copy (status bit 0: im_update) to finish.
-    auto ready = false;
-    for (auto attempt = std::uint8_t{0u}; attempt < kMaxStatusPolls; ++attempt) {
-      const auto status = detail::i2c_read_reg(bus_, addr_, kRegStatus);
-      if (!status.has_value()) {
-        return std::unexpected(to_sensor_error(status.error()));
-      }
-      if ((*status & kStatusImUpdateMask) == 0u) {
-        ready = true;
-        break;
-      }
+    if (const auto res = has_humidity_ ? read_humidity_calibration() : Result{}; !res.has_value()) {
+      return res;
     }
-    if (!ready) {
-      return std::unexpected(SensorError::NotReady);
-    }
-
-    // Read temperature & pressure trim registers 0x88..0x9F (24 bytes).
-    auto tp_buf = std::array<std::byte, 24>{};
-    if (const auto res = detail::i2c_read_regs(bus_, addr_, kRegCalibTpStart, tp_buf); !res.has_value()) {
-      return std::unexpected(to_sensor_error(res.error()));
-    }
-
-    calib_ = Bme280Calibration{};
-    calib_.dig_t1 = detail::read_u16_le(tp_buf, 0u);
-    calib_.dig_t2 = detail::read_i16_le(tp_buf, 2u);
-    calib_.dig_t3 = detail::read_i16_le(tp_buf, 4u);
-    calib_.dig_p1 = detail::read_u16_le(tp_buf, 6u);
-    calib_.dig_p2 = detail::read_i16_le(tp_buf, 8u);
-    calib_.dig_p3 = detail::read_i16_le(tp_buf, 10u);
-    calib_.dig_p4 = detail::read_i16_le(tp_buf, 12u);
-    calib_.dig_p5 = detail::read_i16_le(tp_buf, 14u);
-    calib_.dig_p6 = detail::read_i16_le(tp_buf, 16u);
-    calib_.dig_p7 = detail::read_i16_le(tp_buf, 18u);
-    calib_.dig_p8 = detail::read_i16_le(tp_buf, 20u);
-    calib_.dig_p9 = detail::read_i16_le(tp_buf, 22u);
-
-    if (has_humidity_) {
-      const auto h1 = detail::i2c_read_reg(bus_, addr_, kRegCalibH1);
-      if (!h1.has_value()) {
-        return std::unexpected(to_sensor_error(h1.error()));
-      }
-      calib_.dig_h1 = *h1;
-
-      auto h_buf = std::array<std::byte, 7>{};
-      if (const auto res = detail::i2c_read_regs(bus_, addr_, kRegCalibH2Start, h_buf); !res.has_value()) {
-        return std::unexpected(to_sensor_error(res.error()));
-      }
-      calib_.dig_h2 = detail::read_i16_le(h_buf, 0u);
-      calib_.dig_h3 = detail::to_u8(h_buf[2]);
-
-      const auto e4 = detail::to_u8(h_buf[3]);
-      const auto e5 = detail::to_u8(h_buf[4]);
-      const auto e6 = detail::to_u8(h_buf[5]);
-      const auto h4_u = static_cast<std::uint16_t>((static_cast<std::uint16_t>(e4) << 4u) | (e5 & 0x0fu));
-      const auto h5_u = static_cast<std::uint16_t>((static_cast<std::uint16_t>(e6) << 4u) | ((e5 >> 4u) & 0x0fu));
-      calib_.dig_h4 = detail::sign_extend_12(h4_u);
-      calib_.dig_h5 = detail::sign_extend_12(h5_u);
-      calib_.dig_h6 = static_cast<std::int8_t>(detail::to_u8(h_buf[6]));
-    }
-
     cfg_ = cfg;
-
-    // Enter sleep mode before writing config (per datasheet, config writes in normal mode may be ignored).
-    if (const auto res = detail::i2c_write_reg(bus_, addr_, kRegCtrlMeas, 0x00u); !res.has_value()) {
-      return std::unexpected(to_sensor_error(res.error()));
-    }
-
-    const auto config_reg = static_cast<std::uint8_t>((static_cast<std::uint8_t>(cfg.standby) << 5u) |
-                                                      (static_cast<std::uint8_t>(cfg.filter) << 2u));
-    if (const auto res = detail::i2c_write_reg(bus_, addr_, kRegConfig, config_reg); !res.has_value()) {
-      return std::unexpected(to_sensor_error(res.error()));
-    }
-
-    // Per Bosch datasheet: changes to ctrl_hum only take effect after writing ctrl_meas.
-    if (has_humidity_) {
-      const auto ctrl_hum = static_cast<std::uint8_t>(static_cast<std::uint8_t>(cfg.hum_os) & 0x07u);
-      if (const auto res = detail::i2c_write_reg(bus_, addr_, kRegCtrlHum, ctrl_hum); !res.has_value()) {
-        return std::unexpected(to_sensor_error(res.error()));
-      }
-    }
-
-    const auto ctrl_meas = make_ctrl_meas(cfg.temp_os, cfg.press_os, cfg.mode);
-    if (const auto res = detail::i2c_write_reg(bus_, addr_, kRegCtrlMeas, ctrl_meas); !res.has_value()) {
-      return std::unexpected(to_sensor_error(res.error()));
+    if (const auto res = write_config(cfg); !res.has_value()) {
+      return res;
     }
 
     initialized_ = true;
@@ -303,6 +217,113 @@ class Bme280 {
   // is what bounds the wait: 200 status reads are over 5 ms even at 1 MHz (about 30 us each) and about 60 ms at 100
   // kHz.
   static constexpr auto kMaxStatusPolls = std::uint8_t{200u};
+
+  using Result = std::expected<void, SensorError>;
+
+  [[nodiscard]] Result write_reg(std::uint8_t reg, std::uint8_t value) noexcept {
+    if (const auto res = detail::i2c_write_reg(bus_, addr_, reg, value); !res.has_value()) {
+      return std::unexpected(to_sensor_error(res.error()));
+    }
+    return {};
+  }
+
+  // Finds out which of the two chips it is, and whether that one can do what `cfg` asks for.
+  [[nodiscard]] Result identify(const Bme280Config& cfg) noexcept {
+    const auto id = detail::i2c_read_reg(bus_, addr_, kRegId);
+    if (!id.has_value()) {
+      return std::unexpected(to_sensor_error(id.error()));
+    }
+    if (*id != kChipIdBme280 && *id != kChipIdBmp280) {
+      return std::unexpected(SensorError::DeviceIdMismatch);
+    }
+    has_humidity_ = *id == kChipIdBme280;
+    chip_id_ = *id;
+    if (!has_humidity_ && (cfg.standby == Bme280Standby::Ms10 || cfg.standby == Bme280Standby::Ms20)) {
+      return std::unexpected(SensorError::InvalidArg);  // the BMP280's t_sb codes 6 and 7 are 2 s and 4 s
+    }
+    return {};
+  }
+
+  // Waits for the NVM-to-image-register copy (status bit 0: im_update) to finish.
+  [[nodiscard]] Result wait_for_calibration() noexcept {
+    for (auto attempt = std::uint8_t{0u}; attempt < kMaxStatusPolls; ++attempt) {
+      const auto status = detail::i2c_read_reg(bus_, addr_, kRegStatus);
+      if (!status.has_value()) {
+        return std::unexpected(to_sensor_error(status.error()));
+      }
+      if ((*status & kStatusImUpdateMask) == 0u) {
+        return {};
+      }
+    }
+    return std::unexpected(SensorError::NotReady);
+  }
+
+  // Trim registers 0x88..0x9F (24 bytes).
+  [[nodiscard]] Result read_temp_press_calibration() noexcept {
+    auto tp_buf = std::array<std::byte, 24>{};
+    if (const auto res = detail::i2c_read_regs(bus_, addr_, kRegCalibTpStart, tp_buf); !res.has_value()) {
+      return std::unexpected(to_sensor_error(res.error()));
+    }
+    calib_ = Bme280Calibration{};
+    calib_.dig_t1 = detail::read_u16_le(tp_buf, 0u);
+    calib_.dig_t2 = detail::read_i16_le(tp_buf, 2u);
+    calib_.dig_t3 = detail::read_i16_le(tp_buf, 4u);
+    calib_.dig_p1 = detail::read_u16_le(tp_buf, 6u);
+    calib_.dig_p2 = detail::read_i16_le(tp_buf, 8u);
+    calib_.dig_p3 = detail::read_i16_le(tp_buf, 10u);
+    calib_.dig_p4 = detail::read_i16_le(tp_buf, 12u);
+    calib_.dig_p5 = detail::read_i16_le(tp_buf, 14u);
+    calib_.dig_p6 = detail::read_i16_le(tp_buf, 16u);
+    calib_.dig_p7 = detail::read_i16_le(tp_buf, 18u);
+    calib_.dig_p8 = detail::read_i16_le(tp_buf, 20u);
+    calib_.dig_p9 = detail::read_i16_le(tp_buf, 22u);
+    return {};
+  }
+
+  [[nodiscard]] Result read_humidity_calibration() noexcept {
+    const auto h1 = detail::i2c_read_reg(bus_, addr_, kRegCalibH1);
+    if (!h1.has_value()) {
+      return std::unexpected(to_sensor_error(h1.error()));
+    }
+    calib_.dig_h1 = *h1;
+
+    auto h_buf = std::array<std::byte, 7>{};
+    if (const auto res = detail::i2c_read_regs(bus_, addr_, kRegCalibH2Start, h_buf); !res.has_value()) {
+      return std::unexpected(to_sensor_error(res.error()));
+    }
+    calib_.dig_h2 = detail::read_i16_le(h_buf, 0u);
+    calib_.dig_h3 = detail::to_u8(h_buf[2]);
+
+    const auto e4 = detail::to_u8(h_buf[3]);
+    const auto e5 = detail::to_u8(h_buf[4]);
+    const auto e6 = detail::to_u8(h_buf[5]);
+    const auto h4_u = static_cast<std::uint16_t>((static_cast<std::uint16_t>(e4) << 4u) | (e5 & 0x0fu));
+    const auto h5_u = static_cast<std::uint16_t>((static_cast<std::uint16_t>(e6) << 4u) | ((e5 >> 4u) & 0x0fu));
+    calib_.dig_h4 = detail::sign_extend_12(h4_u);
+    calib_.dig_h5 = detail::sign_extend_12(h5_u);
+    calib_.dig_h6 = static_cast<std::int8_t>(detail::to_u8(h_buf[6]));
+    return {};
+  }
+
+  [[nodiscard]] Result write_config(const Bme280Config& cfg) noexcept {
+    // Enter sleep mode before writing config (per datasheet, config writes in normal mode may be ignored).
+    if (const auto res = write_reg(kRegCtrlMeas, 0x00u); !res.has_value()) {
+      return res;
+    }
+    const auto config_reg = static_cast<std::uint8_t>((static_cast<std::uint8_t>(cfg.standby) << 5u) |
+                                                      (static_cast<std::uint8_t>(cfg.filter) << 2u));
+    if (const auto res = write_reg(kRegConfig, config_reg); !res.has_value()) {
+      return res;
+    }
+    // Per Bosch datasheet: changes to ctrl_hum only take effect after writing ctrl_meas.
+    if (has_humidity_) {
+      const auto ctrl_hum = static_cast<std::uint8_t>(static_cast<std::uint8_t>(cfg.hum_os) & 0x07u);
+      if (const auto res = write_reg(kRegCtrlHum, ctrl_hum); !res.has_value()) {
+        return res;
+      }
+    }
+    return write_reg(kRegCtrlMeas, make_ctrl_meas(cfg.temp_os, cfg.press_os, cfg.mode));
+  }
 
   [[nodiscard]] static constexpr std::uint8_t make_ctrl_meas(Bme280Oversampling temp_os, Bme280Oversampling press_os,
                                                              Bme280Mode mode) noexcept {

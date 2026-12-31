@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 
 extern "C" {
 #include "tusb.h"
@@ -71,6 +72,37 @@ bool send_hid_keyboard_leds(std::uint8_t dev_addr, std::uint8_t instance, std::u
 
 }  // namespace rp2040::usb::detail
 
+namespace {
+
+void set_keyboard_report(rp2040::usb::HidHostEvent& ev, std::span<const std::uint8_t> report) noexcept {
+  ev.kind = rp2040::usb::HidHostEventKind::KeyboardReport;
+  ev.keyboard.modifier = report[0];
+  ev.keyboard.reserved = report[1];
+  for (auto i = std::size_t{0u}; i < ev.keyboard.keycodes.size(); ++i) {
+    ev.keyboard.keycodes[i] = report[2u + i];
+  }
+}
+
+void set_mouse_report(rp2040::usb::HidHostEvent& ev, std::span<const std::uint8_t> report) noexcept {
+  ev.kind = rp2040::usb::HidHostEventKind::MouseReport;
+  ev.mouse.buttons = report[0];
+  ev.mouse.dx = static_cast<std::int8_t>(report[1]);
+  ev.mouse.dy = static_cast<std::int8_t>(report[2]);
+  ev.mouse.wheel = (report.size() >= 4u) ? static_cast<std::int8_t>(report[3]) : std::int8_t{0};
+  ev.mouse.pan = (report.size() >= 5u) ? static_cast<std::int8_t>(report[4]) : std::int8_t{0};
+}
+
+void set_raw_report(rp2040::usb::HidHostEvent& ev, std::span<const std::uint8_t> report) noexcept {
+  ev.kind = rp2040::usb::HidHostEventKind::RawReport;
+  const auto copy_len = (report.size() < ev.raw.size()) ? report.size() : ev.raw.size();
+  for (auto i = std::size_t{0u}; i < copy_len; ++i) {
+    ev.raw[i] = report[i];
+  }
+  ev.raw_len = static_cast<std::uint16_t>(report.size());
+}
+
+}  // namespace
+
 extern "C" {
 
 void tuh_mount_cb(uint8_t daddr) {
@@ -131,32 +163,15 @@ void tuh_hid_report_received_cb(uint8_t dev_addr, uint8_t instance, uint8_t cons
     ev.dev_addr = dev_addr;
     ev.instance = instance;
     ev.protocol = to_hid_protocol(itf_protocol);
-
+    const auto bytes = std::span{report, len};
     if (itf_protocol == HID_ITF_PROTOCOL_KEYBOARD && len >= 8u) {
-      ev.kind = rp2040::usb::HidHostEventKind::KeyboardReport;
-      ev.keyboard.modifier = report[0];
-      ev.keyboard.reserved = report[1];
-      for (auto i = std::size_t{0u}; i < ev.keyboard.keycodes.size(); ++i) {
-        ev.keyboard.keycodes[i] = report[2u + i];
-      }
-      g_event_queue.push(ev);
+      set_keyboard_report(ev, bytes);
     } else if (itf_protocol == HID_ITF_PROTOCOL_MOUSE && len >= 3u) {
-      ev.kind = rp2040::usb::HidHostEventKind::MouseReport;
-      ev.mouse.buttons = report[0];
-      ev.mouse.dx = static_cast<std::int8_t>(report[1]);
-      ev.mouse.dy = static_cast<std::int8_t>(report[2]);
-      ev.mouse.wheel = (len >= 4u) ? static_cast<std::int8_t>(report[3]) : std::int8_t{0};
-      ev.mouse.pan = (len >= 5u) ? static_cast<std::int8_t>(report[4]) : std::int8_t{0};
-      g_event_queue.push(ev);
+      set_mouse_report(ev, bytes);
     } else {
-      ev.kind = rp2040::usb::HidHostEventKind::RawReport;
-      const auto copy_len = (len < ev.raw.size()) ? static_cast<std::size_t>(len) : ev.raw.size();
-      for (auto i = std::size_t{0u}; i < copy_len; ++i) {
-        ev.raw[i] = report[i];
-      }
-      ev.raw_len = len;
-      g_event_queue.push(ev);
+      set_raw_report(ev, bytes);
     }
+    g_event_queue.push(ev);
   }
 
   // Re-arm interrupt IN transfer for the next HID report.

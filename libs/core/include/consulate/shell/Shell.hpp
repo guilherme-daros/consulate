@@ -1,6 +1,7 @@
 #ifndef CONSULATE_SHELL_SHELL_HPP
 #define CONSULATE_SHELL_SHELL_HPP
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -64,6 +65,9 @@ class NameSink {
 [[nodiscard]] constexpr bool opens_group(char c) noexcept { return c == '<' || c == '['; }
 [[nodiscard]] constexpr bool closes_group(char c) noexcept { return c == '>' || c == ']'; }
 
+// How much deeper into brackets `c` leads.
+[[nodiscard]] constexpr int nesting_step(char c) noexcept { return opens_group(c) ? 1 : closes_group(c) ? -1 : 0; }
+
 // True if the bracket that starts `text` is the one its last character closes, as in "<a|b>" but not "<a>|<b>".
 [[nodiscard]] constexpr bool is_wrapped(std::string_view text) noexcept {
   if (text.size() < 2u || !opens_group(text.front()) || !closes_group(text.back())) {
@@ -71,7 +75,7 @@ class NameSink {
   }
   auto depth = 0;
   for (auto pos = std::size_t{0u}; pos + 1u < text.size(); ++pos) {
-    depth += opens_group(text[pos]) ? 1 : closes_group(text[pos]) ? -1 : 0;
+    depth += nesting_step(text[pos]);
     if (depth == 0) {
       return false;
     }
@@ -89,46 +93,49 @@ class NameSink {
   return !choice.empty() && choice.back() != '.';
 }
 
+// The blank-separated item `index` outside any brackets, on the first line of `usage`; empty if there is none.
+[[nodiscard]] constexpr std::string_view usage_item(std::string_view usage, std::size_t index) noexcept {
+  auto depth = 0;
+  auto start = std::size_t{0u};
+  auto seen = std::size_t{0u};
+  for (auto pos = std::size_t{0u}; pos <= usage.size(); ++pos) {
+    const auto line_end = pos == usage.size() || usage[pos] == '\r' || usage[pos] == '\n';
+    if (!line_end) {
+      depth += nesting_step(usage[pos]);
+      if (depth != 0 || !is_blank(usage[pos])) {
+        continue;
+      }
+    }
+    if (pos > start && seen++ == index) {
+      return slice(usage, start, pos - start);
+    }
+    if (line_end) {
+      break;
+    }
+    start = pos + 1u;
+  }
+  return {};
+}
+
+// The next '|' of `text` outside any brackets, or its end.
+[[nodiscard]] constexpr std::size_t next_bar(std::string_view text) noexcept {
+  auto nesting = 0;
+  auto pos = std::size_t{0u};
+  for (; pos < text.size() && (nesting != 0 || text[pos] != '|'); ++pos) {
+    nesting += nesting_step(text[pos]);
+  }
+  return pos;
+}
+
 // Calls `sink` for each literal choice the usage synopsis gives argument `index` (0 = the first): in "<pin> [on|off]"
 // argument 1 has "on" and "off". Arguments are the blank-separated items outside any brackets, on the first line only.
 // A choice that is itself a placeholder ("<n>" in "<n>|all") or ends in "..." is skipped, and an item with no '|' has
 // no choices.
 inline void for_each_usage_choice(std::string_view usage, std::size_t index, NameSink sink) {
-  auto item = std::string_view{};
-  auto depth = 0;
-  auto start = std::size_t{0u};
-  auto seen = std::size_t{0u};
-  for (auto pos = std::size_t{0u}; pos <= usage.size(); ++pos) {
-    const auto c = pos < usage.size() ? usage[pos] : '\n';
-    const auto line_end = c == '\r' || c == '\n';
-    if (opens_group(c)) {
-      ++depth;
-    } else if (closes_group(c)) {
-      --depth;
-    } else if ((is_blank(c) && depth == 0) || line_end) {
-      if (pos > start && seen++ == index) {
-        item = slice(usage, start, pos - start);
-        break;
-      }
-      start = pos + 1u;
-      if (line_end) {
-        break;
-      }
-    }
-  }
-
+  auto item = usage_item(usage, index);
   while (is_wrapped(item)) {
     item = slice(item, 1u, item.size() - 2u);
   }
-  // The next '|' outside any nested brackets, or the end of the item.
-  const auto next_bar = [](std::string_view text) {
-    auto nesting = 0;
-    auto pos = std::size_t{0u};
-    for (; pos < text.size() && (nesting != 0 || text[pos] != '|'); ++pos) {
-      nesting += opens_group(text[pos]) ? 1 : closes_group(text[pos]) ? -1 : 0;
-    }
-    return pos;
-  };
   if (next_bar(item) == item.size()) {
     return;
   }
@@ -526,16 +533,48 @@ class ShellBase {
     }
   }
 
+  // for_each_candidate(), but only those that start with `prefix`.
+  void for_each_match(Args completed, std::string_view prefix, detail::NameSink sink) const {
+    for_each_candidate(completed, [&](std::string_view name) {
+      if (detail::starts_with(name, prefix)) {
+        sink(name);
+      }
+    });
+  }
+
+  // Prints them in columns, on lines of their own.
+  void list_matches(Args completed, std::string_view prefix, io::OutputStream out) const {
+    auto width = std::size_t{0u};
+    for_each_match(completed, prefix, [&](std::string_view name) { width = std::max(width, name.size()); });
+    out.write("\r\n");
+    auto column = std::size_t{0u};
+    for_each_match(completed, prefix, [&](std::string_view name) {
+      if (column != 0u && column + width + 2u > kListColumnLimit) {
+        out.write("\r\n");
+        column = 0u;
+      }
+      out.write(name);
+      out.write_repeated(' ', width + 2u - name.size());
+      column += width + 2u;
+    });
+    out.write("\r\n");
+  }
+
+  [[nodiscard]] static std::size_t last_word_start(std::string_view text) noexcept {
+    auto start = text.size();
+    while (start > 0u && !detail::is_blank(text[start - 1u])) {
+      --start;
+    }
+    return start;
+  }
+
   void complete(io::OutputStream out) {
     const auto before = detail::slice(editor_.line(), 0u, editor_.cursor());
 
     // The word being typed runs from the last blank to the cursor. What comes before it is read the way execute() would
     // read it, so quoting and variables give each argument its real position. No completion inside quotes, after an
     // escaped blank or in a comment, nor while a command runs (its arguments live in the storage used here).
-    auto start = before.size();
-    while (start > 0u && !detail::is_blank(before[start - 1u])) {
-      --start;
-    }
+    const auto start = last_word_start(before);
     const auto current = detail::slice(before, start, before.size() - start);
     const auto parsed =
         executing_ ? TokenizeResult{} : tokenize(detail::slice(before, 0u, start), scratch_, tokens_, env_.resolver());
@@ -545,17 +584,13 @@ class ShellBase {
     }
     const auto completed = Args{tokens_.data(), parsed.count};
 
+    // What the candidates that start with `current` have in common.
     auto count = std::size_t{0u};
     auto first = std::string_view{};
     auto common = std::size_t{0u};
-    for_each_candidate(completed, [&](std::string_view name) {
-      if (!detail::starts_with(name, current)) {
-        return;
-      }
-      common = count == 0u                                  ? name.size()
-               : common < common_prefix_length(first, name) ? common
-                                                            : common_prefix_length(first, name);
+    for_each_match(completed, current, [&](std::string_view name) {
       first = count == 0u ? name : first;
+      common = count == 0u ? name.size() : std::min(common, common_prefix_length(first, name));
       ++count;
     });
     if (count == 0u) {
@@ -575,27 +610,7 @@ class ShellBase {
     }
 
     // Ambiguous and nothing more can be added: show the candidates, then redraw the prompt and line.
-    auto width = std::size_t{0u};
-    for_each_candidate(completed, [&](std::string_view name) {
-      if (detail::starts_with(name, current) && name.size() > width) {
-        width = name.size();
-      }
-    });
-    out.write("\r\n");
-    auto column = std::size_t{0u};
-    for_each_candidate(completed, [&](std::string_view name) {
-      if (!detail::starts_with(name, current)) {
-        return;
-      }
-      if (column != 0u && column + width + 2u > kListColumnLimit) {
-        out.write("\r\n");
-        column = 0u;
-      }
-      out.write(name);
-      out.write_repeated(' ', width + 2u - name.size());
-      column += width + 2u;
-    });
-    out.write("\r\n");
+    list_matches(completed, current, out);
     print_prompt(out);
     editor_.redraw(out);
   }

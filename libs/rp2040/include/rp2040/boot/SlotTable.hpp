@@ -1,6 +1,7 @@
 #ifndef CONSULATE_RP2040_BOOT_SLOT_TABLE_HPP
 #define CONSULATE_RP2040_BOOT_SLOT_TABLE_HPP
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -127,6 +128,40 @@ static_assert(kSlotsOffset + kTableMaxSlots * kSlotEntryBytes <= kRecordCrcOffse
   return out;
 }
 
+// nullopt if the state is none that there is; the rest is not checked.
+[[nodiscard]] constexpr std::optional<SlotEntry> decode_slot(
+    std::span<const std::uint8_t, kSlotEntryBytes> bytes) noexcept {
+  if (bytes[24] > static_cast<std::uint8_t>(SlotState::Bad)) {
+    return std::nullopt;
+  }
+  auto slot = SlotEntry{};
+  slot.offset = read_u32_le(&bytes[0]);
+  slot.size = read_u32_le(&bytes[4]);
+  slot.image_size = read_u32_le(&bytes[8]);
+  slot.image_crc = read_u32_le(&bytes[12]);
+  slot.link_base = read_u32_le(&bytes[16]);
+  slot.build_id = read_u32_le(&bytes[20]);
+  slot.state = static_cast<SlotState>(bytes[24]);
+  slot.boots_left = bytes[25];
+  slot.app_version = read_u32_le(&bytes[28]);
+  return slot;
+}
+
+[[nodiscard]] constexpr bool fits_flash(const SlotEntry& slot, std::uint32_t flash_size) noexcept {
+  return slot.offset >= kFirstSlotOffset && (slot.offset % hal::kFlashSectorSize) == 0u && slot.size != 0u &&
+         (slot.size % hal::kFlashSectorSize) == 0u && slot.offset <= flash_size &&
+         slot.size <= flash_size - slot.offset && slot.image_size <= slot.size;
+}
+
+[[nodiscard]] constexpr bool overlaps_any(const SlotEntry& slot, std::span<const SlotEntry> others) noexcept {
+  for (const auto& other : others) {
+    if (slot.offset < other.offset + other.size && other.offset < slot.offset + slot.size) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // Decodes and validates one 128-byte cell. Anything that could make the bootloader pick or write a wrong place is
 // rejected: bad magic/version/CRC, an out-of-range or unaligned slot, overlapping slots, slots that start below the
 // first slot offset (inside the bootloader or the table), a bad state.
@@ -154,31 +189,11 @@ static_assert(kSlotsOffset + kTableMaxSlots * kSlotEntryBytes <= kRecordCrcOffse
     return std::nullopt;
   }
   for (auto i = std::size_t{0u}; i < rec.slot_count; ++i) {
-    const auto* p = &bytes[kSlotsOffset + i * kSlotEntryBytes];
-    auto& slot = rec.slots[i];
-    slot.offset = read_u32_le(p + 0);
-    slot.size = read_u32_le(p + 4);
-    slot.image_size = read_u32_le(p + 8);
-    slot.image_crc = read_u32_le(p + 12);
-    slot.link_base = read_u32_le(p + 16);
-    slot.build_id = read_u32_le(p + 20);
-    if (p[24] > static_cast<std::uint8_t>(SlotState::Bad)) {
+    const auto slot = decode_slot(bytes.subspan(kSlotsOffset + i * kSlotEntryBytes).first<kSlotEntryBytes>());
+    if (!slot.has_value() || !fits_flash(*slot, flash_size) || overlaps_any(*slot, std::span{rec.slots}.first(i))) {
       return std::nullopt;
     }
-    slot.state = static_cast<SlotState>(p[24]);
-    slot.boots_left = p[25];
-    slot.app_version = read_u32_le(p + 28);
-    if (slot.offset < kFirstSlotOffset || (slot.offset % hal::kFlashSectorSize) != 0u || slot.size == 0u ||
-        (slot.size % hal::kFlashSectorSize) != 0u || slot.offset > flash_size || slot.size > flash_size - slot.offset ||
-        slot.image_size > slot.size) {
-      return std::nullopt;
-    }
-    for (auto j = std::size_t{0u}; j < i; ++j) {
-      const auto& other = rec.slots[j];
-      if (slot.offset < other.offset + other.size && other.offset < slot.offset + slot.size) {
-        return std::nullopt;  // overlapping slots
-      }
-    }
+    rec.slots[i] = *slot;
   }
   return rec;
 }
@@ -408,18 +423,17 @@ class SlotTableStore {
     for (auto sector = std::uint32_t{0u}; sector < kTableSectors; ++sector) {
       for (auto index = std::uint32_t{0u}; index < kRecordsPerSector; ++index) {
         const auto decoded = decode_record(cell(sector, index), FlashBackend::kTotalSize);
-        if (decoded.has_value() && (!valid_ || decoded->seq > record_.seq)) {
+        if (!decoded.has_value()) {
+          continue;
+        }
+        if (!valid_ || decoded->seq > record_.seq) {
           record_ = *decoded;
           best_sector = sector;
           best_index = index;
           valid_ = true;
         }
-        if (decoded.has_value() && decoded->seq > last_seq_) {
-          last_seq_ = decoded->seq;
-        }
-        if (decoded.has_value() && decoded->min_version > min_version) {
-          min_version = decoded->min_version;
-        }
+        last_seq_ = std::max(last_seq_, decoded->seq);
+        min_version = std::max(min_version, decoded->min_version);
       }
     }
     if (!valid_) {
@@ -428,13 +442,7 @@ class SlotTableStore {
     record_.min_version = min_version;
     // Continue after the newest record, skipping a torn cell if there is one.
     sector_ = best_sector;
-    next_ = kRecordsPerSector;
-    for (auto index = best_index + 1u; index < kRecordsPerSector; ++index) {
-      if (is_blank(cell(sector_, index))) {
-        next_ = index;
-        break;
-      }
-    }
+    next_ = first_blank_cell(best_index + 1u);
     return true;
   }
 
@@ -492,6 +500,14 @@ class SlotTableStore {
   [[nodiscard]] const TableRecord& record() const noexcept { return record_; }
 
  private:
+  // In the current sector, from `index` on; kRecordsPerSector if there is none.
+  [[nodiscard]] std::uint32_t first_blank_cell(std::uint32_t index) const noexcept {
+    while (index < kRecordsPerSector && !is_blank(cell(sector_, index))) {
+      ++index;
+    }
+    return index;
+  }
+
   [[nodiscard]] std::span<const std::uint8_t> cell(std::uint32_t sector, std::uint32_t index) const noexcept {
     return flash_.read_view(offset_ + sector * kTableSectorSize + index * kRecordSize, kRecordSize);
   }

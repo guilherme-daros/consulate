@@ -141,154 +141,57 @@ struct DecodedMidiMessage {
   }
 };
 
+// True if the bytes after the header are what its Code Index Number announces.
+[[nodiscard]] constexpr bool is_well_formed_midi(std::uint8_t cin, std::uint8_t status, std::uint8_t data1,
+                                                 std::uint8_t data2) noexcept {
+  const auto is_data = [](std::uint8_t byte) { return (byte & 0x80u) == 0u; };
+  const auto in_sysex = status == 0xf0u || is_data(status);  // its first byte, or one of those after it
+  switch (static_cast<MidiCin>(cin)) {
+    case MidiCin::SysCommon2Byte:
+      return (status == 0xf1u || status == 0xf3u) && is_data(data1) && data2 == 0u;
+    case MidiCin::SysCommon3Byte:
+      return status == 0xf2u && is_data(data1) && is_data(data2);
+    case MidiCin::NoteOff:
+    case MidiCin::NoteOn:
+    case MidiCin::PolyKeyPress:
+    case MidiCin::ControlChange:
+    case MidiCin::PitchBend:
+      return (status >> 4u) == cin && is_data(data1) && is_data(data2);
+    case MidiCin::ProgramChange:
+    case MidiCin::ChannelPressure:
+      return (status >> 4u) == cin && is_data(data1) && data2 == 0u;
+    case MidiCin::SingleByte:
+      return data1 == 0u && data2 == 0u;
+    case MidiCin::SysExStartOrContinue:
+      return in_sysex && is_data(data1) && is_data(data2);
+    case MidiCin::SysCommon1ByteOrSysExEnd1:
+      return (status == 0xf6u || status == 0xf7u) && data1 == 0u && data2 == 0u;
+    case MidiCin::SysExEnd2:
+      return in_sysex && data1 == 0xf7u && data2 == 0u;
+    case MidiCin::SysExEnd3:
+      return in_sysex && is_data(data1) && data2 == 0xf7u;
+    default:
+      return false;
+  }
+}
+
 // Validates and decodes a 4-byte USB-MIDI 1.0 Event Packet.
 // Rejects malformed packets (reserved CIN, CIN/status mismatch, data byte MSB >= 0x80).
 [[nodiscard]] constexpr std::optional<DecodedMidiMessage> decode_midi_packet(std::array<std::uint8_t, 4> pkt) noexcept {
-  const auto cable = static_cast<std::uint8_t>(pkt[0] >> 4u);
-  const auto cin_raw = static_cast<std::uint8_t>(pkt[0] & 0x0fu);
-  const auto status = pkt[1];
-  const auto data1 = pkt[2];
-  const auto data2 = pkt[3];
-
-  switch (cin_raw) {
-    case static_cast<std::uint8_t>(MidiCin::SysCommon2Byte): {
-      const auto valid_status = (status == 0xf1u) || (status == 0xf3u);
-      if (!valid_status || (data1 & 0x80u) != 0u || data2 != 0u) {
-        return std::nullopt;
-      }
-      return DecodedMidiMessage{
-          .cable = cable,
-          .cin = MidiCin::SysCommon2Byte,
-          .channel = 0u,
-          .status = status,
-          .data1 = data1,
-          .data2 = 0u,
-      };
-    }
-
-    case static_cast<std::uint8_t>(MidiCin::SysCommon3Byte): {
-      if (status != 0xf2u || (data1 & 0x80u) != 0u || (data2 & 0x80u) != 0u) {
-        return std::nullopt;
-      }
-      return DecodedMidiMessage{
-          .cable = cable,
-          .cin = MidiCin::SysCommon3Byte,
-          .channel = 0u,
-          .status = status,
-          .data1 = data1,
-          .data2 = data2,
-      };
-    }
-
-    case static_cast<std::uint8_t>(MidiCin::NoteOff):
-    case static_cast<std::uint8_t>(MidiCin::NoteOn):
-    case static_cast<std::uint8_t>(MidiCin::PolyKeyPress):
-    case static_cast<std::uint8_t>(MidiCin::ControlChange):
-    case static_cast<std::uint8_t>(MidiCin::PitchBend): {
-      if ((status >> 4u) != cin_raw || (data1 & 0x80u) != 0u || (data2 & 0x80u) != 0u) {
-        return std::nullopt;
-      }
-      return DecodedMidiMessage{
-          .cable = cable,
-          .cin = static_cast<MidiCin>(cin_raw),
-          .channel = static_cast<std::uint8_t>(status & 0x0fu),
-          .status = status,
-          .data1 = data1,
-          .data2 = data2,
-      };
-    }
-
-    case static_cast<std::uint8_t>(MidiCin::ProgramChange):
-    case static_cast<std::uint8_t>(MidiCin::ChannelPressure): {
-      if ((status >> 4u) != cin_raw || (data1 & 0x80u) != 0u || data2 != 0u) {
-        return std::nullopt;
-      }
-      return DecodedMidiMessage{
-          .cable = cable,
-          .cin = static_cast<MidiCin>(cin_raw),
-          .channel = static_cast<std::uint8_t>(status & 0x0fu),
-          .status = status,
-          .data1 = data1,
-          .data2 = 0u,
-      };
-    }
-
-    case static_cast<std::uint8_t>(MidiCin::SingleByte): {
-      if (data1 != 0u || data2 != 0u) {
-        return std::nullopt;
-      }
-      return DecodedMidiMessage{
-          .cable = cable,
-          .cin = MidiCin::SingleByte,
-          .channel = 0u,
-          .status = status,
-          .data1 = 0u,
-          .data2 = 0u,
-      };
-    }
-
-    case static_cast<std::uint8_t>(MidiCin::SysExStartOrContinue): {
-      const auto first_ok = (status == 0xf0u) || ((status & 0x80u) == 0u);
-      if (!first_ok || (data1 & 0x80u) != 0u || (data2 & 0x80u) != 0u) {
-        return std::nullopt;
-      }
-      return DecodedMidiMessage{
-          .cable = cable,
-          .cin = MidiCin::SysExStartOrContinue,
-          .channel = 0u,
-          .status = status,
-          .data1 = data1,
-          .data2 = data2,
-      };
-    }
-
-    case static_cast<std::uint8_t>(MidiCin::SysCommon1ByteOrSysExEnd1): {
-      if ((status != 0xf6u && status != 0xf7u) || data1 != 0u || data2 != 0u) {
-        return std::nullopt;
-      }
-      return DecodedMidiMessage{
-          .cable = cable,
-          .cin = MidiCin::SysCommon1ByteOrSysExEnd1,
-          .channel = 0u,
-          .status = status,
-          .data1 = 0u,
-          .data2 = 0u,
-      };
-    }
-
-    case static_cast<std::uint8_t>(MidiCin::SysExEnd2): {
-      const auto first_ok = (status == 0xf0u) || ((status & 0x80u) == 0u);
-      if (!first_ok || data1 != 0xf7u || data2 != 0u) {
-        return std::nullopt;
-      }
-      return DecodedMidiMessage{
-          .cable = cable,
-          .cin = MidiCin::SysExEnd2,
-          .channel = 0u,
-          .status = status,
-          .data1 = data1,
-          .data2 = 0u,
-      };
-    }
-
-    case static_cast<std::uint8_t>(MidiCin::SysExEnd3): {
-      const auto first_ok = (status == 0xf0u) || ((status & 0x80u) == 0u);
-      if (!first_ok || (data1 & 0x80u) != 0u || data2 != 0xf7u) {
-        return std::nullopt;
-      }
-      return DecodedMidiMessage{
-          .cable = cable,
-          .cin = MidiCin::SysExEnd3,
-          .channel = 0u,
-          .status = status,
-          .data1 = data1,
-          .data2 = data2,
-      };
-    }
-
-    default:
-      return std::nullopt;
+  const auto cin = static_cast<std::uint8_t>(pkt[0] & 0x0fu);
+  if (!is_well_formed_midi(cin, pkt[1], pkt[2], pkt[3])) {
+    return std::nullopt;
   }
+  const auto has_channel =
+      cin >= static_cast<std::uint8_t>(MidiCin::NoteOff) && cin <= static_cast<std::uint8_t>(MidiCin::PitchBend);
+  return DecodedMidiMessage{
+      .cable = static_cast<std::uint8_t>(pkt[0] >> 4u),
+      .cin = static_cast<MidiCin>(cin),
+      .channel = has_channel ? static_cast<std::uint8_t>(pkt[1] & 0x0fu) : std::uint8_t{0u},
+      .status = pkt[1],
+      .data1 = pkt[2],
+      .data2 = pkt[3],
+  };
 }
 
 template <typename Packet>
