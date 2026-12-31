@@ -826,6 +826,20 @@ TEST_F(OtaServerTest, InstallsAndEndsWhenTheOtherSideCloses) {
   EXPECT_FALSE(server.serving());
 }
 
+// The main loop may sleep between two updates, so one has to do for a frame that is longer than what is read at once.
+TEST_F(OtaServerTest, AWholeFrameIsAnsweredInOneUpdate) {
+  auto client = Server{53003u, OtaServer::kPort};
+  call(client);
+  tell(client, ota_frame('P', 64u));
+  tell(client, ota_frame('S'));
+  client.send(Server::kAck, ota_frame('W', 512u));
+  run(10u, false);
+  server.update(g_now_ms * 1000ull);
+  run(10u, false);
+  client.take();
+  EXPECT_EQ(client.text, std::string(1u, '\0'));
+}
+
 TEST_F(OtaServerTest, WhoDoesNotWaitForTheReplyIsThrownOut) {
   auto client = Server{53001u, OtaServer::kPort};
   call(client);

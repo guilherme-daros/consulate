@@ -552,7 +552,8 @@ int main() {
       shown_state = station.state();
     }
     const auto before = timer.now_us();
-    if (usb.available() == 0u) {  // one character is read each time
+    // One character is read each time, and none while the list is awaited.
+    if (prompt == Prompt::Scanning || usb.available() == 0u) {
       cyw43::Cyw43::wait(1000u);
     }
     slept_us += timer.now_us() - before;

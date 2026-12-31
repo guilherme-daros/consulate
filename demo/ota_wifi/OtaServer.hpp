@@ -43,7 +43,7 @@ class OtaServer {
       was_busy_ = false;
       heard_us_ = now_us;
     }
-    // All that is there, as the main loop sleeps after this: a frame of the image is longer than the buffer.
+    // Until a reply is due or nothing is left, as the main loop sleeps after this: a frame is longer than the buffer.
     auto bytes = std::array<std::byte, 512>{};
     while (!receiver_.installed() && !was_busy_) {
       const auto arrived = std::span{bytes}.first(socket_.read(bytes));
