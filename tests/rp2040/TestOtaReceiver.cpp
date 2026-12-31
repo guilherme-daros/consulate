@@ -175,6 +175,15 @@ TEST(OtaReceiver, ANewPrefixRestartsAndAbortGivesUp) {
   EXPECT_TRUE(rig.receiver->installed());
 }
 
+TEST(OtaReceiver, APrefixDropsTheUnfinishedUpdateAtOnce) {
+  auto rig = Rig{};
+  ASSERT_EQ(rig.send_prefix_and_relocs(), 0u);
+  ASSERT_EQ(rig.send(frame('S')), 0u);
+  EXPECT_TRUE(rig.updater->busy());
+  EXPECT_EQ(rig.send(frame('P', kFixturePrefix)), 0u);
+  EXPECT_FALSE(rig.updater->busy());
+}
+
 TEST(OtaReceiver, EveryStartNeedsAPrefixOfItsOwn) {
   auto rig = Rig{};
   ASSERT_EQ(rig.send_prefix_and_relocs(), 0u);

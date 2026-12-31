@@ -227,10 +227,11 @@ TEST_F(OtaFetcherTest, ASlowServerIsNotGivenUpWhileItGetsOn) {
 }
 
 TEST_F(OtaFetcherTest, AFewBytesAtATimeAreNotEnough) {
-  source.breaks_after = 160u + kRelocBytes + 1u;
+  constexpr auto kPiece = kImage / 40u;  // three of them would be enough
+  source.breaks_after = 160u + kRelocBytes + kPiece;
   auto events = std::vector<FetchEvent>{next()};
   while (events.back() == FetchEvent::Retrying && events.size() < 100u) {
-    source.breaks_after = 1u;
+    source.breaks_after = kPiece;
     events.push_back(next(Fetcher::kLongestDelayUs));
   }
   EXPECT_EQ(events.back(), FetchEvent::GaveUp);
@@ -250,8 +251,7 @@ TEST_F(OtaFetcherTest, StartsOverOnceIfTheFileChanges) {
   EXPECT_EQ(next(1u), FetchEvent::Retrying);
   EXPECT_EQ(source.asked[4], (std::pair{0u, 160u}));
   source.file.push_back(0u);
-  EXPECT_EQ(next(Fetcher::kLongestDelayUs), FetchEvent::Refused);
-  EXPECT_EQ(fetcher.status(), OtaStatus::BadHeader);
+  EXPECT_EQ(next(Fetcher::kLongestDelayUs), FetchEvent::ChangedAgain);
   source.file = good;
   EXPECT_EQ(next(Fetcher::kPeriodUs - 1u), FetchEvent::None);
 
@@ -283,6 +283,11 @@ TEST_F(OtaFetcherTest, AnotherConnectionDisturbsItOnlyWithAnUpdateOfItsOwn) {
   EXPECT_EQ(tell('F', std::array<std::uint8_t, 65>{}), OtaStatus::BadState);
   EXPECT_EQ(tell('P', kFixturePrefix), OtaStatus::Ok);
   receiver.abort();
+  // Not even with one that is refused.
+  auto wrong_key = kFixturePrefix;
+  wrong_key[8] ^= 1u;
+  EXPECT_EQ(tell('P', wrong_key), OtaStatus::Ok);
+  EXPECT_EQ(tell('S'), OtaStatus::WrongKey);
   EXPECT_EQ(updater.received(), 333u);
   EXPECT_EQ(next(Fetcher::kFirstDelayUs), FetchEvent::Installed);
 }

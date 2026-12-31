@@ -228,13 +228,13 @@ python3 -m http.server --directory output   # then "u" on the console, and http:
   back then.
 - **What.** Whatever the server has, if its build id is not that of the running image. The server decides, so it can also go
   back to an older image, and it undoes an update that was sent from the PC: take the server out first (`u`, then `-`).
-  Not taken is an image that failed its trial here, for as long as the slot table remembers it: until
-  something else is written to that slot, which a download that is broken off does too.
+  Not taken is an image that failed its trial here, for as long as the slot table remembers it: until something else is
+  written to that slot, which a download that is broken off does too.
 - **How.** The header first (160 bytes), then the relocation offsets, then the image, each as an HTTP range. A server that
   does not know ranges sends the file from its beginning each time; what is not needed is dropped.
 - **Retries.** After 5 seconds, then twice as long each time, up to 5 minutes. The image goes on where it stopped. After
   eight tries in a row that brought less than a sixteenth of it, the next look is an hour later. So it is after an image
-  that was refused. If the file changes in the middle and its size with it, the board starts over, once. One of the same
+  that was refused. If the file changes in the middle and its size with it, the board starts over, once in each look. One of the same
   size is refused for its signature, and fetched an hour later.
 - **Nobody is there.** An image that starts but never gets on the network does not confirm itself, and nothing restarts the
   board: it is off the network until somebody does. Three restarts bring the old image back. Try an image on a board at hand

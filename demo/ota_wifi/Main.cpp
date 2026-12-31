@@ -158,12 +158,14 @@ int main() {
   auto source = std::array<char, Saved::kMaxServer>{};  // where updates are fetched from
   auto source_size = std::size_t{0u};                   // 0 = from nowhere
   auto fetched = false;
+  auto news = boot::FetchEvent::None;  // from the fetcher, not shown yet
   auto installed_us = std::optional<std::uint64_t>{};
   auto closed_us = std::optional<std::uint64_t>{};
 
   // An address that parse_http_url() takes, or an empty one for no server.
   const auto fetch_from = [&](std::string_view url) {
     fetcher.stop();
+    news = boot::FetchEvent::None;
     std::ranges::copy(url, source.begin());
     source_size = http.set_url({source.data(), url.size()}) ? url.size() : 0u;
     fetcher.check(timer.now_us());
@@ -365,6 +367,9 @@ int main() {
       case boot::FetchEvent::Changed:
         io::println("The file on the server has changed: starting over");
         break;
+      case boot::FetchEvent::ChangedAgain:
+        io::println("The file on the server keeps changing. Looking again in an hour");
+        break;
       case boot::FetchEvent::Retrying:
         print_reason();
         io::println(". Trying again in {} s", static_cast<std::uint32_t>(fetcher.retry_us() / 1'000'000u));
@@ -384,7 +389,6 @@ int main() {
     }
   };
 
-  auto news = boot::FetchEvent::None;  // from the fetcher, not shown yet
   auto terminal = io::EdgeDetector{};
   auto greet_at = std::uint64_t{0u};  // 0 = nothing pending
 

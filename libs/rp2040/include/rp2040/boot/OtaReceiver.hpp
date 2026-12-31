@@ -18,7 +18,7 @@
 //   frame   = tag (1 byte) | payload length (u16, little-endian, at most kMaxPayload) | payload
 //   reply   = one byte: an OtaStatus (0 = Ok), or one of the Reply codes below
 //
-//   'P' prefix      64 bytes: the first 64 bytes of the .rpimg. Starts a new update (drops any unfinished one).
+//   'P' prefix      64 bytes: the first 64 bytes of the .rpimg. Starts a new update (drops an unfinished one).
 //   'R' relocs      4 * n bytes: relocation offsets (u32 little-endian), appended in order. Send them after 'P'.
 //   'S' start       no payload: begin() with the prefix and offsets so far; erases the target slot (takes a while).
 //                   Uses the prefix up: another start needs another 'P'.
@@ -26,6 +26,7 @@
 //   'F' finish      64 bytes of signature + 1 byte (non-zero: install as a trial): verifies and installs.
 //   'A' abort       no payload: gives the update up. Also a harmless way to ask "is anybody there?".
 //
+// The updater may have another user (OtaFetcher). Of an update that is not from here only 'S' takes notice: it ends it.
 // After a reply that is not Ok the update is over (OtaUpdater ends it); the host starts again with 'P'. A frame that is
 // malformed (unknown tag, wrong payload size, a length over kMaxPayload) gets BadFrame and the stream is not
 // resynchronised: the host should close and reopen. reset() drops a half-received frame (call it after a pause).

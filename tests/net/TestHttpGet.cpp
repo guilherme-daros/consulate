@@ -186,6 +186,9 @@ TEST_F(HttpGetTest, SaysWhatTheServerAnswered) {
   answer("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */7\r\n\r\n");
   EXPECT_EQ(http.error(), HttpError::Refused);
   EXPECT_EQ(http.status(), 416u);
+  EXPECT_EQ(http.total(), 7u);  // it says how large the file is
+  answer("HTTP/1.1 204 No Content\r\n\r\n");
+  EXPECT_EQ(http.error(), HttpError::Refused);
   // How the page that explains it is sent does not matter.
   answer("HTTP/1.1 404 Not Found\r\nTransfer-Encoding: chunked\r\n\r\n");
   EXPECT_EQ(http.error(), HttpError::Refused);
@@ -210,6 +213,7 @@ TEST_F(HttpGetTest, RefusesWhatIsNotThePart) {
            std::string{"HTTP/1.1 2000 OK\r\n"},
            std::string{"HTTP/1.1 2x0 OK\r\n"},
            std::string{"HTTP/1.1\r\n"},
+           std::string{"HTT\r\n"},
            std::string{"HTTP/1.1 206 P\r\n\r\n"},  // of which part?
            part + "bytes 9-13/200\r\n\r\n",
            part + "bytes 9-14/200\r\n\r\n",
@@ -223,6 +227,7 @@ TEST_F(HttpGetTest, RefusesWhatIsNotThePart) {
            std::string{"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n"},
            std::string{"HTTP/1.1 200 OK\r\nContent-Length: 1x\r\n\r\n"},
            std::string{"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"},
+           std::string{"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 200\r\n\r\n"},
            std::string{"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\n"},
            std::string{"HTTP/1.1 200 OK\r\nnonsense\r\n\r\n"},
            "HTTP/1.1 200 OK\r\n" + std::string(10'000u, 'x'),
@@ -235,6 +240,9 @@ TEST_F(HttpGetTest, RefusesWhatIsNotThePart) {
     EXPECT_EQ(http.error(), HttpError::BadResponse) << bad.substr(0u, 60u);
     EXPECT_EQ(read(), "");
   }
+  answer("HTTP/1.1 206 P\r\nContent-Range: bytes 10-12/13\r\n\r\nabc");  // the file ends there now
+  EXPECT_EQ(http.error(), HttpError::BadResponse);
+  EXPECT_EQ(http.total(), 13u);
   answer("HTTP/1.1 206 P\r\nContent-Range: bytes 10-14/*\r\n\r\nabcde");  // it does not know the size
   EXPECT_EQ(read(), "abcde");
   EXPECT_FALSE(http.total());
