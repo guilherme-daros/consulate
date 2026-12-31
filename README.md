@@ -72,7 +72,7 @@ consulate/
 │       │   ├── usb/           # Host-testable HidProtocol, MscRamDisk, MidiProtocol
 │       │   ├── boot/          # UartBootProtocol, SlotTable, OtaUpdate, Ed25519, Signing
 │       │   ├── wifi/          # Cyw43.hpp: the wireless chip of the Pico W; Station.hpp, ScanResults.hpp, Bluetooth.hpp
-│       │   ├── ble/           # Advertiser.hpp: a Bluetooth LE beacon; Peripheral.hpp: connections and GATT
+│       │   ├── ble/           # Advertiser.hpp: a Bluetooth LE beacon; Peripheral.hpp and Central.hpp: connections and GATT
 │       │   └── board/         # Pico.hpp, PicoW.hpp, Board.hpp (the one the build is for)
 │       ├── boot/, runtime/    # boot2_w25q080.S, rp2040.ld, rp2040_app.ld, Startup.cpp, ProgramInfo.cpp, Freestanding.cpp
 │       ├── net/               # Upstream lwIP on the wireless chip
@@ -118,6 +118,7 @@ All standalone bare-metal targets build with `-std=c++23 -nostdlib -fno-exceptio
 ./scripts/build --baremetal --board pico_w --target WifiBleStationDemoBareMetal   # the same and Bluetooth at once (console on UART0)
 ./scripts/build --baremetal --board pico_w --target BleBeaconDemoBareMetal   # Bluetooth LE beacon with the temperature (console on UART0)
 ./scripts/build --baremetal --board pico_w --target BleTempSensorDemoBareMetal   # takes a connection: temperature and LED over GATT
+./scripts/build --baremetal --board pico_w --target BleExplorerDemoBareMetal   # connects to other devices (console on UART0)
 
 # Cross-compile pico-sdk comparison demos (*DemoPicoSdk.uf2)
 ./scripts/build --picosdk

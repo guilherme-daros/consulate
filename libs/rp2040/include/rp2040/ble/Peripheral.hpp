@@ -8,6 +8,7 @@
 #include <span>
 #include <string_view>
 
+#include "rp2040/ble/Pairing.hpp"
 #include "rp2040/wifi/Cyw43.hpp"
 
 // A Bluetooth LE peripheral on the Pico W: it advertises, takes one connection at a time, and offers GATT services that
@@ -52,13 +53,7 @@ struct Peripheral {
     bool secure = false;  // reading, writing and subscribing take a paired, encrypted link
   };
 
-  enum class Pairing : std::uint8_t {
-    Refused,
-    // Encrypts, without knowing who is on the other side: it keeps out who only listens.
-    JustWorks,
-    // The program shows passkey(), and whoever pairs types it in: that also keeps out who has not seen it.
-    Passkey,
-  };
+  using Pairing = ble::Pairing;
 
   struct Characteristic {
     std::uint8_t index = 0u;

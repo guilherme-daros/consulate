@@ -1,10 +1,12 @@
 #ifndef CONSULATE_BTSTACK_CONFIG_H
 #define CONSULATE_BTSTACK_CONFIG_H
 
-// BTstack as Peripheral.cpp uses it: LE only, one connection, no heap, no logging, no pairing data kept in flash.
+// BTstack as Peripheral.cpp and Central.cpp use it: LE only, one connection, no heap, no logging, no pairing data kept
+// in flash.
 
 #define ENABLE_BLE
 #define ENABLE_LE_PERIPHERAL
+#define ENABLE_LE_CENTRAL
 #define HAVE_EMBEDDED_TIME_MS
 
 // LE Secure Connections, with its elliptic curve in software (BTstack's copy of micro-ecc).
@@ -24,6 +26,7 @@
 #define MAX_NR_CONTROLLER_ACL_BUFFERS 3
 
 #define MAX_NR_HCI_CONNECTIONS 1
+#define MAX_NR_GATT_CLIENTS 1
 #define MAX_NR_SM_LOOKUP_ENTRIES 3
 #define MAX_NR_WHITELIST_ENTRIES 1
 #define MAX_NR_LE_DEVICE_DB_ENTRIES 5  // four bonds, and a place for the next
