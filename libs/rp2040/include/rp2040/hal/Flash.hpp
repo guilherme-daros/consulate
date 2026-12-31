@@ -20,6 +20,7 @@
 // Startup.cpp) and runs with interrupts masked via ScopedIrqDisable. Each function needs a section of its own, or the
 // linker can drop one and turn calls to it into no-ops (tests/scripts/test_ram_sections.py). Before exiting XIP, the
 // 256-byte boot2 at 0x10000000 is snapshotted into SRAM and invoked afterward to restore Quad Continuous XIP.
+// A second core that runs from flash must be held still meanwhile: see CoreLockout.
 
 namespace rp2040::hal {
 

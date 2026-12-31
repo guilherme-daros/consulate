@@ -41,7 +41,7 @@ This document tracks how `consulate`'s standalone bare-metal C++23 RP2040 librar
 | `clocks` | Full 125 MHz bring-up, `PLL_SYS`/`PLL_USB`, `CLK_PERI`/`USB`/`ADC`/`RTC`, `FC0`, `CLK_GPOUT0..3` on pins (`hal::ClockOutput<Pin>`, `demo/counters`) | `CLK_SYS_RESUS` handler (`hello_resus`) |
 | `flash` | Bootrom `erase`/`program` + `boot2` Quad XIP re-entry, cache counters, flush and invalidate (`hal::XipCache`, `demo/counters`) | `xip_stream`, `ssi_dma` |
 | `usb` | Full-Speed USB Device (CDC, HID, MSC, MIDI, Composite) + Full/Low-Speed USB Host (HID + Hub) | Optional CDC/MSC Host class wrappers, Dual PIO-USB (`usb/dual`) |
-| `multicore` | Core launch, FIFO mailbox, IRQs, spinlocks | `multicore_lockout` (pause Core 1 for flash writes) and the function-pointer runner queue (`multicore_runner`, `multicore_runner_queue`) |
+| `multicore` | Core launch, FIFO mailbox, IRQs, spinlocks, `hal::CoreLockout` (pauses Core 1 for flash writes), `hal::CoreRunner` (the runner queue), `demo/core1_worker` (verified on a Pico W) | None |
 | `spi` / `i2c` | Master + Slave modes, `I2cSlaveMemEngine`, `Bme280`, `Ina219`, `Mpu6050`, `Ssd1306`, `Max7219`, `Lcd1602` | Optional extra sensor/display drivers (`lis3dh`, `st7789`) |
 
 ---

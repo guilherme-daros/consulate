@@ -364,7 +364,7 @@ template <typename Bootable>
 
 // Stores the table in two sectors of `FlashBackend` (erase / program / read_view like hal::Flash). Single-threaded: the
 // caller must make sure nothing else is writing flash (on the device, IRQs are masked by the flash HAL and the second
-// core must be parked).
+// core must be held still, see hal::CoreLockout).
 template <typename FlashBackend>
 class SlotTableStore {
  public:
