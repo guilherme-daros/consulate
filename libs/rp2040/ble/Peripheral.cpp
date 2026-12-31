@@ -47,6 +47,9 @@ Peripheral::State g_state = Peripheral::State::Off;
 bool g_initialised = false;
 bool g_started = false;
 bool g_has_service = false;
+Peripheral::Pairing g_pairing = Peripheral::Pairing::Refused;
+std::optional<std::uint32_t> g_passkey;
+btstack_packet_callback_registration_t g_sm_events{};
 bool g_powered = false;
 std::uint32_t g_powered_at_ms = 0u;
 std::uint32_t g_now_ms = 0u;
@@ -251,6 +254,7 @@ int on_write(hci_con_handle_t, std::uint16_t handle, std::uint16_t mode, std::ui
 
 void forget_connection() noexcept {
   g_connection = HCI_CON_HANDLE_INVALID;
+  g_passkey.reset();
   for (auto& value : g_values) {
     value.subscribed = false;
     value.pending = false;
@@ -276,6 +280,19 @@ void on_event(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint1
     case ATT_EVENT_DISCONNECTED:
       forget_connection();
       g_state = Peripheral::State::Advertising;  // BTstack starts it again by itself
+      break;
+    case SM_EVENT_JUST_WORKS_REQUEST:
+      if (g_pairing == Peripheral::Pairing::JustWorks) {
+        sm_just_works_confirm(sm_event_just_works_request_get_handle(packet));
+      } else {
+        sm_bonding_decline(sm_event_just_works_request_get_handle(packet));
+      }
+      break;
+    case SM_EVENT_PASSKEY_DISPLAY_NUMBER:
+      g_passkey = sm_event_passkey_display_number_get_passkey(packet);
+      break;
+    case SM_EVENT_PAIRING_COMPLETE:
+      g_passkey.reset();
       break;
     default:
       break;
@@ -303,8 +320,9 @@ std::expected<void, wifi::Cyw43Error> Peripheral::init(std::string_view name) no
   hci_set_bd_addr(address.data());
   l2cap_init();
   sm_init();
-  // No pairing: a request is refused at once. Accepted, it would wait for a confirmation that nobody gives.
+  // No pairing until allow_pairing(): a request is refused at once.
   sm_set_accepted_stk_generation_methods(0u);
+  sm_set_secure_connections_only_mode(true);
 
   att_db_util_init();
   static_cast<void>(att_db_util_add_service_uuid16(ORG_BLUETOOTH_SERVICE_GENERIC_ACCESS));
@@ -318,6 +336,26 @@ std::expected<void, wifi::Cyw43Error> Peripheral::init(std::string_view name) no
                                                           ATT_PROPERTY_READ, ATT_SECURITY_NONE, ATT_SECURITY_NONE,
                                                           appearance.data(), appearance.size()));
   return {};
+}
+
+bool Peripheral::allow_pairing(Pairing pairing) noexcept {
+  if (!g_initialised || g_started) {
+    return false;
+  }
+  g_pairing = pairing;
+  const auto protect = pairing == Pairing::Passkey ? SM_AUTHREQ_MITM_PROTECTION : 0;
+  sm_set_io_capabilities(pairing == Pairing::Passkey ? IO_CAPABILITY_DISPLAY_ONLY : IO_CAPABILITY_NO_INPUT_NO_OUTPUT);
+  sm_set_authentication_requirements(
+      static_cast<std::uint8_t>(SM_AUTHREQ_SECURE_CONNECTION | SM_AUTHREQ_BONDING | protect));
+  // A peer that can show and type nothing would pair without the passkey: not accepted then.
+  auto methods = std::uint8_t{0u};
+  if (pairing == Pairing::Passkey) {
+    methods = SM_STK_GENERATION_METHOD_PASSKEY;
+  } else if (pairing == Pairing::JustWorks) {
+    methods = SM_STK_GENERATION_METHOD_JUST_WORKS;
+  }
+  sm_set_accepted_stk_generation_methods(methods);
+  return true;
 }
 
 bool Peripheral::add_service(std::uint16_t uuid) noexcept {
@@ -335,7 +373,8 @@ std::optional<Peripheral::Characteristic> Peripheral::add_characteristic(std::ui
                                                                          WriteHandler on_write) noexcept {
   // Declaration, value and subscription setting are at most 40 bytes of the database.
   if (!g_has_service || g_started || g_count == g_values.size() || value.size() > kMaxValueLength ||
-      (!access.read && !access.write && !access.notify) || att_db_util_get_size() + 40u > MAX_ATT_DB_SIZE) {
+      (!access.read && !access.write && !access.notify) || (access.secure && g_pairing == Pairing::Refused) ||
+      att_db_util_get_size() + 40u > MAX_ATT_DB_SIZE) {
     return std::nullopt;
   }
   auto properties = std::uint16_t{ATT_PROPERTY_DYNAMIC};
@@ -348,13 +387,16 @@ std::optional<Peripheral::Characteristic> Peripheral::add_characteristic(std::ui
   if (access.notify) {
     properties |= ATT_PROPERTY_NOTIFY;
   }
+  auto security = std::uint8_t{ATT_SECURITY_NONE};
+  if (access.secure) {
+    security = g_pairing == Pairing::Passkey ? ATT_SECURITY_AUTHENTICATED : ATT_SECURITY_ENCRYPTED;
+  }
   auto& slot = g_values[g_count];
   std::ranges::copy(value, slot.bytes.begin());
   slot.length = static_cast<std::uint16_t>(value.size());
   slot.access = access;
   slot.on_write = on_write;
-  slot.handle =
-      att_db_util_add_characteristic_uuid16(uuid, properties, ATT_SECURITY_NONE, ATT_SECURITY_NONE, nullptr, 0u);
+  slot.handle = att_db_util_add_characteristic_uuid16(uuid, properties, security, security, nullptr, 0u);
   return Characteristic{static_cast<std::uint8_t>(g_count++)};
 }
 
@@ -369,6 +411,8 @@ bool Peripheral::start(std::span<const std::uint8_t> advertisement) noexcept {
   att_server_register_packet_handler(on_event);
   g_hci_events.callback = on_event;
   hci_add_event_handler(&g_hci_events);
+  g_sm_events.callback = on_event;
+  sm_add_event_handler(&g_sm_events);
   g_can_send.callback = send_pending;
 
   // Every 500 ms, connectable, on all three channels.
@@ -421,5 +465,13 @@ bool Peripheral::subscribed(Characteristic characteristic) noexcept {
 }
 
 Peripheral::State Peripheral::state() noexcept { return g_state; }
+
+std::optional<std::uint32_t> Peripheral::passkey() noexcept {
+  return g_state == State::Failed ? std::nullopt : g_passkey;
+}
+
+bool Peripheral::encrypted() noexcept {
+  return g_state == State::Connected && gap_encryption_key_size(g_connection) != 0;
+}
 
 }  // namespace rp2040::ble

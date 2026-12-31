@@ -25,7 +25,9 @@
 //
 // - BTstack keeps one global state, so everything here is static, and nothing can be taken back.
 // - Everything runs inside poll(), from one core: never call it from an interrupt handler.
-// - Anyone in range may connect, read and write: nothing is encrypted, and pairing is refused.
+// - Anyone in range may connect. A characteristic is open to all of them unless its Access says `secure`, which takes
+//   an encrypted link: allow_pairing() says how the other side gets one. Pairing is LE Secure Connections only.
+// - Bonds are kept in RAM: after a reset, the other side has to forget the device and pair again.
 
 namespace rp2040::ble {
 
@@ -46,6 +48,15 @@ struct Peripheral {
     bool read = false;
     bool write = false;
     bool notify = false;
+    bool secure = false;  // reading, writing and subscribing take a paired, encrypted link
+  };
+
+  enum class Pairing : std::uint8_t {
+    Refused,
+    // Encrypts, without knowing who is on the other side: it keeps out who only listens.
+    JustWorks,
+    // The program shows passkey(), and whoever pairs types it in: that also keeps out who has not seen it.
+    Passkey,
   };
 
   struct Characteristic {
@@ -57,6 +68,9 @@ struct Peripheral {
 
   // Starts the chip's Bluetooth side and sets the stack up; `name` is the Device Name. Once.
   [[nodiscard]] static std::expected<void, wifi::Cyw43Error> init(std::string_view name) noexcept;
+
+  // Between init() and start(), and before the secure characteristics. Without it pairing is refused.
+  [[nodiscard]] static bool allow_pairing(Pairing pairing) noexcept;
 
   // Between init() and start(). Characteristics belong to the service added last. UUIDs are the 16-bit ones that the
   // Bluetooth SIG assigns. False, or nothing, if there is no room or the arguments make no sense.
@@ -77,6 +91,11 @@ struct Peripheral {
   [[nodiscard]] static bool subscribed(Characteristic characteristic) noexcept;
 
   [[nodiscard]] static State state() noexcept;
+
+  // The number to show, 0 to 999999, while a pairing waits for it to be typed in.
+  [[nodiscard]] static std::optional<std::uint32_t> passkey() noexcept;
+  // Whether the connection there is, if any, is encrypted.
+  [[nodiscard]] static bool encrypted() noexcept;
 };
 
 }  // namespace rp2040::ble

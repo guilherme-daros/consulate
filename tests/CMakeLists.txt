@@ -114,6 +114,11 @@ add_executable(consulate-ble-tests rp2040/TestPeripheral.cpp)
 target_link_libraries(consulate-ble-tests PRIVATE consulate-ble-host gtest_main)
 target_compile_options(consulate-ble-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-ble-tests)
+# A program of its own, as BTstack is set up once.
+add_executable(consulate-ble-pairing-tests rp2040/TestPairing.cpp)
+target_link_libraries(consulate-ble-pairing-tests PRIVATE consulate-ble-host gtest_main)
+target_compile_options(consulate-ble-pairing-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+gtest_discover_tests(consulate-ble-pairing-tests)
 
 # --- Compile-fail tests verifying requires constraints and static_asserts ---
 function(add_compile_fail_test NAME SOURCE DEFINE EXPECTED_REGEX)

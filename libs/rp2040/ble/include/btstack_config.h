@@ -7,6 +7,10 @@
 #define ENABLE_LE_PERIPHERAL
 #define HAVE_EMBEDDED_TIME_MS
 
+// LE Secure Connections, with its elliptic curve in software (BTstack's copy of micro-ecc).
+#define ENABLE_LE_SECURE_CONNECTIONS
+#define ENABLE_MICRO_ECC_FOR_LE_SECURE_CONNECTIONS
+
 // An LE data packet, L2CAP header included. With its 4 bytes of ACL header it must fit Bluetooth::send() (checked).
 #define HCI_ACL_PAYLOAD_SIZE 251
 #define HCI_ACL_CHUNK_SIZE_ALIGNMENT 4

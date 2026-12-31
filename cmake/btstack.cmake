@@ -27,9 +27,10 @@ function(consulate_add_btstack TARGET)
   list(TRANSFORM SOURCES PREPEND "${BTSTACK_SOURCE_DIR}/src/")
   list(TRANSFORM SOURCES APPEND ".c")
   add_library(${TARGET} STATIC ${SOURCES} "${BTSTACK_SOURCE_DIR}/3rd-party/rijndael/rijndael.c"
-              "${BLE_DIR}/Peripheral.cpp" ${ARGN})
+              "${BTSTACK_SOURCE_DIR}/3rd-party/micro-ecc/uECC.c" "${BLE_DIR}/Peripheral.cpp" ${ARGN})
   target_include_directories(${TARGET} PRIVATE "${BLE_DIR}/include")
   target_include_directories(${TARGET} SYSTEM PRIVATE
-    "${BTSTACK_SOURCE_DIR}/src" "${BTSTACK_SOURCE_DIR}/3rd-party/rijndael")
+    "${BTSTACK_SOURCE_DIR}/src" "${BTSTACK_SOURCE_DIR}/3rd-party/rijndael"
+    "${BTSTACK_SOURCE_DIR}/3rd-party/micro-ecc")
   target_compile_options(${TARGET} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>)
 endfunction()

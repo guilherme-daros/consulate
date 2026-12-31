@@ -1,8 +1,10 @@
 // A Bluetooth LE temperature sensor on a Pico W (scripts/build --baremetal --board pico_w), for a phone's BLE app such
 // as nRF Connect. It advertises the name "consulate" and takes one connection; SensorServices.hpp says what it offers.
-// Anyone in range can connect. The console is UART0, GP0 (TX) / GP1 (RX), 115200 8N1.
+// Anyone in range can connect and read the temperature; to pair, type in the passkey that the console shows. The
+// console is UART0, GP0 (TX) / GP1 (RX), 115200 8N1.
 
 #include <cstdint>
+#include <optional>
 #include <string_view>
 
 #include "SensorServices.hpp"
@@ -66,6 +68,8 @@ int main() {
   using State = ble::Peripheral::State;
   auto shown = State::Starting;
   auto reading = consulate::time::Periodic{2s, timer.now_us()};
+  auto shown_passkey = std::optional<std::uint32_t>{};
+  auto was_encrypted = false;
   while (true) {
     ble::Peripheral::poll(now_ms());
 
@@ -77,6 +81,18 @@ int main() {
         io::println("Advertising as \"{}\"", demo::SensorServices::kName);
       } else if (state == State::Failed) {
         io::println("Bluetooth failed: reset the board");
+      }
+    }
+    if (const auto passkey = ble::Peripheral::passkey(); passkey != shown_passkey) {
+      shown_passkey = passkey;
+      if (passkey) {
+        io::println("Passkey: {:0>6}", *passkey);
+      }
+    }
+    if (const auto encrypted = ble::Peripheral::encrypted(); encrypted != was_encrypted) {
+      was_encrypted = encrypted;
+      if (encrypted) {
+        io::println("Encrypted");
       }
     }
     if (const auto lit = sensor.take_led_write(); lit && *lit != led.is_on()) {
