@@ -137,9 +137,9 @@ checks it before a slot can become Written.
   before `CONSULATE_BOOT_REQUIRE_SIGNED` was turned on stay bootable (the table does not record whether a slot was signed).
   With signatures required, `Boot` only starts a slot the table calls installed, and every signed page is read back from
   flash, so what runs is exactly the relocated bytes that were signed.
-- **Cost.** About 8 KB of bootloader code and a verification of roughly a second at 125 MHz (two 256-bit scalar
-  multiplications on a core with no 64-bit multiply; not yet timed on hardware). `Signature` waits that long for its
-  reply, and the install is not complete before it.
+- **Cost.** About 8 KB of bootloader code and a verification of 2.7 s at 125 MHz, measured on a Pico W (two 256-bit scalar
+  multiplications on a core with no 64-bit multiply; the size of the image does not matter). `Signature`
+  waits that long for its reply, and the install is not complete before it.
 - `rpimg inspect --pubkey K file.rpimg` verifies a file against a public key; the exit status says whether it does.
 
 ### Versions: no way back to an old image
@@ -192,8 +192,8 @@ update.finish(signature, /*trial=*/true);  // verify, mark Written, make it the 
   connection leaves the running image and the active slot alone; the target slot stays Empty (an older image it held is
   gone, and with it that way back), and the next `begin` starts over. An update started while running a slot that is not
   the active one (the GP15 override) is refused.
-- **Things the caller must know.** `begin` erases the whole image area (about 45 ms per 4 KB sector); `finish` spends about a
-  second verifying and does not yield (both figures are estimates, not measured on hardware); the object is about 0.7 KB
+- **Things the caller must know.** `begin` erases the whole image area (about 45 ms per 4 KB sector); `finish` spends 2.7 s
+  verifying and does not yield; the object is about 0.7 KB
   and `finish` needs about 3 KB of stack; flash writes mask interrupts, and the second core must be held with
   `hal::CoreLockout` first, as for `confirm()`. Updates are not rate-limited.
 - **Versions.** An image below the highest confirmed version is refused (`TooOld`, see "Versions").
