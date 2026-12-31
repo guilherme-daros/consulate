@@ -9,14 +9,14 @@
 
 #include "SensorServices.hpp"
 
+#include "ble/Peripheral.hpp"
 #include "consulate/io/Format.hpp"
 #include "consulate/time/Periodic.hpp"
+#include "cyw43/Bluetooth.hpp"
 #include "rp2040/BinaryInfo.hpp"
-#include "rp2040/ble/Peripheral.hpp"
 #include "rp2040/board/PicoW.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Uart.hpp"
-#include "rp2040/wifi/Bluetooth.hpp"
 
 namespace {
 
@@ -37,8 +37,6 @@ struct consulate::io::DefaultSink {
 };
 
 namespace io = consulate::io;
-namespace ble = rp2040::ble;
-namespace wifi = rp2040::wifi;
 using namespace std::chrono_literals;
 
 namespace {
@@ -58,9 +56,9 @@ int main() {
   io::println();
   io::println("=== Consulate BLE temperature sensor ===");
 
-  const auto radio = wifi::Bluetooth::start();
+  const auto radio = cyw43::Bluetooth::start();
   auto sensor = demo::SensorServices{};
-  if (!radio || !sensor.start(wifi::kCyw43Controller)) {
+  if (!radio || !sensor.start(cyw43::kController)) {
     io::println("Bluetooth did not start: {}", radio ? "no room for the services" : wifi::name(radio.error()));
     while (true) {
     }

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""libs/mmio, libs/core and libs/drivers must not depend on a chip: everything RP2040 (or ARM) lives in libs/rp2040.
+"""The shared libraries must not depend on a chip: everything RP2040 (or ARM) lives in libs/rp2040.
+
+libs/wifi, libs/net and libs/ble must not depend on a radio either: libs/cyw43 is one, and must fit any processor.
 
 Three checks: what the files include, what they say (inline assembly, architecture macros, chip names, comments
-included), and that every header compiles with nothing but its own library on the include path.
+included), and that every header compiles with nothing but its own library, and those that it may use, on the include path.
 
 The one thing core asks of a chip library is `consulate/port/Cpu.hpp`, which tests/support/host_port also provides.
 """
@@ -22,7 +24,19 @@ CHRONO = ROOT / "libs" / "core" / "include" / "consulate" / "time" / "Chrono.hpp
 LIGHT_CHRONO = "bits/chrono.h"
 HOST_PORT = ROOT / "tests" / "support" / "host_port"
 # Library -> the include prefix that is its own.
-LIBRARIES = {"mmio": "mmio/", "core": "consulate/", "drivers": "drivers/"}
+LIBRARIES = {
+    "mmio": "mmio/", "core": "consulate/", "drivers": "drivers/", "wifi": "wifi/", "net": "net/", "ble": "ble/",
+    "cyw43": "cyw43/",
+}
+# Library -> the others that it may include.
+USES = {"net": ["core"], "cyw43": ["drivers", "wifi", "net", "ble"]}
+# Library -> what its sources, but not its headers in include/, get from the upstream code that they are built on.
+UPSTREAM = {
+    "net": r"(lwip|netif)/\w+\.h",
+    "ble": r"(ble/)?[a-z0-9_]+\.h|Stack\.hpp",
+    "cyw43": r"cyw43\w*\.h",
+}
+C_HEADERS = {"stddef.h", "stdint.h"}  # for the configuration files in C
 
 INCLUDE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]', re.MULTILINE)
 # Case-sensitive parts are words with an everyday meaning: arm a timer, a rule of thumb.
@@ -41,24 +55,37 @@ CHIP = re.compile(
 )
 
 
+# What the libraries that work with any radio must not say.
+RADIO = re.compile(r"cyw43|cypress|broadcom|infineon", re.IGNORECASE)
+RADIO_FREE = ("wifi", "net", "ble")
+
+
 def files(library):
     return sorted(path for path in (ROOT / "libs" / library).rglob("*") if path.is_file())
 
 
 def headers(library):
-    return [path for path in files(library) if path.suffix == ".hpp"]
+    return [path for path in files(library) if path.suffix == ".hpp" and is_public(library, path)]
 
 
-def bad_includes(library, text):
-    own = ROOT / "libs" / library / "include"
+def is_public(library, path):
+    return path.is_relative_to(ROOT / "libs" / library / "include")
+
+
+def bad_includes(library, text, public=True):
     bad = []
     for bracket, name in INCLUDE.findall(text):
         if bracket == "<":
             # Standard C++ headers have neither a directory nor an extension.
             ok = re.fullmatch(r"[a-z_]+", name) is not None
             ok = ok or (library == "core" and name == LIGHT_CHRONO)
+            ok = ok or (not public and name in C_HEADERS)
         else:
-            ok = name.startswith(LIBRARIES[library]) and (own / name).is_file()
+            ok = any(
+                name.startswith(LIBRARIES[each]) and (ROOT / "libs" / each / "include" / name).is_file()
+                for each in (library, *USES.get(library, []))
+            )
+            ok = ok or (not public and re.fullmatch(UPSTREAM.get(library, r"(?!)"), name) is not None)
             ok = ok or (library == "core" and name == PORT)
         if not ok:
             bad.append(name)
@@ -86,7 +113,8 @@ class LibraryBoundaries(unittest.TestCase):
         for library in LIBRARIES:
             for path in files(library):
                 with self.subTest(path=str(path.relative_to(ROOT))):
-                    self.assertEqual(bad_includes(library, path.read_text(encoding="utf-8")), [])
+                    text = path.read_text(encoding="utf-8")
+                    self.assertEqual(bad_includes(library, text, is_public(library, path)), [])
 
     def test_only_one_header_includes_chrono(self):
         found = [
@@ -107,10 +135,21 @@ class LibraryBoundaries(unittest.TestCase):
         ]
         self.assertEqual(found, [], "these belong in libs/rp2040")
 
+    def test_nothing_that_works_with_any_radio_names_one(self):
+        found = [
+            f"{path.relative_to(ROOT)}:{number}: {match.group()!r}"
+            for library in RADIO_FREE
+            for path in files(library)
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+            for match in RADIO.finditer(line)
+        ]
+        self.assertEqual(found, [], "these belong in the library of the radio")
+
     def test_headers_compile_with_only_their_own_library(self):
         def compile_alone(library, path):
             own = ROOT / "libs" / library / "include"
-            dirs = [own, HOST_PORT] if library == "core" else [own]
+            dirs = [own, *(ROOT / "libs" / each / "include" for each in USES.get(library, []))]
+            dirs += [HOST_PORT] if library == "core" else []
             return compile_header(path.relative_to(own), *dirs)
 
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -148,6 +187,12 @@ class LibraryBoundaries(unittest.TestCase):
         self.assertEqual(bad_includes("drivers", f'#include "{PORT}"\n'), [PORT])
         self.assertEqual(bad_includes("core", "#include <hardware/gpio.h>\n"), ["hardware/gpio.h"])
         self.assertEqual(bad_includes("core", f'#include "{PORT}"\n#include <array>\n'), [])
+        self.assertTrue(RADIO.search("the CYW43439"))
+        self.assertEqual(bad_includes("wifi", '#include "cyw43/Cyw43.hpp"\n'), ["cyw43/Cyw43.hpp"])
+        self.assertEqual(bad_includes("net", '#include "wifi/Station.hpp"\n'), ["wifi/Station.hpp"])
+        self.assertEqual(bad_includes("net", '#include "lwip/tcp.h"\n'), ["lwip/tcp.h"])
+        self.assertEqual(bad_includes("net", '#include "lwip/tcp.h"\n', public=False), [])
+        self.assertEqual(bad_includes("cyw43", '#include "rp2040/hal/Gspi.hpp"\n', public=False), ["rp2040/hal/Gspi.hpp"])
 
 
 if __name__ == "__main__":

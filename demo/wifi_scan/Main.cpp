@@ -8,18 +8,17 @@
 #include "consulate/io/Commands.hpp"
 #include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
+#include "cyw43/Cyw43.hpp"
 #include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/PicoW.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/usb/UsbSerial.hpp"
-#include "rp2040/wifi/Cyw43.hpp"
 
 struct consulate::io::DefaultSink {
   using type = rp2040::usb::UsbSerial;
 };
 
 namespace io = consulate::io;
-namespace wifi = rp2040::wifi;
 
 namespace {
 
@@ -51,9 +50,9 @@ constexpr auto kInfo =
 
 int main() {
   // Before USB: starting the chip blocks for longer than a host waits for a new device to answer.
-  auto radio = wifi::Cyw43::start();
+  auto radio = cyw43::Cyw43::start();
   if (radio) {
-    radio = wifi::Cyw43::enable_station();
+    radio = cyw43::Cyw43::enable_station();
   }
   auto led = rp2040::board::pico_w::OnboardLed{};
   if (radio) {
@@ -69,7 +68,7 @@ int main() {
       io::println("The wireless chip did not start: {}", wifi::name(radio.error()));
       return;
     }
-    if (const auto started = wifi::Cyw43::start_scan(g_results); !started) {
+    if (const auto started = cyw43::Cyw43::start_scan(g_results); !started) {
       io::println("Cannot scan: {}", wifi::name(started.error()));
       return;
     }
@@ -87,10 +86,10 @@ int main() {
 
   while (true) {
     usb.poll();
-    wifi::Cyw43::poll();
+    cyw43::Cyw43::poll();
 
     if (scanning) {
-      const auto finished = wifi::Cyw43::scan_finished();
+      const auto finished = cyw43::Cyw43::scan_finished();
       if (!finished || *finished) {
         scanning = false;
         led.off();
@@ -114,7 +113,7 @@ int main() {
     }
     if (connected && greet_at != 0u && timer.now_us() >= greet_at) {
       greet_at = 0u;
-      const auto mac = wifi::Cyw43::mac_address();
+      const auto mac = cyw43::Cyw43::mac_address();
       io::println();
       io::println("=== Consulate Wi-Fi scan ===");
       io::println("Address {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);

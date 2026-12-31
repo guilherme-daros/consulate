@@ -8,17 +8,17 @@
 #include <cstdint>
 #include <string_view>
 
+#include "ble/Advertiser.hpp"
 #include "consulate/io/Format.hpp"
 #include "consulate/time/Periodic.hpp"
+#include "cyw43/Bluetooth.hpp"
 #include "rp2040/BinaryInfo.hpp"
-#include "rp2040/ble/Advertiser.hpp"
 #include "rp2040/board/PicoW.hpp"
 #include "rp2040/hal/Adc.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Uart.hpp"
 #include "rp2040/regs/types/Resets.hpp"
-#include "rp2040/wifi/Bluetooth.hpp"
 
 namespace {
 
@@ -39,8 +39,6 @@ struct consulate::io::DefaultSink {
 };
 
 namespace io = consulate::io;
-namespace ble = rp2040::ble;
-namespace wifi = rp2040::wifi;
 using namespace std::chrono_literals;
 
 namespace {
@@ -73,7 +71,7 @@ int main() {
   io::println();
   io::println("=== Consulate BLE beacon ===");
 
-  const auto radio = wifi::Bluetooth::start();
+  const auto radio = cyw43::Bluetooth::start();
   if (!radio) {
     io::println("Bluetooth did not start: {}", wifi::name(radio.error()));
   }
@@ -87,8 +85,8 @@ int main() {
   adc.enable().set_temp_sensor_enabled(true);
   const auto temperature = [&] { return adc.raw_to_temp_c_x10(adc.read_input(rp2040::hal::AdcInput::TempSensor)); };
 
-  const auto address = wifi::Bluetooth::address();
-  auto advertiser = ble::Advertiser{wifi::kCyw43Controller};
+  const auto address = cyw43::Bluetooth::address();
+  auto advertiser = ble::Advertiser{cyw43::kController};
   auto count = std::uint8_t{0u};
   if (radio) {
     advertiser.start(advertisement(temperature(), count).bytes());

@@ -252,20 +252,20 @@ if(CONSULATE_BOARD STREQUAL "pico_w")
     set(CYW43_SOURCE_DIR "${cyw43_driver_SOURCE_DIR}")
   endif()
 
-  set(WIFI_DIR "${CONSULATE_ROOT}/libs/rp2040/wifi")
   # rp2040_cyw43 is Wi-Fi alone. rp2040_cyw43_bt has Bluetooth too, whose chip firmware takes some 14 KB
   # more flash. A program links one of them.
   foreach(CYW43_LIB rp2040_cyw43 rp2040_cyw43_bt)
     add_library(${CYW43_LIB} STATIC
       "${CYW43_SOURCE_DIR}/src/cyw43_ctrl.c"
       "${CYW43_SOURCE_DIR}/src/cyw43_ll.c"
-      "${WIFI_DIR}/Cyw43Port.cpp"
+      "${CONSULATE_ROOT}/libs/cyw43/Cyw43.cpp"
+      "${CONSULATE_ROOT}/libs/rp2040/cyw43/Cyw43Port.cpp"
     )
-    target_include_directories(${CYW43_LIB} PRIVATE "${WIFI_DIR}/include")
+    target_include_directories(${CYW43_LIB} PRIVATE "${CONSULATE_ROOT}/libs/cyw43/config")
     target_include_directories(${CYW43_LIB} SYSTEM PRIVATE
       "${CYW43_SOURCE_DIR}/src" "${CYW43_SOURCE_DIR}" "${CYW43_SOURCE_DIR}/firmware")
     target_link_libraries(${CYW43_LIB} PUBLIC consulate::rp2040)
-    target_link_options(${CYW43_LIB} INTERFACE "-Wl,--wrap=cyw43_cb_process_async_event")  # Cyw43Port.cpp sees them first
+    target_link_options(${CYW43_LIB} INTERFACE "-Wl,--wrap=cyw43_cb_process_async_event")  # Cyw43.cpp sees them first
     target_compile_definitions(${CYW43_LIB} PRIVATE NDEBUG)  # there is no assert() to link
     target_compile_options(${CYW43_LIB} PRIVATE
       $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>
@@ -274,7 +274,8 @@ if(CONSULATE_BOARD STREQUAL "pico_w")
   target_compile_definitions(rp2040_cyw43_bt PRIVATE CYW43_ENABLE_BLUETOOTH=1)
   set(BOARD_LED_LIBS rp2040_cyw43)
 
-  # TCP/IP (NETWORK below), over whichever of the two the program links: upstream lwIP, BSD licence. Override with -DLWIP_DIR=/path/to/lwip for offline builds.
+  # TCP/IP (NETWORK below), over whichever of the two the program links: upstream lwIP, BSD
+  # licence. Override with -DLWIP_DIR=/path/to/lwip for offline builds.
   include("${CONSULATE_ROOT}/cmake/lwip.cmake")
   consulate_add_lwip(rp2040_net "${CONSULATE_ROOT}/libs/rp2040/net/NetPort.cpp")
   target_link_libraries(rp2040_net PUBLIC consulate::rp2040 PRIVATE gcc)

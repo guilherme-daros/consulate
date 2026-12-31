@@ -20,17 +20,17 @@
 #include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
 #include "consulate/shell/LineEditor.hpp"
+#include "cyw43/Cyw43.hpp"
+#include "net/Net.hpp"
 #include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/PicoW.hpp"
 #include "rp2040/hal/Timer.hpp"
-#include "rp2040/net/Net.hpp"
-#include "rp2040/wifi/Cyw43.hpp"
-#include "rp2040/wifi/Station.hpp"
+#include "wifi/Station.hpp"
 #if CONSULATE_DEMO_BLE
 #include "../ble_temp_sensor/SensorServices.hpp"
 #include "consulate/time/Periodic.hpp"
+#include "cyw43/Bluetooth.hpp"
 #include "rp2040/hal/Uart.hpp"
-#include "rp2040/wifi/Bluetooth.hpp"
 #else
 #include "rp2040/usb/UsbSerial.hpp"
 #endif
@@ -69,9 +69,7 @@ struct consulate::io::DefaultSink {
 };
 
 namespace io = consulate::io;
-namespace net = rp2040::net;
 namespace shell = consulate::shell;
-namespace wifi = rp2040::wifi;
 
 namespace {
 
@@ -155,12 +153,12 @@ wifi::ScanResults g_results;
 
 int main() {
   // Before the console: starting the chip blocks for longer than a host waits for a new device to answer.
-  auto radio = wifi::Cyw43::start();
+  auto radio = cyw43::Cyw43::start();
   if (radio) {
-    radio = wifi::Cyw43::enable_station();
+    radio = cyw43::Cyw43::enable_station();
   }
   // It fails only without a radio.
-  const auto start_network = [&] { static_cast<void>(net::Net::start(wifi::kCyw43Link, "consulate")); };
+  const auto start_network = [&] { static_cast<void>(net::Net::start(cyw43::kLink, "consulate")); };
   if (radio) {
     start_network();
   }
@@ -169,7 +167,7 @@ int main() {
     led.init();
   }
 
-  using Station = wifi::Station<wifi::Cyw43>;
+  using Station = wifi::Station<cyw43::Cyw43>;
   const auto timer = rp2040::hal::Timer{};
   auto usb = Serial{};
   auto station = Station{};
@@ -191,10 +189,10 @@ int main() {
   auto power_save = true;
 
 #if CONSULATE_DEMO_BLE
-  using Peripheral = rp2040::ble::Peripheral;
+  using Peripheral = ble::Peripheral;
   auto sensor = demo::SensorServices{};
-  const auto bluetooth_radio = radio ? wifi::Bluetooth::start() : radio;
-  const auto bluetooth = bluetooth_radio && sensor.start(wifi::kCyw43Controller);
+  const auto bluetooth_radio = radio ? cyw43::Bluetooth::start() : radio;
+  const auto bluetooth = bluetooth_radio && sensor.start(cyw43::kController);
   auto shown_bluetooth = Peripheral::State::Starting;
   auto shown_lit = false;
   auto shown_passkey = std::optional<std::uint32_t>{};
@@ -260,7 +258,7 @@ int main() {
                     if (station.state() != Station::State::Joined) {
                       station.disconnect();
                     }
-                    if (const auto started = wifi::Cyw43::start_scan(g_results); !started) {
+                    if (const auto started = cyw43::Cyw43::start_scan(g_results); !started) {
                       io::println("Cannot scan: {}", wifi::name(started.error()));
                       return;
                     }
@@ -291,7 +289,7 @@ int main() {
 #endif
       io::Command{"p", "power saving on or off",
                   [&] {
-                    if (const auto set = wifi::Cyw43::set_power_save(!power_save); !set) {
+                    if (const auto set = cyw43::Cyw43::set_power_save(!power_save); !set) {
                       io::println("Cannot change power saving: {}", wifi::name(set.error()));
                       return;
                     }
@@ -360,10 +358,10 @@ int main() {
     country = {.first = to_upper(line[0]), .second = to_upper(line[1])};
     io::println("Restarting the wireless chip for {}{}...", country.first, country.second);
     station.disconnect();
-    wifi::Cyw43::stop();
-    radio = wifi::Cyw43::start();
+    cyw43::Cyw43::stop();
+    radio = cyw43::Cyw43::start();
     if (radio) {
-      radio = wifi::Cyw43::enable_station(country);
+      radio = cyw43::Cyw43::enable_station(country);
       power_save = true;  // as after every start
     }
     if (radio) {
@@ -439,7 +437,7 @@ int main() {
 #endif
 
     if (prompt == Prompt::Scanning) {
-      const auto finished = wifi::Cyw43::scan_finished();
+      const auto finished = cyw43::Cyw43::scan_finished();
       if (!finished) {
         io::println("The scan failed: {}", wifi::name(finished.error()));
         prompt = Prompt::None;

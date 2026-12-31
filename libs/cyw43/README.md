@@ -1,0 +1,11 @@
+# `consulate::cyw43`
+
+The Infineon CYW43439, a Wi-Fi and Bluetooth chip, for `consulate::wifi`, `consulate::net` and `consulate::ble`, on any processor. Built on the upstream `cyw43-driver`.
+
+- `cyw43/Cyw43.hpp` — `Cyw43`: starts the chip, reaches its GPIOs, scans, and joins networks: a `wifi::StationRadio`. `Cyw43GpioPin<N>` is one of its GPIOs as a `drivers::OutputPin`. `cyw43::kLink` is its `net::Link`.
+- `cyw43/Bluetooth.hpp` — `Bluetooth`: starts the Bluetooth side. `cyw43::kController` is its `ble::Controller`.
+- `cyw43/BtBus.hpp` — how HCI packets travel over the bus that Wi-Fi uses too.
+
+`Cyw43.cpp` is compiled together with `cyw43-driver`, configured by `config/`. The processor's library gives the driver the rest: the bus, the power pin, a clock and the MAC address.
+
+`cyw43-driver` and the firmware it carries have a licence of their own: non-commercial use only, except with the processors that its `LICENSE.RP` names.

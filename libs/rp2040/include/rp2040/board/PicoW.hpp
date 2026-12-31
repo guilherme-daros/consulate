@@ -3,10 +3,10 @@
 
 #include <array>
 
+#include "cyw43/Cyw43.hpp"
 #include "drivers/Led.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/PinPlan.hpp"
-#include "rp2040/wifi/Cyw43.hpp"
 
 // Board-level definitions for the Raspberry Pi Pico W. The header has the same pins as the Pico's, so the ports are the
 // Pico's too. What differs is behind the header: GP23, GP24, GP25 and GP29 go to the CYW43439, and the LED, the supply
@@ -49,7 +49,7 @@ inline constexpr unsigned kSupplyPwmWlGpio = 1u;  // high: less ripple on 3V3 at
 inline constexpr unsigned kVbusSenseWlGpio = 2u;  // high: powered from USB
 
 // Needs rp2040_cyw43 or rp2040_cyw43_bt. init() starts the wireless chip, and blocks while it loads the firmware.
-using OnboardLed = drivers::Led<wifi::Cyw43GpioPin<kLedWlGpio>, drivers::LedPolarity::ActiveHigh>;
+using OnboardLed = drivers::Led<cyw43::Cyw43GpioPin<kLedWlGpio>, drivers::LedPolarity::ActiveHigh>;
 
 // To list in a pin check: the GPIOs that the LED needs, which are those of the whole wireless chip.
 using LedPin = Radio;

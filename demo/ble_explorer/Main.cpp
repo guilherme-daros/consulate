@@ -17,13 +17,13 @@
 #include <span>
 #include <string_view>
 
+#include "ble/Central.hpp"
 #include "consulate/io/Format.hpp"
+#include "cyw43/Bluetooth.hpp"
 #include "rp2040/BinaryInfo.hpp"
-#include "rp2040/ble/Central.hpp"
 #include "rp2040/board/PicoW.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Uart.hpp"
-#include "rp2040/wifi/Bluetooth.hpp"
 
 namespace {
 
@@ -51,8 +51,6 @@ struct consulate::io::DefaultSink {
 };
 
 namespace io = consulate::io;
-namespace ble = rp2040::ble;
-namespace wifi = rp2040::wifi;
 
 namespace {
 
@@ -231,9 +229,9 @@ int main() {
   io::println();
   io::println("=== Consulate BLE explorer ===");
 
-  const auto radio = wifi::Bluetooth::start();
+  const auto radio = cyw43::Bluetooth::start();
   Central::on_value(print_value);
-  if (!radio || !Central::init(wifi::kCyw43Controller, "consulate-explorer") ||
+  if (!radio || !Central::init(cyw43::kController, "consulate-explorer") ||
       !Central::allow_pairing(ble::Pairing::Passkey) || !Central::start()) {
     io::println("Bluetooth did not start: {}", radio ? "no reason known" : wifi::name(radio.error()));
     while (true) {

@@ -157,14 +157,14 @@ Our `hal::UsbDeviceController`, `hal::UsbHostController`, and upstream TinyUSB `
 Brings full Wi-Fi and Bluetooth LE support to your **Pico W** board with the same upstream-C-stack + pure-C++23-hardware-bridge pattern that worked so cleanly for TinyUSB!
 
 ### 5.1 Multi-Board Abstraction (`board/PicoW.hpp`, `-DCONSULATE_BOARD=pico|pico_w`)
-> **Status:** implemented (`board/PicoW.hpp`, `board/Board.hpp`, `scripts/build --board pico_w`) and verified on a Pico W with `demo/blink`. `demo/blink` follows the board; the other demos keep `board::pico`, so on a Pico W they run without the LED. The LED pin type is `wifi::Cyw43GpioPin<0>`.
+> **Status:** implemented (`board/PicoW.hpp`, `board/Board.hpp`, `scripts/build --board pico_w`) and verified on a Pico W with `demo/blink`. `demo/blink` follows the board; the other demos keep `board::pico`, so on a Pico W they run without the LED. The LED pin type is `cyw43::Cyw43GpioPin<0>`.
 
 - **Covers:** `blink` (Pico W), `status_led`
 - **Implementation:**
   - Add `libs/rp2040/include/rp2040/board/PicoW.hpp` defining the CYW43439 pins (`Radio`: `kPowerPin = 23`, `kDataPin = 24`, `kCsPin = 25`, `kClockPin = 29`) and `Cyw43LedPin` satisfying `drivers::OutputPin` (drives `WL_GPIO0`).
   - Add `-DCONSULATE_BOARD=pico|pico_w` to `demo/CMakeLists.txt` so `Blink`, `UsbSerial`, etc. work cleanly on Pico W too.
 
-### 5.2 Infineon CYW43439 PIO gSPI Transport & Upstream `cyw43-driver` (`libs/rp2040/wifi/`)
+### 5.2 Infineon CYW43439 PIO gSPI Transport & Upstream `cyw43-driver` (`libs/cyw43/`, `libs/rp2040/cyw43/`)
 > **Status:** `hal::Gspi` (host-tested) and the `cyw43-driver` 1.1.1 port are in. Milestone 1 is done: `demo/blink` built with `--board pico_w` blinks the LED of a Pico W. Milestone 2 is done too: `demo/wifi_scan` lists the networks nearby on a Pico W (`Cyw43::poll()`, `enable_station()`, `start_scan()`, `wifi/ScanResults.hpp`). Polling only: the chip's interrupt line is not used yet.
 
 - **Covers:** `status_led/status_blink`, `pico_w/wifi/wifi_scan`
@@ -185,7 +185,7 @@ Brings full Wi-Fi and Bluetooth LE support to your **Pico W** board with the sam
   - Optionally link upstream `mbedtls` for HTTPS / TLS client demos.
 
 ### 5.4 Bluetooth LE (`BTstack`)
-> **Status:** started. `wifi::Bluetooth` loads the chip's Bluetooth firmware and carries HCI packets (`wifi/BtBus.hpp`, host-tested), and `ble::Advertiser` advertises over it: `demo/ble_beacon` is received by a PC on a Pico W, with the temperature in it. `ble::Peripheral` runs the upstream BTstack on it for connections and GATT (`demo/ble_temp_sensor`, host-tested against a simulated controller, and read, subscribed and written from a PC on a Pico W). It polls, without `consulate::async` or `boost::sml`. Wi-Fi and Bluetooth run in one program (`WifiBleStation`): on a Pico W, scanning went on while a PC used the GATT services; joining a network and TCP/IP at the same time are not verified. A peripheral pairs (LE Secure Connections, passkey or none) and protects characteristics: verified from a PC on a Pico W with a passkey. `ble::Central` is the GATT client: scanning, connecting, reading, writing and notifications (`demo/ble_explorer`, host-tested, and on a Pico W against a GATT server on a PC; pairing from this side is only host-tested up to the request). Open: keeping bonds in flash.
+> **Status:** started. `cyw43::Bluetooth` loads the chip's Bluetooth firmware and carries HCI packets (`cyw43/BtBus.hpp`, host-tested), and `ble::Advertiser` advertises over it: `demo/ble_beacon` is received by a PC on a Pico W, with the temperature in it. `ble::Peripheral` runs the upstream BTstack on it for connections and GATT (`demo/ble_temp_sensor`, host-tested against a simulated controller, and read, subscribed and written from a PC on a Pico W). It polls, without `consulate::async` or `boost::sml`. Wi-Fi and Bluetooth run in one program (`WifiBleStation`): on a Pico W, scanning went on while a PC used the GATT services; joined to a network, its page was fetched while the PC read, wrote and paired. A peripheral pairs (LE Secure Connections, passkey or none) and protects characteristics: verified from a PC on a Pico W with a passkey. `ble::Central` is the GATT client: scanning, connecting, reading, writing and notifications (`demo/ble_explorer`, host-tested, and on a Pico W against a GATT server on a PC; so is pairing from this side, with the passkey that the PC shows). Open: keeping bonds in flash.
 - **Covers:** `bluetooth/{ble_temp_sensor,ble_doorbell,ble_pointer,ble_wifi_provisioner,btstack_examples}`
 - **Implementation:**
   - Fetch upstream `bluekitchen/btstack` and wire its HCI transport to `cyw43-driver`'s Bluetooth HCI channel (shared over the same PIO gSPI bus).
