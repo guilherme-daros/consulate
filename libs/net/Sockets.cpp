@@ -103,13 +103,15 @@ std::size_t TcpSocket::write(std::span<const std::byte> data) noexcept {
   if (state_ != State::Connected) {
     return 0u;
   }
-  auto size = std::min<std::size_t>(data.size(), tcp_sndbuf(pcb_));
+  auto size = std::min<std::size_t>(data.size(), room());
   // lwIP takes all or nothing, and may lack the memory for this much.
   while (size > 0u && tcp_write(pcb_, data.data(), static_cast<std::uint16_t>(size), TCP_WRITE_FLAG_COPY) != ERR_OK) {
     size /= 2u;
   }
   return size;
 }
+
+std::size_t TcpSocket::room() const noexcept { return state_ == State::Connected ? tcp_sndbuf(pcb_) : 0u; }
 
 void TcpSocket::flush() noexcept {
   if (state_ == State::Connected) {

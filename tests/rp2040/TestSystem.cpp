@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstdint>
+#include <span>
 
 #include "mmio/Ops.hpp"
 #include "rp2040/hal/System.hpp"
@@ -62,6 +64,39 @@ TEST(Rp2040SystemTest, RandomBitsComeFromTheRingOscillator) {
   // Each bit is the XOR of an odd number of samples, so a constant 1 gives ones.
   set_raw_reg(sim.rosc.randombit, 1u);
   EXPECT_EQ(sim.system.random_u32(), 0xffffffffu);
+}
+
+// An oscillator that runs: each reading differs from the last few.
+struct RunningOps : mmio::MemoryOps {
+  static inline auto state = std::uint32_t{1u};
+  template <typename T>
+  static T raw_read(const volatile T*) noexcept {
+    state = state * 1664525u + 1013904223u;
+    return static_cast<T>(state >> 31u);
+  }
+};
+
+TEST(Rp2040SystemTest, RandomBytesFillAnySize) {
+  using Running = rp2040::hal::System<RunningOps>;
+  auto sysinfo = Running::SysinfoRegs{};
+  auto reset = Running::ResetRegs{};
+  auto rosc = Running::RoscRegs{};
+  const auto system = Running{sysinfo, reset, rosc};
+  auto out = std::array<std::uint8_t, 12>{};
+  EXPECT_TRUE(system.random_bytes(std::span{out}.first(0u)));
+  EXPECT_TRUE(system.random_bytes(std::span{out}.first(11u)));
+  EXPECT_EQ(out[11], 0u);
+  EXPECT_NE((std::array{out[0], out[1], out[2], out[3]}), (std::array{out[4], out[5], out[6], out[7]}));
+  EXPECT_TRUE(out[8] != 0u || out[9] != 0u || out[10] != 0u);
+}
+
+TEST(Rp2040SystemTest, RandomBytesFailIfTheOscillatorIsStuck) {
+  auto sim = Sim{};
+  auto out = std::array<std::uint8_t, 4>{};
+  for (const auto level : {0u, 1u}) {
+    set_raw_reg(sim.rosc.randombit, level);
+    EXPECT_FALSE(sim.system.random_bytes(out));
+  }
 }
 
 TEST(Rp2040DoubleTapTest, SingleResetWaitsThenDisarms) {

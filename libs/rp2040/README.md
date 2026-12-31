@@ -35,13 +35,18 @@ The times are at 125 MHz, with the network over a serial cable:
 
 | Server | Its certificates | Calculating | Longest `update()` | Memory used, of 48 KB |
 | --- | --- | ---: | ---: | ---: |
-| `letsencrypt.org` | P-256, and three with P-384 | 4.3 s | 0.12 s | 31 KB |
-| `www.howsmyssl.com` | RSA 2048 and 4096 | 1.7 s | 1.06 s | 21 KB |
+| `letsencrypt.org` | P-256, and three with P-384 | 4.4 s | 0.12 s | 31 KB |
+| `www.howsmyssl.com` | RSA 2048 and 4096 | 1.7 s | 1.06 s | 25 KB |
 
-The RP2040 has no certified source of random numbers. `TlsPort.cpp` reads the ring oscillator, four times as often as needed, and mbedTLS hashes that. A sample of 262,144 bits from one board had 49.5 % ones and no visible pattern. That is no proof, so do not protect anything valuable with it.
+The RP2040 has no certified source of random numbers. `TlsPort.cpp` reads the ring oscillator, four times as often as needed, and mbedTLS hashes that. What was measured, on one board at room temperature:
+
+- Of 262,144 bits in a row, 49.5 % were ones. That is too few for perfect randomness, by far more than chance explains, but costs little: 1.5 % of the randomness, counted strictly. There was no correlation between bits up to 32 apart.
+- After each of eight resets through the debug probe, the first 4,096 bits were different: any two of the eight samples differed in 48 to 51 % of their bits.
+
+Not measured: switching the power off and on, other temperatures and voltages, and other boards. The program notices an oscillator that is stuck, but not one that has become predictable. So do not protect anything valuable with it.
 
 ## Licences of cyw43-driver and BTstack
 
-`cyw43-driver` and the firmware it carries are not under this repository's licence. Its `LICENSE.RP` allows use with Raspberry Pi's own chips, such as the RP2040; otherwise it is for non-commercial use only. The build downloads it for `pico_w` (or takes `-DCYW43_DIR`), and nothing of it is in this repository. A program that links `rp2040_cyw43` or `rp2040_cyw43_bt` contains it, so ship its licence text along. lwIP, in programs that link `rp2040_net`, is under a BSD licence, whose text has to go along too. So has that of mbedTLS (Apache 2.0), in programs that link `rp2040_tls`.
+`cyw43-driver` and the firmware it carries are not under this repository's licence. Its `LICENSE.RP` allows use with Raspberry Pi's own chips, such as the RP2040; otherwise it is for non-commercial use only. The build downloads it for `pico_w` (or takes `-DCYW43_DIR`), and nothing of it is in this repository. A program that links `rp2040_cyw43` or `rp2040_cyw43_bt` contains it, so ship its licence text along. lwIP, in programs that link `rp2040_net`, is under a BSD licence, whose text has to go along too. So has that of mbedTLS (Apache 2.0 or GPL 2.0 or later, as you choose), in programs that link `rp2040_tls`.
 
 BTstack, in programs that link `rp2040_ble`, has its own licence: its `LICENSE` allows personal, non-commercial use only, and Raspberry Pi grants use with the Pico W in its products (`src/rp2_common/pico_btstack/LICENSE.RP` in pico-sdk). The build downloads it for `pico_w` (or takes `-DBTSTACK_DIR`), and nothing of it is in this repository. Its `LICENSE` also asks for its notice to go along with a program that contains it. The elliptic curve of pairing is its copy of micro-ecc, under the BSD 2-clause licence (`3rd-party/micro-ecc/LICENSE.txt`), whose notice goes along too.

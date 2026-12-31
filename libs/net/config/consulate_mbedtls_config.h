@@ -9,16 +9,18 @@
 #define MBEDTLS_PLATFORM_MEMORY
 #define MBEDTLS_PLATFORM_NO_STD_FUNCTIONS
 #define MBEDTLS_MEMORY_BUFFER_ALLOC_C
+#define MBEDTLS_MEMORY_ALIGN_MULTIPLE 8
 #define MBEDTLS_PLATFORM_SNPRINTF_MACRO(...) (-1)  // there is none; only what shows certificates would use it
 #define MBEDTLS_PLATFORM_EXIT_MACRO(code) __builtin_trap()
 
 // Random numbers come from mbedtls_hardware_poll(), which the program provides. Its bytes are not perfectly random, so
-// four times as many go into each key.
+// four times as many go into each seed of the generator. HMAC_DRBG, because mbedTLS warns that the time CTR_DRBG takes
+// may give away its key.
 #define MBEDTLS_NO_PLATFORM_ENTROPY
 #define MBEDTLS_ENTROPY_HARDWARE_ALT
 #define MBEDTLS_ENTROPY_MIN_HARDWARE 128
 #define MBEDTLS_ENTROPY_C
-#define MBEDTLS_CTR_DRBG_C
+#define MBEDTLS_HMAC_DRBG_C
 
 #define MBEDTLS_SSL_TLS_C
 #define MBEDTLS_SSL_CLI_C
@@ -31,6 +33,8 @@
 #define MBEDTLS_SSL_IN_CONTENT_LEN 16384
 #define MBEDTLS_SSL_OUT_CONTENT_LEN 2048
 
+// The time that AES and GCM take depends on the key and the data, more so with tables in flash. ChaCha20 has no such
+// weakness and is what the client asks for first, but the server decides.
 #define MBEDTLS_CIPHER_C
 #define MBEDTLS_AES_C
 #define MBEDTLS_AES_ROM_TABLES

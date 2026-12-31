@@ -29,12 +29,12 @@ enum class TlsError : std::uint8_t {
   NoMemory,     // the server's certificates are too large. It may look like Untrusted too
   NoRandom,     // the source of random numbers does not work
   BadRoots,     // `roots` has something that is not a certificate, or nothing
-  Untrusted,    // none of `roots` vouches for the server
+  Untrusted,    // none of `roots` vouches for the server, or its certificate is not for servers
   WrongName,    // the server is someone else
   WrongTime,    // a certificate is not valid yet, or not any more
   NoAgreement,  // the server refused, or wants something that is not supported, such as TLS 1.3 only
-  Cut,          // the connection ended without the server saying so: something may be missing
-  Broken,       // what arrived is not what the server sent, or not TLS
+  Cut,          // the connection ended too early: something may be missing
+  Broken,       // what arrived is not what the server sent, or not TLS; or the server says that of what it got
 };
 
 [[nodiscard]] constexpr const char* name(TlsError error) noexcept {
@@ -67,7 +67,7 @@ using Certificate = std::span<const std::uint8_t>;  // in DER
 
 // Whom to trust. Everything must stay as it is until the connection has ended, except `host`.
 struct TlsPeer {
-  std::string_view host{};               // the server's name, or its address as text
+  std::string_view host{};               // the server's name, or its address as text: see the README
   std::span<const Certificate> roots{};  // of those who may vouch for the server
   // Seconds since 1970. Without it, a certificate that has run out is accepted.
   std::optional<std::uint64_t> time{};
@@ -87,8 +87,9 @@ class TlsSocket {
   [[nodiscard]] std::expected<void, NetError> connect(Ipv4Address address, std::uint16_t port,
                                                       const TlsPeer& peer) noexcept;
 
-  // Agrees with the server on the keys, and sends what is left. One call calculates for a part of a second at most with
-  // a server that has an elliptic-curve certificate, and longer with an RSA one: see the README of the chip's library.
+  // Agrees with the server on the keys, and sends what is left. One call calculates for a part of a second at most if
+  // all certificates are signed with elliptic curves, and longer for each RSA signature: see the README of the chip's
+  // library.
   void update() noexcept;
 
   // Connected once the server has shown who it is. Keep a time limit of your own, as with TcpSocket.
@@ -107,7 +108,8 @@ class TlsSocket {
   // Nothing more will come, and everything has been read. Only read() finds that out.
   [[nodiscard]] bool finished() const noexcept { return state_ == State::Closed; }
 
-  // Says goodbye and ends the connection; see TcpSocket::close() and abort().
+  // Sends what write() took, says goodbye and ends the connection; see TcpSocket::close() and abort(). Afterwards
+  // error() is Cut if lwIP had no memory left for all of it.
   void close() noexcept;
   void abort() noexcept;
 
@@ -115,6 +117,7 @@ class TlsSocket {
   struct Io;
 
   void fail(int code) noexcept;
+  void end() noexcept;
   void release() noexcept;
 
   TcpSocket tcp_{};
