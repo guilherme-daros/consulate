@@ -124,8 +124,9 @@ class ScanResults {
 
   [[nodiscard]] constexpr std::span<const Network> networks() const noexcept { return {items_.data(), count_}; }
   // What to join the network of this name with: WPA2 where there is a choice, as that is known to work, and WPA3 if any
-  // of its access points takes nothing else, as the others may be a stranger's. Nobody vouches for a scan, so whoever
-  // needs WPA3 for certain has to ask for it.
+  // of its access points takes nothing else, as the others may be a stranger's. A stranger's WPA3 one then keeps the
+  // network from being joined, which is the lesser harm. Nobody vouches for a scan, so whoever needs WPA3 for certain
+  // has to ask for it.
   [[nodiscard]] constexpr Protection protection_for(std::string_view ssid) const noexcept {
     return std::ranges::any_of(
                networks(),

@@ -150,7 +150,8 @@ inline constexpr auto kAccessPointLink = net::Link{
     return roughly;
   }
   const auto exactly = wifi::security_from_elements(elements).value_or(roughly);
-  return roughly == wifi::Security::Wpa2 || exactly == wifi::Security::Other ? exactly : roughly;
+  const auto takes_wpa2 = exactly == wifi::Security::Wpa2 || exactly == wifi::Security::Wpa2Wpa3;
+  return roughly == wifi::Security::WpaWpa2 && takes_wpa2 ? roughly : exactly;
 }
 
 // One of the chip's GPIOs as a drivers::OutputPin. init_output() starts the chip. OutputPin has no way to report that

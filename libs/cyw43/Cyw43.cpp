@@ -366,6 +366,8 @@ std::expected<void, wifi::Error> Cyw43::join(std::string_view ssid, std::string_
   }
   g_joined = false;
   g_no_answer = false;
+  cyw43_state.pend_rejoin = false;  // for an earlier join, which it would do with the new name
+  cyw43_state.pend_rejoin_wpa = false;
   g_wants_wpa3 = !password.empty() && protection == wifi::Protection::Wpa3;
   const auto secured = g_wants_wpa3 ? CYW43_AUTH_WPA3_SAE_AES_PSK : CYW43_AUTH_WPA2_MIXED_PSK;
   if (const auto result =
