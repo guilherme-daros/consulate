@@ -15,8 +15,8 @@
 
 // The CYW43439 wireless chip, driven by the upstream cyw43-driver (libs/cyw43/). Link
 // its library to use it, or the one with Bluetooth (cyw43/Bluetooth.hpp). This is power-up, the chip's own
-// GPIOs, scanning, joining a network and raw Ethernet frames. wifi/Station.hpp stays joined, and net/Net.hpp puts
-// TCP/IP on top.
+// GPIOs, scanning, joining a network, being an access point, and raw Ethernet frames. wifi/Station.hpp stays joined,
+// and net/Net.hpp puts TCP/IP on top.
 //
 //   if (Cyw43::start() && Cyw43::enable_station() && Cyw43::start_scan(results)) {
 //     while (Cyw43::scan_finished() == false) {  // an error ends the loop too
@@ -77,11 +77,29 @@ struct Cyw43 {
   static void leave() noexcept;
   [[nodiscard]] static wifi::JoinStatus join_status() noexcept;
 
+  // Makes a network of its own, open if `password` is empty and otherwise WPA2, on a channel from 1 to 11. Neither text
+  // is kept. While it runs this is refused as Busy. It may run next to a joined network, on whose channel it is then,
+  // but net::Net serves only one of the two. The country is that of the first of this and enable_station(). A failure
+  // that the chip does not report otherwise is NoResponse.
+  static constexpr std::uint8_t kLastChannel = 11u;
+  [[nodiscard]] static std::expected<void, wifi::Error> start_access_point(std::string_view ssid,
+                                                                           std::string_view password,
+                                                                           std::uint8_t channel = 6u,
+                                                                           wifi::Country country = {}) noexcept;
+  static void stop_access_point() noexcept;
+  [[nodiscard]] static bool access_point_runs() noexcept;
+  // How many devices have joined it: 8 are counted at most.
+  [[nodiscard]] static std::expected<std::size_t, wifi::Error> access_point_clients() noexcept;
+
   // Ethernet frames, without their checksum. `receiver` runs inside poll() or any request: it must copy the frame and
   // call nothing here.
   using FrameReceiver = net::Link::Receiver;
   static void set_receiver(FrameReceiver receiver) noexcept;
   [[nodiscard]] static std::expected<void, wifi::Error> send_frame(std::span<const std::uint8_t> frame) noexcept;
+  // The same for the access point's network.
+  static void set_access_point_receiver(FrameReceiver receiver) noexcept;
+  [[nodiscard]] static std::expected<void, wifi::Error> send_access_point_frame(
+      std::span<const std::uint8_t> frame) noexcept;
 
   // The chip's address, all zeros while it does not run.
   [[nodiscard]] static std::array<std::uint8_t, 6> mac_address() noexcept;
@@ -95,6 +113,16 @@ inline constexpr auto kLink = net::Link{
     .up = []() noexcept { return Cyw43::join_status() == wifi::JoinStatus::Joined; },
     .send = [](std::span<const std::uint8_t> frame) noexcept { return Cyw43::send_frame(frame).has_value(); },
     .set_receiver = Cyw43::set_receiver,
+    .poll = Cyw43::poll,
+};
+
+// The chip's own network, for net::Net::serve().
+inline constexpr auto kAccessPointLink = net::Link{
+    .address = Cyw43::mac_address,
+    .up = Cyw43::access_point_runs,
+    .send =
+        [](std::span<const std::uint8_t> frame) noexcept { return Cyw43::send_access_point_frame(frame).has_value(); },
+    .set_receiver = Cyw43::set_access_point_receiver,
     .poll = Cyw43::poll,
 };
 

@@ -83,11 +83,16 @@ struct Net {
   // end in a zero, and both must outlive the program.
   [[nodiscard]] static std::expected<void, NetError> start(const Link& link, const char* hostname) noexcept;
 
-  // Moves frames and runs lwIP's timers. Call it from the main loop as often as possible; once start() has
-  // worked it calls the link's poll() too, and before that it does nothing.
+  // In place of start(), for a network of the board's own, such as a radio's access point: the board has `address`,
+  // with the netmask 255.255.255.0, for as long as the link is up. The others get theirs from net/DhcpServer.hpp.
+  [[nodiscard]] static std::expected<void, NetError> serve(const Link& link, const char* hostname,
+                                                           Ipv4Address address = {{192u, 168u, 4u, 1u}}) noexcept;
+
+  // Moves frames and runs lwIP's timers. Call it from the main loop as often as possible; once start() or serve()
+  // has worked it calls the link's poll() too, and before that it does nothing.
   static void poll() noexcept;
 
-  // Nothing until the network has given an address, and again once it is left.
+  // Nothing until the network has given an address, and again once it is left. After serve(), whenever the link is up.
   [[nodiscard]] static std::optional<Ipv4Config> config() noexcept;
 
   // Looks up the address of a name, up to 255 characters; one like "192.168.0.1" is its own answer. There is one lookup

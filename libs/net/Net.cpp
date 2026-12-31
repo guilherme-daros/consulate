@@ -28,6 +28,7 @@ constexpr auto kMaxFrame = std::size_t{kMtu + SIZEOF_ETH_HDR};
 const net::Link* g_link = nullptr;  // nothing before start()
 netif g_netif{};
 dhcp g_dhcp{};
+bool g_serves = false;  // the address is the board's own choice
 net::NetCounters g_counters{};
 
 // Frames wait here for poll(). The link may hand one over while lwIP is sending, and lwIP must not be entered twice.
@@ -107,10 +108,9 @@ void on_lookup(const char*, const ip_addr_t* address, void* lookup) noexcept {
 
 namespace net {
 
-std::expected<void, NetError> Net::start(const Link& link, const char* hostname) noexcept {
-  if (g_link != nullptr) {
-    return {};
-  }
+namespace {
+
+std::expected<void, NetError> set_up(const Link& link, const char* hostname) noexcept {
   if (link.address() == std::array<std::uint8_t, 6>{}) {
     return std::unexpected(NetError::NoInterface);
   }
@@ -120,9 +120,37 @@ std::expected<void, NetError> Net::start(const Link& link, const char* hostname)
   netif_set_hostname(&g_netif, hostname);
   netif_set_default(&g_netif);
   netif_set_up(&g_netif);
+  g_link->set_receiver(on_frame);
+  return {};
+}
+
+}  // namespace
+
+std::expected<void, NetError> Net::start(const Link& link, const char* hostname) noexcept {
+  if (g_link != nullptr) {
+    return {};
+  }
+  if (const auto ready = set_up(link, hostname); !ready) {
+    return ready;
+  }
   dhcp_set_struct(&g_netif, &g_dhcp);
   dhcp_start(&g_netif);  // asks for an address whenever the link comes up
-  g_link->set_receiver(on_frame);
+  return {};
+}
+
+std::expected<void, NetError> Net::serve(const Link& link, const char* hostname, Ipv4Address address) noexcept {
+  if (g_link != nullptr) {
+    return {};
+  }
+  if (const auto ready = set_up(link, hostname); !ready) {
+    return ready;
+  }
+  auto own = ip4_addr_t{};
+  std::memcpy(&own.addr, address.octets.data(), address.octets.size());
+  auto netmask = ip4_addr_t{};
+  IP4_ADDR(&netmask, 255, 255, 255, 0);
+  netif_set_addr(&g_netif, &own, &netmask, &own);
+  g_serves = true;
   return {};
 }
 
@@ -150,7 +178,7 @@ void Net::poll() noexcept {
 }
 
 std::optional<Ipv4Config> Net::config() noexcept {
-  if (g_link == nullptr || !netif_is_link_up(&g_netif) || dhcp_supplied_address(&g_netif) == 0u) {
+  if (g_link == nullptr || !netif_is_link_up(&g_netif) || (!g_serves && dhcp_supplied_address(&g_netif) == 0u)) {
     return std::nullopt;
   }
   return Ipv4Config{

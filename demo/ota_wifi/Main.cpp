@@ -23,6 +23,7 @@
 #include "BootPublicKey.hpp"  // generated from CONSULATE_BOOT_PUBLIC_KEY by CMake
 #include "OtaServer.hpp"
 #include "SavedNetwork.hpp"
+#include "TwoConsoles.hpp"
 #include "consulate/io/Commands.hpp"
 #include "consulate/io/EdgeDetector.hpp"
 #include "consulate/io/Format.hpp"
@@ -44,44 +45,7 @@
 namespace {
 
 using Usb = rp2040::usb::UsbSerial;
-
-// What is printed goes to both consoles. USB drops it while no terminal is there, or if one is open and does not read:
-// nobody may be near this board, and updates must go on.
-struct Console {
-  static constexpr std::string_view kLineEnding = "\r\n";
-
-  static auto& uart() noexcept {
-    static auto instance = rp2040::board::pico_w::Uart0{};
-    [[maybe_unused]] static const auto baud = instance.init({.baudrate = 115200u, .rx_pull_up = true});  // once
-    return instance;
-  }
-  static void write(std::string_view text) noexcept {
-    uart().puts(text);
-    write_usb(text);
-  }
-
- private:
-  static constexpr std::uint64_t kPatienceUs = 100'000u;
-
-  static void write_usb(std::string_view text) noexcept {
-    static auto stuck = false;
-    const auto timer = rp2040::hal::Timer{};
-    auto moved_us = timer.now_us();
-    while (!text.empty() && Usb::connected()) {
-      const auto written = Usb::write(text);
-      text.remove_prefix(written);
-      Usb::flush();
-      Usb::poll();
-      if (written != 0u) {
-        stuck = false;
-        moved_us = timer.now_us();
-      } else if (stuck || timer.now_us() - moved_us > kPatienceUs) {
-        stuck = true;
-        return;
-      }
-    }
-  }
-};
+using Console = demo::TwoConsoles;
 
 }  // namespace
 
