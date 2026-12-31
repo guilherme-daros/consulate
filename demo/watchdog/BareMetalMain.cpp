@@ -44,6 +44,18 @@ void print_banner(const auto& wdt, std::uint32_t boot_count) {
   io::println("Watchdog armed for 3000 ms (fed every 500 ms).");
 }
 
+// Counts the boots in SCRATCH0, which watchdog resets leave alone; SCRATCH1 tells whether there is a count.
+std::uint32_t count_boot(auto& watchdog) {
+  std::uint32_t boot_count = 1u;
+  if (watchdog.template read_scratch<1>() == kScratchMagic) {
+    boot_count = watchdog.template read_scratch<0>() + 1u;
+  } else {
+    watchdog.template write_scratch<1>(kScratchMagic);
+  }
+  watchdog.template write_scratch<0>(boot_count);
+  return boot_count;
+}
+
 }  // namespace
 
 namespace info = rp2040::binary_info;
@@ -58,14 +70,7 @@ int main() {
   rp2040::hal::Timer timer;
   rp2040::hal::Watchdog watchdog;
 
-  // Persist a boot counter in SCRATCH0 (validated by magic in SCRATCH1) across watchdog resets.
-  std::uint32_t boot_count = 1u;
-  if (watchdog.read_scratch<1>() == kScratchMagic) {
-    boot_count = watchdog.read_scratch<0>() + 1u;
-  } else {
-    watchdog.write_scratch<1>(kScratchMagic);
-  }
-  watchdog.write_scratch<0>(boot_count);
+  const std::uint32_t boot_count = count_boot(watchdog);
 
   rp2040::usb::UsbSerial usb;
 

@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 #include "consulate/io/Commands.hpp"
 #include "consulate/io/EdgeDetector.hpp"
@@ -99,24 +100,15 @@ void measure_rate(Audio& audio, std::uint8_t bits) {
               ok ? "ok" : "FAIL");
 }
 
-// Sends 1, 2, 3, ... and checks that what comes back counts on without a gap.
-void loopback(Audio& audio, std::uint8_t bits) {
-  if (!start(audio, bits, I2sDirection::Duplex)) {
-    return;
-  }
-  const auto timer = rp2040::hal::Timer{};
-  auto next = std::uint32_t{1u};
-  auto expected = std::uint32_t{1u};
-  auto synced = false;  // silence comes back until the pattern arrives
-  auto received = std::uint32_t{0u};
-  auto wrong = std::uint32_t{0u};
-  const auto begin = timer.now_us();
-  while (timer.now_us() - begin < 1'000'000u) {
-    const auto half = audio.take();
-    if (!half) {
-      continue;
-    }
-    for (const auto word : half->in) {
+// Checks that 1, 2, 3, ... comes in without a gap.
+struct PatternCheck {
+  std::uint32_t expected = 1u;
+  bool synced = false;  // silence comes back until the pattern arrives
+  std::uint32_t received = 0u;
+  std::uint32_t wrong = 0u;
+
+  void take(std::span<const std::uint32_t> words) {
+    for (const auto word : words) {
       synced = synced || word != 0u;
       if (synced) {
         wrong += word == expected ? 0u : 1u;
@@ -124,14 +116,32 @@ void loopback(Audio& audio, std::uint8_t bits) {
         ++received;
       }
     }
+  }
+};
+
+// Sends 1, 2, 3, ... and checks that what comes back counts on without a gap.
+void loopback(Audio& audio, std::uint8_t bits) {
+  if (!start(audio, bits, I2sDirection::Duplex)) {
+    return;
+  }
+  const auto timer = rp2040::hal::Timer{};
+  auto next = std::uint32_t{1u};
+  auto check = PatternCheck{};
+  const auto begin = timer.now_us();
+  while (timer.now_us() - begin < 1'000'000u) {
+    const auto half = audio.take();
+    if (!half) {
+      continue;
+    }
+    check.take(half->in);
     for (auto& word : half->out) {
       word = next++;
     }
     audio.release();
   }
   audio.stop();
-  const auto ok = received > 40'000u && wrong == 0u && audio.missed_blocks() == 0u;
-  io::println("  {} bits: {} words back, {} wrong, {} missed (jumper GP20-GP21) {}", bits, received, wrong,
+  const auto ok = check.received > 40'000u && check.wrong == 0u && audio.missed_blocks() == 0u;
+  io::println("  {} bits: {} words back, {} wrong, {} missed (jumper GP20-GP21) {}", bits, check.received, check.wrong,
               audio.missed_blocks(), ok ? "ok" : "FAIL");
 }
 

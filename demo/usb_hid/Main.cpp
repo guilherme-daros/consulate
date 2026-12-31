@@ -80,99 +80,108 @@ struct HidActionRunner {
       return;
     }
 
-    if (need_key_release) {
-      if (rp2040::usb::UsbHid::release_keys()) {
-        need_key_release = false;
-        next_step_us = now_us + 12'000u;
-      }
+    if (need_key_release || need_consumer_release) {
+      release_pending(now_us);
       return;
     }
 
-    if (need_consumer_release) {
-      if (rp2040::usb::UsbHid::send_consumer(rp2040::usb::HidConsumerUsage::None)) {
-        need_consumer_release = false;
-        next_step_us = now_us + 12'000u;
-      }
-      return;
-    }
-
-    if (mode == Mode::Idle || now_us < next_step_us) {
+    if (now_us < next_step_us) {
       return;
     }
 
     switch (mode) {
-      case Mode::Typing: {
-        if (!key_down) {
-          while (index < kGreetingText.size()) {
-            const auto stroke = rp2040::usb::ascii_to_hid(kGreetingText[index]);
-            if (stroke.has_value()) {
-              auto report = rp2040::usb::HidKeyboardReport{};
-              report.modifier = stroke->modifier;
-              report.press_key(stroke->keycode);
-              if (rp2040::usb::UsbHid::send_keyboard(report)) {
-                key_down = true;
-                next_step_us = now_us + 12'000u;
-              }
-              return;
-            }
-            ++index;
-          }
-          mode = Mode::Idle;
-        } else {
-          if (rp2040::usb::UsbHid::release_keys()) {
-            key_down = false;
-            ++index;
-            next_step_us = now_us + 12'000u;
-            if (index >= kGreetingText.size()) {
-              mode = Mode::Idle;
-            }
-          }
-        }
+      case Mode::Typing:
+        type(now_us);
         break;
-      }
-
-      case Mode::MouseSquare: {
-        constexpr auto kMoves = std::array<std::array<std::int8_t, 2>, 4>{{
-            {24, 0},
-            {0, 24},
-            {-24, 0},
-            {0, -24},
-        }};
-        if (index < kMoves.size()) {
-          const auto report = rp2040::usb::HidMouseReport{
-              .dx = kMoves[index][0],
-              .dy = kMoves[index][1],
-          };
-          if (rp2040::usb::UsbHid::send_mouse(report)) {
-            ++index;
-            next_step_us = now_us + 40'000u;
-          }
-        }
-        if (index >= kMoves.size()) {
-          mode = Mode::Idle;
-        }
+      case Mode::MouseSquare:
+        move_mouse(now_us);
         break;
-      }
-
-      case Mode::ConsumerPress: {
+      case Mode::ConsumerPress:
         if (rp2040::usb::UsbHid::send_consumer(rp2040::usb::HidConsumerUsage::PlayPause)) {
           consumer_down = true;
           mode = Mode::ConsumerRelease;
           next_step_us = now_us + 25'000u;
         }
         break;
-      }
-
-      case Mode::ConsumerRelease: {
+      case Mode::ConsumerRelease:
         if (rp2040::usb::UsbHid::send_consumer(rp2040::usb::HidConsumerUsage::None)) {
           consumer_down = false;
           mode = Mode::Idle;
         }
         break;
-      }
-
       case Mode::Idle:
         break;
+    }
+  }
+
+  // One release per call: the key's first.
+  void release_pending(std::uint64_t now_us) noexcept {
+    auto& needed = need_key_release ? need_key_release : need_consumer_release;
+    const auto sent = need_key_release ? rp2040::usb::UsbHid::release_keys()
+                                       : rp2040::usb::UsbHid::send_consumer(rp2040::usb::HidConsumerUsage::None);
+    if (sent) {
+      needed = false;
+      next_step_us = now_us + 12'000u;
+    }
+  }
+
+  // Presses the next key of the greeting, or releases the one that is down.
+  void type(std::uint64_t now_us) noexcept {
+    if (key_down) {
+      release_key(now_us);
+      return;
+    }
+    while (index < kGreetingText.size()) {
+      if (const auto stroke = rp2040::usb::ascii_to_hid(kGreetingText[index])) {
+        press(*stroke, now_us);
+        return;
+      }
+      ++index;
+    }
+    mode = Mode::Idle;
+  }
+
+  void press(const rp2040::usb::HidKeystroke& stroke, std::uint64_t now_us) noexcept {
+    auto report = rp2040::usb::HidKeyboardReport{};
+    report.modifier = stroke.modifier;
+    report.press_key(stroke.keycode);
+    if (rp2040::usb::UsbHid::send_keyboard(report)) {
+      key_down = true;
+      next_step_us = now_us + 12'000u;
+    }
+  }
+
+  void release_key(std::uint64_t now_us) noexcept {
+    if (!rp2040::usb::UsbHid::release_keys()) {
+      return;
+    }
+    key_down = false;
+    ++index;
+    next_step_us = now_us + 12'000u;
+    if (index >= kGreetingText.size()) {
+      mode = Mode::Idle;
+    }
+  }
+
+  void move_mouse(std::uint64_t now_us) noexcept {
+    constexpr auto kMoves = std::array<std::array<std::int8_t, 2>, 4>{{
+        {24, 0},
+        {0, 24},
+        {-24, 0},
+        {0, -24},
+    }};
+    if (index < kMoves.size()) {
+      const auto report = rp2040::usb::HidMouseReport{
+          .dx = kMoves[index][0],
+          .dy = kMoves[index][1],
+      };
+      if (rp2040::usb::UsbHid::send_mouse(report)) {
+        ++index;
+        next_step_us = now_us + 40'000u;
+      }
+    }
+    if (index >= kMoves.size()) {
+      mode = Mode::Idle;
     }
   }
 };

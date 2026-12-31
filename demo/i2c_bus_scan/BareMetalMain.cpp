@@ -71,6 +71,14 @@ void print_banner() {
   io::println("================================================");
 }
 
+void end_cell(std::uint8_t addr) {
+  if ((addr % 16u) == 15u) {
+    io::println();
+  } else {
+    io::print("  ");
+  }
+}
+
 void scan_i2c_bus(rp2040::hal::I2c<0>& i2c0, const auto& timer, rp2040::usb::UsbSerial& usb) {
   io::println();
   io::println("I2C0 Bus Scan (0x00..0x7F):");
@@ -105,11 +113,7 @@ void scan_i2c_bus(rp2040::hal::I2c<0>& i2c0, const auto& timer, rp2040::usb::Usb
       }
     }
 
-    if ((addr % 16u) == 15u) {
-      io::println();
-    } else {
-      io::print("  ");
-    }
+    end_cell(addr);
   }
   io::println("Done. {} device(s) responded.", found);
 }

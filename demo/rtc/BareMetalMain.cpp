@@ -45,6 +45,26 @@ void write_datetime(const rp2040::hal::DateTime& dt) {
             dt.min, dt.sec);
 }
 
+void print_time(const auto& rtc, std::uint32_t alarm_count, bool led_on) {
+  if (const auto dt = rtc.get_datetime()) {
+    io::print("RTC: ");
+    write_datetime(*dt);
+    io::println(" | alarms={} | LED={}", alarm_count, led_on ? "ON" : "OFF");
+  }
+}
+
+// Counts the alarms that went off, and says so if somebody is there to read it.
+void report_alarms(std::uint32_t& alarm_count, bool connected) {
+  while (const auto ev = g_alarm_events.try_pop()) {
+    ++alarm_count;
+    if (connected) {
+      io::print("*** RTC ALARM #{} FIRED at ", alarm_count);
+      write_datetime(*ev);
+      io::println(" ***");
+    }
+  }
+}
+
 }  // namespace
 
 namespace info = rp2040::binary_info;
@@ -112,21 +132,10 @@ int main() {
 
     commands.poll(usb);
 
-    while (const auto ev = g_alarm_events.try_pop()) {
-      ++alarm_count;
-      if (connected) {
-        io::print("*** RTC ALARM #{} FIRED at ", alarm_count);
-        write_datetime(*ev);
-        io::println(" ***");
-      }
-    }
+    report_alarms(alarm_count, connected);
 
     if (connected && status.due(timer.now_us())) {
-      if (const auto dt = rtc.get_datetime()) {
-        io::print("RTC: ");
-        write_datetime(*dt);
-        io::println(" | alarms={} | LED={}", alarm_count, led.is_on() ? "ON" : "OFF");
-      }
+      print_time(rtc, alarm_count, led.is_on());
     }
   }
 }

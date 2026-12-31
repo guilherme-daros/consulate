@@ -13,6 +13,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -158,94 +159,137 @@ wifi::ScanResults g_results;
   return value;
 }
 
-}  // namespace
+using Radio = std::expected<void, wifi::Error>;
+using Led = rp2040::board::pico_w::OnboardLed;
+using Station = wifi::Station<cyw43::Cyw43>;
 
-int main() {
-  // Before the console: starting the chip blocks for longer than a host waits for a new device to answer.
-  auto radio = cyw43::Cyw43::start();
+// Turns the radio on and the network with it.
+[[nodiscard]] Radio start_radio(wifi::Country country = {}) {
+  const auto started = cyw43::Cyw43::start();
+  const auto radio = started ? cyw43::Cyw43::enable_station(country) : started;
   if (radio) {
-    radio = cyw43::Cyw43::enable_station();
+    static_cast<void>(net::Net::start(cyw43::kLink, "consulate"));  // it fails only without a radio
   }
-  // It fails only without a radio.
-  const auto start_network = [&] { static_cast<void>(net::Net::start(cyw43::kLink, "consulate")); };
-  if (radio) {
-    start_network();
+  return radio;
+}
+
+void discard_input(Serial& usb) {
+  while (usb.read_byte()) {
   }
-  auto led = rp2040::board::pico_w::OnboardLed{};
-  if (radio) {
-    led.init();
-  }
+}
 
-  using Station = wifi::Station<cyw43::Cyw43>;
-  const auto timer = rp2040::hal::Timer{};
-  auto usb = Serial{};
-  auto station = Station{};
-  auto shown_state = Station::State::Off;
-  auto shown_config = std::optional<net::Ipv4Config>{};
+// The network this is on or tries to join.
+class Connection {
+ public:
+  explicit Connection(const Radio& radio) : radio_{radio} {}
 
-  auto prompt = Prompt::None;
-  auto editor = shell::LineEditor<wifi::kMaxPasswordLength>{};
-  auto ssid = std::array<char, wifi::kMaxPasswordLength>{};
-  auto ssid_length = std::size_t{0u};
-  auto protection = wifi::Protection::Wpa2;
-  auto choices = Choices{};
-  auto needs_password = false;  // the list says so
-  auto country = wifi::Country{};
-  auto page = demo::PageFetcher<demo::PlainPage>{};
-#if CONSULATE_DEMO_TLS
-  auto secure_page = demo::PageFetcher<demo::SecurePage>{};
-  const auto secure_busy = [&] { return secure_page.busy(); };
-#else
-  constexpr auto secure_busy = [] { return false; };
-#endif
-  auto clock = demo::TimeFetcher{};
-  auto led_page = demo::LedPage{};
-  auto lit = false;
-  auto had_address = false;
-  auto power_save = true;
-  auto slept_us = std::uint64_t{0u};
-  auto counted_from_us = timer.now_us();
+  [[nodiscard]] Station& station() { return station_; }
+  [[nodiscard]] const Radio& radio() const { return radio_; }
+  [[nodiscard]] wifi::Country country() const { return country_; }
 
-#if CONSULATE_DEMO_BLE
-  using Peripheral = ble::Peripheral;
-  auto sensor = demo::SensorServices{};
-  const auto bluetooth_radio = radio ? cyw43::Bluetooth::start() : radio;
-  const auto bluetooth = bluetooth_radio && sensor.start(cyw43::kController);
-  auto shown_bluetooth = Peripheral::State::Starting;
-  auto shown_lit = false;
-  auto were_kept = true;
-  auto shown_passkey = std::optional<std::uint32_t>{};
-  auto reading = consulate::time::Periodic{std::chrono::seconds{2}, timer.now_us()};
-#endif
-
-  const auto print_status = [&] {
-    if (!radio) {
-      io::println("The wireless chip did not start: {}", wifi::name(radio.error()));
+  void print_status() {
+    if (!radio_) {
+      io::println("The wireless chip did not start: {}", wifi::name(radio_.error()));
       return;
     }
 #if CONSULATE_DEMO_BLE
-    if (!bluetooth) {
-      io::println("Bluetooth did not start: {}",
-                  bluetooth_radio ? "no room for the services" : wifi::name(bluetooth_radio.error()));
+    if (bluetooth_problem_ != nullptr) {
+      io::println("Bluetooth did not start: {}", bluetooth_problem_);
     }
 #endif
-    switch (station.state()) {
+    print_station();
+    const auto counters = net::Net::counters();
+    io::println("  Frames: {} received, {} sent, {} dropped", counters.received, counters.sent, counters.dropped);
+    const auto now = rp2040::hal::Timer{}.now_us();
+    io::println("  The processor slept {} % of the time since the last status",
+                static_cast<unsigned>(slept_us_ * 100u / (now - counted_from_us_ + 1u)));
+    slept_us_ = 0u;
+    counted_from_us_ = now;
+  }
+
+  // Until the chip has something to report, or for a millisecond. It is counted for the status.
+  void sleep() {
+    const auto timer = rp2040::hal::Timer{};
+    const auto before = timer.now_us();
+    cyw43::Cyw43::wait(1000u);
+    slept_us_ += timer.now_us() - before;
+  }
+
+  // Greeting somebody shows the state of the station too.
+  void mark_state_shown() { shown_state_ = station_.state(); }
+
+  void print_news(bool serves_page) {
+    const auto config = net::Net::config();
+    const auto news = station_.state() != shown_state_;
+    if (news) {
+      shown_state_ = station_.state();
+      print_status();
+    }
+    if (config == shown_config_) {
+      return;
+    }
+    shown_config_ = config;
+    if (!config) {
+      return;
+    }
+    if (!news) {
+      print_config(*config);
+    }
+    const auto& o = config->address.octets;
+    io::println("Try: ping {}.{}.{}.{}", o[0], o[1], o[2], o[3]);
+    if (serves_page) {
+      io::println("Switch the LED: open http://{}.{}.{}.{} in a browser on this network", o[0], o[1], o[2], o[3]);
+    }
+  }
+
+  void toggle_power_save() {
+    if (const auto set = cyw43::Cyw43::set_power_save(!power_save_); !set) {
+      io::println("Cannot change power saving: {}", wifi::name(set.error()));
+      return;
+    }
+    power_save_ = !power_save_;
+    io::println("Power saving is {}", power_save_ ? "on" : "off: the radio always listens");
+  }
+
+  // The chip takes the country only when its radio is turned on, so it has to start anew.
+  void restart_radio(wifi::Country country, Led& led) {
+    country_ = country;
+    io::println("Restarting the wireless chip for {}{}...", country.first, country.second);
+    station_.disconnect();
+    cyw43::Cyw43::stop();
+    radio_ = start_radio(country);
+    if (radio_) {
+      power_save_ = true;  // as after every start
+      led.init();
+    }
+    print_status();
+    mark_state_shown();
+  }
+
+#if CONSULATE_DEMO_BLE
+  void set_bluetooth_problem(const char* problem) { bluetooth_problem_ = problem; }
+#endif
+
+ private:
+  void print_station() const {
+    const auto network = wifi::printable_ssid(station_.ssid());
+    switch (station_.state()) {
       case Station::State::Off:
         io::println("Not connected");
         break;
       case Station::State::Waiting:
-        if (station.failure() == wifi::JoinStatus::Idle) {
-          io::println("Connecting to {}...", wifi::printable_ssid(station.ssid()).view());
+        if (station_.failure() == wifi::JoinStatus::Idle) {
+          io::println("Connecting to {}...", network.view());
         } else {
-          io::println("Could not join {}: {}. Trying again in a few seconds",
-                      wifi::printable_ssid(station.ssid()).view(), wifi::name(station.failure()));
+          io::println("Could not join {}: {}. Trying again in a few seconds", network.view(),
+                      wifi::name(station_.failure()));
         }
         break;
       case Station::State::Joining:
-        io::println("Joining {}...", wifi::printable_ssid(station.ssid()).view());
+        io::println("Joining {}...", network.view());
         break;
       case Station::State::Joined:
-        io::println("Joined {}", wifi::printable_ssid(station.ssid()).view());
+        io::println("Joined {}", network.view());
         if (const auto config = net::Net::config()) {
           print_config(*config);
         } else {
@@ -253,121 +297,132 @@ int main() {
         }
         break;
     }
-    const auto counters = net::Net::counters();
-    io::println("  Frames: {} received, {} sent, {} dropped", counters.received, counters.sent, counters.dropped);
-    const auto now = timer.now_us();
-    io::println("  The processor slept {} % of the time since the last status",
-                static_cast<unsigned>(slept_us * 100u / (now - counted_from_us + 1u)));
-    slept_us = 0u;
-    counted_from_us = now;
-  };
+  }
 
-  // All of them look a name up, and there is one lookup at a time.
-  const auto may_fetch = [&] {
-    if (page.busy() || clock.busy() || secure_busy()) {
-      io::println("Wait for the last one to finish");
-      return false;
+  Radio radio_;
+  Station station_{};
+  Station::State shown_state_{Station::State::Off};
+  std::optional<net::Ipv4Config> shown_config_{};
+  wifi::Country country_{};
+  bool power_save_{true};
+  std::uint64_t slept_us_{0u};
+  std::uint64_t counted_from_us_{rp2040::hal::Timer{}.now_us()};
+#if CONSULATE_DEMO_BLE
+  const char* bluetooth_problem_{nullptr};
+#endif
+};
+
+[[nodiscard]] constexpr char to_upper(char ch) noexcept {
+  return ch >= 'a' && ch <= 'z' ? static_cast<char>(ch - 'a' + 'A') : ch;
+}
+
+[[nodiscard]] constexpr bool is_letter(char ch) noexcept { return to_upper(ch) >= 'A' && to_upper(ch) <= 'Z'; }
+
+// What is asked on the console: which network to join, its password, and the country.
+class Questions {
+ public:
+  Questions(Connection& connection, Led& led) : connection_{connection}, led_{led} {}
+
+  [[nodiscard]] bool pending() const { return prompt_ != Prompt::None; }
+  [[nodiscard]] bool scanning() const { return prompt_ == Prompt::Scanning; }
+  void drop() { prompt_ = Prompt::None; }
+
+  void ask_network() {
+    if (!connection_.radio()) {
+      connection_.print_status();
+      return;
     }
-    return true;
-  };
+    // A join under way would get in the way of the scan. A finished one does not.
+    if (connection_.station().state() != Station::State::Joined) {
+      connection_.station().disconnect();
+    }
+    if (const auto started = cyw43::Cyw43::start_scan(g_results); !started) {
+      io::println("Cannot scan: {}", wifi::name(started.error()));
+      return;
+    }
+    io::println("Looking for networks...");
+    prompt_ = Prompt::Scanning;
+  }
 
-  auto commands = io::CommandTable{
-      io::Command{"j", "join a network",
-                  [&] {
-                    if (!radio) {
-                      print_status();
-                      return;
-                    }
-                    // A join under way would get in the way of the scan. A finished one does not.
-                    if (station.state() != Station::State::Joined) {
-                      station.disconnect();
-                    }
-                    if (const auto started = cyw43::Cyw43::start_scan(g_results); !started) {
-                      io::println("Cannot scan: {}", wifi::name(started.error()));
-                      return;
-                    }
-                    io::println("Looking for networks...");
-                    prompt = Prompt::Scanning;
-                  }},
-      io::Command{"d", "disconnect", [&] { station.disconnect(); }},
-      io::Command{"s", "status", print_status},
-      io::Command{"g", "get a web page",
-                  [&] {
-                    if (may_fetch()) {
-                      page.fetch(timer.now_us());
-                    }
-                  }},
-#if CONSULATE_DEMO_TLS
-      io::Command{"e", "get a web page over an encrypted connection",
-                  [&] {
-                    if (may_fetch()) {
-                      secure_page.fetch(timer.now_us());
-                    }
-                  }},
-#endif
-      io::Command{"t", "get the time",
-                  [&] {
-                    if (may_fetch()) {
-                      clock.fetch(timer.now_us());
-                    }
-                  }},
-#if !CONSULATE_DEMO_BLE
-      io::Command{"c", "set the country",
-                  [&] {
-                    prompt = Prompt::Country;
-                    editor.reset();
-                    io::print("Country, two letters (now {}{}, Enter to go back): ", country.first, country.second);
-                  }},
-#else
-      io::Command{"f", "forget the Bluetooth devices",
-                  [&] { io::println("{}", Peripheral::forget_bonds() ? "Forgotten" : demo::kNotForgotten); }},
-#endif
-      io::Command{"p", "power saving on or off",
-                  [&] {
-                    if (const auto set = cyw43::Cyw43::set_power_save(!power_save); !set) {
-                      io::println("Cannot change power saving: {}", wifi::name(set.error()));
-                      return;
-                    }
-                    power_save = !power_save;
-                    io::println("Power saving is {}", power_save ? "on" : "off: the radio always listens");
-                  }},
-      io::HelpCommand{"h"},
-  };
+  void ask_country() {
+    const auto country = connection_.country();
+    prompt_ = Prompt::Country;
+    editor_.reset();
+    io::print("Country, two letters (now {}{}, Enter to go back): ", country.first, country.second);
+  }
 
-  const auto ask_choice = [&] {
-    prompt = Prompt::Choice;
-    editor.reset();
+  // While scanning: goes on to the choice once the scan has ended.
+  void update_scan() {
+    const auto finished = cyw43::Cyw43::scan_finished();
+    if (!finished) {
+      io::println("The scan failed: {}", wifi::name(finished.error()));
+      prompt_ = Prompt::None;
+    } else if (*finished) {
+      choices_ = list_networks();
+      ask_choice();
+    }
+  }
+
+  void feed(std::uint8_t byte) {
+    // The password is not echoed: its editor gets an output that goes nowhere.
+    const auto echo =
+        prompt_ == Prompt::Password
+            ? io::OutputStream{}
+            : io::OutputStream{[](void*, std::string_view text) noexcept { Serial::write_all(text); }, nullptr};
+    const auto event = editor_.feed(byte, echo);
+    if (event == shell::LineEvent::Cancel) {
+      prompt_ = Prompt::None;
+      io::println();
+    } else if (event == shell::LineEvent::Line) {
+      accept(editor_.line());
+    }
+  }
+
+ private:
+  void accept(std::string_view line) {
+    if (prompt_ == Prompt::Password) {
+      accept_password(line);
+    } else if (line.empty()) {
+      prompt_ = Prompt::None;
+    } else if (prompt_ == Prompt::Choice) {
+      choose(line);
+    } else if (prompt_ == Prompt::Country) {
+      set_country(line);
+    } else {
+      ask_password(line);
+      needs_password_ = false;
+      io::print("Password (not shown, empty for an open network): ");
+    }
+  }
+
+  void accept_password(std::string_view line) {
+    io::println();
+    if (line.empty() && needs_password_) {
+      prompt_ = Prompt::None;
+    } else {
+      connect(line);
+    }
+  }
+
+  void ask_choice() {
+    prompt_ = Prompt::Choice;
+    editor_.reset();
     io::print("Number (Enter to go back): ");
-  };
+  }
 
-  const auto connect = [&](std::string_view password) {
-    prompt = Prompt::None;
-    if (!station.connect({ssid.data(), ssid_length}, password, timer.now_us(), protection)) {
-      io::println("A name has 1 to {} characters, a password {} to {}", wifi::kMaxSsidLength, wifi::kMinPasswordLength,
-                  wifi::kMaxPasswordLength);
-    }
-  };
-
-  const auto ask_password = [&](std::string_view name) {
-    protection = g_results.protection_for(name);
-    std::ranges::copy(name, ssid.begin());
-    ssid_length = name.size();
-    prompt = Prompt::Password;
-  };
-
-  const auto choose = [&](std::string_view line) {
+  void choose(std::string_view line) {
     const auto choice = parse_choice(line);
-    if (!choice || *choice > choices.count) {
-      io::println("Pick 0 to {}", choices.count);
+    if (!choice || *choice > choices_.count) {
+      io::println("Pick 0 to {}", choices_.count);
       ask_choice();
       return;
     }
     if (*choice == 0u) {
-      prompt = Prompt::Ssid;
+      prompt_ = Prompt::Ssid;
       io::print("Network name: ");
       return;
     }
-    const auto& network = *choices.networks[*choice - 1u];
+    const auto& network = *choices_.networks[*choice - 1u];
     if (!wifi::can_join(network.security)) {
       io::println("Only WPA2, WPA3 and open networks can be joined");
       ask_choice();
@@ -377,210 +432,328 @@ int main() {
     if (network.security == wifi::Security::Open) {
       connect({});
     } else {
-      needs_password = true;
+      needs_password_ = true;
       io::print("Password (not shown, Enter to go back): ");
     }
-  };
+  }
 
-  // The chip takes the country only when its radio is turned on, so it has to start anew.
-  const auto set_country = [&](std::string_view line) {
-    prompt = Prompt::None;
-    const auto to_upper = [](char ch) { return ch >= 'a' && ch <= 'z' ? static_cast<char>(ch - 'a' + 'A') : ch; };
-    const auto is_letter = [&](char ch) { return to_upper(ch) >= 'A' && to_upper(ch) <= 'Z'; };
+  void ask_password(std::string_view name) {
+    protection_ = g_results.protection_for(name);
+    std::ranges::copy(name, ssid_.begin());
+    ssid_length_ = name.size();
+    prompt_ = Prompt::Password;
+  }
+
+  void connect(std::string_view password) {
+    prompt_ = Prompt::None;
+    if (!connection_.station().connect({ssid_.data(), ssid_length_}, password, rp2040::hal::Timer{}.now_us(),
+                                       protection_)) {
+      io::println("A name has 1 to {} characters, a password {} to {}", wifi::kMaxSsidLength, wifi::kMinPasswordLength,
+                  wifi::kMaxPasswordLength);
+    }
+  }
+
+  void set_country(std::string_view line) {
+    prompt_ = Prompt::None;
     if (line.size() != 2u || !is_letter(line[0]) || !is_letter(line[1])) {
       io::println("Two letters, such as BR or DE. XX is what is allowed everywhere");
       return;
     }
-    country = {.first = to_upper(line[0]), .second = to_upper(line[1])};
-    io::println("Restarting the wireless chip for {}{}...", country.first, country.second);
-    station.disconnect();
-    cyw43::Cyw43::stop();
-    radio = cyw43::Cyw43::start();
-    if (radio) {
-      radio = cyw43::Cyw43::enable_station(country);
-      power_save = true;  // as after every start
-    }
-    if (radio) {
-      start_network();  // if it could not at first
-      led.init();
-    }
-    print_status();
-    shown_state = station.state();
-  };
+    connection_.restart_radio({.first = to_upper(line[0]), .second = to_upper(line[1])}, led_);
+  }
 
-  const auto feed_prompt = [&](std::uint8_t byte) {
-    // The password is not echoed: its editor gets an output that goes nowhere.
-    const auto echo =
-        prompt == Prompt::Password
-            ? io::OutputStream{}
-            : io::OutputStream{[](void*, std::string_view text) noexcept { Serial::write_all(text); }, nullptr};
-    const auto event = editor.feed(byte, echo);
-    if (event == shell::LineEvent::Cancel) {
-      prompt = Prompt::None;
-      io::println();
+  Connection& connection_;
+  Led& led_;
+  Prompt prompt_{Prompt::None};
+  shell::LineEditor<wifi::kMaxPasswordLength> editor_{};
+  std::array<char, wifi::kMaxPasswordLength> ssid_{};
+  std::size_t ssid_length_{0u};
+  wifi::Protection protection_{wifi::Protection::Wpa2};
+  Choices choices_{};
+  bool needs_password_{false};  // the list says so
+};
+
+// What is fetched from the internet. All of it looks a name up, and there is one lookup at a time.
+class Fetchers {
+ public:
+  void fetch_page() { fetch(page_); }
+  void fetch_time() { fetch(clock_); }
+#if CONSULATE_DEMO_TLS
+  void fetch_secure_page() { fetch(secure_page_); }
+#endif
+
+  void update() {
+    const auto timer = rp2040::hal::Timer{};
+    page_.update(timer.now_us());
+#if CONSULATE_DEMO_TLS
+    secure_page_.update(timer.now_us());
+#endif
+    clock_.update(timer.now_us());
+  }
+
+ private:
+  [[nodiscard]] bool busy() const {
+#if CONSULATE_DEMO_TLS
+    if (secure_page_.busy()) {
+      return true;
+    }
+#endif
+    return page_.busy() || clock_.busy();
+  }
+
+  void fetch(auto& fetcher) {
+    if (busy()) {
+      io::println("Wait for the last one to finish");
       return;
     }
-    if (event != shell::LineEvent::Line) {
+    fetcher.fetch(rp2040::hal::Timer{}.now_us());
+  }
+
+  demo::PageFetcher<demo::PlainPage> page_{};
+#if CONSULATE_DEMO_TLS
+  demo::PageFetcher<demo::SecurePage> secure_page_{};
+#endif
+  demo::TimeFetcher clock_{};
+};
+
+void switch_led(Led& led, bool lit) {
+  if (lit != led.is_on()) {
+    led.toggle();
+  }
+}
+
+// Serves the page while there is an address. The LED goes on and off with the address.
+void follow_address(demo::LedPage& page, bool& had_address, bool& lit) {
+  const auto has_address = net::Net::config().has_value();
+  if (has_address == had_address) {
+    return;
+  }
+  had_address = has_address;
+  lit = has_address;
+  if (has_address && !page.started()) {
+    if (const auto started = page.start(); !started) {
+      io::println("Cannot serve the LED page: {}", net::name(started.error()));
+    }
+  }
+}
+
+#if CONSULATE_DEMO_BLE
+// The BLE device that this is at the same time.
+class BluetoothSide {
+ public:
+  explicit BluetoothSide(const Radio& radio)
+      : radio_{radio ? cyw43::Bluetooth::start() : radio}, started_{radio_ && sensor_.start(cyw43::kController)} {}
+
+  // nullptr if there is none.
+  [[nodiscard]] const char* problem() const {
+    if (started_) {
+      return nullptr;
+    }
+    return radio_ ? "no room for the services" : wifi::name(radio_.error());
+  }
+
+  // `lit` changes when the other side switches the LED.
+  void update(bool& lit) {
+    if (!started_) {
       return;
     }
-    const auto line = editor.line();
-    if (prompt == Prompt::Password) {
-      io::println();
-      if (line.empty() && needs_password) {
-        prompt = Prompt::None;
-      } else {
-        connect(line);
+    const auto timer = rp2040::hal::Timer{};
+    ble::Peripheral::poll(static_cast<std::uint32_t>(timer.now_us() / 1000u));
+    // Shown even in the middle of a prompt, as the pairing does not wait.
+    if (const auto passkey = ble::Peripheral::passkey(); passkey != shown_passkey_) {
+      shown_passkey_ = passkey;
+      if (passkey) {
+        io::println("Bluetooth passkey: {:0>6}", *passkey);
       }
-    } else if (line.empty()) {
-      prompt = Prompt::None;
-    } else if (prompt == Prompt::Choice) {
-      choose(line);
-    } else if (prompt == Prompt::Country) {
-      set_country(line);
-    } else {
-      ask_password(line);
-      needs_password = false;
-      io::print("Password (not shown, empty for an open network): ");
     }
+    if (const auto kept = ble::Peripheral::bonds_kept(); kept != were_kept_) {
+      were_kept_ = kept;
+      if (!kept) {
+        io::println("{}", demo::kNotKept);
+      }
+    }
+    if (const auto written = sensor_.take_led_write()) {
+      lit = *written;
+    }
+    if (reading_.due(timer.now_us())) {
+      static_cast<void>(sensor_.update_temperature());
+    }
+  }
+
+  void show_led(bool lit) {
+    if (started_ && lit != shown_lit_) {
+      shown_lit_ = lit;
+      sensor_.show_led(lit);
+    }
+  }
+
+  void print_news() {
+    const auto state = ble::Peripheral::state();
+    if (state == shown_state_) {
+      return;
+    }
+    shown_state_ = state;
+    if (state == State::Connected) {
+      io::println("Bluetooth: connected");
+    } else if (state == State::Advertising) {
+      io::println("Bluetooth: advertising as \"{}\"", demo::SensorServices::kName);
+    } else if (state == State::Failed) {
+      io::println("Bluetooth failed: reset the board");
+    }
+  }
+
+ private:
+  using State = ble::Peripheral::State;
+
+  demo::SensorServices sensor_{};
+  Radio radio_;
+  bool started_;
+  State shown_state_{State::Starting};
+  bool shown_lit_{false};
+  bool were_kept_{true};
+  std::optional<std::uint32_t> shown_passkey_{};
+  consulate::time::Periodic reading_{std::chrono::seconds{2}, rp2040::hal::Timer{}.now_us()};
+};
+#else
+struct BluetoothSide {
+  explicit BluetoothSide(const Radio&) {}
+  void update(bool&) {}
+  void show_led(bool) {}
+  void print_news() {}
+};
+#endif
+
+// Input is a command, or the answer to what was asked. What arrives as a terminal opens is not typed, and is dropped.
+class Terminal {
+ public:
+  explicit Terminal(Questions& questions) : questions_{questions} {}
+
+  // News waits while something is being typed.
+  [[nodiscard]] bool takes_news() const { return !questions_.pending() && greet_at_ == 0u; }
+
+  // One character is read each time, and none while the list is awaited.
+  [[nodiscard]] bool may_sleep(const Serial& usb) const { return questions_.scanning() || usb.available() == 0u; }
+
+  // Calls `greet` once a new terminal has settled.
+  void update(Serial& usb, auto& commands, const auto& greet) {
+    const auto timer = rp2040::hal::Timer{};
+    const auto connected = usb.connected();
+    if (link_.update(connected) == io::Edge::Rising) {
+      greet_at_ = timer.now_us() + kSettleUs;
+      questions_.drop();
+    }
+    if (!connected || greet_at_ != 0u) {
+      discard_input(usb);
+    } else if (!questions_.scanning()) {  // what is typed during a scan waits for the list
+      take_byte(usb, commands);
+    }
+    if (connected && greet_at_ != 0u && timer.now_us() >= greet_at_) {
+      greet_at_ = 0u;
+      greet();
+    }
+  }
+
+ private:
+  // One at a time: what follows a "j" belongs to its prompt.
+  void take_byte(Serial& usb, auto& commands) {
+    const auto byte = usb.read_byte();
+    if (!byte) {
+      return;
+    }
+    if (questions_.pending()) {
+      questions_.feed(*byte);
+    } else {
+      static_cast<void>(commands.dispatch(static_cast<char>(*byte)));
+    }
+  }
+
+  Questions& questions_;
+  io::EdgeDetector link_{};
+  std::uint64_t greet_at_{0u};  // 0 = nothing pending
+};
+
+}  // namespace
+
+int main() {
+  // Before the console: starting the chip blocks for longer than a host waits for a new device to answer.
+  const auto radio = start_radio();
+  auto led = Led{};
+  if (radio) {
+    led.init();
+  }
+
+  const auto timer = rp2040::hal::Timer{};
+  auto usb = Serial{};
+  auto connection = Connection{radio};
+  auto questions = Questions{connection, led};
+  auto fetchers = Fetchers{};
+  auto terminal = Terminal{questions};
+  auto led_page = demo::LedPage{};
+  auto lit = false;
+  auto had_address = false;
+  auto bluetooth = BluetoothSide{radio};
+#if CONSULATE_DEMO_BLE
+  connection.set_bluetooth_problem(bluetooth.problem());
+#endif
+
+  auto commands = io::CommandTable{
+      io::Command{"j", "join a network", [&] { questions.ask_network(); }},
+      io::Command{"d", "disconnect", [&] { connection.station().disconnect(); }},
+      io::Command{"s", "status", [&] { connection.print_status(); }},
+      io::Command{"g", "get a web page", [&] { fetchers.fetch_page(); }},
+#if CONSULATE_DEMO_TLS
+      io::Command{"e", "get a web page over an encrypted connection", [&] { fetchers.fetch_secure_page(); }},
+#endif
+      io::Command{"t", "get the time", [&] { fetchers.fetch_time(); }},
+#if !CONSULATE_DEMO_BLE
+      io::Command{"c", "set the country", [&] { questions.ask_country(); }},
+#else
+      io::Command{"f", "forget the Bluetooth devices",
+                  [&] { io::println("{}", ble::Peripheral::forget_bonds() ? "Forgotten" : demo::kNotForgotten); }},
+#endif
+      io::Command{"p", "power saving on or off", [&] { connection.toggle_power_save(); }},
+      io::HelpCommand{"h"},
   };
 
-  auto link = io::EdgeDetector{};
-  auto greet_at = std::uint64_t{0u};  // 0 = nothing pending
+  const auto greet = [&] {
+    io::println();
+    io::println("=== Consulate Wi-Fi station ===");
+    commands.print_help();
+    connection.print_status();
+    connection.mark_state_shown();
+  };
 
   while (true) {
     usb.poll();
-    if (prompt != Prompt::Scanning) {
-      station.update(timer.now_us());
+    if (!questions.scanning()) {
+      connection.station().update(timer.now_us());
     }
     net::Net::poll();
-#if CONSULATE_DEMO_BLE
-    if (bluetooth) {
-      Peripheral::poll(static_cast<std::uint32_t>(timer.now_us() / 1000u));
-      // Shown even in the middle of a prompt, as the pairing does not wait.
-      if (const auto passkey = Peripheral::passkey(); passkey != shown_passkey) {
-        shown_passkey = passkey;
-        if (passkey) {
-          io::println("Bluetooth passkey: {:0>6}", *passkey);
-        }
-      }
-      if (const auto kept = Peripheral::bonds_kept(); kept != were_kept) {
-        were_kept = kept;
-        if (!kept) {
-          io::println("{}", demo::kNotKept);
-        }
-      }
-      if (const auto written = sensor.take_led_write()) {
-        lit = *written;
-      }
-      if (reading.due(timer.now_us())) {
-        static_cast<void>(sensor.update_temperature());
-      }
-    }
-#endif
+    bluetooth.update(lit);
 
-    if (prompt == Prompt::Scanning) {
-      const auto finished = cyw43::Cyw43::scan_finished();
-      if (!finished) {
-        io::println("The scan failed: {}", wifi::name(finished.error()));
-        prompt = Prompt::None;
-      } else if (*finished) {
-        choices = list_networks();
-        ask_choice();
-      }
+    if (questions.scanning()) {
+      questions.update_scan();
     }
+    fetchers.update();
 
-    page.update(timer.now_us());
-#if CONSULATE_DEMO_TLS
-    secure_page.update(timer.now_us());
-#endif
-    clock.update(timer.now_us());
-
-    if (const auto has_address = net::Net::config().has_value(); has_address != had_address) {
-      had_address = has_address;
-      lit = has_address;
-      if (has_address && !led_page.started()) {
-        if (const auto started = led_page.start(); !started) {
-          io::println("Cannot serve the LED page: {}", net::name(started.error()));
-        }
-      }
-    }
+    follow_address(led_page, had_address, lit);
     led_page.update(timer.now_us(), lit);
-#if CONSULATE_DEMO_BLE
-    if (bluetooth && lit != shown_lit) {
-      shown_lit = lit;
-      sensor.show_led(lit);
-    }
-#endif
+    bluetooth.show_led(lit);
 
-#if CONSULATE_DEMO_BLE
-    if (const auto state = Peripheral::state(); prompt == Prompt::None && greet_at == 0u && state != shown_bluetooth) {
-      shown_bluetooth = state;
-      if (state == Peripheral::State::Connected) {
-        io::println("Bluetooth: connected");
-      } else if (state == Peripheral::State::Advertising) {
-        io::println("Bluetooth: advertising as \"{}\"", demo::SensorServices::kName);
-      } else if (state == Peripheral::State::Failed) {
-        io::println("Bluetooth failed: reset the board");
-      }
+    if (terminal.takes_news()) {
+      bluetooth.print_news();
     }
-#endif
-    // News waits while something is being typed.
-    if (prompt == Prompt::None && greet_at == 0u && usb.connected()) {
-      const auto config = net::Net::config();
-      const auto news = station.state() != shown_state;
-      if (news) {
-        shown_state = station.state();
-        print_status();
-      }
-      if (config != shown_config) {
-        shown_config = config;
-        if (config && !news) {
-          print_config(*config);
-        }
-        if (config) {
-          const auto& o = config->address.octets;
-          io::println("Try: ping {}.{}.{}.{}", o[0], o[1], o[2], o[3]);
-          if (led_page.started()) {
-            io::println("Switch the LED: open http://{}.{}.{}.{} in a browser on this network", o[0], o[1], o[2], o[3]);
-          }
-        }
-      }
+    if (terminal.takes_news() && usb.connected()) {
+      connection.print_news(led_page.started());
     }
-    if (radio && lit != led.is_on()) {
-      led.toggle();
+    if (connection.radio()) {
+      switch_led(led, lit);
     }
 
-    const auto connected = usb.connected();
-    if (link.update(connected) == io::Edge::Rising) {
-      greet_at = timer.now_us() + kSettleUs;
-      prompt = Prompt::None;
+    terminal.update(usb, commands, greet);
+
+    if (terminal.may_sleep(usb)) {
+      connection.sleep();
     }
-    if (!connected || greet_at != 0u) {
-      while (usb.read_byte()) {
-      }
-    } else if (prompt == Prompt::Scanning) {
-      // What is typed now waits for the list.
-    } else if (prompt != Prompt::None) {
-      if (const auto byte = usb.read_byte()) {
-        feed_prompt(*byte);
-      }
-    } else if (const auto byte = usb.read_byte()) {
-      // One at a time: what follows a "j" belongs to its prompt.
-      static_cast<void>(commands.dispatch(static_cast<char>(*byte)));
-    }
-    if (connected && greet_at != 0u && timer.now_us() >= greet_at) {
-      greet_at = 0u;
-      io::println();
-      io::println("=== Consulate Wi-Fi station ===");
-      commands.print_help();
-      print_status();
-      shown_state = station.state();
-    }
-    const auto before = timer.now_us();
-    // One character is read each time, and none while the list is awaited.
-    if (prompt == Prompt::Scanning || usb.available() == 0u) {
-      cyw43::Cyw43::wait(1000u);
-    }
-    slept_us += timer.now_us() - before;
   }
 }

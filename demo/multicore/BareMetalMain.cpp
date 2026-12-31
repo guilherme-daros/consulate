@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdint>
 
 #include "consulate/io/Commands.hpp"
@@ -134,6 +135,20 @@ void print_banner(const auto& multicore) {
   io::println("==========================================");
 }
 
+// Twice as fast for '+', half as fast for '-'.
+constexpr std::uint32_t next_blink_ms(char key, std::uint32_t blink_ms) {
+  const auto wanted = (key == '+') ? blink_ms / 2u : blink_ms * 2u;
+  return std::clamp(wanted, kMinBlinkMs, kMaxBlinkMs);
+}
+
+void print_replies() {
+  while (const auto word = g_replies.try_pop()) {
+    if (tag_of(*word) == Tag::Pong) {
+      io::println("pong from Core {}", payload_of(*word) - 1u);
+    }
+  }
+}
+
 }  // namespace
 
 namespace info = rp2040::binary_info;
@@ -167,8 +182,7 @@ int main() {
                   }},
       io::Command{"+-", "blink faster/slower",
                   [&](char key) {
-                    blink_ms = (key == '+') ? blink_ms / 2u : blink_ms * 2u;
-                    blink_ms = blink_ms < kMinBlinkMs ? kMinBlinkMs : (blink_ms > kMaxBlinkMs ? kMaxBlinkMs : blink_ms);
+                    blink_ms = next_blink_ms(key, blink_ms);
                     if (fifo.try_push(pack(Tag::SetBlinkPeriodMs, blink_ms))) {
                       io::println("blink period -> {} ms", blink_ms);
                     }
@@ -201,11 +215,7 @@ int main() {
 
     commands.poll();
 
-    while (const auto word = g_replies.try_pop()) {
-      if (tag_of(*word) == Tag::Pong) {
-        io::println("pong from Core {}", payload_of(*word) - 1u);
-      }
-    }
+    print_replies();
 
     // If Core 1 never launched, nothing else owns the LED: blink it quickly as an error indicator.
     if (!core1_running && error_blink.due(timer.now_us())) {

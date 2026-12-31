@@ -97,6 +97,192 @@ const char* name(Mode mode) {
   return "nothing yet";
 }
 
+using Led = rp2040::board::pico::OnboardLed<rp2040::HwAtomicOps>;
+using Button = rp2040::hal::GpioPin<kWakePin>;
+
+void discard_input(rp2040::usb::UsbSerial& usb) {
+  while (usb.read_byte()) {
+  }
+}
+
+// Gives the last of the output 100 ms to get out.
+void flush(rp2040::usb::UsbSerial& usb) {
+  const auto timer = rp2040::hal::Timer{};
+  usb.flush();
+  const auto drain_until = timer.now_us() + 100'000u;
+  while (timer.now_us() < drain_until) {
+    usb.poll();
+  }
+}
+
+void busy_wait(std::uint64_t us) {
+  const auto timer = rp2040::hal::Timer{};
+  const auto until = timer.now_us() + us;
+  while (timer.now_us() < until) {
+  }
+}
+
+// Is core 1 getting through its loop right now?
+[[nodiscard]] bool core1_is_running() {
+  const auto before = g_core1_ticks;
+  busy_wait(10'000u);
+  return g_core1_ticks != before;
+}
+
+// Seconds within the current hour: good enough for a demo nap, and meaningless after dormant (the RTC stops).
+[[nodiscard]] std::uint32_t seconds_between(const auto& before, const auto& after) {
+  if (!before || !after) {
+    return 0u;
+  }
+  return static_cast<std::uint32_t>((after->min * 60 + after->sec + 3600 - (before->min * 60 + before->sec)) % 3600);
+}
+
+// The LED blinked by PWM hardware, no CPU involved.
+class Blinker {
+ public:
+  void start() {
+    pwm_.init({.wrap = kBlinkWrap, .div_int = 255u});
+    pwm_.set_level(kBlinkWrap / 2u);
+  }
+  void stop() { pwm_.set_enabled(false); }
+
+ private:
+  rp2040::hal::PwmOutput<rp2040::board::pico::kLedPin> pwm_{rp2040::hal::kUnowned};  // main()'s `led` owns it
+};
+
+// Takes the naps. The clocks have to be down to the crystal already.
+class Sleeper {
+ public:
+  Sleeper(Led& led, Button& button) : led_{led}, button_{button} {}
+
+  // What became of core 1 in the last nap that had it running; nullptr if none did.
+  [[nodiscard]] const char* core1_report() const { return core1_report_; }
+
+  void run_from_xosc() { power_.run_from_xosc(); }
+  void restore_clocks() { power_.restore_clocks(); }
+
+  void nap(Mode mode) {
+    switch (mode) {
+      case Mode::SleepRtc:
+        nap_until_alarm(rp2040::hal::kWakeOnRtc);
+        break;
+      case Mode::ClockCheck:
+        check_clocks();
+        break;
+      case Mode::Core1Busy:
+      case Mode::Core1Park:
+      case Mode::Core1Reset:
+        nap_with_core1(mode);
+        break;
+      case Mode::SleepPin:
+        nap_until_pin();
+        break;
+      case Mode::Dormant:
+        power_.dormant_until(button_, rp2040::hal::IrqEvent::EdgeFall);
+        break;
+      case Mode::None:
+        break;
+    }
+  }
+
+ private:
+  void nap_until_alarm(rp2040::hal::SleepClocks keep) {
+    g_woke = false;
+    auto rtc = rp2040::hal::Rtc{};
+    const auto nvic = rp2040::hal::Nvic{};
+    const auto now = rtc.get_datetime();
+    const auto target = static_cast<std::uint8_t>(((now ? now->sec : 0u) + 5u) % 60u);
+    (void)rtc.set_alarm(rp2040::hal::RtcAlarm{.sec = target});
+    nvic.enable<rp2040::hal::Irq::Rtc>();
+    power_.sleep_until(keep, [] { return g_woke; });
+    nvic.disable<rp2040::hal::Irq::Rtc>();
+  }
+
+  void nap_until_pin() {
+    const auto nvic = rp2040::hal::Nvic{};
+    button_.set_irq_enabled(rp2040::hal::IrqEvent::EdgeFall, true);
+    nvic.enable<rp2040::hal::Irq::IoBank0>();
+    // The RTC clock stays on too, so the time asleep can be reported.
+    power_.sleep_until(rp2040::hal::kWakeOnGpio | rp2040::hal::kWakeOnRtc, [] { return g_woke; });
+    nvic.disable<rp2040::hal::Irq::IoBank0>();
+    button_.set_irq_enabled(rp2040::hal::IrqEvent::EdgeFall, false);
+  }
+
+  void check_clocks() {
+    auto blinker = Blinker{};
+    blinker.start();
+    nap_until_alarm(rp2040::hal::kWakeOnRtc | rp2040::hal::kKeepPwm);  // control: should keep blinking
+
+    led_.init(/*initial_on=*/false);  // 2 s dark between the two naps
+    busy_wait(2'000'000u);
+
+    blinker.start();
+    nap_until_alarm(rp2040::hal::kWakeOnRtc);  // gated: should freeze
+    blinker.stop();
+    led_.init(/*initial_on=*/false);
+  }
+
+  // One nap with the PWM clock gated while core 1 is busy, handled the way `mode` says. Leaves core 1 in the bootrom.
+  void nap_with_core1(Mode mode) {
+    core1_report_ = nullptr;
+    if (!multicore_.launch_core1(core1_main, g_core1_stack.span()).has_value() || !core1_is_running()) {
+      core1_report_ = "core 1 did not start";
+      multicore_.reset_core1();
+      return;
+    }
+    if (mode == Mode::Core1Park && !park_core1()) {
+      core1_report_ = "core 1 did not answer the park request";
+      multicore_.reset_core1();
+      return;
+    }
+    if (mode == Mode::Core1Reset) {
+      multicore_.reset_core1();
+    }
+
+    auto blinker = Blinker{};
+    blinker.start();
+    nap_until_alarm(rp2040::hal::kWakeOnRtc);
+    blinker.stop();
+    led_.init(/*initial_on=*/false);
+
+    if (mode == Mode::Core1Park) {
+      park_.resume();
+    } else if (mode == Mode::Core1Reset) {
+      (void)multicore_.launch_core1(core1_main, g_core1_stack.span());
+    }
+    core1_report_ = core1_is_running() ? "core 1 is running again" : "core 1 did NOT come back";
+    multicore_.reset_core1();  // back to the bootrom, so the other naps are not affected
+  }
+
+  [[nodiscard]] bool park_core1() {
+    const auto timer = rp2040::hal::Timer{};
+    const auto deadline = timer.now_us() + 100'000u;
+    return park_.request([&] { return timer.now_us() < deadline; });
+  }
+
+  Led& led_;
+  Button& button_;
+  rp2040::hal::LowPower<rp2040::HwAtomicOps> power_{};
+  rp2040::hal::Multicore<rp2040::HwAtomicOps> multicore_{};
+  rp2040::hal::CorePark<rp2040::hal::SioFifo<rp2040::HwAtomicOps>> park_{};
+  const char* core1_report_ = nullptr;
+};
+
+[[nodiscard]] constexpr bool uses_core1(Mode mode) {
+  return mode == Mode::Core1Busy || mode == Mode::Core1Park || mode == Mode::Core1Reset;
+}
+
+void print_last_nap(Mode last, std::uint32_t slept_seconds, const char* core1_report) {
+  if (last == Mode::Dormant) {
+    io::println("Woke from {}.", name(last));
+  } else if (last != Mode::None) {
+    io::println("Woke from {} after about {} s.", name(last), slept_seconds);
+  }
+  if (core1_report != nullptr && uses_core1(last)) {
+    io::println("{}.", core1_report);
+  }
+}
+
 }  // namespace
 
 static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::hal::GpioPin<kWakePin>>());
@@ -113,9 +299,8 @@ int main() {
   led.init(/*initial_on=*/false);
   auto timer = rp2040::hal::Timer{};
   auto usb = rp2040::usb::UsbSerial{};
-  auto power = rp2040::hal::LowPower{};
 
-  auto button = rp2040::hal::GpioPin<kWakePin>{};
+  auto button = Button{};
   button.init_input(rp2040::hal::Pull::Up).set_hysteresis(true);
 
   auto rtc = rp2040::hal::Rtc{};
@@ -126,148 +311,30 @@ int main() {
   nvic.set_handler<rp2040::hal::Irq::Rtc>(on_rtc_irq);
   nvic.set_handler<rp2040::hal::Irq::IoBank0>(on_pin_irq);
 
-  const auto multicore = rp2040::hal::Multicore{};
-  auto park = rp2040::hal::CorePark{};
-  const char* core1_report = nullptr;
-
+  auto sleeper = Sleeper{led, button};
   auto last = Mode::None;
   auto slept_seconds = std::uint32_t{0u};
   auto link = io::EdgeDetector{};
   auto heartbeat = time::Periodic{250ms, timer.now_us()};
 
-  const auto discard_input = [&] {
-    while (usb.read_byte()) {
-    }
-  };
   auto greet_at = std::uint64_t{0u};  // 0 = nothing pending
-
-  const auto rtc_nap = [&](rp2040::hal::SleepClocks keep) {
-    g_woke = false;
-    const auto now = rtc.get_datetime();
-    const auto target = static_cast<std::uint8_t>(((now ? now->sec : 0u) + 5u) % 60u);
-    (void)rtc.set_alarm(rp2040::hal::RtcAlarm{.sec = target});
-    nvic.enable<rp2040::hal::Irq::Rtc>();
-    power.sleep_until(keep, [] { return g_woke; });
-    nvic.disable<rp2040::hal::Irq::Rtc>();
-  };
-
-  const auto busy_wait = [&](std::uint64_t us) {
-    const auto until = timer.now_us() + us;
-    while (timer.now_us() < until) {
-    }
-  };
-
-  // Is core 1 getting through its loop right now?
-  const auto core1_is_running = [&] {
-    const auto before = g_core1_ticks;
-    busy_wait(10'000u);
-    return g_core1_ticks != before;
-  };
-
-  // One nap with the PWM clock gated while core 1 is busy, handled the way `mode` says. Leaves core 1 in the bootrom.
-  const auto nap_with_core1 = [&](Mode mode) {
-    core1_report = nullptr;
-    if (!multicore.launch_core1(core1_main, g_core1_stack.span()).has_value() || !core1_is_running()) {
-      core1_report = "core 1 did not start";
-      multicore.reset_core1();
-      return;
-    }
-    if (mode == Mode::Core1Park) {
-      const auto deadline = timer.now_us() + 100'000u;
-      if (!park.request([&] { return timer.now_us() < deadline; })) {
-        core1_report = "core 1 did not answer the park request";
-        multicore.reset_core1();
-        return;
-      }
-    } else if (mode == Mode::Core1Reset) {
-      multicore.reset_core1();
-    }
-
-    auto blink = rp2040::hal::PwmOutput<rp2040::board::pico::kLedPin>{rp2040::hal::kUnowned};  // `led` owns it
-    blink.init({.wrap = kBlinkWrap, .div_int = 255u});
-    blink.set_level(kBlinkWrap / 2u);
-    rtc_nap(rp2040::hal::kWakeOnRtc);
-    blink.set_enabled(false);
-    led.init(/*initial_on=*/false);
-
-    if (mode == Mode::Core1Park) {
-      park.resume();
-    } else if (mode == Mode::Core1Reset) {
-      (void)multicore.launch_core1(core1_main, g_core1_stack.span());
-    }
-    core1_report = core1_is_running() ? "core 1 is running again" : "core 1 did NOT come back";
-    multicore.reset_core1();  // back to the bootrom, so the other naps are not affected
-  };
 
   const auto run = [&](Mode mode) {
     io::println("Entering {}. USB unplugs now; reopen the terminal after waking.", name(mode));
     if (mode == Mode::ClockCheck) {
       io::println("Watch the LED: 5 s blinking (control), 2 s off, then 5 s that should be frozen.");
     }
-    usb.flush();
-    const auto drain_until = timer.now_us() + 100'000u;
-    while (timer.now_us() < drain_until) {
-      usb.poll();
-    }
+    flush(usb);
     usb.disconnect();
     led.off();
     const auto before = rtc.get_datetime();
-    power.run_from_xosc();
+    sleeper.run_from_xosc();
     g_woke = false;
-
-    switch (mode) {
-      case Mode::SleepRtc:
-        rtc_nap(rp2040::hal::kWakeOnRtc);
-        break;
-      case Mode::ClockCheck: {
-        auto blink = rp2040::hal::PwmOutput<rp2040::board::pico::kLedPin>{rp2040::hal::kUnowned};  // `led` owns it
-        const auto start_blinking = [&] {
-          blink.init({.wrap = kBlinkWrap, .div_int = 255u});
-          blink.set_level(kBlinkWrap / 2u);
-        };
-        start_blinking();
-        rtc_nap(rp2040::hal::kWakeOnRtc | rp2040::hal::kKeepPwm);  // control: should keep blinking
-
-        led.init(/*initial_on=*/false);  // 2 s dark between the two naps
-        const auto gap_until = timer.now_us() + 2'000'000u;
-        while (timer.now_us() < gap_until) {
-        }
-
-        start_blinking();
-        rtc_nap(rp2040::hal::kWakeOnRtc);  // gated: should freeze
-        blink.set_enabled(false);
-        led.init(/*initial_on=*/false);
-        break;
-      }
-      case Mode::Core1Busy:
-      case Mode::Core1Park:
-      case Mode::Core1Reset:
-        nap_with_core1(mode);
-        break;
-      case Mode::SleepPin:
-        button.set_irq_enabled(rp2040::hal::IrqEvent::EdgeFall, true);
-        nvic.enable<rp2040::hal::Irq::IoBank0>();
-        // The RTC clock stays on too, so the time asleep can be reported.
-        power.sleep_until(rp2040::hal::kWakeOnGpio | rp2040::hal::kWakeOnRtc, [] { return g_woke; });
-        nvic.disable<rp2040::hal::Irq::IoBank0>();
-        button.set_irq_enabled(rp2040::hal::IrqEvent::EdgeFall, false);
-        break;
-      case Mode::Dormant:
-        power.dormant_until(button, rp2040::hal::IrqEvent::EdgeFall);
-        break;
-      case Mode::None:
-        break;
-    }
-
-    power.restore_clocks();
-    const auto after = rtc.get_datetime();
-    // Seconds within the current hour: good enough for a demo nap, and meaningless after dormant (the RTC stops).
-    slept_seconds = (before && after)
-                        ? static_cast<std::uint32_t>(
-                              (after->min * 60 + after->sec + 3600 - (before->min * 60 + before->sec)) % 3600)
-                        : 0u;
+    sleeper.nap(mode);
+    sleeper.restore_clocks();
+    slept_seconds = seconds_between(before, rtc.get_datetime());
     last = mode;
-    discard_input();  // whatever was queued before the nap must not start another one
+    discard_input(usb);  // whatever was queued before the nap must not start another one
     usb.reconnect();
   };
 
@@ -291,7 +358,7 @@ int main() {
     }
 
     if (!connected || greet_at != 0u) {
-      discard_input();
+      discard_input(usb);
     } else {
       commands.poll(usb);
     }
@@ -300,14 +367,7 @@ int main() {
       greet_at = 0u;
       io::println();
       io::println("=== Consulate Low Power Demo ===");
-      if (last == Mode::Dormant) {
-        io::println("Woke from {}.", name(last));
-      } else if (last != Mode::None) {
-        io::println("Woke from {} after about {} s.", name(last), slept_seconds);
-      }
-      if (core1_report != nullptr && (last == Mode::Core1Busy || last == Mode::Core1Park || last == Mode::Core1Reset)) {
-        io::println("{}.", core1_report);
-      }
+      print_last_nap(last, slept_seconds, sleeper.core1_report());
       commands.print_help();
     }
 

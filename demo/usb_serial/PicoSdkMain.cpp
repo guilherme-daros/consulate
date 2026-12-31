@@ -35,6 +35,36 @@ void print_banner() {
   std::printf("==========================================\r\n");
 }
 
+void run_command(int ch, auto& led, auto& adc) {
+  switch (ch) {
+    case 't':
+    case 'T':
+      led.toggle();
+      std::printf("LED -> %s\r\n", led.is_on() ? "ON" : "OFF");
+      break;
+    case 'r':
+    case 'R':
+      print_temp(adc);
+      std::printf("\r\n");
+      break;
+    case 'i':
+    case 'I':
+      print_banner();
+      break;
+    case 'h':
+    case 'H':
+      std::printf("Commands: [t]oggle LED, [r]ead temp, [i]nfo, [h]elp (any other key echoes)\r\n");
+      break;
+    case '\r':
+    case '\n':
+      std::printf("\r\n");
+      break;
+    default:
+      std::printf("echo: '%c' (0x%02x)\r\n", static_cast<char>(ch), static_cast<unsigned>(ch & 0xff));
+      break;
+  }
+}
+
 }  // namespace
 
 namespace info = rp2040::binary_info;
@@ -67,12 +97,10 @@ int main() {
     const bool connected = stdio_usb_connected();
 
     if (connected && !was_connected) {
-      was_connected = true;
       print_banner();
       last_heartbeat_us = now;
-    } else if (!connected && was_connected) {
-      was_connected = false;
     }
+    was_connected = connected;
 
     // Slow LED heartbeat while waiting for a host terminal to connect.
     if (!connected && (now - last_blink_us) >= 500'000u) {
@@ -82,33 +110,7 @@ int main() {
 
     // Service incoming interactive commands or echo characters.
     for (int ch = getchar_timeout_us(0); ch != PICO_ERROR_TIMEOUT; ch = getchar_timeout_us(0)) {
-      switch (ch) {
-        case 't':
-        case 'T':
-          led.toggle();
-          std::printf("LED -> %s\r\n", led.is_on() ? "ON" : "OFF");
-          break;
-        case 'r':
-        case 'R':
-          print_temp(adc);
-          std::printf("\r\n");
-          break;
-        case 'i':
-        case 'I':
-          print_banner();
-          break;
-        case 'h':
-        case 'H':
-          std::printf("Commands: [t]oggle LED, [r]ead temp, [i]nfo, [h]elp (any other key echoes)\r\n");
-          break;
-        case '\r':
-        case '\n':
-          std::printf("\r\n");
-          break;
-        default:
-          std::printf("echo: '%c' (0x%02x)\r\n", static_cast<char>(ch), static_cast<unsigned>(ch & 0xff));
-          break;
-      }
+      run_command(ch, led, adc);
     }
 
     // Print a status heartbeat every 2 seconds while a terminal is connected.

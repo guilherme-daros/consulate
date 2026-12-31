@@ -30,6 +30,25 @@ void print_banner(std::uint32_t actual_baud, const rp2040::board::pico::Uart0& u
   io::println("Type any character to round-trip it through real UART0 hardware loopback.");
 }
 
+// Sends a character through the loopback and prints what comes back.
+void echo(rp2040::board::pico::Uart0& uart, std::uint8_t ch) {
+  uart.putc_raw(ch);
+  const rp2040::hal::RxFrame frame = uart.read_frame_blocking();
+  if (frame.has_error()) {
+    io::println("[uart0 loopback] rx error (fe={:d} pe={:d} be={:d} oe={:d})", frame.framing_error, frame.parity_error,
+                frame.break_error, frame.overrun_error);
+  } else {
+    const char printable = (frame.data >= 32u && frame.data < 127u) ? static_cast<char>(frame.data) : '.';
+    io::println("[uart0 loopback] '{}' ({:#04x})", printable, frame.data);
+  }
+}
+
+void print_heartbeat(std::uint32_t tick, bool led_on, std::uint8_t probe, const rp2040::hal::RxFrame& rx) {
+  const bool ok = !rx.has_error() && (rx.data == probe);
+  io::println("heartbeat #{} | LED={} | UART0 loopback '{}'->'{}' ({})", tick, led_on ? "ON " : "OFF",
+              static_cast<char>(probe), static_cast<char>(rx.data), ok ? "OK" : "FAIL");
+}
+
 }  // namespace
 
 static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::board::pico::Uart0>());
@@ -66,15 +85,7 @@ int main() {
     }
 
     while (const auto ch = usb.read_byte()) {
-      uart.putc_raw(*ch);
-      const rp2040::hal::RxFrame frame = uart.read_frame_blocking();
-      if (frame.has_error()) {
-        io::println("[uart0 loopback] rx error (fe={:d} pe={:d} be={:d} oe={:d})", frame.framing_error,
-                    frame.parity_error, frame.break_error, frame.overrun_error);
-      } else {
-        const char printable = (frame.data >= 32u && frame.data < 127u) ? static_cast<char>(frame.data) : '.';
-        io::println("[uart0 loopback] '{}' ({:#04x})", printable, frame.data);
-      }
+      echo(uart, *ch);
     }
 
     if (heartbeat.due(timer.now_us())) {
@@ -83,12 +94,10 @@ int main() {
       const auto probe = static_cast<std::uint8_t>('A' + (tick % 26u));
       uart.putc_raw(probe);
       const rp2040::hal::RxFrame rx = uart.read_frame_blocking();
-      const bool ok = !rx.has_error() && (rx.data == probe);
       ++tick;
 
       if (connected) {
-        io::println("heartbeat #{} | LED={} | UART0 loopback '{}'->'{}' ({})", tick, led.is_on() ? "ON " : "OFF",
-                    static_cast<char>(probe), static_cast<char>(rx.data), ok ? "OK" : "FAIL");
+        print_heartbeat(tick, led.is_on(), probe, rx);
       }
     }
   }

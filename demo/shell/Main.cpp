@@ -133,6 +133,39 @@ constexpr std::string_view state_name(rp2040::boot::SlotState state) {
   return "?";
 }
 
+void print_slots(const auto& table, std::optional<std::uint8_t> running, io::OutputStream out) {
+  for (auto i = std::uint8_t{0u}; i < table.slot_count; ++i) {
+    const auto& slot = table.slots[i];
+    io::print(out, "{} 0x{:08x} {:>4}K {:<9}", static_cast<char>('A' + i),
+              static_cast<std::uint32_t>(rp2040::hal::kFlashXipBase) + slot.offset, slot.size / 1024u,
+              state_name(slot.state));
+    if (slot.state == rp2040::boot::SlotState::Trial) {
+      io::print(out, " ({} boots left)", slot.boots_left);
+    }
+    io::print(out, "{}{}{}\r\n", i == table.active ? " active" : "", i == table.fallback ? " fallback" : "",
+              running == i ? " <- running" : "");
+  }
+}
+
+int confirm_slot(io::OutputStream out) {
+  if (!rp2040::boot::confirm()) {
+    out.write("cannot confirm: this is not the active slot, or it is not in trial\r\n");
+    return shell::kFail;
+  }
+  out.write("confirmed\r\n");
+  return shell::kOk;
+}
+
+int roll_back(io::OutputStream out) {
+  if (!rp2040::boot::rollback()) {
+    out.write("cannot roll back: no confirmed slot to return to, or this is not the active slot\r\n");
+    return shell::kFail;
+  }
+  out.write("rolled back; rebooting\r\n");
+  rp2040::hal::Watchdog{}.reboot(50u);
+  return shell::kOk;
+}
+
 int cmd_slot(shell::Args args, io::OutputStream out) {
   const auto choice = shell::parse_choice(args[0], {"status", "confirm", "rollback"});
   if (!choice.has_value()) {
@@ -146,33 +179,12 @@ int cmd_slot(shell::Args args, io::OutputStream out) {
   const auto running = rp2040::boot::slot_containing(*table, rp2040::boot::running_image_address());
   switch (*choice) {
     case 0u:
-      for (auto i = std::uint8_t{0u}; i < table->slot_count; ++i) {
-        const auto& slot = table->slots[i];
-        io::print(out, "{} 0x{:08x} {:>4}K {:<9}", static_cast<char>('A' + i),
-                  static_cast<std::uint32_t>(rp2040::hal::kFlashXipBase) + slot.offset, slot.size / 1024u,
-                  state_name(slot.state));
-        if (slot.state == rp2040::boot::SlotState::Trial) {
-          io::print(out, " ({} boots left)", slot.boots_left);
-        }
-        io::print(out, "{}{}{}\r\n", i == table->active ? " active" : "", i == table->fallback ? " fallback" : "",
-                  running == i ? " <- running" : "");
-      }
+      print_slots(*table, running, out);
       return shell::kOk;
     case 1u:
-      if (!rp2040::boot::confirm()) {
-        out.write("cannot confirm: this is not the active slot, or it is not in trial\r\n");
-        return shell::kFail;
-      }
-      out.write("confirmed\r\n");
-      return shell::kOk;
+      return confirm_slot(out);
     default:
-      if (!rp2040::boot::rollback()) {
-        out.write("cannot roll back: no confirmed slot to return to, or this is not the active slot\r\n");
-        return shell::kFail;
-      }
-      out.write("rolled back; rebooting\r\n");
-      rp2040::hal::Watchdog{}.reboot(50u);
-      return shell::kOk;
+      return roll_back(out);
   }
 }
 
@@ -231,6 +243,39 @@ static void print_fault(const rp2040::boot::FaultReport& fault) {
               fault.r3, fault.r12);
 }
 
+// `choice` is on, off or toggle, in that order.
+static void switch_led(auto& led, std::size_t choice) {
+  if (choice < 2u) {
+    led.set(choice == 0u);
+  } else {
+    led.toggle();
+  }
+}
+
+static int list_pins(shell::Args args, io::OutputStream out) {
+  if (args.size() == 1u) {
+    if (args[0] != "twice") {
+      return shell::kUsage;
+    }
+    [[maybe_unused]] const auto second = rp2040::board::pico::OnboardLed{};  // main() has one
+  }
+  const auto claimed = rp2040::hal::claimed_pins();
+  for (auto pin = 0u; pin < rp2040::regs::kNumBank0Gpios; ++pin) {
+    if ((claimed >> pin & 1u) != 0u) {
+      io::print(out, "GP{} ", pin);
+    }
+  }
+  io::print(out, "\r\n");
+  return shell::kOk;
+}
+
+// False if this is not an update on trial.
+static bool confirm_update() {
+  const auto table = rp2040::boot::read_table();
+  return table.has_value() && table->slots[table->active].state == rp2040::boot::SlotState::Trial &&
+         rp2040::boot::confirm();
+}
+
 namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
@@ -257,17 +302,7 @@ int main() {
                        if (!choice.has_value()) {
                          return shell::kUsage;
                        }
-                       switch (*choice) {
-                         case 0u:
-                           led.set(true);
-                           break;
-                         case 1u:
-                           led.set(false);
-                           break;
-                         default:
-                           led.toggle();
-                           break;
-                       }
+                       switch_led(led, *choice);
                        io::print(out, "LED is {}\r\n", led.is_on() ? "ON" : "OFF");
                        return shell::kOk;
                      }},
@@ -289,22 +324,7 @@ int main() {
                        return shell::kOk;
                      }},
       shell::Command{"pins", "list the GPIOs that have an owner; `twice` faults on purpose", "[twice]", 0, 1,
-                     [](shell::Args args, io::OutputStream out) {
-                       if (args.size() == 1u) {
-                         if (args[0] != "twice") {
-                           return shell::kUsage;
-                         }
-                         [[maybe_unused]] const auto second = rp2040::board::pico::OnboardLed{};  // main() has one
-                       }
-                       const auto claimed = rp2040::hal::claimed_pins();
-                       for (auto pin = 0u; pin < rp2040::regs::kNumBank0Gpios; ++pin) {
-                         if ((claimed >> pin & 1u) != 0u) {
-                           io::print(out, "GP{} ", pin);
-                         }
-                       }
-                       io::print(out, "\r\n");
-                       return shell::kOk;
-                     }},
+                     [](shell::Args args, io::OutputStream out) { return list_pins(args, out); }},
   };
   auto section = shell::SectionRegistry{};
   auto sh = shell::Shell{board, section};
@@ -324,9 +344,7 @@ int main() {
     // A command someone typed has succeeded: that is this demo's idea of "healthy" after an update.
     if (sh.commands_succeeded() > 0u && !confirm_checked) {
       confirm_checked = true;
-      if (const auto table = rp2040::boot::read_table();
-          table.has_value() && table->slots[table->active].state == rp2040::boot::SlotState::Trial &&
-          rp2040::boot::confirm()) {
+      if (confirm_update()) {
         io::println();
         io::println("This update is confirmed (type 'slot status').");
         sh.print_prompt();

@@ -50,19 +50,9 @@ class OtaServer {
       if (arrived.empty()) {
         break;
       }
-      for (auto i = std::size_t{0u}; i < arrived.size(); ++i) {
-        const auto reply = receiver_.feed(std::to_integer<std::uint8_t>(arrived[i]));
-        if (!reply) {
-          continue;
-        }
-        if (i + 1u != arrived.size()) {
-          drop();
-          return;
-        }
-        const auto data = std::array{static_cast<std::byte>(*reply)};
-        socket_.write(data);
-        socket_.flush();
-        was_busy_ = true;
+      if (!feed(arrived)) {
+        drop();
+        return;
       }
     }
     if (socket_.finished()) {
@@ -74,6 +64,24 @@ class OtaServer {
   }
 
  private:
+  // Answers a frame that is complete. False if there is more behind it: the other side did not wait for the reply.
+  [[nodiscard]] bool feed(std::span<const std::byte> arrived) noexcept {
+    for (auto i = std::size_t{0u}; i < arrived.size(); ++i) {
+      const auto reply = receiver_.feed(std::to_integer<std::uint8_t>(arrived[i]));
+      if (!reply) {
+        continue;
+      }
+      if (i + 1u != arrived.size()) {
+        return false;
+      }
+      const auto data = std::array{static_cast<std::byte>(*reply)};
+      socket_.write(data);
+      socket_.flush();
+      was_busy_ = true;
+    }
+    return true;
+  }
+
   void drop() noexcept {
     socket_.abort();
     end();
