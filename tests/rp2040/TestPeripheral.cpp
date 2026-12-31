@@ -8,7 +8,7 @@ class Rp2040BlePeripheralTest : public testing::Test {
  protected:
   // BTstack can be set up once in a program.
   static void SetUpTestSuite() {
-    ASSERT_TRUE(Peripheral::init("pico"));
+    ASSERT_TRUE(Peripheral::init(kController, "pico"));
     ASSERT_TRUE(Peripheral::add_service(0x181au));
     temperature = Peripheral::add_characteristic(0x2a6eu, {.read = true, .notify = true}, Bytes{0x34u, 0x0au});
     light = Peripheral::add_characteristic(
@@ -95,7 +95,7 @@ TEST_F(Rp2040BlePeripheralTest, TakesNothingMoreOnceItRuns) {
   EXPECT_FALSE(Peripheral::add_service(0x180fu));
   EXPECT_FALSE(Peripheral::add_characteristic(0x2a19u, {.read = true}, Bytes{1u}));
   EXPECT_FALSE(Peripheral::start(Bytes{}));
-  EXPECT_FALSE(Peripheral::init("again"));
+  EXPECT_FALSE(Peripheral::init(kController, "again"));
   EXPECT_FALSE(Peripheral::set_value(*temperature, Bytes(Peripheral::kMaxValueLength + 1u)));
 }
 
@@ -145,7 +145,7 @@ TEST(Rp2040BlePeripheralStartTest, FailsIfTheControllerNeverAnswers) {
     GTEST_SKIP() << "BTstack is set up already";
   }
   g_silent = true;
-  ASSERT_TRUE(Peripheral::init("pico"));
+  ASSERT_TRUE(Peripheral::init(kController, "pico"));
   ASSERT_TRUE(Peripheral::start(Bytes{}));
   // A clock near where it wraps around.
   auto now = std::uint32_t{0xfffffc00u};

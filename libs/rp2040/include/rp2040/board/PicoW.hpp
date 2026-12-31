@@ -1,6 +1,8 @@
 #ifndef CONSULATE_RP2040_BOARD_PICO_W_HPP
 #define CONSULATE_RP2040_BOARD_PICO_W_HPP
 
+#include <array>
+
 #include "drivers/Led.hpp"
 #include "rp2040/board/Pico.hpp"
 #include "rp2040/hal/PinPlan.hpp"
@@ -26,6 +28,21 @@ using pico::Spi1Slave;
 using pico::Uart0;
 using pico::Uart1;
 
+// What the CYW43439 is wired to, on pins that do not reach the header, and what its bus (hal/Gspi.hpp) takes of the
+// RP2040: PIO1 and the last DMA channels, away from where programs start counting. It has the first 6 words of that
+// block's program memory.
+struct Radio {
+  static constexpr unsigned kPowerPin = 23u;  // WL_REG_ON
+  static constexpr unsigned kDataPin = 24u;   // gSPI data both ways, and the chip's interrupt request
+  static constexpr unsigned kCsPin = 25u;
+  static constexpr unsigned kClockPin = 29u;  // also VSYS/3 for the ADC, while the bus is idle
+  static constexpr auto kPins = std::array{kPowerPin, kDataPin, kCsPin, kClockPin};  // PinPlan.hpp
+
+  static constexpr unsigned kPio = 1u;
+  static constexpr unsigned kStateMachine = 0u;
+  static constexpr unsigned kDmaChannel = 10u;  // and the next one
+};
+
 // GPIOs of the CYW43439, not of the RP2040.
 inline constexpr unsigned kLedWlGpio = 0u;
 inline constexpr unsigned kSupplyPwmWlGpio = 1u;  // high: less ripple on 3V3 at light loads, and less efficient
@@ -35,7 +52,7 @@ inline constexpr unsigned kVbusSenseWlGpio = 2u;  // high: powered from USB
 using OnboardLed = drivers::Led<wifi::Cyw43GpioPin<kLedWlGpio>, drivers::LedPolarity::ActiveHigh>;
 
 // To list in a pin check: the GPIOs that the LED needs, which are those of the whole wireless chip.
-using LedPin = wifi::Cyw43;
+using LedPin = Radio;
 
 static_assert(hal::pins_are_exclusive<LedPin, Uart0, Uart1, I2c0, I2c1, Spi0Slave, Spi1Slave, I2s0, I2s0MasterClock>());
 

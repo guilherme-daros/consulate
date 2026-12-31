@@ -43,8 +43,9 @@ void print_results() {
 namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
-constexpr auto kInfo = info::entries<info::Description<"Lists the Wi-Fi networks nearby">,
-                                     info::Pins<"CYW43 power|CYW43 data|CYW43 CS|CYW43 clock", wifi::Cyw43>>;
+constexpr auto kInfo =
+    info::entries<info::Description<"Lists the Wi-Fi networks nearby">,
+                  info::Pins<"CYW43 power|CYW43 data|CYW43 CS|CYW43 clock", rp2040::board::pico_w::Radio>>;
 
 }  // namespace
 

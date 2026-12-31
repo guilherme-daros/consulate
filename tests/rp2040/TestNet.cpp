@@ -26,9 +26,6 @@ using rp2040::net::NetError;
 using rp2040::net::TcpListener;
 using rp2040::net::TcpSocket;
 using rp2040::net::UdpSocket;
-using rp2040::wifi::Cyw43;
-using rp2040::wifi::Cyw43Error;
-using rp2040::wifi::JoinStatus;
 
 constexpr auto kMac = std::array<std::uint8_t, 6>{0x28, 0xcd, 0xc1, 0x01, 0x02, 0x03};
 constexpr auto kRouterMac = std::array<std::uint8_t, 6>{0x02, 0x00, 0x00, 0x00, 0x00, 0x01};
@@ -38,9 +35,21 @@ constexpr auto kDns = std::array<std::uint8_t, 4>{9, 9, 9, 9};
 
 std::uint32_t g_now_ms = 1000u;
 bool g_radio_on = false;
-JoinStatus g_status = JoinStatus::Idle;
-Cyw43::FrameReceiver g_receiver = nullptr;
+bool g_up = false;
+rp2040::net::Link::Receiver g_receiver = nullptr;
 std::vector<Bytes> g_sent;
+
+constexpr auto kLink = rp2040::net::Link{
+    .address = []() noexcept { return g_radio_on ? kMac : std::array<std::uint8_t, 6>{}; },
+    .up = []() noexcept { return g_up; },
+    .send =
+        [](std::span<const std::uint8_t> frame) noexcept {
+          g_sent.emplace_back(frame.begin(), frame.end());
+          return true;
+        },
+    .set_receiver = [](rp2040::net::Link::Receiver receiver) noexcept { g_receiver = receiver; },
+    .poll = []() noexcept {},
+};
 
 void put(Bytes& out, std::initializer_list<int> bytes) {
   for (const auto byte : bytes) {
@@ -298,15 +307,19 @@ Bytes dns_reply(const Bytes& query, std::optional<std::array<std::uint8_t, 4>> a
 class Rp2040NetTest : public testing::Test {
  protected:
   void SetUp() override {
-    g_radio_on = true;
-    ASSERT_TRUE(Net::start("consulate"));
-    g_status = JoinStatus::Idle;
+    if (!g_radio_on) {  // once, as lwIP cannot be stopped
+      EXPECT_EQ(Net::start(kLink, "consulate").error(), NetError::NoInterface);
+      Net::poll();  // does nothing yet
+      g_radio_on = true;
+    }
+    ASSERT_TRUE(Net::start(kLink, "consulate"));
+    g_up = false;
     run(600'000u, false);  // lwIP lives on between tests: let it give up on what the last one left
     g_sent.clear();
   }
 
   static void join() {
-    g_status = JoinStatus::Joined;
+    g_up = true;
     run(5000u, true);
     ASSERT_TRUE(Net::config().has_value());
     g_receiver(arp_request());  // so that lwIP knows the router, and need not ask before it can answer
@@ -324,18 +337,6 @@ extern "C" unsigned int consulate_lwip_rand(void) {
   return value >> 8u;
 }
 
-namespace rp2040::wifi {
-bool Cyw43::started() noexcept { return g_radio_on; }
-void Cyw43::poll() noexcept {}
-JoinStatus Cyw43::join_status() noexcept { return g_status; }
-std::array<std::uint8_t, 6> Cyw43::mac_address() noexcept { return kMac; }
-void Cyw43::set_receiver(FrameReceiver receiver) noexcept { g_receiver = receiver; }
-std::expected<void, Cyw43Error> Cyw43::send_frame(std::span<const std::uint8_t> frame) noexcept {
-  g_sent.emplace_back(frame.begin(), frame.end());
-  return {};
-}
-}  // namespace rp2040::wifi
-
 TEST_F(Rp2040NetTest, AsksForNothingUntilJoined) {
   run(5000u, true);
   EXPECT_TRUE(g_sent.empty());
@@ -343,7 +344,7 @@ TEST_F(Rp2040NetTest, AsksForNothingUntilJoined) {
 }
 
 TEST_F(Rp2040NetTest, GetsAnAddressAndLosesItWithTheNetwork) {
-  g_status = JoinStatus::Joined;
+  g_up = true;
   run(5000u, true);
   const auto config = Net::config();
   ASSERT_TRUE(config);
@@ -351,14 +352,14 @@ TEST_F(Rp2040NetTest, GetsAnAddressAndLosesItWithTheNetwork) {
   EXPECT_EQ(config->netmask, (Ipv4Address{{255, 255, 255, 0}}));
   EXPECT_EQ(config->gateway, (Ipv4Address{kRouter}));
   EXPECT_EQ(config->dns, (Ipv4Address{{9, 9, 9, 9}}));
-  g_status = JoinStatus::Idle;
+  g_up = false;
   run(10u, false);
   EXPECT_FALSE(Net::config());
   join();  // and again
 }
 
 TEST_F(Rp2040NetTest, KeepsAskingWhileNobodyAnswers) {
-  g_status = JoinStatus::Joined;
+  g_up = true;
   run(20000u, false);
   EXPECT_FALSE(Net::config());
   EXPECT_GE(std::ranges::count_if(g_sent, [](const auto& frame) { return dhcp_type(frame) != 0; }), 3);

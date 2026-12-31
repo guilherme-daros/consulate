@@ -161,7 +161,7 @@ Brings full Wi-Fi and Bluetooth LE support to your **Pico W** board with the sam
 
 - **Covers:** `blink` (Pico W), `status_led`
 - **Implementation:**
-  - Add `libs/rp2040/include/rp2040/board/PicoW.hpp` defining the CYW43439 pins (`kCyw43WlOnPin = 23`, `kCyw43DataPin = 24`, `kCyw43CsPin = 25`, `kCyw43ClkPin = 29`) and `Cyw43LedPin` satisfying `drivers::OutputPin` (drives `WL_GPIO0`).
+  - Add `libs/rp2040/include/rp2040/board/PicoW.hpp` defining the CYW43439 pins (`Radio`: `kPowerPin = 23`, `kDataPin = 24`, `kCsPin = 25`, `kClockPin = 29`) and `Cyw43LedPin` satisfying `drivers::OutputPin` (drives `WL_GPIO0`).
   - Add `-DCONSULATE_BOARD=pico|pico_w` to `demo/CMakeLists.txt` so `Blink`, `UsbSerial`, etc. work cleanly on Pico W too.
 
 ### 5.2 Infineon CYW43439 PIO gSPI Transport & Upstream `cyw43-driver` (`libs/rp2040/wifi/`)

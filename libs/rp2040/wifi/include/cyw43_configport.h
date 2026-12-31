@@ -42,9 +42,9 @@ extern "C" {
 #define CYW43_SDPCM_SEND_COMMON_WAIT cyw43_delay_us(10);
 #define CYW43_DO_IOCTL_WAIT cyw43_delay_us(10);
 
-// kCyw43PowerPin and kCyw43DataPin (Cyw43Port.cpp checks). The driver touches no other pin by itself.
-#define CYW43_PIN_WL_REG_ON 23
-#define CYW43_PIN_WL_HOST_WAKE 24
+// Names for the pins that the driver touches by itself, not their numbers: Cyw43Port.cpp knows which they are.
+#define CYW43_PIN_WL_REG_ON 0
+#define CYW43_PIN_WL_HOST_WAKE 1
 
 typedef unsigned cyw43_hal_pin_obj_t;
 #define CYW43_HAL_PIN_MODE_INPUT 0

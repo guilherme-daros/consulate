@@ -10,7 +10,7 @@
 
 namespace {
 
-using rp2040::wifi::Cyw43Error;
+using rp2040::wifi::Error;
 using rp2040::wifi::JoinStatus;
 
 struct FakeRadio {
@@ -18,10 +18,10 @@ struct FakeRadio {
   static inline bool takes_join = true;
   static inline std::vector<std::string> calls;
 
-  static std::expected<void, Cyw43Error> join(std::string_view ssid, std::string_view password) noexcept {
+  static std::expected<void, Error> join(std::string_view ssid, std::string_view password) noexcept {
     calls.push_back("join " + std::string{ssid} + "/" + std::string{password});
     if (!takes_join) {
-      return std::unexpected(Cyw43Error::Timeout);
+      return std::unexpected(Error::Timeout);
     }
     status = JoinStatus::Joining;
     return {};

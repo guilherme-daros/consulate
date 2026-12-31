@@ -3,24 +3,23 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <expected>
 #include <optional>
 #include <span>
 #include <string_view>
 
+#include "rp2040/ble/Controller.hpp"
 #include "rp2040/ble/Pairing.hpp"
-#include "rp2040/wifi/Cyw43.hpp"
 
-// A Bluetooth LE peripheral on the Pico W: it advertises, takes one connection at a time, and offers GATT services that
+// A Bluetooth LE peripheral: it advertises, takes one connection at a time, and offers GATT services that
 // the other side reads, writes and subscribes to. The stack is the upstream BTstack (libs/rp2040/ble/). Link rp2040_ble
 // to use it.
 //
-//   Peripheral::init("my-pico");
+//   Peripheral::init(controller, "my-pico");  // wifi::kCyw43Controller, after Bluetooth::start()
 //   Peripheral::add_service(0x181a);
 //   const auto temperature = Peripheral::add_characteristic(0x2a6e, {.read = true, .notify = true}, first);
 //   Peripheral::start(advertisement.bytes());
 //   while (true) {
-//     Peripheral::poll(now_ms);  // calls Cyw43::poll()
+//     Peripheral::poll(now_ms);  // calls the controller's poll() too
 //     Peripheral::set_value(*temperature, latest);
 //   }
 //
@@ -62,8 +61,9 @@ struct Peripheral {
   // What the other side wrote; it is the characteristic's value already. Called from poll().
   using WriteHandler = void (*)(std::span<const std::uint8_t> value) noexcept;
 
-  // Starts the chip's Bluetooth side and sets the stack up; `name` is the Device Name. Once.
-  [[nodiscard]] static std::expected<void, wifi::Cyw43Error> init(std::string_view name) noexcept;
+  // Sets the stack up on a controller that runs; `name` is the Device Name. Once. False if it was done before, `name`
+  // is empty or too long, or the controller takes only packets that are too short.
+  [[nodiscard]] static bool init(const Controller& controller, std::string_view name) noexcept;
 
   // Between init() and start(), and before the secure characteristics, after which it is false. Without it pairing is
   // refused.

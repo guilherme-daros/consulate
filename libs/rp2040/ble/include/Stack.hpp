@@ -4,17 +4,16 @@
 // What Peripheral and Central share: BTstack's port (the run loop, the transport, the clock) and its setting up.
 
 #include <cstdint>
-#include <expected>
 #include <span>
 #include <string_view>
 
+#include "rp2040/ble/Controller.hpp"
 #include "rp2040/ble/Pairing.hpp"
-#include "rp2040/wifi/Cyw43.hpp"
 
 namespace rp2040::ble::stack {
 
-// Once in a program, whoever asks: the second gets InvalidArg.
-[[nodiscard]] std::expected<void, wifi::Cyw43Error> init() noexcept;
+// Once in a program, whoever asks: false for the second, or if the controller takes only packets that are too short.
+[[nodiscard]] bool init(const Controller& controller) noexcept;
 // The next poll() powers the controller on.
 void start() noexcept;
 void poll(std::uint32_t now_ms) noexcept;

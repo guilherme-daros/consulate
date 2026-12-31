@@ -23,6 +23,7 @@
 #include "rp2040/board/PicoW.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Uart.hpp"
+#include "rp2040/wifi/Bluetooth.hpp"
 
 namespace {
 
@@ -58,8 +59,9 @@ namespace {
 namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
-constexpr auto kInfo = info::entries<info::Description<"Explores Bluetooth LE devices">,
-                                     info::Pins<"CYW43 power|CYW43 data|CYW43 CS|CYW43 clock", wifi::Cyw43>>;
+constexpr auto kInfo =
+    info::entries<info::Description<"Explores Bluetooth LE devices">,
+                  info::Pins<"CYW43 power|CYW43 data|CYW43 CS|CYW43 clock", rp2040::board::pico_w::Radio>>;
 
 using Central = ble::Central;
 using State = Central::State;
@@ -229,10 +231,11 @@ int main() {
   io::println();
   io::println("=== Consulate BLE explorer ===");
 
-  const auto started = Central::init("consulate-explorer");
+  const auto radio = wifi::Bluetooth::start();
   Central::on_value(print_value);
-  if (!started || !Central::allow_pairing(ble::Pairing::Passkey) || !Central::start()) {
-    io::println("Bluetooth did not start: {}", started ? "no reason known" : wifi::name(started.error()));
+  if (!radio || !Central::init(wifi::kCyw43Controller, "consulate-explorer") ||
+      !Central::allow_pairing(ble::Pairing::Passkey) || !Central::start()) {
+    io::println("Bluetooth did not start: {}", radio ? "no reason known" : wifi::name(radio.error()));
     while (true) {
     }
   }

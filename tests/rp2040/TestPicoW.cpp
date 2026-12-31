@@ -12,7 +12,7 @@
 namespace {
 
 namespace board = rp2040::board;
-using rp2040::wifi::Cyw43Error;
+using rp2040::wifi::Error;
 
 struct FakeRadio {
   static constexpr unsigned kGpioCount = 3u;
@@ -26,15 +26,15 @@ struct FakeRadio {
     writes.clear();
   }
 
-  static std::expected<void, Cyw43Error> start() noexcept {
+  static std::expected<void, Error> start() noexcept {
     if (!works) {
-      return std::unexpected(Cyw43Error::NoResponse);
+      return std::unexpected(Error::NoResponse);
     }
     running = true;
     return {};
   }
   static bool started() noexcept { return running; }
-  static std::expected<void, Cyw43Error> write_gpio(unsigned gpio, bool high) noexcept {
+  static std::expected<void, Error> write_gpio(unsigned gpio, bool high) noexcept {
     writes.emplace_back(gpio, high);
     return {};
   }

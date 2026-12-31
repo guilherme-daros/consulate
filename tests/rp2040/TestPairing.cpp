@@ -31,7 +31,7 @@ Bytes public_key() {
 class Rp2040BlePairingTest : public testing::Test {
  protected:
   static void SetUpTestSuite() {
-    ASSERT_TRUE(Peripheral::init("pico"));
+    ASSERT_TRUE(Peripheral::init(kController, "pico"));
     ASSERT_FALSE(Peripheral::add_characteristic(0x2a6eu, {.read = true}, Bytes{}));  // no service yet
     ASSERT_TRUE(Peripheral::add_service(0x1815u));
     ASSERT_FALSE(Peripheral::add_characteristic(0x2a56u, {.read = true, .secure = true}, Bytes{}));  // no pairing

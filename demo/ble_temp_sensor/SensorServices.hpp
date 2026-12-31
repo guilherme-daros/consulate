@@ -14,6 +14,7 @@
 #include <string_view>
 
 #include "rp2040/ble/Advertiser.hpp"
+#include "rp2040/ble/Controller.hpp"
 #include "rp2040/ble/Peripheral.hpp"
 #include "rp2040/hal/Adc.hpp"
 #include "rp2040/hal/Resets.hpp"
@@ -25,14 +26,13 @@ class SensorServices {
  public:
   static constexpr auto kName = std::string_view{"consulate"};
 
-  // Once, and only one of these in a program. False if Bluetooth does not start; error() says why, if the chip did.
-  [[nodiscard]] bool start() noexcept {
+  // Once, and only one of these in a program, on a controller that runs. False if there is no room for the services.
+  [[nodiscard]] bool start(const rp2040::ble::Controller& controller) noexcept {
     using rp2040::ble::Peripheral;
     rp2040::hal::Resets{}.reset_unreset_block_blocking<rp2040::hal::ResetBlock::Adc>();
     adc_.enable().set_temp_sensor_enabled(true);
 
-    if (const auto radio = Peripheral::init(kName); !radio) {
-      error_ = radio.error();
+    if (!Peripheral::init(controller, kName)) {
       return false;
     }
     const auto off = std::array{std::uint8_t{0u}};
@@ -49,8 +49,6 @@ class SensorServices {
     added = advertisement.add(0x03u, kServices) && added;  // the complete list of 16-bit services
     return added && temperature_ && light_ && Peripheral::start(advertisement.bytes());
   }
-
-  [[nodiscard]] std::optional<rp2040::wifi::Cyw43Error> error() const noexcept { return error_; }
 
   // A new reading, in tenths of a degree, which it returns. Nothing if nobody has subscribed to it.
   std::optional<std::int32_t> update_temperature() noexcept {
@@ -94,7 +92,6 @@ class SensorServices {
   rp2040::hal::Adc<> adc_{};
   std::optional<rp2040::ble::Peripheral::Characteristic> temperature_{};
   std::optional<rp2040::ble::Peripheral::Characteristic> light_{};
-  std::optional<rp2040::wifi::Cyw43Error> error_{};
 };
 
 }  // namespace demo

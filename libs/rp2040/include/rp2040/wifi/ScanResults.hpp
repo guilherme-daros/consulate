@@ -8,7 +8,9 @@
 #include <span>
 #include <string_view>
 
-// What a Wi-Fi scan found (Cyw43::start_scan).
+#include "rp2040/wifi/Radio.hpp"
+
+// What a Wi-Fi scan found.
 
 namespace rp2040::wifi {
 
@@ -17,7 +19,7 @@ enum class Security : std::uint8_t {
   Wep,
   Wpa,
   WpaWpa2,  // either
-  Wpa2,     // or WPA3: the driver does not tell them apart
+  Wpa2,     // or WPA3: not every radio tells them apart
 };
 
 [[nodiscard]] constexpr const char* name(Security security) noexcept {
@@ -35,22 +37,6 @@ enum class Security : std::uint8_t {
   }
   return "unknown";
 }
-
-// From the driver's flags: 1 needs a key, 2 announces WPA, 4 announces WPA2 or later.
-[[nodiscard]] constexpr Security security_from_flags(std::uint32_t flags) noexcept {
-  switch (flags & 6u) {
-    case 6u:
-      return Security::WpaWpa2;
-    case 4u:
-      return Security::Wpa2;
-    case 2u:
-      return Security::Wpa;
-    default:
-      return (flags & 1u) != 0u ? Security::Wep : Security::Open;
-  }
-}
-
-inline constexpr std::size_t kMaxSsidLength = 32u;
 
 struct Network {
   std::array<char, kMaxSsidLength> ssid_chars{};

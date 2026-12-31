@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string_view>
 
+#include "rp2040/wifi/Cyw43.hpp"
 #include "rp2040/wifi/ScanResults.hpp"
 
 namespace {

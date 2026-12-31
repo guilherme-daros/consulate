@@ -16,6 +16,7 @@
 #include "rp2040/board/PicoW.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Uart.hpp"
+#include "rp2040/wifi/Bluetooth.hpp"
 
 namespace {
 
@@ -45,8 +46,9 @@ namespace {
 namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
-constexpr auto kInfo = info::entries<info::Description<"A temperature sensor over Bluetooth LE">,
-                                     info::Pins<"CYW43 power|CYW43 data|CYW43 CS|CYW43 clock", wifi::Cyw43>>;
+constexpr auto kInfo =
+    info::entries<info::Description<"A temperature sensor over Bluetooth LE">,
+                  info::Pins<"CYW43 power|CYW43 data|CYW43 CS|CYW43 clock", rp2040::board::pico_w::Radio>>;
 
 }  // namespace
 
@@ -56,10 +58,10 @@ int main() {
   io::println();
   io::println("=== Consulate BLE temperature sensor ===");
 
+  const auto radio = wifi::Bluetooth::start();
   auto sensor = demo::SensorServices{};
-  if (!sensor.start()) {
-    io::println("Bluetooth did not start: {}",
-                sensor.error() ? wifi::name(*sensor.error()) : "no room for the services");
+  if (!radio || !sensor.start(wifi::kCyw43Controller)) {
+    io::println("Bluetooth did not start: {}", radio ? "no room for the services" : wifi::name(radio.error()));
     while (true) {
     }
   }

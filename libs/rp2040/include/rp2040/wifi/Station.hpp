@@ -8,20 +8,20 @@
 #include <expected>
 #include <string_view>
 
-#include "rp2040/wifi/Cyw43.hpp"
+#include "rp2040/wifi/Radio.hpp"
 
 // Joins a network and stays on it: tries again when joining fails, and joins again when the network is lost.
 //
-//   auto station = Station{};
+//   auto station = Station<Cyw43>{};
 //   station.connect("name", "password", timer.now_us());
 //   while (true) {
 //     station.update(timer.now_us());
-//     Cyw43::poll();  // or Net::poll()
+//     Cyw43::poll();  // or Net::poll(), which calls it
 //   }
 
 namespace rp2040::wifi {
 
-template <typename Radio = Cyw43>
+template <StationRadio Radio>
 class Station {
  public:
   enum class State : std::uint8_t {
@@ -38,11 +38,11 @@ class Station {
 
   // An empty password is for an open network. Both are copied, as they are needed to join again. InvalidArg if either
   // has a length that cannot be; the station then goes on as it was.
-  [[nodiscard]] std::expected<void, Cyw43Error> connect(std::string_view ssid, std::string_view password,
-                                                        std::uint64_t now_us) noexcept {
+  [[nodiscard]] std::expected<void, Error> connect(std::string_view ssid, std::string_view password,
+                                                   std::uint64_t now_us) noexcept {
     if (ssid.empty() || ssid.size() > ssid_.size() ||
         (!password.empty() && (password.size() < kMinPasswordLength || password.size() > password_.size()))) {
-      return std::unexpected(Cyw43Error::InvalidArg);
+      return std::unexpected(Error::InvalidArg);
     }
     const auto was_off = state_ == State::Off;
     if (!was_off) {

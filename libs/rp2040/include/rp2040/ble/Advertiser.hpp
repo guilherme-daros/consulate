@@ -9,22 +9,19 @@
 #include <span>
 #include <string_view>
 
-#include "rp2040/wifi/Bluetooth.hpp"
+#include "rp2040/ble/Controller.hpp"
 
 // Bluetooth LE advertising over HCI: a beacon that others can find and read, and that accepts no connections.
 //
-//   auto advertiser = Advertiser{};
-//   advertiser.start(address, data.bytes());
+//   auto advertiser = Advertiser{controller};  // wifi::kCyw43Controller, after Bluetooth::start()
+//   advertiser.start(data.bytes());
 //   while (true) {
 //     advertiser.update(timer.now_us());
-//     Cyw43::poll();
 //   }
 //
-// It takes the HCI for itself: every event is its to read.
+// It takes the controller for itself: every event is its to read.
 
 namespace rp2040::ble {
-
-using Address = std::array<std::uint8_t, 6>;  // as it is written: most significant byte first
 
 // What is in one advertisement: up to 31 bytes of fields (Core Specification Supplement, part A).
 class AdvertisingData {
@@ -95,13 +92,11 @@ enum class AdvertiserError : std::uint8_t {
   return "unknown";
 }
 
-template <typename Hci = wifi::Bluetooth>
 class Advertiser {
  public:
   enum class State : std::uint8_t { Off, Starting, Advertising, Failed };
 
   static constexpr std::uint16_t kReset = 0x0c03u;
-  static constexpr std::uint16_t kSetAddress = 0xfc01u;  // Broadcom/Cypress
   static constexpr std::uint16_t kSetParameters = 0x2006u;
   static constexpr std::uint16_t kSetData = 0x2008u;
   static constexpr std::uint16_t kSetEnable = 0x200au;
@@ -109,9 +104,11 @@ class Advertiser {
   static constexpr std::uint64_t kAnswerTimeoutUs = 1'000'000u;
   static constexpr std::uint16_t kInterval = 800u;  // of 0.625 ms: twice a second
 
-  // Sets the controller up and advertises `data`; update() does the work. `address` becomes the public address.
-  void start(const Address& address, std::span<const std::uint8_t> data) noexcept {
-    address_ = address;
+  // The controller must run by start(), and live as long as this.
+  explicit Advertiser(const Controller& controller) noexcept : controller_{&controller} {}
+
+  // Sets the controller up and advertises `data`; update() does the work.
+  void start(std::span<const std::uint8_t> data) noexcept {
     store(data);
     state_ = State::Starting;
     step_ = 0u;
@@ -130,6 +127,7 @@ class Advertiser {
     if (state_ == State::Off || state_ == State::Failed) {
       return;
     }
+    controller_->poll();
     read_events();
     if (state_ == State::Failed) {
       return;
@@ -159,14 +157,17 @@ class Advertiser {
   }
 
   void send_step(std::uint64_t now_us) noexcept {
+    if (step_ == 1u && controller_->set_address_command == 0u) {
+      ++step_;
+    }
     switch (step_) {
       case 0u:
         static_cast<void>(command(kReset, {}, now_us));
         break;
       case 1u: {
-        auto reversed = address_;
+        auto reversed = controller_->address();
         std::ranges::reverse(reversed);
-        static_cast<void>(command(kSetAddress, reversed, now_us));
+        static_cast<void>(command(controller_->set_address_command, reversed, now_us));
         break;
       }
       case 2u: {
@@ -204,8 +205,9 @@ class Advertiser {
         static_cast<std::uint8_t>(opcode), static_cast<std::uint8_t>(opcode >> 8u),
         static_cast<std::uint8_t>(parameters.size())};
     std::ranges::copy(parameters, packet.begin() + 3);
-    if (const auto sent = Hci::send(wifi::HciPacket::Command, std::span{packet}.first(3u + parameters.size())); !sent) {
-      if (sent.error() != wifi::Cyw43Error::Busy) {
+    if (const auto sent = controller_->send(HciPacket::Command, std::span{packet}.first(3u + parameters.size()));
+        !sent) {
+      if (sent.error() != HciError::Busy) {
         fail(AdvertiserError::Transport);
         return true;
       }
@@ -227,7 +229,7 @@ class Advertiser {
     auto buffer = std::array<std::uint8_t, 2u + 255u>{};
     // Not without end, if the controller keeps talking.
     for (auto count = 0; count < 8 && state_ != State::Failed; ++count) {
-      const auto received = Hci::receive(buffer);
+      const auto received = controller_->receive(buffer);
       if (!received) {
         fail(AdvertiserError::Transport);
         return;
@@ -235,7 +237,7 @@ class Advertiser {
       if (received->length == 0u) {
         return;
       }
-      if (received->type == wifi::HciPacket::Event) {
+      if (received->type == HciPacket::Event) {
         on_event(std::span{buffer}.first(received->length));
       }
     }
@@ -271,7 +273,7 @@ class Advertiser {
 
   static constexpr unsigned kSteps = 5u;
 
-  Address address_{};
+  const Controller* controller_;
   std::array<std::uint8_t, AdvertisingData::kCapacity> data_{};
   std::size_t size_{0u};
   std::uint64_t deadline_us_{0u};
