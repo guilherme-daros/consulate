@@ -3,6 +3,10 @@
 
 Each step (configure, compile, test) is one line; the output of cmake, ninja and ctest goes to build/<step>.log and only
 a failing step shows its error. `--raw` (or CI=true in the environment) streams every line as the tools print it.
+
+It compiles with two CPUs less than there are, and with no more compilers than the free memory has room for: ninja would
+start more than one for each CPU, which can take a small machine or WSL down. `--jobs` or CMAKE_BUILD_PARALLEL_LEVEL says
+otherwise.
 """
 import argparse
 import os
@@ -20,11 +24,47 @@ HOST_BUILD_DIR = os.path.join(BUILD_ROOT, "host")
 PICO_BUILD_DIR = os.path.join(BUILD_ROOT, "pico")
 BAREMETAL_BUILD_DIR = os.path.join(BUILD_ROOT, "baremetal")
 
+JOB_MEMORY_MB = 700  # the largest compilation takes some 500 MB (g++, a host test in Debug)
+SPARE_CPUS = 2
+
 RAW = False  # stream the tools' output untouched
 
 NINJA_PROGRESS = re.compile(r"^\[(\d+)/(\d+)\]")
 CTEST_SUMMARY = re.compile(r"(\d+)% tests passed, (\d+) tests failed out of (\d+)")
 EXCERPT_LINES = 40
+
+
+def in_ci() -> bool:
+    return os.environ.get("CI", "").lower() not in ("", "0", "false", "no")
+
+
+def free_memory_mb():
+    """What new programs can take without swapping; None where there is no /proc/meminfo."""
+    try:
+        with open("/proc/meminfo") as info:
+            for line in info:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) // 1024
+    except OSError:
+        pass
+    return None
+
+
+def default_jobs(cpus: int, memory_mb, spare_cpus: int = SPARE_CPUS) -> int:
+    jobs = cpus - spare_cpus
+    if memory_mb is not None:
+        jobs = min(jobs, memory_mb // JOB_MEMORY_MB)
+    return max(1, jobs)
+
+
+def choose_jobs(wanted) -> int:
+    if wanted:
+        return wanted
+    level = os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL", "")
+    if level.isdigit() and int(level) > 0:
+        return int(level)
+    # A CI machine has nothing else to do.
+    return default_jobs(os.cpu_count() or 1, free_memory_mb(), 0 if in_ci() else SPARE_CPUS)
 
 
 def run_command(command, check=True):
@@ -171,8 +211,10 @@ def configure_baremetal(board="pico", build_type="MinSizeRel", tinyusb_dir=None,
     )
 
 
-def build(build_dir=HOST_BUILD_DIR, target=None):
-    cmd = f"cmake --build {build_dir}"
+def build(build_dir=HOST_BUILD_DIR, target=None, jobs=None):
+    jobs = choose_jobs(jobs)
+    log.debug(f"{ui.plural(jobs, 'job')} at once")
+    cmd = f"cmake --build {build_dir} --parallel {jobs}"
     if target:
         cmd += f" --target {target}"
     run_step("Compile", cmd, f"compile-{os.path.basename(build_dir)}", compile_summary)
@@ -227,6 +269,13 @@ def main():
     parser.add_argument("--cyw43-dir", type=str, default=None, help="Optional local upstream cyw43-driver checkout.")
     parser.add_argument("--lwip-dir", type=str, default=None, help="Optional local upstream lwIP checkout.")
     parser.add_argument("--compiler", type=str, default=None, help="Host C++ compiler (e.g. clang++, g++).")
+    parser.add_argument(
+        "-j",
+        "--jobs",
+        type=int,
+        default=None,
+        help=f"Compilers at once (default: the CPUs less {SPARE_CPUS}, or fewer if memory is short).",
+    )
     parser.add_argument("--release", action="store_true", help="Build in Release mode.")
     parser.add_argument(
         "--raw",
@@ -236,8 +285,10 @@ def main():
     ui.add_arguments(parser)
 
     args = parser.parse_args()
+    if args.jobs is not None and args.jobs < 1:
+        parser.error("--jobs must be at least 1")
     ui.configure(args)
-    RAW = args.raw or os.environ.get("CI", "").lower() not in ("", "0", "false", "no")
+    RAW = args.raw or in_ci()
 
     if args.clean:
         clean()
@@ -252,7 +303,7 @@ def main():
     if args.picosdk:
         fw_build_type = "Release" if args.release else "RelWithDebInfo"
         configure_picosdk(board=args.board, build_type=fw_build_type)
-        build(build_dir=PICO_BUILD_DIR, target=args.target)
+        build(build_dir=PICO_BUILD_DIR, target=args.target, jobs=args.jobs)
         report_images("pico-sdk", "DemoPicoSdk.uf2")
 
     if args.baremetal:
@@ -264,7 +315,7 @@ def main():
             cyw43_dir=args.cyw43_dir,
             lwip_dir=args.lwip_dir,
         )
-        build(build_dir=BAREMETAL_BUILD_DIR, target=args.target)
+        build(build_dir=BAREMETAL_BUILD_DIR, target=args.target, jobs=args.jobs)
         report_images("Bare-metal", "DemoBareMetal.uf2", extra_suffixes=(".rpimg",))
 
     if host:
@@ -273,7 +324,7 @@ def main():
             compiler=args.compiler,
             build_type=build_type,
         )
-        build(build_dir=HOST_BUILD_DIR, target=args.target)
+        build(build_dir=HOST_BUILD_DIR, target=args.target, jobs=args.jobs)
         if not args.target:
             run_tests()
 
