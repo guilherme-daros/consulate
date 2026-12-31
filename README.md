@@ -179,6 +179,9 @@ picotool info -a output/ShellDemoBareMetal.uf2                       # name, ver
 # Use a specific host compiler or Release mode
 ./scripts/build --tests --compiler clang++ --release
 
+# How many compilers at once (default: two less than there are CPUs, or fewer if memory is short)
+./scripts/build --tests --jobs 4
+
 # Clean build artifacts
 ./scripts/build --clean
 ```

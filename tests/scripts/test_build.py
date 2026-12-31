@@ -1,11 +1,13 @@
 """scripts/build with a fake cmake and ctest: a summary by default, the failing excerpt, and the raw stream."""
 
+import importlib.util
 import os
 import stat
 import subprocess
 import sys
 import tempfile
 import unittest
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
 os.environ.pop("FORCE_COLOR", None)  # the scripts are run in a pipe: plain lines, whatever the machine sets
@@ -16,6 +18,7 @@ BUILD = Path(__file__).resolve().parents[2] / "scripts" / "build"
 FAKE_CMAKE = """#!/usr/bin/env python3
 import os, sys
 if "--build" in sys.argv:
+    print("args:", *sys.argv[1:])
     print("[1/3] Building CXX object a.o")
     print("[2/3] Building CXX object b.o")
     print("b.cpp:7:3: warning: unused variable 'x' [-Wunused-variable]")
@@ -99,6 +102,35 @@ class Build(unittest.TestCase):
         self.assertIn(f"-DLWIP_DIR={self.work.resolve() / 'lwip'}", log)
         # The build folder remembers it, so going back must say so.
         self.assertNotIn("pico_w", configured())
+
+    def jobs(self, *args, **env):
+        environment = {"CMAKE_BUILD_PARALLEL_LEVEL": "", **env}
+        result = self.run_build("--tests", *args, **environment)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        log = (self.work / "build" / "compile-host.log").read_text()
+        return int(log.split("--parallel ")[1].split()[0])
+
+    def test_the_jobs_leave_two_cpus_and_fit_in_the_memory(self):
+        loader = SourceFileLoader("consulate_build", str(BUILD))
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader("consulate_build", loader))
+        sys.dont_write_bytecode, before = True, sys.dont_write_bytecode
+        try:
+            loader.exec_module(module)
+        finally:
+            sys.dont_write_bytecode = before
+        self.assertEqual(module.default_jobs(16, 64_000), 14)
+        self.assertEqual(module.default_jobs(16, 6300), 9)
+        self.assertEqual(module.default_jobs(16, 300), 1)
+        self.assertEqual(module.default_jobs(2, 64_000), 1)
+        self.assertEqual(module.default_jobs(16, None), 14)
+        self.assertEqual(module.default_jobs(4, 64_000, spare_cpus=0), 4)
+
+    def test_the_jobs_can_be_chosen(self):
+        self.assertGreaterEqual(self.jobs(), 1)
+        self.assertEqual(self.jobs("--jobs", "3"), 3)
+        self.assertEqual(self.jobs(CMAKE_BUILD_PARALLEL_LEVEL="5"), 5)
+        self.assertEqual(self.jobs("-j", "3", CMAKE_BUILD_PARALLEL_LEVEL="5"), 3)
+        self.assertEqual(self.run_build("--tests", "--jobs", "0").returncode, 2)
 
     def test_a_compile_failure_shows_the_cause_and_where_the_log_is(self):
         result = self.run_build("--tests", FAKE_FAIL="compile")
