@@ -1,7 +1,8 @@
 // Core 1 as a worker, checked by itself: it runs the functions that core 0 hands it (hal::CoreRunner), and is held
 // still while core 0 has the flash off (hal::CoreLockout). No wiring. The console is UART0, GP0 (TX) / GP1 (RX),
-// 115200 8N1. There is a round of checks every second, and none after a failure. Every check prints ok or FAIL, and no
-// answer from core 1 within a few seconds is a FAIL too. A Pico's LED changes with each round.
+// 115200 8N1. There is a round of checks every second, and none after a failure. Every check prints ok or FAIL, and a
+// job that core 1 does not finish within a few seconds is a FAIL too. A fault on either core restarts the board. A
+// Pico's LED changes with each round.
 //
 // Core 1 runs from flash all the time, so without the hold it would crash as soon as the flash goes off.
 
@@ -57,6 +58,9 @@ constexpr auto kHoldUs = std::uint64_t{10'000u};  // core 1 answers in microseco
 constexpr auto kAnswerUs = std::uint64_t{5'000'000u};
 constexpr auto kFlashReads = 200u;
 
+constexpr auto kLongJob = std::uint32_t{2'000'000u};  // steps: longer than all the flash reads
+constexpr auto kLongJobSum = static_cast<std::uint32_t>(std::uint64_t{kLongJob} * (kLongJob + 1u) / 2u);
+
 struct Range {
   std::uint32_t first;
   std::uint32_t last;
@@ -79,7 +83,6 @@ void on_core1_fifo() {
 
 [[noreturn]] void core1_main() {
   const auto irq = hal::Multicore{}.fifo_irq();
-  hal::Nvic{}.set_priority(irq, hal::IrqPriority::Highest);
   hal::Nvic{}.attach(irq, on_core1_fifo);
   g_runner.run();
 }
@@ -151,9 +154,8 @@ void check_runner(const auto& timer) {
 }
 
 void check_lockout(const auto& timer) {
-  constexpr auto kLast = std::uint32_t{2'000'000u};  // longer than all the flash reads
   const auto begin = g_steps;
-  check("a long job is started", g_runner.try_submit(sum, Range{1u, kLast}) && wait_for_step(timer, begin));
+  check("a long job is started", g_runner.try_submit(sum, Range{1u, kLongJob}) && wait_for_step(timer, begin));
 
   auto held = 0u;
   auto moved = 0u;
@@ -184,7 +186,7 @@ void check_lockout(const auto& timer) {
   check("it stood still every time", moved == 0u);
   check("the flash was off and on every time", read == kFlashReads && same_id);
   check("the job was still running after that", !g_runner.try_take().has_value());
-  check("and its result is right", take(timer) == static_cast<std::uint32_t>(std::uint64_t{kLast} * (kLast + 1u) / 2u));
+  check("and its result is right", take(timer) == kLongJobSum);
 }
 
 // A hold that is given up: core 1 finds its word later, and must not stop for it.
@@ -195,9 +197,21 @@ void check_late_answer(const auto& timer) {
   check("core 1 cannot be held in it", !hold_core1(timer));
   check("the job ends", take(timer) == 7u);
   check("core 1 goes on after it", g_runner.try_submit(core_of, Range{}) && take(timer) == 1u);
-  const auto hold = hold_core1(timer);
-  check("and can be held again", static_cast<bool>(hold));
-  check("but not twice at once", !hold_core1(timer));
+}
+
+void check_second_hold(const auto& timer) {
+  const auto begin = g_steps;
+  check("a long job is started", g_runner.try_submit(sum, Range{1u, kLongJob}) && wait_for_step(timer, begin));
+  auto held = hold_core1(timer);
+  const auto stopped_at = g_steps;
+  const auto asked = timer.now_us();
+  const auto refused = !hold_core1(timer);
+  const auto at_once = timer.now_us() - asked < kHoldUs / 10u;
+  timer.busy_wait_us(100u);
+  check("a second hold is refused at once", static_cast<bool>(held) && refused && at_once);
+  check("and core 1 still stands", g_steps == stopped_at);
+  held.release();
+  check("until the first ends", take(timer) == kLongJobSum);
 }
 
 void check_restart(const auto& timer, const auto& multicore) {
@@ -226,6 +240,7 @@ int main() {
     check_runner(timer);
     check_lockout(timer);
     check_late_answer(timer);
+    check_second_hold(timer);
     check_restart(timer, multicore);
     io::println("Round {}: {} failures", count, g_failures);
     led.toggle();

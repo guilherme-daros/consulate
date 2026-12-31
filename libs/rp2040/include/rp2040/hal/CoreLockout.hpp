@@ -13,8 +13,7 @@
 //
 //   hal::CoreLockout g_lockout;                              // one object, which both cores use
 //
-//   Core 1, once:   nvic.set_priority(multicore.fifo_irq(), hal::IrqPriority::Highest);
-//                   nvic.attach(multicore.fifo_irq(), on_fifo_irq);
+//   Core 1, once:   nvic.attach(multicore.fifo_irq(), on_fifo_irq);
 //   Its handler:    while (const auto word = fifo.try_pop()) {
 //                     if (!g_lockout.on_word(*word)) { ... a word of yours ... }
 //                   }
@@ -25,14 +24,15 @@
 //
 // - One core holds and the other is held, always the same way round. Two that hold each other would both stop for good.
 // - The held core stops where its FIFO interrupt can: between any two instructions, but not with interrupts masked (so
-//   a SpinLockGuard is never cut in two), and not in an interrupt handler of the same or a higher priority. All
-//   priorities are the same unless set.
+//   a SpinLockGuard is never cut in two), and not in an interrupt handler of the same priority. All are the same, the
+//   highest, unless set: give that core's other interrupts a lower one (nvic.set_priority(irq, IrqPriority::Low)) if
+//   their handlers take long.
 // - Its interrupts wait: keep the hold short (an erase takes about 45 ms per sector).
 // - Its DMA channels go on. One that reads flash must be stopped first.
 // - Do not wait for the held core, from an interrupt handler either: not for room in its mailbox (push_blocking(),
 //   FifoDoorbell::ring()), not for a result (CoreRunner::take()), not for a bare SpinLock that it may have locked.
 // - Do not reset or launch it during a hold: it would run from flash again.
-// - A hold that was given up leaves its word in the mailbox until that core reads it. Eight of them fill it.
+// - A hold that was given up may leave its word in the mailbox until that core reads it. Eight of them fill it.
 // - CorePark is for sleep: there the other core chooses when it stops, and sleeps too.
 
 namespace rp2040::hal {

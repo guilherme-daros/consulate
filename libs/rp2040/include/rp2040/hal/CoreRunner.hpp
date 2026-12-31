@@ -22,8 +22,10 @@
 // plain function that returns something, and its argument, copied (a struct if there is more than one value); what an
 // argument points to must stay alive until the result is taken. Depth is a power of two, at least 2.
 // It uses no FIFO words, which leaves the mailbox to the rest (FifoDoorbell, CoreLockout): a core that has nothing to
-// do sleeps in wfe until the other one sends an event. Resetting the running core loses the job it is at, and the
-// results after that one would be taken for earlier ones: call reset() before that core starts again.
+// do sleeps in wfe until the other one sends an event.
+//
+// Resetting the running core loses the job it is at, and the results after that one would be taken for earlier ones. To
+// start it again: multicore.reset_core1(); g_runner.reset(); multicore.launch_core1(...);
 
 namespace rp2040::hal {
 
@@ -32,10 +34,11 @@ class CoreRunner;
 
 template <typename Result, typename Argument, std::size_t Depth>
   requires(std::is_trivially_copyable_v<Result> && std::default_initializable<Result> &&
-           std::is_trivially_copyable_v<Argument> && std::default_initializable<Argument> && Depth >= 2u &&
-           std::has_single_bit(Depth))
+           std::is_trivially_copyable_v<Argument> && std::default_initializable<Argument>)
 class CoreRunner<Result(Argument), Depth> {
  public:
+  static_assert(Depth >= 2u && std::has_single_bit(Depth), "The depth of a CoreRunner is a power of two, at least 2");
+
   using Function = Result (*)(Argument);
 
   CoreRunner() noexcept = default;
@@ -83,12 +86,10 @@ class CoreRunner<Result(Argument), Depth> {
   // Jobs submitted whose results were not taken yet.
   [[nodiscard]] std::size_t under_way() const noexcept { return under_way_; }
 
-  // Forgets all jobs and results. Only while the other core is in reset, before it starts again.
+  // Forgets all jobs and results. Only between reset_core1() and launch_core1().
   void reset() noexcept {
-    while (jobs_.try_pop().has_value()) {
-    }
-    while (results_.try_pop().has_value()) {
-    }
+    jobs_.clear();
+    results_.clear();
     under_way_ = 0u;
   }
 
