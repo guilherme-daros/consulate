@@ -25,6 +25,10 @@ extern "C" {
 namespace rp2040::ble {
 namespace {
 
+static_assert(HCI_ACL_BUFFER_SIZE <= wifi::Bluetooth::kMaxSendLength, "BTstack must not send more than send() takes");
+
+constexpr auto kStartTimeoutMs = std::uint32_t{5000u};
+
 struct Value {
   std::array<std::uint8_t, Peripheral::kMaxValueLength> bytes{};
   std::uint16_t length{0u};
@@ -43,6 +47,8 @@ Peripheral::State g_state = Peripheral::State::Off;
 bool g_initialised = false;
 bool g_started = false;
 bool g_has_service = false;
+bool g_powered = false;
+std::uint32_t g_powered_at_ms = 0u;
 std::uint32_t g_now_ms = 0u;
 hci_con_handle_t g_connection = HCI_CON_HANDLE_INVALID;
 std::array<std::uint8_t, 31> g_advertisement{};
@@ -204,8 +210,10 @@ std::uint16_t on_read(hci_con_handle_t, std::uint16_t handle, std::uint16_t offs
 
 int on_write(hci_con_handle_t, std::uint16_t handle, std::uint16_t mode, std::uint16_t offset, std::uint8_t* buffer,
              std::uint16_t size) {
+  // Long and reliable writes are not offered: no value is longer than one packet. Refused when they are prepared; the
+  // other steps of one have nothing to do.
   if (mode != ATT_TRANSACTION_MODE_NONE) {
-    return 0;  // long writes are not offered: no value is longer than one packet
+    return mode == ATT_TRANSACTION_MODE_ACTIVE ? ATT_ERROR_REQUEST_NOT_SUPPORTED : 0;
   }
   if (auto* value = find(handle)) {
     if (offset != 0u) {
@@ -222,8 +230,15 @@ int on_write(hci_con_handle_t, std::uint16_t handle, std::uint16_t mode, std::ui
     return 0;
   }
   if (auto* value = find(static_cast<std::uint16_t>(handle - 1u)); value != nullptr && value->access.notify) {
-    value->subscribed =
-        size >= 2u && (little_endian_read_16(buffer, 0) & GATT_CLIENT_CHARACTERISTICS_CONFIGURATION_NOTIFICATION) != 0u;
+    if (size != 2u) {
+      return ATT_ERROR_INVALID_ATTRIBUTE_VALUE_LENGTH;
+    }
+    const auto setting = little_endian_read_16(buffer, 0);
+    if (setting != 0u && setting != GATT_CLIENT_CHARACTERISTICS_CONFIGURATION_NOTIFICATION) {
+      return ATT_ERROR_VALUE_NOT_ALLOWED;  // indications are not offered
+    }
+    value->subscribed = setting != 0u;
+    value->pending = value->pending && value->subscribed;
   }
   return 0;
 }
@@ -235,6 +250,8 @@ void forget_connection() noexcept {
     value.pending = false;
   }
 }
+
+void on_hardware_error(std::uint8_t) { g_state = Peripheral::State::Failed; }
 
 void on_event(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint16_t) {
   if (type != HCI_EVENT_PACKET || g_state == Peripheral::State::Failed) {
@@ -280,6 +297,8 @@ std::expected<void, wifi::Cyw43Error> Peripheral::init(std::string_view name) no
   hci_set_bd_addr(address.data());
   l2cap_init();
   sm_init();
+  // No pairing: a request is refused at once. Accepted, it would wait for a confirmation that nobody gives.
+  sm_set_accepted_stk_generation_methods(0u);
 
   att_db_util_init();
   static_cast<void>(att_db_util_add_service_uuid16(ORG_BLUETOOTH_SERVICE_GENERIC_ACCESS));
@@ -288,12 +307,16 @@ std::expected<void, wifi::Cyw43Error> Peripheral::init(std::string_view name) no
   static_cast<void>(att_db_util_add_characteristic_uuid16(ORG_BLUETOOTH_CHARACTERISTIC_GAP_DEVICE_NAME,
                                                           ATT_PROPERTY_READ, ATT_SECURITY_NONE, ATT_SECURITY_NONE,
                                                           device_name.data(), static_cast<std::uint16_t>(name.size())));
+  static auto appearance = std::array<std::uint8_t, 2>{};  // unknown
+  static_cast<void>(att_db_util_add_characteristic_uuid16(ORG_BLUETOOTH_CHARACTERISTIC_GAP_APPEARANCE,
+                                                          ATT_PROPERTY_READ, ATT_SECURITY_NONE, ATT_SECURITY_NONE,
+                                                          appearance.data(), appearance.size()));
   return {};
 }
 
 bool Peripheral::add_service(std::uint16_t uuid) noexcept {
-  // A service takes 8 bytes of the database.
-  if (!g_initialised || g_started || att_db_util_get_size() + 8u > MAX_ATT_DB_SIZE) {
+  // A service takes 10 bytes of the database, which BTstack drops without a word if they do not fit.
+  if (!g_initialised || g_started || att_db_util_get_size() + 10u > MAX_ATT_DB_SIZE) {
     return false;
   }
   static_cast<void>(att_db_util_add_service_uuid16(uuid));
@@ -348,7 +371,7 @@ bool Peripheral::start(std::span<const std::uint8_t> advertisement) noexcept {
   std::ranges::copy(advertisement, g_advertisement.begin());  // BTstack keeps the pointer
   gap_advertisements_set_data(static_cast<std::uint8_t>(advertisement.size()), g_advertisement.data());
   gap_advertisements_enable(1);
-  static_cast<void>(hci_power_control(HCI_POWER_ON));
+  hci_set_hardware_error_callback(on_hardware_error);
   return true;
 }
 
@@ -357,10 +380,19 @@ void Peripheral::poll(std::uint32_t now_ms) noexcept {
   if (!g_started || g_state == State::Failed) {
     return;
   }
+  // Not in start(): the stack's timers need the clock, which comes with the first call here.
+  if (!g_powered) {
+    g_powered = true;
+    g_powered_at_ms = now_ms;
+    static_cast<void>(hci_power_control(HCI_POWER_ON));
+  }
   wifi::Cyw43::poll();
   btstack_run_loop_base_poll_data_sources();
   btstack_run_loop_base_execute_callbacks();
   btstack_run_loop_base_process_timers(now_ms);
+  if (g_state == State::Starting && now_ms - g_powered_at_ms >= kStartTimeoutMs) {
+    g_state = State::Failed;
+  }
 }
 
 bool Peripheral::set_value(Characteristic characteristic, std::span<const std::uint8_t> value) noexcept {

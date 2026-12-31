@@ -31,6 +31,7 @@ std::deque<std::pair<HciPacket, Bytes>> g_to_host;
 std::vector<std::pair<std::uint16_t, Bytes>> g_commands;
 std::vector<Bytes> g_att_sent;
 std::vector<Bytes> g_written;
+bool g_silent = false;  // the controller answers nothing
 
 Bytes le16(std::uint16_t value) { return {static_cast<std::uint8_t>(value), static_cast<std::uint8_t>(value >> 8u)}; }
 void append(Bytes& out, const Bytes& more) { out.insert(out.end(), more.begin(), more.end()); }
@@ -69,12 +70,12 @@ void connect() {
 }
 void disconnect() { event(0x05u, {0u, 0x40u, 0x00u, 0x13u}); }
 
-// An ATT request from the phone, on L2CAP channel 4.
-void request(const Bytes& pdu) {
+// A request from the phone, on L2CAP channel 4 (ATT) or 6 (pairing).
+void request(const Bytes& pdu, std::uint16_t channel = 4u) {
   auto packet = le16(kHandle | 0x2000u);
   append(packet, le16(static_cast<std::uint16_t>(pdu.size() + 4u)));
   append(packet, le16(static_cast<std::uint16_t>(pdu.size())));
-  append(packet, le16(4u));
+  append(packet, le16(channel));
   append(packet, pdu);
   g_to_host.emplace_back(HciPacket::Acl, packet);
 }
@@ -89,7 +90,7 @@ std::expected<void, Cyw43Error> Bluetooth::send(HciPacket type, std::span<const 
   if (type == HciPacket::Command) {
     const auto opcode = static_cast<std::uint16_t>(packet[0] | (packet[1] << 8u));
     g_commands.emplace_back(opcode, Bytes{packet.begin() + 3, packet.end()});
-    if (opcode != 0x0c35u) {  // "completed packets" has no answer
+    if (opcode != 0x0c35u && !g_silent) {  // "completed packets" has no answer
       auto parameters = Bytes{1u};
       append(parameters, le16(opcode));
       parameters.push_back(0u);
@@ -166,6 +167,9 @@ class Rp2040BlePeripheralTest : public testing::Test {
     g_written.clear();
   }
   void TearDown() override {
+    if (Peripheral::state() == State::Failed) {
+      return;  // nothing comes back from it
+    }
     disconnect();
     run();
     EXPECT_EQ(Peripheral::state(), State::Advertising);
@@ -238,4 +242,52 @@ TEST_F(Rp2040BlePeripheralTest, TakesNothingMoreOnceItRuns) {
   EXPECT_FALSE(Peripheral::start(Bytes{}));
   EXPECT_FALSE(Peripheral::init("again"));
   EXPECT_FALSE(Peripheral::set_value(*temperature, Bytes(Peripheral::kMaxValueLength + 1u)));
+}
+
+TEST_F(Rp2040BlePeripheralTest, RefusesPairingAndGoesOnAnswering) {
+  g_att_sent.clear();
+  request({0x01u, 0x04u, 0u, 0x01u, 16u, 0u, 0u}, 6u);  // a pairing request
+  run(20);
+  ASSERT_EQ(g_att_sent.size(), 1u);
+  EXPECT_EQ(g_att_sent[0][0], 0x05u);  // pairing failed
+  const auto value = static_cast<std::uint8_t>(handle_of(0x2a6eu));
+  ASSERT_TRUE(Peripheral::set_value(*temperature, Bytes{5u, 6u}));
+  EXPECT_EQ(ask({0x0au, value, 0u}), (Bytes{0x0bu, 5u, 6u}));
+}
+
+TEST_F(Rp2040BlePeripheralTest, RefusesAWriteInParts) {
+  const auto value = static_cast<std::uint8_t>(handle_of(0x2a56u));
+  EXPECT_EQ(ask({0x16u, value, 0u, 0u, 0u, 1u}), (Bytes{0x01u, 0x16u, value, 0u, 0x06u}));  // not supported
+  EXPECT_TRUE(g_written.empty());
+}
+
+TEST_F(Rp2040BlePeripheralTest, RefusesASubscriptionItDoesNotOffer) {
+  const auto setting = static_cast<std::uint8_t>(handle_of(0x2a6eu) + 1u);
+  EXPECT_EQ(ask({0x12u, setting, 0u, 1u}), (Bytes{0x01u, 0x12u, setting, 0u, 0x0du}));
+  EXPECT_EQ(ask({0x12u, setting, 0u, 2u, 0u}), (Bytes{0x01u, 0x12u, setting, 0u, 0x13u}));
+  EXPECT_FALSE(Peripheral::subscribed(*temperature));
+}
+
+// Last: there is no way back from it.
+TEST_F(Rp2040BlePeripheralTest, FailsWhenTheControllerReportsAHardwareError) {
+  event(0x10u, {0x01u});
+  run(20);
+  EXPECT_EQ(Peripheral::state(), State::Failed);
+}
+
+// In a process of its own, as ctest runs it.
+TEST(Rp2040BlePeripheralStartTest, FailsIfTheControllerNeverAnswers) {
+  if (Peripheral::state() != State::Off) {
+    GTEST_SKIP() << "BTstack is set up already";
+  }
+  g_silent = true;
+  ASSERT_TRUE(Peripheral::init("pico"));
+  ASSERT_TRUE(Peripheral::start(Bytes{}));
+  // A clock near where it wraps around.
+  auto now = std::uint32_t{0xfffffc00u};
+  Peripheral::poll(now);
+  Peripheral::poll(now + 4999u);
+  EXPECT_EQ(Peripheral::state(), State::Starting);
+  Peripheral::poll(now + 5000u);
+  EXPECT_EQ(Peripheral::state(), State::Failed);
 }

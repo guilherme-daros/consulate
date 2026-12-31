@@ -25,7 +25,7 @@
 //
 // - BTstack keeps one global state, so everything here is static, and nothing can be taken back.
 // - Everything runs inside poll(), from one core: never call it from an interrupt handler.
-// - Anyone in range may connect, read and write: nothing asks for pairing or encryption.
+// - Anyone in range may connect, read and write: nothing is encrypted, and pairing is refused.
 
 namespace rp2040::ble {
 
@@ -65,8 +65,8 @@ struct Peripheral {
                                                                         std::span<const std::uint8_t> value,
                                                                         WriteHandler on_write = nullptr) noexcept;
 
-  // Powers the stack on and advertises `advertisement`, at most 31 bytes (ble/Advertiser.hpp's AdvertisingData builds
-  // one). It goes on advertising after a connection ends.
+  // Sets the server up; the first poll() powers the stack on. It advertises `advertisement`, at most 31 bytes
+  // (ble/Advertiser.hpp's AdvertisingData builds one). It goes on advertising after a connection ends.
   [[nodiscard]] static bool start(std::span<const std::uint8_t> advertisement) noexcept;
 
   // Runs the stack. `now_ms` is a millisecond clock that may wrap around.
