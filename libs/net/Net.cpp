@@ -139,7 +139,8 @@ std::expected<void, NetError> Net::start(const Link& link, const char* hostname)
 }
 
 std::expected<void, NetError> Net::serve(const Link& link, const char* hostname, Ipv4Address address) noexcept {
-  if (address.octets[0] == 0u || address.octets[3] == 0u || address.octets[3] == 255u) {
+  const auto first = address.octets[0];  // 127 is the device itself, and from 224 on they are for groups
+  if (first == 0u || first == 127u || first >= 224u || address.octets[3] == 0u || address.octets[3] == 255u) {
     return std::unexpected(NetError::InvalidArg);
   }
   if (g_link != nullptr) {
