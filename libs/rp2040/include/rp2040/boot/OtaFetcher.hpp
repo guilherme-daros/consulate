@@ -189,49 +189,64 @@ class OtaFetcher {
     return std::span{file_header_}.template first<kSignedPrefixBytes>();
   }
 
+  // All of this stage's part of the file is here.
   FetchEvent next_stage(std::uint64_t now_us) noexcept {
-    if (stage_ == Stage::Header) {
-      const auto header = parse_signed_header(prefix());
-      // The updater looks closer. This is so that the numbers can be used until then.
-      if (!header || header->image_size > hal::kFlashSizeBytes) {
-        return refuse(OtaStatus::BadHeader, now_us);
-      }
-      if (header->reloc_count > relocs_.size()) {
-        return refuse(OtaStatus::BadRelocs, now_us);
-      }
-      if (source_.total() && *source_.total() != file_size(*header)) {
-        return refuse(OtaStatus::BadHeader, now_us);
-      }
-      switch (updater_.known(*header)) {
-        case Known::Running:
-          return end(FetchEvent::UpToDate, now_us);
-        case Known::Failed:
-          return end(FetchEvent::FailedBefore, now_us);
-        case Known::No:
-          break;
-      }
-      header_ = *header;
-      filled_ = 0u;
-      stage_ = Stage::Relocs;
-      if (header_.reloc_count != 0u) {
-        ask(now_us);
-        return FetchEvent::None;
-      }
+    switch (stage_) {
+      case Stage::Header:
+        return take_header(now_us);
+      case Stage::Relocs:
+        return begin_image(now_us);
+      default:
+        return finish_image(now_us);
     }
-    if (stage_ == Stage::Relocs) {
-      if (updater_.busy()) {
-        return end(FetchEvent::Overtaken, now_us);
-      }
-      source_.stop();
-      if (const auto status = updater_.begin(prefix(), std::span{relocs_}.first(header_.reloc_count));
-          status != OtaStatus::Ok) {
-        return refuse(status, now_us);
-      }
-      session_ = updater_.session();
-      stage_ = Stage::Image;
-      wait_until(now_us);  // with the time of the next call, as this one took long
-      return FetchEvent::None;
+  }
+
+  FetchEvent take_header(std::uint64_t now_us) noexcept {
+    const auto header = parse_signed_header(prefix());
+    // The updater looks closer. This is so that the numbers can be used until then.
+    if (!header || header->image_size > hal::kFlashSizeBytes) {
+      return refuse(OtaStatus::BadHeader, now_us);
     }
+    if (header->reloc_count > relocs_.size()) {
+      return refuse(OtaStatus::BadRelocs, now_us);
+    }
+    if (source_.total() && *source_.total() != file_size(*header)) {
+      return refuse(OtaStatus::BadHeader, now_us);
+    }
+    switch (updater_.known(*header)) {
+      case Known::Running:
+        return end(FetchEvent::UpToDate, now_us);
+      case Known::Failed:
+        return end(FetchEvent::FailedBefore, now_us);
+      case Known::No:
+        break;
+    }
+    header_ = *header;
+    filled_ = 0u;
+    stage_ = Stage::Relocs;
+    if (header_.reloc_count == 0u) {
+      return begin_image(now_us);
+    }
+    ask(now_us);
+    return FetchEvent::None;
+  }
+
+  FetchEvent begin_image(std::uint64_t now_us) noexcept {
+    if (updater_.busy()) {
+      return end(FetchEvent::Overtaken, now_us);
+    }
+    source_.stop();
+    if (const auto status = updater_.begin(prefix(), std::span{relocs_}.first(header_.reloc_count));
+        status != OtaStatus::Ok) {
+      return refuse(status, now_us);
+    }
+    session_ = updater_.session();
+    stage_ = Stage::Image;
+    wait_until(now_us);  // with the time of the next call, as this one took long
+    return FetchEvent::None;
+  }
+
+  FetchEvent finish_image(std::uint64_t now_us) noexcept {
     const auto signature = std::span{file_header_}.template subspan<kSignatureAt, ed25519::kSignatureBytes>();
     if (const auto status = updater_.finish(signature); status != OtaStatus::Ok) {
       return refuse(status, now_us);

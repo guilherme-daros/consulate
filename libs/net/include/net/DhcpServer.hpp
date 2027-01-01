@@ -65,38 +65,11 @@ class DhcpLeases {
     }
     switch (message->type) {
       case Type::Discover:
-        if (const auto at = pick(message->client, index_of(message->requested, own), now_us)) {
-          auto& lease = leases_[*at];
-          const auto has_it = lease.client == message->client && lease.given && lease.ends_us > now_us;
-          lease = {.client = message->client,
-                   .ends_us = std::max(has_it ? lease.ends_us : 0u, now_us + kOfferUs),
-                   .given = has_it};
-          return write(reply, *message, Type::Offer, own, *at);
-        }
-        return {};  // all addresses are in use
-      case Type::Request: {
-        if (message->server && *message->server != own) {
-          release(message->client, now_us);  // it has taken another server's offer
-          return {};
-        }
-        const auto at = index_of(message->requested ? message->requested : message->current, own);
-        if (!at || (leases_[*at].client != message->client && leases_[*at].ends_us > now_us)) {
-          return write(reply, *message, Type::Nak, own, std::nullopt);
-        }
-        for (auto& lease : leases_) {
-          if (lease.client == message->client) {  // it may have had another one
-            lease = {.ends_us = std::min(lease.ends_us, now_us)};
-          }
-        }
-        leases_[*at] = {
-            .client = message->client, .ends_us = now_us + std::uint64_t{kLeaseSeconds} * 1'000'000u, .given = true};
-        return write(reply, *message, Type::Ack, own, *at);
-      }
-      case Type::Decline:  // somebody has this address already
-        if (const auto at = index_of(message->requested, own);
-            at && leases_[*at].client == message->client && (!message->server || *message->server == own)) {
-          leases_[*at] = {.ends_us = now_us + kDeclinedUs};
-        }
+        return offer(*message, reply, own, now_us);
+      case Type::Request:
+        return grant(*message, reply, own, now_us);
+      case Type::Decline:
+        decline(*message, own, now_us);
         return {};
       case Type::Release:
         release(message->client, now_us);
@@ -141,6 +114,18 @@ class DhcpLeases {
     return address == Ipv4Address{} ? std::nullopt : std::optional{address};
   }
 
+  static void take_option(Message& message, std::uint8_t code, std::span<const std::uint8_t> value) noexcept {
+    if (code == 53u && value.size() == 1u) {
+      message.type = static_cast<Type>(value[0]);
+    } else if (code == 50u && value.size() == 4u) {
+      message.requested = read_address(value);
+    } else if (code == 54u && value.size() == 4u) {
+      message.server = read_address(value);
+    } else if (code == kNameOption) {
+      message.name = value;
+    }
+  }
+
   [[nodiscard]] static std::optional<Message> parse(std::span<const std::uint8_t> bytes) noexcept {
     // A request (1) from an Ethernet address (1), which has 6 bytes.
     if (bytes.size() < kOptionsAt || bytes[0] != 1u || bytes[1] != 1u || bytes[2] != 6u ||
@@ -159,15 +144,7 @@ class DhcpLeases {
         return std::nullopt;
       }
       const auto value = options.subspan(2u, options[1]);
-      if (options[0] == 53u && value.size() == 1u) {
-        message.type = static_cast<Type>(value[0]);
-      } else if (options[0] == 50u && value.size() == 4u) {
-        message.requested = read_address(value);
-      } else if (options[0] == 54u && value.size() == 4u) {
-        message.server = read_address(value);
-      } else if (options[0] == kNameOption) {
-        message.name = value;
-      }
+      take_option(message, options[0], value);
       options = options.subspan(2u + value.size());
     }
     return message.client == Hardware{} ? std::nullopt : std::optional{message};
@@ -201,6 +178,47 @@ class DhcpLeases {
       return std::nullopt;
     }
     return static_cast<std::size_t>(oldest - leases_.begin());
+  }
+
+  [[nodiscard]] Reply offer(const Message& message, std::span<std::uint8_t, kMaxReply> reply, Ipv4Address own,
+                            std::uint64_t now_us) noexcept {
+    const auto at = pick(message.client, index_of(message.requested, own), now_us);
+    if (!at) {
+      return {};  // all addresses are in use
+    }
+    auto& lease = leases_[*at];
+    const auto has_it = lease.client == message.client && lease.given && lease.ends_us > now_us;
+    lease = {
+        .client = message.client, .ends_us = std::max(has_it ? lease.ends_us : 0u, now_us + kOfferUs), .given = has_it};
+    return write(reply, message, Type::Offer, own, at);
+  }
+
+  [[nodiscard]] Reply grant(const Message& message, std::span<std::uint8_t, kMaxReply> reply, Ipv4Address own,
+                            std::uint64_t now_us) noexcept {
+    if (message.server && *message.server != own) {
+      release(message.client, now_us);  // it has taken another server's offer
+      return {};
+    }
+    const auto at = index_of(message.requested ? message.requested : message.current, own);
+    if (!at || (leases_[*at].client != message.client && leases_[*at].ends_us > now_us)) {
+      return write(reply, message, Type::Nak, own, std::nullopt);
+    }
+    for (auto& lease : leases_) {
+      if (lease.client == message.client) {  // it may have had another one
+        lease = {.ends_us = std::min(lease.ends_us, now_us)};
+      }
+    }
+    leases_[*at] = {
+        .client = message.client, .ends_us = now_us + std::uint64_t{kLeaseSeconds} * 1'000'000u, .given = true};
+    return write(reply, message, Type::Ack, own, at);
+  }
+
+  // Somebody has this address already.
+  void decline(const Message& message, Ipv4Address own, std::uint64_t now_us) noexcept {
+    const auto at = index_of(message.requested, own);
+    if (at && leases_[*at].client == message.client && (!message.server || *message.server == own)) {
+      leases_[*at] = {.ends_us = now_us + kDeclinedUs};
+    }
   }
 
   // Free for others, but its own if it comes back in time.

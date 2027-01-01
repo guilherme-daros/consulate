@@ -185,49 +185,55 @@ class HttpHead {
     return line.empty() && status_ >= 100u;
   }
 
+  // `field` is in small letters.
+  [[nodiscard]] static constexpr bool is_named(std::string_view name, std::string_view field) noexcept {
+    const auto lower = [](char ch) { return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch - 'A' + 'a') : ch; };
+    return std::ranges::equal(name, field, {}, lower);
+  }
+  [[nodiscard]] static constexpr std::string_view trimmed(std::string_view text) noexcept {
+    while (text.starts_with(' ') || text.starts_with('\t')) {
+      text.remove_prefix(1u);
+    }
+    while (text.ends_with(' ') || text.ends_with('\t')) {
+      text.remove_suffix(1u);
+    }
+    return text;
+  }
+
   [[nodiscard]] constexpr bool take_field(std::string_view line, bool is_cut) noexcept {
     const auto colon = detail::find(line, ':');
     if (colon == line.size()) {
       return is_cut;
     }
-    const auto lower = [](char ch) { return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch - 'A' + 'a') : ch; };
-    const auto is = [&](std::string_view field) {
-      return std::ranges::equal(detail::part(line, 0u, colon), field, {}, lower);
-    };
-    auto value = detail::from(line, colon + 1u);
-    while (value.starts_with(' ') || value.starts_with('\t')) {
-      value.remove_prefix(1u);
-    }
-    while (value.ends_with(' ') || value.ends_with('\t')) {
-      value.remove_suffix(1u);
-    }
-    if (is("content-length")) {
+    const auto name = detail::part(line, 0u, colon);
+    auto value = trimmed(detail::from(line, colon + 1u));
+    if (is_named(name, "content-length")) {
       length_ = number(value);
       return length_ && value.empty() && !is_cut;
     }
-    if (is("content-range")) {
-      if (take(value, "bytes */")) {  // with status 416: there is no such part
-        file_size_ = number(value);
-        return true;
-      }
-      auto range = Range{};
-      const auto parsed = [&] {
-        const auto first = take(value, "bytes ") ? number(value) : std::nullopt;
-        const auto last = first && take(value, "-") ? number(value) : std::nullopt;
-        if (!last || !take(value, "/")) {
-          return false;
-        }
-        range = {.first = *first, .last = *last, .total = number(value)};
-        return range.total ? value.empty() : value == "*";
-      }();
-      range_ = range;
-      return parsed && !is_cut;
+    if (is_named(name, "content-range")) {
+      return take_range(value, is_cut);
     }
     // The file in pieces with their own sizes, or compressed. Servers do neither with a file like this.
-    if (is("transfer-encoding") || is("content-encoding")) {
+    if (is_named(name, "transfer-encoding") || is_named(name, "content-encoding")) {
       return value == "identity";
     }
     return true;
+  }
+
+  [[nodiscard]] constexpr bool take_range(std::string_view value, bool is_cut) noexcept {
+    if (take(value, "bytes */")) {  // with status 416: there is no such part
+      file_size_ = number(value);
+      return true;
+    }
+    range_ = Range{};
+    const auto first = take(value, "bytes ") ? number(value) : std::nullopt;
+    const auto last = first && take(value, "-") ? number(value) : std::nullopt;
+    if (!last || !take(value, "/")) {
+      return false;
+    }
+    range_ = Range{.first = *first, .last = *last, .total = number(value)};
+    return (range_->total ? value.empty() : value == "*") && !is_cut;
   }
 
   std::array<char, 96> line_{};
@@ -291,15 +297,7 @@ class HttpGet {
   void update(std::uint64_t now_us) noexcept {
     switch (state_) {
       case State::Resolving:
-        if (const auto address = Stack::lookup_result()) {
-          if (!*address) {
-            fail(address->error());
-          } else if (const auto connected = socket_.connect(**address, url_.port); !connected) {
-            fail(connected.error());
-          } else {
-            enter(State::Connecting, now_us);
-          }
-        }
+        connect(now_us);
         break;
       case State::Connecting:
         if (socket_.connected()) {
@@ -309,13 +307,7 @@ class HttpGet {
         }
         break;
       case State::Sending:
-        sent_ += socket_.write(std::as_bytes(std::span{request_}.first(request_size_).subspan(sent_)));
-        if (sent_ == request_size_) {
-          socket_.flush();
-          enter(State::Head, now_us);
-        } else if (!socket_.connected()) {
-          fail(HttpError::Cut);
-        }
+        send(now_us);
         break;
       case State::Head:
         read_head(now_us);
@@ -424,6 +416,31 @@ class HttpGet {
     put("\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n");
   }
 
+  // Once the address is known.
+  void connect(std::uint64_t now_us) noexcept {
+    const auto address = Stack::lookup_result();
+    if (!address) {
+      return;
+    }
+    if (!*address) {
+      fail(address->error());
+    } else if (const auto connected = socket_.connect(**address, url_.port); !connected) {
+      fail(connected.error());
+    } else {
+      enter(State::Connecting, now_us);
+    }
+  }
+
+  void send(std::uint64_t now_us) noexcept {
+    sent_ += socket_.write(std::as_bytes(std::span{request_}.first(request_size_).subspan(sent_)));
+    if (sent_ == request_size_) {
+      socket_.flush();
+      enter(State::Head, now_us);
+    } else if (!socket_.connected()) {
+      fail(HttpError::Cut);
+    }
+  }
+
   void read_head(std::uint64_t now_us) noexcept {
     auto byte = std::byte{};
     while (socket_.read({&byte, 1u}) == 1u) {
@@ -453,26 +470,25 @@ class HttpGet {
       fail(HttpError::Refused);
       return;
     }
-    if (!head_.makes_sense()) {
+    if (!head_.makes_sense() || !(head_.status() == 206u ? take_part() : take_whole())) {
       fail(HttpError::BadResponse);
       return;
     }
-    if (head_.status() == 206u) {
-      const auto range = head_.range();
-      total_ = range ? range->total : std::nullopt;
-      if (!range || range->first != first_ || range->last != first_ + (left_ - 1u)) {
-        fail(HttpError::BadResponse);
-        return;
-      }
-    } else {
-      total_ = head_.length();
-      if (total_ && (*total_ < first_ || *total_ - first_ < left_)) {
-        fail(HttpError::BadResponse);
-        return;
-      }
-      skip_ = first_;
-    }
     state_ = State::Body;
+  }
+
+  // The part alone follows. False if it is another one than asked for.
+  [[nodiscard]] bool take_part() noexcept {
+    const auto range = head_.range();
+    total_ = range ? range->total : std::nullopt;
+    return range && range->first == first_ && range->last == first_ + (left_ - 1u);
+  }
+
+  // The file follows from its beginning. False if the part is not in it.
+  [[nodiscard]] bool take_whole() noexcept {
+    total_ = head_.length();
+    skip_ = first_;
+    return !total_ || (*total_ >= first_ && *total_ - first_ >= left_);
   }
 
   HttpUrl url_{};
