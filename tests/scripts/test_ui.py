@@ -19,9 +19,19 @@ class FakeTerminal(io.StringIO):
         return True
 
 
+class Clock:
+    """Stands still unless a test moves it: on a busy machine a step takes long enough to show its time."""
+
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
 def make(**kwargs):
     out, err = io.StringIO(), io.StringIO()
-    return ui.Ui(out, err, **{"color": False, "live": False, **kwargs}), out, err
+    return ui.Ui(out, err, **{"color": False, "live": False, "clock": Clock(), **kwargs}), out, err
 
 
 class PlainOutput(unittest.TestCase):
@@ -154,7 +164,7 @@ class Colour(unittest.TestCase):
 class LiveTerminal(unittest.TestCase):
     def test_a_running_step_is_rewritten_in_place_and_settles_on_one_line(self):
         out = FakeTerminal()
-        log = ui.Ui(out, io.StringIO(), color=False, live=True)
+        log = ui.Ui(out, io.StringIO(), color=False, live=True, clock=Clock())
         step = log.phase("Write", "start")
         step.progress(5, 10, "31.2 KB")
         step.progress(10, 10, "31.2 KB")
@@ -167,7 +177,7 @@ class LiveTerminal(unittest.TestCase):
 
     def test_the_same_percentage_is_not_drawn_twice(self):
         out = FakeTerminal()
-        log = ui.Ui(out, io.StringIO(), color=False, live=True)
+        log = ui.Ui(out, io.StringIO(), color=False, live=True, clock=Clock())
         step = log.phase("Write")
         step.progress(50, 100, "x")
         before = out.getvalue()
@@ -176,7 +186,7 @@ class LiveTerminal(unittest.TestCase):
 
     def test_a_message_in_the_middle_of_a_step_does_not_leave_it_half_drawn(self):
         out, err = FakeTerminal(), io.StringIO()
-        log = ui.Ui(out, err, color=False, live=True, verbose=True)
+        log = ui.Ui(out, err, color=False, live=True, verbose=True, clock=Clock())
         step = log.phase("Erase", "8 sectors")
         log.debug("usbipd: attached")
         step.ok("done")
@@ -188,7 +198,7 @@ class LiveTerminal(unittest.TestCase):
 class NestedSteps(unittest.TestCase):
     def test_a_step_inside_a_step_never_shares_a_line_with_it(self):
         out = FakeTerminal()
-        log = ui.Ui(out, io.StringIO(), color=False, live=True)
+        log = ui.Ui(out, io.StringIO(), color=False, live=True, clock=Clock())
         outer = log.phase("Monitor", "attaching the port")
         inner = log.phase("Attach", "2-2")
         inner.ok("2-2 -> /dev/ttyACM0")
@@ -203,20 +213,12 @@ class NestedSteps(unittest.TestCase):
 
     def test_the_outer_step_is_drawn_again_when_the_inner_one_ends(self):
         out = FakeTerminal()
-        log = ui.Ui(out, io.StringIO(), color=False, live=True)
+        log = ui.Ui(out, io.StringIO(), color=False, live=True, clock=Clock())
         outer = log.phase("Monitor", "waiting")
         log.phase("Attach").ok("done")
         outer.update("still waiting")
         self.assertTrue(out.getvalue().replace("\x1b[K", "").split("\r")[-1].startswith(" [ .. ] Monitor    still waiting"))
         outer.ok("monitoring")
-
-
-class Clock:
-    def __init__(self):
-        self.now = 100.0
-
-    def __call__(self):
-        return self.now
 
 
 class Manual(ui.Ui):
