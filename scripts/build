@@ -6,7 +6,7 @@ a failing step shows its error. `--raw` (or CI=true in the environment) streams 
 
 It compiles with two CPUs less than there are, and with no more compilers than the free memory has room for: ninja would
 start more than one for each CPU, which can take a small machine or WSL down. `--jobs` or CMAKE_BUILD_PARALLEL_LEVEL says
-otherwise. In CI (CI=true) it leaves no CPUs free.
+otherwise. In CI (CI=true) it leaves no CPUs free. As many tests run at once.
 """
 import argparse
 import os
@@ -242,8 +242,9 @@ def build(build_dir=HOST_BUILD_DIR, target=None, jobs=None):
     run_step("Compile", cmd, f"compile-{os.path.basename(build_dir)}", compile_summary)
 
 
-def run_tests():
-    run_step("Test", f"ctest --test-dir {HOST_BUILD_DIR} --output-on-failure", "test", test_summary)
+def run_tests(jobs=None):
+    command = f"ctest --test-dir {HOST_BUILD_DIR} --output-on-failure --parallel {choose_jobs(jobs)}"
+    run_step("Test", command, "test", test_summary)
 
 
 def output_files(suffix):
@@ -304,7 +305,7 @@ def main():
         "--jobs",
         type=int,
         default=None,
-        help=f"Compilers at once (default: the CPUs less {SPARE_CPUS}, or fewer if memory is short; in CI no CPUs are left free).",
+        help=f"Compilers, and then tests, at once (default: the CPUs less {SPARE_CPUS}, or fewer if memory is short; in CI no CPUs are left free).",
     )
     parser.add_argument("--release", action="store_true", help="Build in Release mode.")
     parser.add_argument(
@@ -358,7 +359,7 @@ def main():
         )
         build(build_dir=HOST_BUILD_DIR, target=args.target, jobs=args.jobs)
         if not args.target:
-            run_tests()
+            run_tests(jobs=args.jobs)
 
 
 if __name__ == "__main__":
