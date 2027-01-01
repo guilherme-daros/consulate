@@ -7,6 +7,7 @@
 #include <expected>
 #include <span>
 
+#include "drivers/Bme280Compensation.hpp"
 #include "drivers/Concepts.hpp"
 
 // Portable, chip-agnostic Bosch BME280 / BMP280 I2C environmental sensor driver.
@@ -56,37 +57,6 @@ struct Bme280Config {
   Bme280Mode mode = Bme280Mode::Normal;
   Bme280Standby standby = Bme280Standby::Ms250;
   Bme280Filter filter = Bme280Filter::Off;
-};
-
-struct Bme280Calibration {
-  std::uint16_t dig_t1 = 0u;
-  std::int16_t dig_t2 = 0;
-  std::int16_t dig_t3 = 0;
-
-  std::uint16_t dig_p1 = 0u;
-  std::int16_t dig_p2 = 0;
-  std::int16_t dig_p3 = 0;
-  std::int16_t dig_p4 = 0;
-  std::int16_t dig_p5 = 0;
-  std::int16_t dig_p6 = 0;
-  std::int16_t dig_p7 = 0;
-  std::int16_t dig_p8 = 0;
-  std::int16_t dig_p9 = 0;
-
-  std::uint8_t dig_h1 = 0u;
-  std::int16_t dig_h2 = 0;
-  std::uint8_t dig_h3 = 0u;
-  std::int16_t dig_h4 = 0;
-  std::int16_t dig_h5 = 0;
-  std::int8_t dig_h6 = 0;
-};
-
-struct Bme280Reading {
-  std::int32_t temp_c_x100 = 0;           // Temperature in 0.01 degC (e.g. 2508 = 25.08 C)
-  std::uint32_t pressure_pa = 0u;         // Rounded pressure in Pascals (e.g. 101325 Pa)
-  std::uint32_t pressure_q24_8 = 0u;      // Raw Bosch Q24.8 pressure (divide by 256 for Pa)
-  std::uint32_t humidity_pct_x1024 = 0u;  // Bosch Q22.10 %RH in [0, 102400]; 0 for BMP280
-  bool has_humidity = false;
 };
 
 template <I2cBus BusT>
@@ -140,11 +110,7 @@ class Bme280 {
     if (!initialized_) {
       return std::unexpected(SensorError::NotEnabled);
     }
-    const auto ctrl_meas = make_ctrl_meas(cfg_.temp_os, cfg_.press_os, Bme280Mode::Forced);
-    if (const auto res = detail::i2c_write_reg(bus_, addr_, kRegCtrlMeas, ctrl_meas); !res.has_value()) {
-      return std::unexpected(to_sensor_error(res.error()));
-    }
-    return {};
+    return write_reg(kRegCtrlMeas, make_ctrl_meas(cfg_.temp_os, cfg_.press_os, Bme280Mode::Forced));
   }
 
   [[nodiscard]] std::expected<Bme280Reading, SensorError> read() noexcept {
@@ -162,37 +128,10 @@ class Bme280 {
       return std::unexpected(to_sensor_error(res.error()));
     }
 
-    const auto adc_p = static_cast<std::int32_t>((static_cast<std::uint32_t>(detail::to_u8(raw[0])) << 12u) |
-                                                 (static_cast<std::uint32_t>(detail::to_u8(raw[1])) << 4u) |
-                                                 (static_cast<std::uint32_t>(detail::to_u8(raw[2])) >> 4u));
-    const auto adc_t = static_cast<std::int32_t>((static_cast<std::uint32_t>(detail::to_u8(raw[3])) << 12u) |
-                                                 (static_cast<std::uint32_t>(detail::to_u8(raw[4])) << 4u) |
-                                                 (static_cast<std::uint32_t>(detail::to_u8(raw[5])) >> 4u));
-
-    auto t_fine = std::int32_t{0};
-    const auto temp_c_x100 = compensate_temp(adc_t, t_fine);
-
-    auto pressure_q24_8 = std::uint32_t{0u};
-    auto pressure_pa = std::uint32_t{0u};
-    if (cfg_.press_os != Bme280Oversampling::Skipped) {
-      pressure_q24_8 = compensate_pressure_q24_8(adc_p, t_fine);
-      pressure_pa = static_cast<std::uint32_t>((static_cast<std::uint64_t>(pressure_q24_8) + 128u) >> 8u);
-    }
-
-    auto humidity_pct_x1024 = std::uint32_t{0u};
-    if (has_humidity_ && cfg_.hum_os != Bme280Oversampling::Skipped) {
-      const auto adc_h = static_cast<std::int32_t>((static_cast<std::uint32_t>(detail::to_u8(raw[6])) << 8u) |
-                                                   static_cast<std::uint32_t>(detail::to_u8(raw[7])));
-      humidity_pct_x1024 = compensate_humidity_q22_10(adc_h, t_fine);
-    }
-
-    return Bme280Reading{
-        .temp_c_x100 = temp_c_x100,
-        .pressure_pa = pressure_pa,
-        .pressure_q24_8 = pressure_q24_8,
-        .humidity_pct_x1024 = humidity_pct_x1024,
-        .has_humidity = has_humidity_,
-    };
+    auto reading = detail::bme280_compensate(raw, calib_, cfg_.press_os != Bme280Oversampling::Skipped,
+                                             has_humidity_ && cfg_.hum_os != Bme280Oversampling::Skipped);
+    reading.has_humidity = has_humidity_;
+    return reading;
   }
 
   [[nodiscard]] bool has_humidity() const noexcept { return has_humidity_; }
@@ -330,69 +269,6 @@ class Bme280 {
     return static_cast<std::uint8_t>((static_cast<std::uint8_t>(temp_os) << 5u) |
                                      (static_cast<std::uint8_t>(press_os) << 2u) |
                                      (static_cast<std::uint8_t>(mode) & 0x03u));
-  }
-
-  [[nodiscard]] std::int32_t compensate_temp(std::int32_t adc_t, std::int32_t& t_fine) const noexcept {
-    const auto adc_t64 = static_cast<std::int64_t>(adc_t);
-    const auto t1 = static_cast<std::int64_t>(calib_.dig_t1);
-    const auto t2 = static_cast<std::int64_t>(calib_.dig_t2);
-    const auto t3 = static_cast<std::int64_t>(calib_.dig_t3);
-
-    const auto var1 = (((adc_t64 >> 3) - (t1 * 2)) * t2) >> 11;
-    const auto diff4 = (adc_t64 >> 4) - t1;
-    const auto var2 = (((diff4 * diff4) >> 12) * t3) >> 14;
-    const auto t_fine64 = var1 + var2;
-    t_fine = static_cast<std::int32_t>(t_fine64);
-    return static_cast<std::int32_t>((t_fine64 * 5 + 128) >> 8);
-  }
-
-  [[nodiscard]] std::uint32_t compensate_pressure_q24_8(std::int32_t adc_p, std::int32_t t_fine) const noexcept {
-    auto var1 = static_cast<std::int64_t>(t_fine) - 128000;
-    auto var2 = var1 * var1 * static_cast<std::int64_t>(calib_.dig_p6);
-    var2 += (var1 * static_cast<std::int64_t>(calib_.dig_p5)) * (std::int64_t{1} << 17);
-    var2 += static_cast<std::int64_t>(calib_.dig_p4) * (std::int64_t{1} << 35);
-    var1 = ((var1 * var1 * static_cast<std::int64_t>(calib_.dig_p3)) >> 8) +
-           ((var1 * static_cast<std::int64_t>(calib_.dig_p2)) * (std::int64_t{1} << 12));
-    var1 = (((std::int64_t{1} << 47) + var1) * static_cast<std::int64_t>(calib_.dig_p1)) >> 33;
-    if (var1 == 0) {
-      return 0u;
-    }
-
-    auto p = std::int64_t{1048576} - static_cast<std::int64_t>(adc_p);
-    p = (((p * (std::int64_t{1} << 31)) - var2) * 3125) / var1;
-    var1 = (static_cast<std::int64_t>(calib_.dig_p9) * (p >> 13) * (p >> 13)) >> 25;
-    var2 = (static_cast<std::int64_t>(calib_.dig_p8) * p) >> 19;
-    p = ((p + var1 + var2) >> 8) + (static_cast<std::int64_t>(calib_.dig_p7) * 16);
-    if (p < 0) {
-      return 0u;
-    }
-    if (p > 0xffff'ffffLL) {
-      return 0xffff'ffffu;
-    }
-    return static_cast<std::uint32_t>(p);
-  }
-
-  [[nodiscard]] std::uint32_t compensate_humidity_q22_10(std::int32_t adc_h, std::int32_t t_fine) const noexcept {
-    const auto v_x1_base = static_cast<std::int64_t>(t_fine) - 76800;
-    const auto term_a = ((static_cast<std::int64_t>(adc_h) * (std::int64_t{1} << 14)) -
-                         (static_cast<std::int64_t>(calib_.dig_h4) * (std::int64_t{1} << 20)) -
-                         (static_cast<std::int64_t>(calib_.dig_h5) * v_x1_base) + 16384) >>
-                        15;
-    const auto term_b = ((((((v_x1_base * static_cast<std::int64_t>(calib_.dig_h6)) >> 10) *
-                            (((v_x1_base * static_cast<std::int64_t>(calib_.dig_h3)) >> 11) + 32768)) >>
-                           10) +
-                          2097152) *
-                             static_cast<std::int64_t>(calib_.dig_h2) +
-                         8192) >>
-                        14;
-    auto v_x1 = term_a * term_b;
-    v_x1 -= ((((v_x1 >> 15) * (v_x1 >> 15)) >> 7) * static_cast<std::int64_t>(calib_.dig_h1)) >> 4;
-    if (v_x1 < 0) {
-      v_x1 = 0;
-    } else if (v_x1 > 419430400) {
-      v_x1 = 419430400;
-    }
-    return static_cast<std::uint32_t>(v_x1 >> 12);
   }
 
   BusT& bus_;
