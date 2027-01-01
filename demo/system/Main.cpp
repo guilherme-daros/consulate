@@ -6,7 +6,7 @@
 #include "consulate/time/Chrono.hpp"
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/BinaryInfo.hpp"
-#include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/hal/Bootrom.hpp"
 #include "rp2040/hal/Flash.hpp"
 #include "rp2040/hal/System.hpp"
@@ -60,17 +60,17 @@ namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
 constexpr auto kInfo = info::entries<info::Description<"Chip and board identity, reset cause and random numbers">,
-                                     info::Pins<"LED", rp2040::board::pico::LedPin>>;
+                                     info::Pins<"LED", rp2040::board::StatusLedPin>>;
 
 int main() {
   // First thing, so that the second tap is seen however early it comes.
   const auto tapped = rp2040::hal::detect_double_tap(
       rp2040::hal::__double_tap_slot, [] { rp2040::hal::Timer{}.busy_wait_us(rp2040::hal::kDoubleTapWindowUs); });
   if (tapped && !rp2040::hal::Watchdog{}.caused_reboot()) {
-    rp2040::hal::bootrom::reset_usb_boot(1u << rp2040::board::pico::kLedPin);
+    rp2040::hal::bootrom::reset_usb_boot(1u << rp2040::board::kStatusLedPin);
   }
 
-  auto led = rp2040::board::pico::OnboardLed{};
+  auto led = rp2040::board::StatusLed{};
   led.init(/*initial_on=*/false);
   const auto timer = rp2040::hal::Timer{};
   auto usb = rp2040::usb::UsbSerial{};

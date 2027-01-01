@@ -17,6 +17,7 @@
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/hal/ClockOutput.hpp"
 #include "rp2040/hal/Clocks.hpp"
 #include "rp2040/hal/Nvic.hpp"
@@ -287,10 +288,10 @@ namespace info = rp2040::binary_info;
 constexpr auto kInfo = info::entries<info::Description<"Checks PWM input, clock outputs and the flash cache counters">,
                                      info::Pins<"clock in: jumper to GP21 for [j]|clock out, PWM in",
                                                 hal::GpioPin<kClockInPin>, hal::GpioPin<kSignalPin>>,
-                                     info::Pins<"LED", rp2040::board::pico::LedPin>>;
+                                     info::Pins<"LED", rp2040::board::StatusLedPin>>;
 
 int main() {
-  auto led = rp2040::board::pico::OnboardLed{};
+  auto led = rp2040::board::StatusLed{};
   led.init(/*initial_on=*/false);
   auto timer = hal::Timer{};
   auto usb = rp2040::usb::UsbSerial{};

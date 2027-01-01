@@ -9,6 +9,7 @@
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/I2c.hpp"
 #include "rp2040/hal/I2cSlaveMemEngine.hpp"
@@ -201,18 +202,18 @@ void test_loopback_write_read(rp2040::hal::I2c<0>& i2c0, const auto& timer, rp20
 
 }  // namespace
 
-static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::board::pico::I2c0,
+static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::StatusLedPin, rp2040::board::pico::I2c0,
                                               rp2040::board::pico::I2c1>());
 
 namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
 constexpr auto kInfo = info::entries<info::Description<"Scans I2C0, with a memory slave on I2C1 to find">,
-                                     info::Pins<"LED", rp2040::board::pico::LedPin>,
+                                     info::Pins<"LED", rp2040::board::StatusLedPin>,
                                      info::Port<rp2040::board::pico::I2c0>, info::Port<rp2040::board::pico::I2c1>>;
 
 int main() {
-  auto led = rp2040::board::pico::OnboardLed{};
+  auto led = rp2040::board::StatusLed{};
   led.init(/*initial_on=*/false);
   const auto timer = rp2040::hal::Timer{};
   auto usb = rp2040::usb::UsbSerial{};

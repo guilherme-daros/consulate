@@ -5,7 +5,7 @@
 #include "consulate/io/Format.hpp"
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/BinaryInfo.hpp"
-#include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/hal/CorePark.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/LowPower.hpp"
@@ -97,7 +97,7 @@ const char* name(Mode mode) {
   return "nothing yet";
 }
 
-using Led = rp2040::board::pico::OnboardLed<rp2040::HwAtomicOps>;
+using Led = rp2040::board::StatusLed<rp2040::HwAtomicOps>;
 using Button = rp2040::hal::GpioPin<kWakePin>;
 
 void discard_input(rp2040::usb::UsbSerial& usb) {
@@ -147,7 +147,7 @@ class Blinker {
   void stop() { pwm_.set_enabled(false); }
 
  private:
-  rp2040::hal::PwmOutput<rp2040::board::pico::kLedPin> pwm_{rp2040::hal::kUnowned};  // main()'s `led` owns it
+  rp2040::hal::PwmOutput<rp2040::board::kStatusLedPin> pwm_{rp2040::hal::kUnowned};  // main()'s `led` owns it
 };
 
 // Takes the naps. The clocks have to be down to the crystal already.
@@ -285,17 +285,17 @@ void print_last_nap(Mode last, std::uint32_t slept_seconds, const char* core1_re
 
 }  // namespace
 
-static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::hal::GpioPin<kWakePin>>());
+static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::StatusLedPin, rp2040::hal::GpioPin<kWakePin>>());
 
 namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
 constexpr auto kInfo = info::entries<info::Description<"Sleep and dormant modes, woken by the RTC or a pin">,
-                                     info::Pins<"LED", rp2040::board::pico::LedPin>,
+                                     info::Pins<"LED", rp2040::board::StatusLedPin>,
                                      info::Pins<"GND: wake up", rp2040::hal::GpioPin<kWakePin>>>;
 
 int main() {
-  auto led = rp2040::board::pico::OnboardLed{};
+  auto led = rp2040::board::StatusLed{};
   led.init(/*initial_on=*/false);
   auto timer = rp2040::hal::Timer{};
   auto usb = rp2040::usb::UsbSerial{};

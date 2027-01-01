@@ -14,7 +14,7 @@
 #include "consulate/time/Chrono.hpp"
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/BinaryInfo.hpp"
-#include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/hal/Adc.hpp"
 #include "rp2040/hal/Dma.hpp"
 #include "rp2040/hal/Gpio.hpp"
@@ -118,17 +118,17 @@ void run_round_robin() {
 
 }  // namespace
 
-static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::hal::GpioPin<26>>());
+static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::StatusLedPin, rp2040::hal::GpioPin<26>>());
 
 namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
 constexpr auto kInfo =
-    info::entries<info::Description<"Checks ADC capture by DMA">, info::Pins<"LED", rp2040::board::pico::LedPin>,
+    info::entries<info::Description<"Checks ADC capture by DMA">, info::Pins<"LED", rp2040::board::StatusLedPin>,
                   info::Pins<"ADC0", rp2040::hal::GpioPin<26>>>;
 
 int main() {
-  auto led = rp2040::board::pico::OnboardLed{};
+  auto led = rp2040::board::StatusLed{};
   led.init(/*initial_on=*/false);
   rp2040::hal::Resets{}.reset_unreset_block_blocking<rp2040::hal::ResetBlock::Dma>();
   rp2040::hal::Resets{}.reset_unreset_block_blocking<rp2040::hal::ResetBlock::Adc>();

@@ -9,6 +9,7 @@
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/hal/PinPlan.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Uart.hpp"
@@ -253,17 +254,17 @@ void handle_host_event(KeyboardTracker& tracker, const rp2040::usb::HidHostEvent
 
 }  // namespace
 
-static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::board::pico::Uart0>());
+static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::StatusLedPin, rp2040::board::pico::Uart0>());
 
 namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
 constexpr auto kInfo =
     info::entries<info::Description<"USB host for a keyboard, mouse or hub">,
-                  info::Pins<"LED", rp2040::board::pico::LedPin>, info::Port<rp2040::board::pico::Uart0>>;
+                  info::Pins<"LED", rp2040::board::StatusLedPin>, info::Port<rp2040::board::pico::Uart0>>;
 
 int main() {
-  auto led = rp2040::board::pico::OnboardLed{};
+  auto led = rp2040::board::StatusLed{};
   led.init(/*initial_on=*/false);
 
   const auto actual_baud = Uart0Console::init();

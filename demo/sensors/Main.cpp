@@ -17,6 +17,7 @@
 #include "drivers/Ssd1306.hpp"
 #include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/I2c.hpp"
 #include "rp2040/hal/PinPlan.hpp"
@@ -314,17 +315,17 @@ void read_and_display(SensorRig& rig) {
 
 }  // namespace
 
-static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::board::pico::I2c0>());
+static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::StatusLedPin, rp2040::board::pico::I2c0>());
 
 namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
 constexpr auto kInfo =
     info::entries<info::Description<"Reads I2C sensors and shows them on an OLED">,
-                  info::Pins<"LED", rp2040::board::pico::LedPin>, info::Port<rp2040::board::pico::I2c0>>;
+                  info::Pins<"LED", rp2040::board::StatusLedPin>, info::Port<rp2040::board::pico::I2c0>>;
 
 int main() {
-  auto led = rp2040::board::pico::OnboardLed{};
+  auto led = rp2040::board::StatusLed{};
   led.init(/*initial_on=*/false);
   const auto timer = rp2040::hal::Timer{};
   auto usb = rp2040::usb::UsbSerial{};

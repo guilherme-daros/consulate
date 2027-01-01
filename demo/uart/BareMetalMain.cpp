@@ -5,6 +5,7 @@
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/hal/PinPlan.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Uart.hpp"
@@ -51,19 +52,19 @@ void print_heartbeat(std::uint32_t tick, bool led_on, std::uint8_t probe, const 
 
 }  // namespace
 
-static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::board::pico::Uart0>());
+static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::StatusLedPin, rp2040::board::pico::Uart0>());
 
 namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
 constexpr auto kInfo =
     info::entries<info::Description<"UART0 loopback test, controlled over USB serial">,
-                  info::Pins<"LED", rp2040::board::pico::LedPin>, info::Port<rp2040::board::pico::Uart0>>;
+                  info::Pins<"LED", rp2040::board::StatusLedPin>, info::Port<rp2040::board::pico::Uart0>>;
 
 int main() {
   rp2040::usb::UsbSerial usb;
 
-  rp2040::board::pico::OnboardLed led;
+  rp2040::board::StatusLed led;
   led.init(/*initial_on=*/false);
 
   // Initialize real PL011 UART0 silicon (GP0/GP1) and enable internal hardware loopback.

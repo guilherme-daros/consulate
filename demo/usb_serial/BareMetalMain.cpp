@@ -5,7 +5,7 @@
 #include "consulate/io/Format.hpp"
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/BinaryInfo.hpp"
-#include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/hal/Adc.hpp"
 #include "rp2040/hal/Resets.hpp"
 #include "rp2040/hal/Timer.hpp"
@@ -28,7 +28,7 @@ struct consulate::io::DefaultSource {
 // Zero pico-sdk, zero newlib, zero printf, zero heap allocation:
 //   - Upstream TinyUSB (hardware-agnostic core + CDC class only)
 //   - Our pure C++23 RP2040 DCD (libs/rp2040/usb/TinyUsbDcd.cpp + hal::UsbDeviceController)
-//   - Our C++23 UsbSerial wrapper + OnboardLed + Timer + Adc
+//   - Our C++23 UsbSerial wrapper + StatusLed + Timer + Adc
 //
 // Connect with `./scripts/attach-serial --monitor` (or `tio /dev/ttyACM0`).
 
@@ -57,10 +57,10 @@ namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
 constexpr auto kInfo =
-    info::entries<info::Description<"USB serial console">, info::Pins<"LED", rp2040::board::pico::LedPin>>;
+    info::entries<info::Description<"USB serial console">, info::Pins<"LED", rp2040::board::StatusLedPin>>;
 
 int main() {
-  rp2040::board::pico::OnboardLed led;
+  rp2040::board::StatusLed led;
   led.init(/*initial_on=*/false);
   rp2040::hal::Timer timer;
 

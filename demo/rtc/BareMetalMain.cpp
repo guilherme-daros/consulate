@@ -6,7 +6,7 @@
 #include "consulate/sync/RingBuffer.hpp"
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/BinaryInfo.hpp"
-#include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/hal/Clocks.hpp"
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/hal/Rtc.hpp"
@@ -36,7 +36,7 @@ void on_rtc_irq() {
   if (const auto now = rtc.get_datetime()) {
     (void)g_alarm_events.try_push(*now);
   }
-  rp2040::board::pico::OnboardLed led{rp2040::hal::kUnowned};  // main() owns it
+  rp2040::board::StatusLed led{rp2040::hal::kUnowned};  // main() owns it
   led.toggle();
 }
 
@@ -71,10 +71,10 @@ namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
 constexpr auto kInfo = info::entries<info::Description<"Real-time clock with an alarm interrupt">,
-                                     info::Pins<"LED", rp2040::board::pico::LedPin>>;
+                                     info::Pins<"LED", rp2040::board::StatusLedPin>>;
 
 int main() {
-  rp2040::board::pico::OnboardLed led;
+  rp2040::board::StatusLed led;
   led.init(/*initial_on=*/false);
   rp2040::hal::Timer timer;
   rp2040::usb::UsbSerial usb;

@@ -6,7 +6,7 @@
 #include "consulate/io/Format.hpp"
 #include "consulate/time/Chrono.hpp"
 #include "rp2040/BinaryInfo.hpp"
-#include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/GpioEvents.hpp"
 #include "rp2040/hal/Nvic.hpp"
@@ -42,7 +42,7 @@ constexpr auto kSettleTime = 300ms;
 // headroom.
 using Runtime = async::Runtime<6, 128>;
 
-auto g_led = rp2040::board::pico::OnboardLed{};
+auto g_led = rp2040::board::StatusLed{};
 auto g_timer = rp2040::hal::Timer{};
 auto g_alarm = rp2040::hal::TimerAlarm<0>{g_timer};
 auto g_sleeper = async::TimerQueue{g_alarm};
@@ -135,13 +135,13 @@ Runtime::Task heartbeat_task() {
 
 }  // namespace
 
-static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::hal::GpioPin<kButtonPin>>());
+static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::StatusLedPin, rp2040::hal::GpioPin<kButtonPin>>());
 
 namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
 constexpr auto kInfo = info::entries<info::Description<"USB console made of coroutines that sleep until woken">,
-                                     info::Pins<"LED", rp2040::board::pico::LedPin>,
+                                     info::Pins<"LED", rp2040::board::StatusLedPin>,
                                      info::Pins<"button to GND", rp2040::hal::GpioPin<kButtonPin>>>;
 
 int main() {
