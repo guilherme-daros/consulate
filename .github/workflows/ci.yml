@@ -43,13 +43,36 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # The installed files, not the packages: unpacking those takes longer than the download. To take newer packages,
+      # or after a change to the two steps below, raise the number at the end of the key.
+      - name: Cache ARM toolchain
+        id: arm-toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/arm-toolchain.tar
+          key: arm-toolchain-ubuntu-24.04-1
+
+      # The archive leaves out the libraries for other processors than the RP2040's, which are most of 2.9 GB.
       - name: Install ARM toolchain
+        if: steps.arm-toolchain.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             gcc-arm-none-eabi \
             libstdc++-arm-none-eabi-newlib \
             ninja-build
+          dpkg -L binutils-arm-none-eabi gcc-arm-none-eabi libnewlib-dev libnewlib-arm-none-eabi \
+            libstdc++-arm-none-eabi-dev libstdc++-arm-none-eabi-newlib ninja-build |
+            grep -vE '/(arm/v5te|thumb/v[78])|^/usr/share/(doc|info|man)/' |
+            while read -r path; do if [ -L "$path" ] || [ -f "$path" ]; then echo "$path"; fi; done |
+            sort -u > "$RUNNER_TEMP/arm-toolchain.txt"
+          # The last four are links that installing makes, so no package lists them.
+          tar -cPf ~/arm-toolchain.tar -T "$RUNNER_TEMP/arm-toolchain.txt" \
+            /usr/lib/arm-none-eabi/{include,lib} /etc/alternatives/gcc-arm-none-eabi-{include,lib}
+
+      - name: Unpack ARM toolchain
+        if: steps.arm-toolchain.outputs.cache-hit == 'true'
+        run: sudo tar -xPf ~/arm-toolchain.tar
 
       # Skipped in the host tests, which have no ARM compiler.
       - name: Check the bad-value trap
