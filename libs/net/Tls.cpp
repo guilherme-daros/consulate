@@ -77,49 +77,66 @@ int check_dates(void*, mbedtls_x509_crt* certificate, int, std::uint32_t* flags)
   return 0;
 }
 
+// Many errors are a sum: what was being done, and in the last seven bits why that failed.
+[[nodiscard]] constexpr bool is_out_of_memory(int code) noexcept {
+  const auto why = (-code) & 0x7f;
+  return why == -MBEDTLS_ERR_MPI_ALLOC_FAILED || why == -MBEDTLS_ERR_ASN1_ALLOC_FAILED;
+}
+
+// A kind of signature that mbedTLS does not know, or that is not compiled in.
+[[nodiscard]] constexpr bool is_unknown_signature(int code) noexcept {
+  const auto what = -(-code & ~0x7f);
+  return what == MBEDTLS_ERR_X509_UNKNOWN_SIG_ALG || what == MBEDTLS_ERR_X509_INVALID_ALG;
+}
+
+// What is wrong with the server's certificate.
+[[nodiscard]] TlsError verify_error() noexcept {
+  const auto flags = mbedtls_ssl_get_verify_result(&g_session.ssl);
+  constexpr auto kDates = std::uint32_t{MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE};
+  if ((flags & ~(kDates | MBEDTLS_X509_BADCERT_CN_MISMATCH)) != 0u) {
+    return TlsError::Untrusted;
+  }
+  return (flags & MBEDTLS_X509_BADCERT_CN_MISMATCH) != 0u ? TlsError::WrongName : TlsError::WrongTime;
+}
+
+struct KnownCode {
+  std::int16_t code{0};
+  TlsError error{};
+};
+
+// The errors that always mean the same.
+constexpr auto kKnownCodes = std::to_array<KnownCode>({
+    {MBEDTLS_ERR_SSL_BAD_CERTIFICATE, TlsError::Untrusted},  // for example, one that is not for servers
+    {MBEDTLS_ERR_SSL_CONN_EOF, TlsError::Cut},
+    {MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY, TlsError::NoAgreement},  // during the handshake
+    {MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE, TlsError::NoAgreement},
+    {MBEDTLS_ERR_SSL_BAD_PROTOCOL_VERSION, TlsError::NoAgreement},
+    {MBEDTLS_ERR_PK_UNKNOWN_PK_ALG, TlsError::NoAgreement},
+    {MBEDTLS_ERR_PK_UNKNOWN_NAMED_CURVE, TlsError::NoAgreement},
+    {MBEDTLS_ERR_SSL_ALLOC_FAILED, TlsError::NoMemory},
+    {MBEDTLS_ERR_X509_ALLOC_FAILED, TlsError::NoMemory},
+    {MBEDTLS_ERR_ECP_ALLOC_FAILED, TlsError::NoMemory},
+    {MBEDTLS_ERR_PK_ALLOC_FAILED, TlsError::NoMemory},
+    {MBEDTLS_ERR_MD_ALLOC_FAILED, TlsError::NoMemory},
+    {MBEDTLS_ERR_CIPHER_ALLOC_FAILED, TlsError::NoMemory},
+    {MBEDTLS_ERR_HMAC_DRBG_ENTROPY_SOURCE_FAILED, TlsError::NoRandom},
+});
+
 [[nodiscard]] TlsError to_error(int code, bool was_connected) noexcept {
-  // Many errors are a sum: what was being done, and in the last seven bits why that failed.
-  if (((-code) & 0x7f) == -MBEDTLS_ERR_MPI_ALLOC_FAILED || ((-code) & 0x7f) == -MBEDTLS_ERR_ASN1_ALLOC_FAILED) {
+  if (is_out_of_memory(code)) {
     return TlsError::NoMemory;
   }
-  // A kind of signature that mbedTLS does not know, or that is not compiled in.
-  if (const auto what = -(-code & ~0x7f);
-      what == MBEDTLS_ERR_X509_UNKNOWN_SIG_ALG || what == MBEDTLS_ERR_X509_INVALID_ALG) {
+  if (is_unknown_signature(code)) {
     return TlsError::NoAgreement;
   }
-  switch (code) {
-    case MBEDTLS_ERR_X509_CERT_VERIFY_FAILED: {
-      const auto flags = mbedtls_ssl_get_verify_result(&g_session.ssl);
-      constexpr auto kDates = std::uint32_t{MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE};
-      if ((flags & ~(kDates | MBEDTLS_X509_BADCERT_CN_MISMATCH)) != 0u) {
-        return TlsError::Untrusted;
-      }
-      return (flags & MBEDTLS_X509_BADCERT_CN_MISMATCH) != 0u ? TlsError::WrongName : TlsError::WrongTime;
-    }
-    case MBEDTLS_ERR_SSL_BAD_CERTIFICATE:  // for example, one that is not for servers
-      return TlsError::Untrusted;
-    case MBEDTLS_ERR_SSL_CONN_EOF:
-      return TlsError::Cut;
-    case MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE:
-      return was_connected ? TlsError::Broken : TlsError::NoAgreement;
-    case MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY:  // during the handshake
-    case MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE:
-    case MBEDTLS_ERR_SSL_BAD_PROTOCOL_VERSION:
-    case MBEDTLS_ERR_PK_UNKNOWN_PK_ALG:
-    case MBEDTLS_ERR_PK_UNKNOWN_NAMED_CURVE:
-      return TlsError::NoAgreement;
-    case MBEDTLS_ERR_SSL_ALLOC_FAILED:
-    case MBEDTLS_ERR_X509_ALLOC_FAILED:
-    case MBEDTLS_ERR_ECP_ALLOC_FAILED:
-    case MBEDTLS_ERR_PK_ALLOC_FAILED:
-    case MBEDTLS_ERR_MD_ALLOC_FAILED:
-    case MBEDTLS_ERR_CIPHER_ALLOC_FAILED:
-      return TlsError::NoMemory;
-    case MBEDTLS_ERR_HMAC_DRBG_ENTROPY_SOURCE_FAILED:
-      return TlsError::NoRandom;
-    default:
-      return TlsError::Broken;
+  if (code == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) {
+    return verify_error();
   }
+  if (code == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE) {
+    return was_connected ? TlsError::Broken : TlsError::NoAgreement;
+  }
+  const auto known = std::ranges::find(kKnownCodes, code, &KnownCode::code);
+  return known != kKnownCodes.end() ? known->error : TlsError::Broken;
 }
 
 [[nodiscard]] constexpr bool is_unfinished(int code) noexcept {

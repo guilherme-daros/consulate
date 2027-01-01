@@ -1,6 +1,7 @@
 #ifndef CONSULATE_NET_TLS_HPP
 #define CONSULATE_NET_TLS_HPP
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -37,30 +38,26 @@ enum class TlsError : std::uint8_t {
   Broken,       // what arrived is not what the server sent, or not TLS; or the server says that of what it got
 };
 
+namespace detail {
+// In the order of TlsError. A test has the switch that a new error breaks.
+inline constexpr auto kTlsErrorNames = std::array{
+    "network error",
+    "out of memory",
+    "no random numbers",
+    "no valid root certificate given",
+    "the server's certificate is not trusted",
+    "the server's certificate is for another name",
+    "the server's certificate is not valid at this time",
+    "no agreement with the server on how to encrypt",
+    "the connection was cut",
+    "invalid data",
+};
+static_assert(kTlsErrorNames.size() == static_cast<std::size_t>(TlsError::Broken) + 1u);
+}  // namespace detail
+
 [[nodiscard]] constexpr const char* name(TlsError error) noexcept {
-  switch (error) {
-    case TlsError::Network:
-      return "network error";
-    case TlsError::NoMemory:
-      return "out of memory";
-    case TlsError::NoRandom:
-      return "no random numbers";
-    case TlsError::BadRoots:
-      return "no valid root certificate given";
-    case TlsError::Untrusted:
-      return "the server's certificate is not trusted";
-    case TlsError::WrongName:
-      return "the server's certificate is for another name";
-    case TlsError::WrongTime:
-      return "the server's certificate is not valid at this time";
-    case TlsError::NoAgreement:
-      return "no agreement with the server on how to encrypt";
-    case TlsError::Cut:
-      return "the connection was cut";
-    case TlsError::Broken:
-      return "invalid data";
-  }
-  return "unknown";
+  const auto index = static_cast<std::size_t>(error);
+  return index < detail::kTlsErrorNames.size() ? detail::kTlsErrorNames[index] : "unknown";
 }
 
 using Certificate = std::span<const std::uint8_t>;  // in DER

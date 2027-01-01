@@ -56,14 +56,23 @@ unsigned char* g_block_begin = nullptr;
 unsigned char* g_block_end = nullptr;
 
 constexpr auto kLink = net::Link{
-    .address = []() noexcept { return kMac; },
-    .up = []() noexcept { return true; },
+    .address =
+        []() noexcept {
+          return kMac;
+        },
+    .up =
+        []() noexcept {
+          return true;
+        },
     .send =
         [](std::span<const std::uint8_t> frame) noexcept {
           g_sent.emplace_back(frame.begin(), frame.end());
           return true;
         },
-    .set_receiver = [](net::Link::Receiver receiver) noexcept { g_receiver = receiver; },
+    .set_receiver =
+        [](net::Link::Receiver receiver) noexcept {
+          g_receiver = receiver;
+        },
     .poll = []() noexcept {},
 };
 
@@ -393,7 +402,9 @@ class TlsTest : public testing::Test {
 
   void expect_error(const net::TlsPeer& peer, TlsError error, const ServerKind& kind = {}) {
     connect(peer, kind);
-    EXPECT_TRUE(run_until([&] { return socket.finished(); }));
+    EXPECT_TRUE(run_until([&] {
+      return socket.finished();
+    }));
     EXPECT_EQ(socket.error(), error) << (socket.error() ? net::name(*socket.error()) : "none");
     EXPECT_FALSE(socket.connected());
   }
@@ -434,10 +445,14 @@ TEST_F(TlsTest, TalksToAServerItTrusts) {
     connect(kPeer, kind);
     EXPECT_EQ(socket.state(), TlsSocket::State::Connecting);
     EXPECT_EQ(socket.write(bytes("too early")), 0u);
-    ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+    ASSERT_TRUE(run_until([&] {
+      return socket.connected() && server->done;
+    }));
     EXPECT_EQ(socket.write(bytes("GET /")), 5u);
     socket.flush();
-    ASSERT_TRUE(run_until([&] { return server->text == "GET /"; }));
+    ASSERT_TRUE(run_until([&] {
+      return server->text == "GET /";
+    }));
     EXPECT_NE(server->send("hello"), 0u);
     EXPECT_EQ(read(2u), "he");
     EXPECT_EQ(read(3u), "llo");
@@ -452,19 +467,25 @@ TEST_F(TlsTest, TalksToAServerItTrusts) {
 
 TEST_F(TlsTest, CalculatesInSlices) {
   connect(kPeer);
-  ASSERT_TRUE(run_until([&] { return socket.connected(); }));
+  ASSERT_TRUE(run_until([&] {
+    return socket.connected();
+  }));
   EXPECT_EQ(server->asked_for, "board.test");
   EXPECT_GT(slices, 65);  // 52 if each calculation is done at once
 }
 
 TEST_F(TlsTest, SaysGoodbye) {
   connect(kPeer);
-  ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+  ASSERT_TRUE(run_until([&] {
+    return socket.connected() && server->done;
+  }));
   EXPECT_EQ(socket.write(bytes("last words")), 10u);
   socket.close();
   EXPECT_TRUE(socket.finished());
   EXPECT_FALSE(socket.error());
-  EXPECT_TRUE(run_until([&] { return server->result == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY; }));
+  EXPECT_TRUE(run_until([&] {
+    return server->result == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY;
+  }));
   EXPECT_EQ(server->text, "last words");
 }
 
@@ -472,18 +493,26 @@ TEST_F(TlsTest, SendsAllThatItTookBeforeItCloses) {
   for (const auto turns : {0, 1, 3}) {
     for (const auto size : {100u, 1000u, 6000u}) {
       connect(kPeer);
-      ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+      ASSERT_TRUE(run_until([&] {
+        return socket.connected() && server->done;
+      }));
       auto sent = std::string{};
       for (auto i = 0; i < 80; ++i) {
         const auto text = std::string(size, static_cast<char>('a' + i % 26));
         sent += text.substr(0u, socket.write(bytes(text)));
-        run_until([] { return false; }, turns);
+        run_until(
+            [] {
+              return false;
+            },
+            turns);
       }
       EXPECT_GT(sent.size(), 4000u);
       socket.close();
       EXPECT_FALSE(socket.error());
-      EXPECT_TRUE(run_until([&] { return server->result == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY; }))
-          << turns << " " << size;
+      EXPECT_TRUE(run_until([&] {
+        return server->result == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY;
+      })) << turns
+          << " " << size;
       EXPECT_EQ(server->text, sent);
     }
   }
@@ -491,7 +520,9 @@ TEST_F(TlsTest, SendsAllThatItTookBeforeItCloses) {
 
 TEST_F(TlsTest, SaysSoIfItCouldNotSendAll) {
   connect(kPeer);
-  ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+  ASSERT_TRUE(run_until([&] {
+    return socket.connected() && server->done;
+  }));
   const auto taken = take_all_memory();
   EXPECT_EQ(socket.write(bytes("lost")), 4u);
   EXPECT_EQ(socket.write(bytes("not taken")), 0u);
@@ -502,7 +533,9 @@ TEST_F(TlsTest, SaysSoIfItCouldNotSendAll) {
 
 TEST_F(TlsTest, SaysSoIfItCouldNotSayGoodbye) {
   connect(kPeer);
-  ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+  ASSERT_TRUE(run_until([&] {
+    return socket.connected() && server->done;
+  }));
   const auto taken = take_all_memory();
   socket.close();
   EXPECT_EQ(socket.error(), TlsError::Cut);
@@ -511,12 +544,22 @@ TEST_F(TlsTest, SaysSoIfItCouldNotSayGoodbye) {
 
 TEST_F(TlsTest, TakesAGoodbyeFromAServerThatIsGoneByNow) {
   connect(kPeer);
-  ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+  ASSERT_TRUE(run_until([&] {
+    return socket.connected() && server->done;
+  }));
   EXPECT_NE(server->send("bye"), 0u);
   server->say_goodbye();
-  run_until([] { return false; }, 100);  // TCP waits for the answer to what it sent before
+  run_until(
+      [] {
+        return false;
+      },
+      100);  // TCP waits for the answer to what it sent before
   server->tcp.abort();
-  run_until([] { return false; }, 5);
+  run_until(
+      [] {
+        return false;
+      },
+      5);
   EXPECT_TRUE(socket.network_error());
   EXPECT_EQ(read(), "bye");
   EXPECT_TRUE(socket.finished());
@@ -525,9 +568,15 @@ TEST_F(TlsTest, TakesAGoodbyeFromAServerThatIsGoneByNow) {
 
 TEST_F(TlsTest, NeedsNoMemoryToTakeAGoodbye) {
   connect(kPeer);
-  ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+  ASSERT_TRUE(run_until([&] {
+    return socket.connected() && server->done;
+  }));
   server->say_goodbye();
-  run_until([] { return false; }, 100);
+  run_until(
+      [] {
+        return false;
+      },
+      100);
   const auto taken = take_all_memory();
   auto buffer = std::array<std::byte, 8>{};
   EXPECT_EQ(socket.read(buffer), 0u);
@@ -538,11 +587,15 @@ TEST_F(TlsTest, NeedsNoMemoryToTakeAGoodbye) {
 
 TEST_F(TlsTest, SendsLaterWhatLwipHadNoMemoryFor) {
   connect(kPeer);
-  ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+  ASSERT_TRUE(run_until([&] {
+    return socket.connected() && server->done;
+  }));
   const auto taken = take_all_memory();
   EXPECT_EQ(socket.write(bytes("late")), 4u);
   std::ranges::for_each(taken, mem_free);
-  EXPECT_TRUE(run_until([&] { return server->text == "late"; }));
+  EXPECT_TRUE(run_until([&] {
+    return server->text == "late";
+  }));
 }
 
 TEST_F(TlsTest, ClosesWhenItGoesOutOfScope) {
@@ -551,14 +604,20 @@ TEST_F(TlsTest, ClosesWhenItGoesOutOfScope) {
     ASSERT_TRUE(brief.connect(kRouterAddress, kPort, kPeer));
   }
   connect(kPeer);
-  EXPECT_TRUE(run_until([&] { return socket.connected(); }));
+  EXPECT_TRUE(run_until([&] {
+    return socket.connected();
+  }));
 }
 
 TEST_F(TlsTest, LeavesNothingInItsMemory) {
   connect(kPeer);
-  ASSERT_TRUE(run_until([&] { return socket.connected(); }));
+  ASSERT_TRUE(run_until([&] {
+    return socket.connected();
+  }));
   const auto used = [] {
-    return std::ranges::any_of(std::span{g_block_begin, g_block_end}, [](auto byte) { return byte != 0u; });
+    return std::ranges::any_of(std::span{g_block_begin, g_block_end}, [](auto byte) {
+      return byte != 0u;
+    });
   };
   ASSERT_GT(g_block_end - g_block_begin, 16'384);
   EXPECT_TRUE(used());
@@ -568,12 +627,16 @@ TEST_F(TlsTest, LeavesNothingInItsMemory) {
 
 TEST_F(TlsTest, TrustsOnlyTheGivenRoots) {
   expect_error({.host = "board.test", .roots = kOtherRoots}, TlsError::Untrusted);
-  EXPECT_TRUE(run_until([&] { return server->was_told_off; }));
+  EXPECT_TRUE(run_until([&] {
+    return server->was_told_off;
+  }));
   expect_error({.host = "other.test", .roots = kOtherRoots}, TlsError::Untrusted);
   expect_error({.host = "board.test", .roots = kOtherRoots}, TlsError::Untrusted, kRsa);
   connect({.host = "board.test", .roots = kBothRoots});
   EXPECT_FALSE(socket.error());  // the last one is forgotten
-  EXPECT_TRUE(run_until([&] { return socket.connected(); }));
+  EXPECT_TRUE(run_until([&] {
+    return socket.connected();
+  }));
 }
 
 TEST_F(TlsTest, ChecksTheName) {
@@ -583,7 +646,9 @@ TEST_F(TlsTest, ChecksTheName) {
   expect_error({.host = "192.168.7.2", .roots = kRoots}, TlsError::WrongName);
   for (const auto* host : {"BOARD.test", "board.test.", "a.wild.test", "192.168.7.1"}) {
     connect({.host = host, .roots = kRoots});
-    EXPECT_TRUE(run_until([&] { return socket.connected(); })) << host;
+    EXPECT_TRUE(run_until([&] {
+      return socket.connected();
+    })) << host;
     socket.abort();
   }
 }
@@ -594,7 +659,9 @@ TEST_F(TlsTest, ChecksTheDatesIfItKnowsTheTime) {
   expect_error({.host = "other.test", .roots = kRoots, .time = kTooEarly}, TlsError::WrongName);
   for (const auto time : {kTooEarly + 1u, kInTime, kLastSecond}) {
     connect({.host = "board.test", .roots = kRoots, .time = time});
-    EXPECT_TRUE(run_until([&] { return socket.connected(); })) << time;
+    EXPECT_TRUE(run_until([&] {
+      return socket.connected();
+    })) << time;
     socket.abort();
   }
 }
@@ -626,20 +693,28 @@ TEST_F(TlsTest, RefusesWhatItCannotUse) {
   EXPECT_EQ(second.connect(kRouterAddress, kPort, kPeer).error(), NetError::Busy);
   EXPECT_EQ(socket.connect(kRouterAddress, kPort, kPeer).error(), NetError::Busy);
   second.abort();  // which leaves the first one alone
-  EXPECT_TRUE(run_until([&] { return socket.connected(); }));
+  EXPECT_TRUE(run_until([&] {
+    return socket.connected();
+  }));
 }
 
 TEST_F(TlsTest, NoticesACutConnection) {
   connect(kPeer);
-  ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+  ASSERT_TRUE(run_until([&] {
+    return socket.connected() && server->done;
+  }));
   EXPECT_NE(server->send("half of"), 0u);
-  ASSERT_TRUE(run_until([&] { return true; }));
+  ASSERT_TRUE(run_until([&] {
+    return true;
+  }));
   server->tcp.close();  // without a word
   EXPECT_EQ(read(), "half of");
   EXPECT_EQ(socket.error(), TlsError::Cut);
 
   connect(kPeer);
-  ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+  ASSERT_TRUE(run_until([&] {
+    return socket.connected() && server->done;
+  }));
   server->tcp.abort();
   EXPECT_EQ(read(), "");
   EXPECT_EQ(socket.error(), TlsError::Network);
@@ -649,14 +724,18 @@ TEST_F(TlsTest, NoticesACutConnection) {
 TEST_F(TlsTest, SaysWhyItCannotConnect) {
   listener.close();
   ASSERT_TRUE(socket.connect(kRouterAddress, kPort, kPeer));
-  EXPECT_TRUE(run_until([&] { return socket.finished(); }));
+  EXPECT_TRUE(run_until([&] {
+    return socket.finished();
+  }));
   EXPECT_EQ(socket.error(), TlsError::Network);
   EXPECT_EQ(socket.network_error(), NetError::Refused);
 }
 
 TEST_F(TlsTest, NoticesWhatWasChangedOnTheWay) {
   connect(kPeer);
-  ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+  ASSERT_TRUE(run_until([&] {
+    return socket.connected() && server->done;
+  }));
   EXPECT_NE(server->send("good"), 0u);
   EXPECT_EQ(read(4u), "good");
   server->tamper = true;
@@ -667,10 +746,14 @@ TEST_F(TlsTest, NoticesWhatWasChangedOnTheWay) {
 
 TEST_F(TlsTest, NoticesThatTheOtherSideDoesNotSpeakTls) {
   connect(kPeer);
-  ASSERT_TRUE(run_until([&] { return listener.accept(server->tcp) || server->tcp.connected(); }));
+  ASSERT_TRUE(run_until([&] {
+    return listener.accept(server->tcp) || server->tcp.connected();
+  }));
   EXPECT_NE(server->tcp.write(bytes("HTTP/1.1 400 Bad Request\r\n\r\n")), 0u);
   server->tcp.flush();
-  EXPECT_TRUE(run_until([&] { return socket.finished(); }));
+  EXPECT_TRUE(run_until([&] {
+    return socket.finished();
+  }));
   EXPECT_EQ(socket.error(), TlsError::Broken);
 }
 
@@ -686,16 +769,22 @@ TEST_F(TlsTest, SaysThatItDoesNotKnowTheKindOfCertificate) {
 
 TEST_F(TlsTest, SaysThatTheServerDoesNotWantTo) {
   connect(kPeer);
-  ASSERT_TRUE(run_until([&] { return listener.accept(server->tcp) || server->tcp.connected(); }));
+  ASSERT_TRUE(run_until([&] {
+    return listener.accept(server->tcp) || server->tcp.connected();
+  }));
   constexpr auto kGoodbye = std::array<std::uint8_t, 7>{21, 3, 3, 0, 2, 1, 0};
   server->waiting.assign(kGoodbye.begin(), kGoodbye.end());
-  EXPECT_TRUE(run_until([&] { return socket.finished(); }));
+  EXPECT_TRUE(run_until([&] {
+    return socket.finished();
+  }));
   EXPECT_EQ(socket.error(), TlsError::NoAgreement);
 }
 
 TEST_F(TlsTest, SaysThatTheServerGaveUpLater) {
   connect(kPeer, kChaCha);
-  ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+  ASSERT_TRUE(run_until([&] {
+    return socket.connected() && server->done;
+  }));
   server->send_record(kAlert, "\x02\x14");  // fatal: a record did not check out
   EXPECT_EQ(read(), "");
   EXPECT_EQ(socket.error(), TlsError::Broken);
@@ -703,7 +792,9 @@ TEST_F(TlsTest, SaysThatTheServerGaveUpLater) {
 
 TEST_F(TlsTest, TakesEmptyRecords) {
   connect(kPeer, kChaCha);
-  ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+  ASSERT_TRUE(run_until([&] {
+    return socket.connected() && server->done;
+  }));
   server->send_record(kData, "");
   server->send_record(kData, "");
   server->send_record(kData, "data");
@@ -714,7 +805,9 @@ TEST_F(TlsTest, TakesEmptyRecords) {
 
 TEST_F(TlsTest, TakesTheLargestRecords) {
   connect(kPeer, kChaCha);
-  ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+  ASSERT_TRUE(run_until([&] {
+    return socket.connected() && server->done;
+  }));
   const auto sent = pattern(3u * 16'384u);
   for (auto at = 0u; at < sent.size(); at += 16'384u) {
     server->send_record(kData, std::string_view{sent}.substr(at, 16'384u));
@@ -725,7 +818,9 @@ TEST_F(TlsTest, TakesTheLargestRecords) {
 // Without it, whoever can choose both sides' keys could join two connections: RFC 7627.
 TEST_F(TlsTest, AsksForTheExtendedMasterSecret) {
   connect(kPeer);
-  ASSERT_TRUE(run_until([&] { return socket.connected(); }));
+  ASSERT_TRUE(run_until([&] {
+    return socket.connected();
+  }));
   constexpr auto kExtension = std::array<std::uint8_t, 4>{0, 23, 0, 0};
   const auto hello = std::span{server->heard}.first(5u + server->heard[4] + server->heard[3] * 256u);
   EXPECT_FALSE(std::ranges::search(hello, kExtension).empty());
@@ -741,23 +836,35 @@ TEST_F(TlsTest, SaysThatThereIsNoCommonCipher) {
 
 TEST_F(TlsTest, SendsWhatItTookWithoutBeingAskedAgain) {
   connect(kPeer);
-  ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+  ASSERT_TRUE(run_until([&] {
+    return socket.connected() && server->done;
+  }));
   server->deaf = true;
   auto sent = std::string{};
   for (auto i = 0; i < 100; ++i) {
     const auto text = std::string(1500u, static_cast<char>('a' + i % 26));
     sent += text.substr(0u, socket.write(bytes(text)));
-    run_until([] { return false; }, 1);
+    run_until(
+        [] {
+          return false;
+        },
+        1);
   }
   EXPECT_LT(sent.size(), 20'000u);
   server->deaf = false;
-  EXPECT_TRUE(run_until([&] { return server->text.size() == sent.size(); }, 500));
+  EXPECT_TRUE(run_until(
+      [&] {
+        return server->text.size() == sent.size();
+      },
+      500));
   EXPECT_EQ(server->text, sent);
 }
 
 TEST_F(TlsTest, CarriesMoreThanFitsBothWays) {
   connect(kPeer);
-  ASSERT_TRUE(run_until([&] { return socket.connected() && server->done; }));
+  ASSERT_TRUE(run_until([&] {
+    return socket.connected() && server->done;
+  }));
   const auto big = pattern(60'000u);
 
   // More than fits anywhere: some is taken, none is lost.
@@ -765,7 +872,11 @@ TEST_F(TlsTest, CarriesMoreThanFitsBothWays) {
   auto sent = std::size_t{0u};
   for (auto i = 0; i < 100; ++i) {
     sent += socket.write(bytes(std::string_view{big}.substr(sent)));
-    run_until([] { return false; }, 1);
+    run_until(
+        [] {
+          return false;
+        },
+        1);
   }
   EXPECT_GT(sent, 4000u);
   EXPECT_LT(sent, 20'000u);
@@ -797,7 +908,9 @@ TEST_F(TlsTest, RunsOutOfMemoryWithoutHarm) {
     for (auto allocations = 0;; allocations += allocations < 100 ? 1 : 29) {
       g_allocations_left = allocations;
       connect(kPeer, kind);
-      run_until([&] { return socket.connected() || socket.finished(); });
+      run_until([&] {
+        return socket.connected() || socket.finished();
+      });
       g_allocations_left = -1;
       if (socket.connected()) {
         socket.abort();
@@ -821,7 +934,9 @@ TEST_F(TlsTest, RunsOutOfMemoryWithoutHarm) {
 TEST_F(TlsTest, CanBeUsedAgainAndAgain) {
   for (auto i = 0; i < 12; ++i) {
     connect(kPeer);
-    ASSERT_TRUE(run_until([&] { return i % 3 == 0 || (socket.connected() && server->done); })) << i;
+    ASSERT_TRUE(run_until([&] {
+      return i % 3 == 0 || (socket.connected() && server->done);
+    })) << i;
     if (i % 2 == 0) {
       socket.close();
     } else {
@@ -830,6 +945,41 @@ TEST_F(TlsTest, CanBeUsedAgainAndAgain) {
     for (auto k = 0; k < 20; ++k) {
       turn();
     }
+  }
+}
+
+// The library looks these up in a table. This switch is what notices a new enumerator: without a case it does not
+// compile.
+constexpr const char* expected_name(TlsError error) {
+  switch (error) {
+    case TlsError::Network:
+      return "network error";
+    case TlsError::NoMemory:
+      return "out of memory";
+    case TlsError::NoRandom:
+      return "no random numbers";
+    case TlsError::BadRoots:
+      return "no valid root certificate given";
+    case TlsError::Untrusted:
+      return "the server's certificate is not trusted";
+    case TlsError::WrongName:
+      return "the server's certificate is for another name";
+    case TlsError::WrongTime:
+      return "the server's certificate is not valid at this time";
+    case TlsError::NoAgreement:
+      return "no agreement with the server on how to encrypt";
+    case TlsError::Cut:
+      return "the connection was cut";
+    case TlsError::Broken:
+      return "invalid data";
+  }
+  return "unknown";
+}
+
+TEST(TlsErrorNames, EveryErrorHasTheRightName) {
+  for (auto index = 0u; index <= static_cast<unsigned>(net::TlsError::Broken) + 1u; ++index) {
+    const auto error = static_cast<net::TlsError>(index);
+    EXPECT_STREQ(net::name(error), expected_name(error)) << index;
   }
 }
 
@@ -863,7 +1013,9 @@ extern "C" void __wrap_mbedtls_free(void* memory) {
 }
 extern "C" int mbedtls_hardware_poll(void*, unsigned char* out, std::size_t size, std::size_t* written) {
   static auto device = std::random_device{};
-  std::generate_n(out, size, [] { return static_cast<unsigned char>(device()); });
+  std::generate_n(out, size, [] {
+    return static_cast<unsigned char>(device());
+  });
   *written = size;
   return g_random_works ? 0 : MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
 }
