@@ -3,23 +3,23 @@
 An application has one slot of flash, 992 KB or 1,015,808 bytes ([slot-table.md](slot-table.md)). On a Pico W most of what
 an application takes is not its own code: it is the firmware of the wireless chip.
 
-Measured on 2026-12-31 with arm-none-eabi-gcc 14.2.1, `./scripts/build --baremetal --board pico_w`. Flash is the image size
+Measured on 2027-01-01 with arm-none-eabi-gcc 14.2.1, `./scripts/build --baremetal --board pico_w`. Flash is the image size
 that `./scripts/rpimg inspect` prints; RAM is static data, without the stack.
 
 | Application | What it uses | Flash (bytes) | Of a slot | RAM (bytes) |
 | --- | --- | ---: | ---: | ---: |
-| `UsbSerialApp` | USB, no wireless chip | 16,396 | 1.6 % | 2,920 |
-| `OtaApp` | USB, updates | 24,028 | 2.4 % | 20,584 |
-| `BlinkApp` | the on-board LED | 236,376 | 23.3 % | 2,856 |
-| `WifiScanApp` | Wi-Fi, no TCP/IP | 252,976 | 24.9 % | 6,608 |
+| `UsbSerialApp` | USB, no wireless chip | 16,420 | 1.6 % | 2,932 |
+| `OtaApp` | USB, updates | 24,012 | 2.4 % | 20,596 |
+| `BlinkApp` | the on-board LED | 236,392 | 23.3 % | 2,856 |
+| `WifiScanApp` | Wi-Fi, no TCP/IP | 253,088 | 24.9 % | 6,620 |
 | `BleBeaconApp` | Bluetooth, advertising only | 260,680 | 25.7 % | 4,160 |
-| `WifiApApp` | Wi-Fi as an access point, TCP/IP | 288,776 | 28.4 % | 38,140 |
-| `WifiStationApp` | Wi-Fi, TCP/IP | 299,864 | 29.5 % | 39,496 |
-| `BleTempSensorApp` | Bluetooth peripheral | 309,268 | 30.4 % | 8,756 |
-| `WifiOtaApp` | Wi-Fi, TCP/IP, updates | 315,376 | 31.0 % | 72,512 |
-| `BleExplorerApp` | Bluetooth central | 320,636 | 31.6 % | 12,860 |
-| `WifiBleStationApp` | Wi-Fi, TCP/IP and Bluetooth | 359,892 | 35.4 % | 42,928 |
-| `WifiTlsStationApp` | Wi-Fi, TCP/IP, TLS | 384,560 | 37.9 % | 89,980 |
+| `WifiApApp` | Wi-Fi as an access point, TCP/IP | 288,816 | 28.4 % | 38,152 |
+| `WifiStationApp` | Wi-Fi, TCP/IP | 300,032 | 29.5 % | 39,508 |
+| `BleTempSensorApp` | Bluetooth peripheral | 309,260 | 30.4 % | 8,756 |
+| `WifiOtaApp` | Wi-Fi, TCP/IP, updates | 315,760 | 31.1 % | 72,524 |
+| `BleExplorerApp` | Bluetooth central | 320,604 | 31.6 % | 12,860 |
+| `WifiBleStationApp` | Wi-Fi, TCP/IP and Bluetooth | 360,124 | 35.5 % | 42,928 |
+| `WifiTlsStationApp` | Wi-Fi, TCP/IP, TLS | 384,656 | 37.9 % | 89,988 |
 
 ## The wireless chip's firmware
 
