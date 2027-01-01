@@ -43,6 +43,7 @@ else:
 FAKE_CTEST = """#!/usr/bin/env python3
 import os, sys
 print("Test project /somewhere")
+print("args:", *sys.argv[1:])
 if os.environ.get("FAKE_FAIL") == "test":
     print("[ RUN      ] Widget.Breaks")
     print("widget_test.cpp:42: Failure")
@@ -161,6 +162,10 @@ class Build(unittest.TestCase):
         self.assertEqual(self.jobs("-j", "3", CMAKE_BUILD_PARALLEL_LEVEL="5"), 3)
         self.assertGreaterEqual(self.jobs(CMAKE_BUILD_PARALLEL_LEVEL="\u00b2"), 1)  # a digit, but no number
         self.assertEqual(self.run_build("--tests", "--jobs", "0").returncode, 2)
+
+    def test_as_many_tests_run_at_once(self):
+        self.assertEqual(self.jobs("--jobs", "3"), 3)
+        self.assertIn("--parallel 3\n", (self.work / "build" / "test.log").read_text())
 
     def test_a_compile_failure_shows_the_cause_and_where_the_log_is(self):
         result = self.run_build("--tests", FAKE_FAIL="compile")
