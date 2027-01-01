@@ -246,14 +246,18 @@ struct BootloaderStateMachine {
       return !ctx.select_pin.read_in() && !ctx.engine.other_slot_selected();
     };
     // The other slot has nothing to boot: stay in the bootloader, as when GP15 is held at power-up.
-    constexpr auto nothing_to_boot = [](const Context& ctx) noexcept { return !ctx.engine.auto_boot_ready(); };
+    constexpr auto nothing_to_boot = [](const Context& ctx) noexcept {
+      return !ctx.engine.auto_boot_ready();
+    };
     constexpr auto boot_window_expired = [](const Context& ctx, const Tick& ev) noexcept {
       return ev.now_us >= ctx.boot_deadline_us;
     };
     constexpr auto blink_due = [](const Context& ctx, const Tick& ev) noexcept {
       return (ev.now_us - ctx.last_blink_us) >= 100'000u;
     };
-    constexpr auto host_synced = [](const Context& ctx) noexcept { return ctx.engine.host_synced(); };
+    constexpr auto host_synced = [](const Context& ctx) noexcept {
+      return ctx.engine.host_synced();
+    };
 
     constexpr auto feed_usb = [](Context& ctx, const UsbByte& ev) noexcept {
       ctx.transport.set_active(ActiveChannel::Usb);
@@ -269,7 +273,9 @@ struct BootloaderStateMachine {
       ctx.led.off();
     };
     // Spends a trial boot or records a rollback in the slot table, then starts the slot the table chose.
-    constexpr auto boot_app = [](Context& ctx) noexcept { ctx.actions.boot_app(ctx.engine.commit_auto_boot()); };
+    constexpr auto boot_app = [](Context& ctx) noexcept {
+      ctx.actions.boot_app(ctx.engine.commit_auto_boot());
+    };
     constexpr auto toggle_led = [](Context& ctx, const Tick& ev) noexcept {
       ctx.last_blink_us = ev.now_us;
       ctx.led.toggle();

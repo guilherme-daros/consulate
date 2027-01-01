@@ -127,7 +127,9 @@ wifi::ScanResults g_results;
       continue;
     }
     const auto shown = std::span{choices.networks}.first(choices.count);
-    const auto same = std::ranges::find_if(shown, [&](const auto* other) { return other->ssid() == network.ssid(); });
+    const auto same = std::ranges::find_if(shown, [&](const auto* other) {
+      return other->ssid() == network.ssid();
+    });
     if (same == shown.end()) {
       choices.networks[choices.count++] = &network;
     } else if (network.security == wifi::Security::Wpa3 && (*same)->security != wifi::Security::Wpa3) {
@@ -365,10 +367,11 @@ class Questions {
 
   void feed(std::uint8_t byte) {
     // The password is not echoed: its editor gets an output that goes nowhere.
-    const auto echo =
-        prompt_ == Prompt::Password
-            ? io::OutputStream{}
-            : io::OutputStream{[](void*, std::string_view text) noexcept { Serial::write_all(text); }, nullptr};
+    const auto echo = prompt_ == Prompt::Password ? io::OutputStream{}
+                                                  : io::OutputStream{[](void*, std::string_view text) noexcept {
+                                                                       Serial::write_all(text);
+                                                                     },
+                                                                     nullptr};
     const auto event = editor_.feed(byte, echo);
     if (event == shell::LineEvent::Cancel) {
       prompt_ = Prompt::None;
@@ -697,21 +700,47 @@ int main() {
 #endif
 
   auto commands = io::CommandTable{
-      io::Command{"j", "join a network", [&] { questions.ask_network(); }},
-      io::Command{"d", "disconnect", [&] { connection.station().disconnect(); }},
-      io::Command{"s", "status", [&] { connection.print_status(); }},
-      io::Command{"g", "get a web page", [&] { fetchers.fetch_page(); }},
+      io::Command{"j", "join a network",
+                  [&] {
+                    questions.ask_network();
+                  }},
+      io::Command{"d", "disconnect",
+                  [&] {
+                    connection.station().disconnect();
+                  }},
+      io::Command{"s", "status",
+                  [&] {
+                    connection.print_status();
+                  }},
+      io::Command{"g", "get a web page",
+                  [&] {
+                    fetchers.fetch_page();
+                  }},
 #if CONSULATE_DEMO_TLS
-      io::Command{"e", "get a web page over an encrypted connection", [&] { fetchers.fetch_secure_page(); }},
+      io::Command{"e", "get a web page over an encrypted connection",
+                  [&] {
+                    fetchers.fetch_secure_page();
+                  }},
 #endif
-      io::Command{"t", "get the time", [&] { fetchers.fetch_time(); }},
+      io::Command{"t", "get the time",
+                  [&] {
+                    fetchers.fetch_time();
+                  }},
 #if !CONSULATE_DEMO_BLE
-      io::Command{"c", "set the country", [&] { questions.ask_country(); }},
+      io::Command{"c", "set the country",
+                  [&] {
+                    questions.ask_country();
+                  }},
 #else
       io::Command{"f", "forget the Bluetooth devices",
-                  [&] { io::println("{}", ble::Peripheral::forget_bonds() ? "Forgotten" : demo::kNotForgotten); }},
+                  [&] {
+                    io::println("{}", ble::Peripheral::forget_bonds() ? "Forgotten" : demo::kNotForgotten);
+                  }},
 #endif
-      io::Command{"p", "power saving on or off", [&] { connection.toggle_power_save(); }},
+      io::Command{"p", "power saving on or off",
+                  [&] {
+                    connection.toggle_power_save();
+                  }},
       io::HelpCommand{"h"},
   };
 

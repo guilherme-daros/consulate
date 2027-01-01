@@ -96,7 +96,9 @@ class SavedRecord {
     return flash_.read_view(page_offset(page), hal::kFlashPageSize);
   }
   [[nodiscard]] static bool is_blank(std::span<const std::uint8_t> bytes) noexcept {
-    return std::ranges::all_of(bytes, [](std::uint8_t byte) { return byte == 0xffu; });
+    return std::ranges::all_of(bytes, [](std::uint8_t byte) {
+      return byte == 0xffu;
+    });
   }
   // From this page on; kPages if there is none. One that is not blank is a save that was cut off.
   [[nodiscard]] std::uint32_t find_blank(std::uint32_t page) const noexcept {

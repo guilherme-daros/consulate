@@ -119,7 +119,9 @@ class I2cSlaveMemEngine {
       constexpr auto writing = state<Writing>;
       constexpr auto reading = state<Reading>;
 
-      constexpr auto is_first_byte = [](const RxData& ev) noexcept { return ev.first_data_byte; };
+      constexpr auto is_first_byte = [](const RxData& ev) noexcept {
+        return ev.first_data_byte;
+      };
 
       constexpr auto latch_addr = [](Context& ctx, const RxData& ev) noexcept {
         ctx.reg_addr = static_cast<std::size_t>(ev.byte) % MemSize;

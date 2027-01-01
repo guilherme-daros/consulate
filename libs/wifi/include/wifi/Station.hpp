@@ -124,9 +124,15 @@ class Station {
       constexpr auto joining = boost::sml::state<Joining>;
       constexpr auto joined = boost::sml::state<Joined>;
 
-      constexpr auto is_time = [](const Tick& ev) noexcept { return ev.late(); };
-      constexpr auto has_joined = [](const Tick& ev) noexcept { return ev.status == JoinStatus::Joined; };
-      constexpr auto is_lost = [](const Tick& ev) noexcept { return ev.status != JoinStatus::Joined; };
+      constexpr auto is_time = [](const Tick& ev) noexcept {
+        return ev.late();
+      };
+      constexpr auto has_joined = [](const Tick& ev) noexcept {
+        return ev.status == JoinStatus::Joined;
+      };
+      constexpr auto is_lost = [](const Tick& ev) noexcept {
+        return ev.status != JoinStatus::Joined;
+      };
       // A radio can miss a network that is there: one such answer says little, so ask again.
       constexpr auto may_be_missed = [](const Tick& ev) noexcept {
         return ev.status == JoinStatus::NetworkNotFound && !ev.late();
@@ -139,12 +145,16 @@ class Station {
         return ev.status == JoinStatus::Joining && ev.late();
       };
 
-      constexpr auto start_now = [](const Connect& ev) noexcept { ev.station.deadline_us_ = ev.now_us; };
+      constexpr auto start_now = [](const Connect& ev) noexcept {
+        ev.station.deadline_us_ = ev.now_us;
+      };
       constexpr auto leave_first = [](const Connect& ev) noexcept {
         Radio::leave();
         ev.station.deadline_us_ = ev.now_us + kLeaveDelayUs;
       };
-      constexpr auto leave = []() noexcept { Radio::leave(); };
+      constexpr auto leave = []() noexcept {
+        Radio::leave();
+      };
       constexpr auto ask = [](const Tick& ev) noexcept {
         ev.station.deadline_us_ = ev.now_us + kJoinTimeoutUs;
         ev.station.missed_ = false;
@@ -154,7 +164,9 @@ class Station {
         ev.station.missed_ = true;
         ev.station.ask();
       };
-      constexpr auto forget_failure = [](const Tick& ev) noexcept { ev.station.failure_ = JoinStatus::Idle; };
+      constexpr auto forget_failure = [](const Tick& ev) noexcept {
+        ev.station.failure_ = JoinStatus::Idle;
+      };
       constexpr auto give_up = [](const Tick& ev) noexcept {
         // The time may be over while it is asked once more. The radio may have found it by then, but does not say so.
         const auto is_missing = ev.status == JoinStatus::Joining && ev.station.missed_;

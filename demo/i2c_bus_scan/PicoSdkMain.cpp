@@ -72,7 +72,9 @@ void scan_i2c_bus(rp2040::hal::I2c<0>& i2c0, const auto& timer) {
       std::printf("-");
     } else {
       const auto deadline = timer.now_us() + kProbeTimeoutUs;
-      const auto res = i2c0.probe(addr, [&] { return timer.now_us() < deadline; });
+      const auto res = i2c0.probe(addr, [&] {
+        return timer.now_us() < deadline;
+      });
       if (!res.has_value()) {
         std::printf("!\r\nScan aborted at 0x%02x: %s (resetting I2C0)\r\n", static_cast<unsigned>(addr),
                     drivers::name(res.error()));
@@ -133,7 +135,9 @@ void test_loopback_write_read(rp2040::hal::I2c<0>& i2c0, const auto& timer, std:
   };
 
   const auto wr_deadline = timer.now_us() + kTransferTimeoutUs;
-  const auto wr = i2c0.write(kSlaveAddr, tx_frame, [&] { return timer.now_us() < wr_deadline; });
+  const auto wr = i2c0.write(kSlaveAddr, tx_frame, [&] {
+    return timer.now_us() < wr_deadline;
+  });
   if (!wr.has_value()) {
     std::printf("Write to 0x%02x failed: %s (jumper GP4<->GP6 and GP5<->GP7)\r\n", static_cast<unsigned>(kSlaveAddr),
                 drivers::name(wr.error()));
@@ -148,7 +152,9 @@ void test_loopback_write_read(rp2040::hal::I2c<0>& i2c0, const auto& timer, std:
   const auto reg_ptr = std::array<std::byte, 1>{std::byte{0x00u}};
   auto rx = std::array<std::byte, 4>{};
   const auto rd_deadline = timer.now_us() + kTransferTimeoutUs;
-  const auto rd = i2c0.write_read(kSlaveAddr, reg_ptr, rx, [&] { return timer.now_us() < rd_deadline; });
+  const auto rd = i2c0.write_read(kSlaveAddr, reg_ptr, rx, [&] {
+    return timer.now_us() < rd_deadline;
+  });
   if (!rd.has_value()) {
     std::printf("write_read from 0x%02x failed: %s\r\n", static_cast<unsigned>(kSlaveAddr), drivers::name(rd.error()));
     if (rd.error() == drivers::BusError::Timeout) {

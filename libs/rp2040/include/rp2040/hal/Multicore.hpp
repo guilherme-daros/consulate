@@ -139,7 +139,9 @@ class SioFifo {
   }
 
   void push_blocking(std::uint32_t word) const noexcept {
-    push_blocking(word, [] { detail::relax(); });
+    push_blocking(word, [] {
+      detail::relax();
+    });
   }
 
   template <typename WaitFn>
@@ -151,7 +153,9 @@ class SioFifo {
   }
 
   [[nodiscard]] std::uint32_t pop_blocking() const noexcept {
-    return pop_blocking([] { detail::wait_for_event(); });
+    return pop_blocking([] {
+      detail::wait_for_event();
+    });
   }
 
   // Discards queued RX words. Bounded by the hardware depth so a continuously refilling peer cannot stall the caller.

@@ -86,7 +86,9 @@ TEST(Rp2040FifoDoorbellTest, ForeignWordsGoToTheFallbackHandlerAndDoNotWake) {
   ASSERT_TRUE(hw.core0.try_ring(kJob));
 
   std::vector<std::uint32_t> foreign;
-  hw.core1.on_irq([&](std::uint32_t word) { foreign.push_back(word); });
+  hw.core1.on_irq([&](std::uint32_t word) {
+    foreign.push_back(word);
+  });
   EXPECT_EQ(foreign, (std::vector<std::uint32_t>{(0x01u << 24u) | 1234u}));
   EXPECT_EQ(hw.core1.pending(), kJob);
   EXPECT_TRUE(hw.boxes.to_core1.empty());
@@ -200,10 +202,14 @@ TEST(Rp2040CoreParkTest, TheParkedCoreSleepsDeepUntilResumedAndThenRestoresScr) 
 
 TEST(Rp2040CoreParkTest, AWithdrawnRequestDoesNotLeaveTheOtherCoreParkedForGood) {
   ParkPair hw;
-  EXPECT_FALSE(hw.core0.request([] { return false; }));  // nobody answers in time
+  EXPECT_FALSE(hw.core0.request([] {
+    return false;
+  }));  // nobody answers in time
 
   unsigned waits = 0u;
-  hw.core1.poll([&] { ++waits; });  // takes the request late, with the resume right behind it
+  hw.core1.poll([&] {
+    ++waits;
+  });  // takes the request late, with the resume right behind it
 
   EXPECT_EQ(waits, 0u);
   EXPECT_FALSE(hw.core1.requested());
@@ -224,7 +230,13 @@ TEST(Rp2040CoreParkTest, RequestHandsOtherWordsToTheCallerInsteadOfDroppingThem)
   hw.boxes.to_core0.push_back(Park::word(Park::Kind::Ack, 1u));
   std::vector<std::uint32_t> others;
 
-  EXPECT_TRUE(hw.core0.request([] { return false; }, [&](std::uint32_t word) { others.push_back(word); }));
+  EXPECT_TRUE(hw.core0.request(
+      [] {
+        return false;
+      },
+      [&](std::uint32_t word) {
+        others.push_back(word);
+      }));
 
   EXPECT_EQ(others, (std::vector<std::uint32_t>{0xdb000001u}));
 }
@@ -235,7 +247,13 @@ TEST(Rp2040CoreParkTest, ARingCaughtDuringARequestStillReachesTheDoorbell) {
   hw.boxes.to_core0.push_back(Bell::kTag << 24u | kJob);
   hw.boxes.to_core0.push_back(Park::word(Park::Kind::Ack, 1u));
 
-  EXPECT_TRUE(hw.core0.request([] { return false; }, [&](std::uint32_t word) { EXPECT_TRUE(bell.on_word(word)); }));
+  EXPECT_TRUE(hw.core0.request(
+      [] {
+        return false;
+      },
+      [&](std::uint32_t word) {
+        EXPECT_TRUE(bell.on_word(word));
+      }));
 
   EXPECT_EQ(bell.pending(), kJob);
   EXPECT_FALSE(bell.on_word(0x12345678u));
@@ -245,7 +263,9 @@ TEST(Rp2040CoreParkTest, AWithdrawalThatDoesNotFitIsSentLaterWithoutBlocking) {
   ParkPair hw;
   hw.boxes.depth = 1;  // the request takes the only slot
 
-  EXPECT_FALSE(hw.core0.request([] { return false; }));  // FakeFifo::push_blocking on a full box would fail the test
+  EXPECT_FALSE(hw.core0.request([] {
+    return false;
+  }));  // FakeFifo::push_blocking on a full box would fail the test
 
   EXPECT_FALSE(hw.core0.flush_withdrawal());
   hw.boxes.to_core1.clear();
@@ -257,7 +277,11 @@ TEST(Rp2040CoreParkTest, AWithdrawalThatDoesNotFitIsSentLaterWithoutBlocking) {
 TEST(Rp2040CoreParkTest, WithADoorbellOnlyTheInterruptReadsTheFifo) {
   ParkPair hw;
   Bell bell{FakeFifo{&hw.boxes, false, &hw.cleared}};
-  const auto irq = [&] { bell.on_irq([&](std::uint32_t word) { (void)hw.core1.on_word(word); }); };
+  const auto irq = [&] {
+    bell.on_irq([&](std::uint32_t word) {
+      (void)hw.core1.on_word(word);
+    });
+  };
   hw.boxes.to_core1.push_back(Park::word(Park::Kind::Request, 1u));
   irq();
   hw.boxes.to_core1.push_back(Bell::kTag << 24u | 1u);  // rings before the interrupt for it has run
@@ -291,7 +315,9 @@ TEST(Rp2040CoreParkTest, TwoRealThreadsParkAndResumeRepeatedly) {
     ThreadPark park{ThreadFifo{&boxes, 1u}, scb1};
     while (!stop.load()) {
       ++work;
-      park.poll([] { std::this_thread::yield(); });
+      park.poll([] {
+        std::this_thread::yield();
+      });
     }
   }};
 

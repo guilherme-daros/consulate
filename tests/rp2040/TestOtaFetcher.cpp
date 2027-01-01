@@ -152,7 +152,9 @@ TEST_F(OtaFetcherTest, InstallsWhatTheServerHasAsATrial) {
 }
 
 TEST_F(OtaFetcherTest, LeavesAloneWhatRunsAlreadyAndLooksAgainLater) {
-  set_table([](TableRecord& table) { table.slots[0].build_id = kFixtureBuildId; });
+  set_table([](TableRecord& table) {
+    table.slots[0].build_id = kFixtureBuildId;
+  });
   EXPECT_EQ(next(), FetchEvent::UpToDate);
   EXPECT_EQ(source.asked.size(), 1u);
   EXPECT_EQ(next(Fetcher::kPeriodUs - 1u), FetchEvent::None);
@@ -169,7 +171,9 @@ TEST_F(OtaFetcherTest, DoesNotTakeAgainWhatFailed) {
   });
   EXPECT_EQ(next(), FetchEvent::FailedBefore);
   EXPECT_EQ(source.asked.size(), 1u);
-  set_table([](TableRecord& table) { table.slots[1].state = SlotState::Written; });  // only left
+  set_table([](TableRecord& table) {
+    table.slots[1].state = SlotState::Written;
+  });  // only left
   fetcher.check(now);
   EXPECT_EQ(next(), FetchEvent::Installed);
 }

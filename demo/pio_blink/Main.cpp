@@ -77,9 +77,18 @@ int main() {
   auto usb = rp2040::usb::UsbSerial{};
 
   auto commands = io::CommandTable{
-      io::Command{"1", "blink at 1 Hz", [&] { blink(sm, offset, 1u); }},
-      io::Command{"t", "blink at 100 Hz", [&] { blink(sm, offset, 100u); }},
-      io::Command{"k", "blink at 10 kHz", [&] { blink(sm, offset, 10'000u); }},
+      io::Command{"1", "blink at 1 Hz",
+                  [&] {
+                    blink(sm, offset, 1u);
+                  }},
+      io::Command{"t", "blink at 100 Hz",
+                  [&] {
+                    blink(sm, offset, 100u);
+                  }},
+      io::Command{"k", "blink at 10 kHz",
+                  [&] {
+                    blink(sm, offset, 10'000u);
+                  }},
       io::HelpCommand{"h"},
   };
 

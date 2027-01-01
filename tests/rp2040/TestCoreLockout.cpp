@@ -50,7 +50,9 @@ TEST(Rp2040CoreLockoutTest, ACoreThatDoesNotAnswerIsNotHeldAndALateWordDoesNothi
   auto cleared = 0;
   auto lockout = Lockout{FakeFifo{&boxes, true, &cleared}};
   auto asked = 0;
-  EXPECT_FALSE(lockout.hold([&] { return ++asked < 5; }));
+  EXPECT_FALSE(lockout.hold([&] {
+    return ++asked < 5;
+  }));
   EXPECT_EQ(asked, 5);
   ASSERT_EQ(boxes.to_core1.size(), 1u);                  // one word, however long it waits
   EXPECT_TRUE(lockout.on_word(boxes.to_core1.front()));  // returns, or this test would hang

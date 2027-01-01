@@ -163,7 +163,9 @@ TEST_F(FlashStreamTest, WhatAnEarlierProgramLeftIsDropped) {
 
 TEST_F(FlashStreamTest, WhatIsNotInFlashOrNotWholeWordsIsRefusedAndTouchesNothing) {
   auto stream = Stream{xip, dma};
-  const auto refused = [](FlashReadError error) { return std::expected<void, FlashReadError>{std::unexpected{error}}; };
+  const auto refused = [](FlashReadError error) {
+    return std::expected<void, FlashReadError>{std::unexpected{error}};
+  };
   EXPECT_EQ(stream.start(2u, block), refused(FlashReadError::UnalignedOffset));
   EXPECT_EQ(stream.start(0u, {}), refused(FlashReadError::Empty));
   EXPECT_EQ(stream.start(hal::kFlashSizeBytes, block), refused(FlashReadError::OutOfBounds));

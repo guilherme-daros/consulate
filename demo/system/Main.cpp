@@ -64,8 +64,9 @@ constexpr auto kInfo = info::entries<info::Description<"Chip and board identity,
 
 int main() {
   // First thing, so that the second tap is seen however early it comes.
-  const auto tapped = rp2040::hal::detect_double_tap(
-      rp2040::hal::__double_tap_slot, [] { rp2040::hal::Timer{}.busy_wait_us(rp2040::hal::kDoubleTapWindowUs); });
+  const auto tapped = rp2040::hal::detect_double_tap(rp2040::hal::__double_tap_slot, [] {
+    rp2040::hal::Timer{}.busy_wait_us(rp2040::hal::kDoubleTapWindowUs);
+  });
   if (tapped && !rp2040::hal::Watchdog{}.caused_reboot()) {
     rp2040::hal::bootrom::reset_usb_boot(1u << rp2040::board::kStatusLedPin);
   }
@@ -76,8 +77,14 @@ int main() {
   auto usb = rp2040::usb::UsbSerial{};
 
   auto commands = io::CommandTable{
-      io::Command{"i", "chip identity and flash unique ID", [] { print_info(); }},
-      io::Command{"c", "what caused the last reset", [] { print_reset_cause(); }},
+      io::Command{"i", "chip identity and flash unique ID",
+                  [] {
+                    print_info();
+                  }},
+      io::Command{"c", "what caused the last reset",
+                  [] {
+                    print_reset_cause();
+                  }},
       io::Command{"r", "four random numbers",
                   [] {
                     const auto system = rp2040::hal::System{};

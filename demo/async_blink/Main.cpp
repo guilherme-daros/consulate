@@ -64,5 +64,7 @@ int main() {
 
   // The idle hook runs only when no task is ready, with interrupts masked: WFI still wakes on a pending interrupt, so
   // an alarm that fires right before the sleep is never lost.
-  executor.run_forever([] { asm volatile("wfi"); });
+  executor.run_forever([] {
+    asm volatile("wfi");
+  });
 }

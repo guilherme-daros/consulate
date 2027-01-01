@@ -138,10 +138,16 @@ std::expected<HciReceived, HciError> controller_receive(std::span<std::uint8_t> 
 }
 
 constexpr auto kController = ble::Controller{
-    .address = []() noexcept { return ble::Address{0x28, 0xcd, 0xc1, 0x01, 0x02, 0x04}; },
+    .address =
+        []() noexcept {
+          return ble::Address{0x28, 0xcd, 0xc1, 0x01, 0x02, 0x04};
+        },
     .send = controller_send,
     .receive = controller_receive,
-    .poll = []() noexcept { ++g_controller_polls; },
+    .poll =
+        []() noexcept {
+          ++g_controller_polls;
+        },
     .max_send_length = 259u,
     .set_address_command = 0xfc01u,
 };
@@ -174,7 +180,9 @@ Bytes ask(const Bytes& pdu) {
 }
 
 const Bytes* command(std::uint16_t opcode) {
-  const auto found = std::ranges::find(g_commands, opcode, [](const auto& entry) { return entry.first; });
+  const auto found = std::ranges::find(g_commands, opcode, [](const auto& entry) {
+    return entry.first;
+  });
   return found == g_commands.end() ? nullptr : &found->second;
 }
 

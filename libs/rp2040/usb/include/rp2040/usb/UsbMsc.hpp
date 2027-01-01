@@ -69,11 +69,22 @@ class UsbMsc {
 
     const auto ops = detail::MscDeviceOps{
         .ctx = &disk,
-        .block_count = [](const void*) noexcept -> std::uint32_t { return Disk::block_count(); },
-        .block_size = [](const void*) noexcept -> std::uint16_t { return Disk::block_size(); },
-        .is_ready = [](const void* ctx) noexcept -> bool { return static_cast<const Disk*>(ctx)->is_ready(); },
-        .is_writable = [](const void* ctx) noexcept -> bool { return !static_cast<const Disk*>(ctx)->is_read_only(); },
-        .set_ready = [](void* ctx, bool ready) noexcept { static_cast<Disk*>(ctx)->set_ready(ready); },
+        .block_count = [](const void*) noexcept -> std::uint32_t {
+          return Disk::block_count();
+        },
+        .block_size = [](const void*) noexcept -> std::uint16_t {
+          return Disk::block_size();
+        },
+        .is_ready = [](const void* ctx) noexcept -> bool {
+          return static_cast<const Disk*>(ctx)->is_ready();
+        },
+        .is_writable = [](const void* ctx) noexcept -> bool {
+          return !static_cast<const Disk*>(ctx)->is_read_only();
+        },
+        .set_ready =
+            [](void* ctx, bool ready) noexcept {
+              static_cast<Disk*>(ctx)->set_ready(ready);
+            },
         .read10 = [](const void* ctx, std::uint32_t lba, std::uint32_t offset, std::uint8_t* dst,
                      std::uint32_t size) noexcept -> std::int32_t {
           return static_cast<const Disk*>(ctx)->read10(lba, offset, std::span<std::uint8_t>{dst, size});

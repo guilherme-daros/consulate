@@ -86,7 +86,9 @@ int main() {
 
   auto commands = io::CommandTable{
       io::Command{"f", "force a falling-edge IRQ on the button pin",
-                  [&] { button.force_irq(rp2040::hal::IrqEvent::EdgeFall, true); }},
+                  [&] {
+                    button.force_irq(rp2040::hal::IrqEvent::EdgeFall, true);
+                  }},
       io::HelpCommand{"h"},
   };
 

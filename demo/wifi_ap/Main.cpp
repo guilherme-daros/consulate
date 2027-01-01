@@ -175,7 +175,10 @@ int main() {
   auto& uart = TwoConsoles::uart();
 
   auto commands = io::CommandTable{
-      io::Command{"s", "status", [&] { access_point.print_status(); }},
+      io::Command{"s", "status",
+                  [&] {
+                    access_point.print_status();
+                  }},
       io::HelpCommand{"h"},
   };
   const auto greet = [&] {

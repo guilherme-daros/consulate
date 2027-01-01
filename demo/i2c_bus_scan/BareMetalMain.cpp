@@ -243,10 +243,18 @@ int main() {
   auto heartbeat = time::Periodic{500ms, timer.now_us()};
 
   auto commands = io::CommandTable{
-      io::Command{"s", "scan I2C0 bus (GP4/GP5)", [&] { scan_i2c_bus(i2c0, timer, usb); }},
-      io::Command{"m", "dump I2C1 slave memory (0x42)", [&] { dump_slave_memory(); }},
+      io::Command{"s", "scan I2C0 bus (GP4/GP5)",
+                  [&] {
+                    scan_i2c_bus(i2c0, timer, usb);
+                  }},
+      io::Command{"m", "dump I2C1 slave memory (0x42)",
+                  [&] {
+                    dump_slave_memory();
+                  }},
       io::Command{"w", "write counter to 0x42 and write_read back",
-                  [&] { test_loopback_write_read(i2c0, timer, usb, counter); }},
+                  [&] {
+                    test_loopback_write_read(i2c0, timer, usb, counter);
+                  }},
       io::HelpCommand{"h"},
   };
 

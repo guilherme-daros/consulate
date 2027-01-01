@@ -55,7 +55,9 @@ void on_rtc_irq() {
 
 void on_pin_irq() {
   auto port = rp2040::hal::GpioPort{};
-  port.dispatch_irqs([](rp2040::hal::GpioIrqEvent) { g_woke = true; });
+  port.dispatch_irqs([](rp2040::hal::GpioIrqEvent) {
+    g_woke = true;
+  });
 }
 
 // PWM at 2 Hz from the 12 MHz crystal: 12 MHz / 255 / 23529.
@@ -194,7 +196,9 @@ class Sleeper {
     const auto target = static_cast<std::uint8_t>(((now ? now->sec : 0u) + 5u) % 60u);
     (void)rtc.set_alarm(rp2040::hal::RtcAlarm{.sec = target});
     nvic.enable<rp2040::hal::Irq::Rtc>();
-    power_.sleep_until(keep, [] { return g_woke; });
+    power_.sleep_until(keep, [] {
+      return g_woke;
+    });
     nvic.disable<rp2040::hal::Irq::Rtc>();
   }
 
@@ -203,7 +207,9 @@ class Sleeper {
     button_.set_irq_enabled(rp2040::hal::IrqEvent::EdgeFall, true);
     nvic.enable<rp2040::hal::Irq::IoBank0>();
     // The RTC clock stays on too, so the time asleep can be reported.
-    power_.sleep_until(rp2040::hal::kWakeOnGpio | rp2040::hal::kWakeOnRtc, [] { return g_woke; });
+    power_.sleep_until(rp2040::hal::kWakeOnGpio | rp2040::hal::kWakeOnRtc, [] {
+      return g_woke;
+    });
     nvic.disable<rp2040::hal::Irq::IoBank0>();
     button_.set_irq_enabled(rp2040::hal::IrqEvent::EdgeFall, false);
   }
@@ -257,7 +263,9 @@ class Sleeper {
   [[nodiscard]] bool park_core1() {
     const auto timer = rp2040::hal::Timer{};
     const auto deadline = timer.now_us() + 100'000u;
-    return park_.request([&] { return timer.now_us() < deadline; });
+    return park_.request([&] {
+      return timer.now_us() < deadline;
+    });
   }
 
   Led& led_;
@@ -339,13 +347,34 @@ int main() {
   };
 
   auto commands = io::CommandTable{
-      io::Command{"s", "sleep 5 s (RTC alarm)", [&] { run(Mode::SleepRtc); }},
-      io::Command{"g", "sleep until GP14 goes low", [&] { run(Mode::SleepPin); }},
-      io::Command{"d", "dormant until GP14 goes low", [&] { run(Mode::Dormant); }},
-      io::Command{"t", "check that sleep stops the clocks (watch the LED)", [&] { run(Mode::ClockCheck); }},
-      io::Command{"b", "core 1 busy, nothing done (LED keeps blinking)", [&] { run(Mode::Core1Busy); }},
-      io::Command{"p", "core 1 parked over the FIFO (LED freezes)", [&] { run(Mode::Core1Park); }},
-      io::Command{"r", "core 1 reset and relaunched (LED freezes)", [&] { run(Mode::Core1Reset); }},
+      io::Command{"s", "sleep 5 s (RTC alarm)",
+                  [&] {
+                    run(Mode::SleepRtc);
+                  }},
+      io::Command{"g", "sleep until GP14 goes low",
+                  [&] {
+                    run(Mode::SleepPin);
+                  }},
+      io::Command{"d", "dormant until GP14 goes low",
+                  [&] {
+                    run(Mode::Dormant);
+                  }},
+      io::Command{"t", "check that sleep stops the clocks (watch the LED)",
+                  [&] {
+                    run(Mode::ClockCheck);
+                  }},
+      io::Command{"b", "core 1 busy, nothing done (LED keeps blinking)",
+                  [&] {
+                    run(Mode::Core1Busy);
+                  }},
+      io::Command{"p", "core 1 parked over the FIFO (LED freezes)",
+                  [&] {
+                    run(Mode::Core1Park);
+                  }},
+      io::Command{"r", "core 1 reset and relaunched (LED freezes)",
+                  [&] {
+                    run(Mode::Core1Reset);
+                  }},
       io::HelpCommand{"h"},
   };
 

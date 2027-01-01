@@ -285,7 +285,9 @@ TEST_F(MulticoreFixture, LaunchMasksFifoIrqDuringHandshakeAndRestoresIt) {
 
   auto enabled_during_handshake = true;
   ScriptedCore1 core1;
-  core1.on_push = [&] { enabled_during_handshake = nvic.is_enabled(Irq::SioProc0); };
+  core1.on_push = [&] {
+    enabled_during_handshake = nvic.is_enabled(Irq::SioProc0);
+  };
 
   ASSERT_TRUE(mc.launch_core1(core1_entry, stack, 0u, core1).has_value());
   EXPECT_FALSE(enabled_during_handshake);

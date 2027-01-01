@@ -21,8 +21,10 @@ constexpr auto kMap = shell::MemoryMap{
 struct Capture {
   std::string text;
   io::OutputStream stream() {
-    return io::OutputStream{
-        [](void* ctx, std::string_view chunk) noexcept { static_cast<Capture*>(ctx)->text.append(chunk); }, this};
+    return io::OutputStream{[](void* ctx, std::string_view chunk) noexcept {
+                              static_cast<Capture*>(ctx)->text.append(chunk);
+                            },
+                            this};
   }
 };
 

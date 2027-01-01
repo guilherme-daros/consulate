@@ -387,8 +387,14 @@ class BleCentralWithABondTest : public testing::Test {
               bytes[80] = 1u;
               return true;
             },
-        .save = [](std::span<const std::uint8_t, ble::BondStorage::kSize>) noexcept { return true; },
-        .erase = []() noexcept { return true; },
+        .save =
+            [](std::span<const std::uint8_t, ble::BondStorage::kSize>) noexcept {
+              return true;
+            },
+        .erase =
+            []() noexcept {
+              return true;
+            },
     };
     g_poll = &Central::poll;
     if (!Central::init(kController, "pico")) {

@@ -83,9 +83,15 @@ int main() {
                     print_temp(adc);
                     io::println();
                   }},
-      io::Command{"i", "info", [] { print_banner(); }},
+      io::Command{"i", "info",
+                  [] {
+                    print_banner();
+                  }},
       io::HelpCommand{"h"},
-      io::Command{"\r\n", "", [] { io::println(); }},
+      io::Command{"\r\n", "",
+                  [] {
+                    io::println();
+                  }},
   };
 
   auto link = io::EdgeDetector{};
@@ -111,7 +117,9 @@ int main() {
     }
 
     // Run interactive commands; any other key is echoed back.
-    commands.poll([](char ch) { io::println("echo: '{}' ({:#04x})", ch, static_cast<std::uint8_t>(ch)); });
+    commands.poll([](char ch) {
+      io::println("echo: '{}' ({:#04x})", ch, static_cast<std::uint8_t>(ch));
+    });
 
     // Print a status heartbeat every 2 seconds while a terminal is connected.
     if (connected && heartbeat.due(now)) {

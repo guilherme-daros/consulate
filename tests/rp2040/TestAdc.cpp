@@ -70,8 +70,9 @@ TEST(Rp2040AdcTest, EnableAndTempSensorChain) {
   SimAdcRegs regs{};
   rp2040::hal::Adc<SimOps> adc(regs);
 
-  auto& returned =
-      adc.enable([&] { mmio::simulate_hw_state(regs.cs, regs.cs.read() | SimAdcRegs::Cs::Ready::shifted_mask); });
+  auto& returned = adc.enable([&] {
+    mmio::simulate_hw_state(regs.cs, regs.cs.read() | SimAdcRegs::Cs::Ready::shifted_mask);
+  });
   EXPECT_EQ(&returned, &adc);
 
   returned.set_temp_sensor_enabled(true).select_input(rp2040::hal::AdcInput::TempSensor);

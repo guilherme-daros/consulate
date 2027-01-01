@@ -124,7 +124,9 @@ void send_temperature(demo::SensorServices& sensor) noexcept {
 
 int main() {
   const auto timer = rp2040::hal::Timer{};
-  const auto now_ms = [&] { return static_cast<std::uint32_t>(timer.now_us() / 1000u); };
+  const auto now_ms = [&] {
+    return static_cast<std::uint32_t>(timer.now_us() / 1000u);
+  };
   io::println();
   io::println("=== Consulate BLE temperature sensor ===");
 

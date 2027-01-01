@@ -53,8 +53,11 @@ class GpioEvents {
 
   // Call from the IO_IRQ_BANK0 handler.
   void on_irq(IrqTarget target = IrqTarget::CurrentCore) noexcept {
-    port_.dispatch_irqs([this](unsigned pin, IrqEvent events) { flags_[pin].set(static_cast<std::uint8_t>(events)); },
-                        target);
+    port_.dispatch_irqs(
+        [this](unsigned pin, IrqEvent events) {
+          flags_[pin].set(static_cast<std::uint8_t>(events));
+        },
+        target);
   }
 
   // `IrqEvent got = co_await gpio_events.wait_for<Pin>(IrqEvent::EdgeFall);` Returns at once if a requested event is

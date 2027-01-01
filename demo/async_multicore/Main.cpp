@@ -141,7 +141,9 @@ void on_core1_timer_irq() {
       g_timer.busy_wait(50ms);
     }
   }
-  executor.run_forever([] { asm volatile("wfi"); });
+  executor.run_forever([] {
+    asm volatile("wfi");
+  });
 }
 
 // --- Core 0 ---
@@ -181,9 +183,15 @@ auto g_commands = io::CommandTable{
                     io::println("job queue is full");
                   }
                 }},
-    io::Command{"s", "status", [] { io::println("jobs sent {}, results received {}", g_jobs_sent, g_jobs_done); }},
+    io::Command{"s", "status",
+                [] {
+                  io::println("jobs sent {}, results received {}", g_jobs_sent, g_jobs_done);
+                }},
     io::HelpCommand{"h"},
-    io::Command{"\r\n", "", [] { io::println(); }},
+    io::Command{"\r\n", "",
+                [] {
+                  io::println();
+                }},
 };
 
 Runtime0::Task console_task() {
@@ -265,5 +273,7 @@ int main() {
       g_timer.busy_wait(50ms);
     }
   }
-  executor.run_forever([] { asm volatile("wfi"); });
+  executor.run_forever([] {
+    asm volatile("wfi");
+  });
 }

@@ -30,7 +30,9 @@ int main() {
   auto commands = shell::TupleRegistry{shell::Command{"a", "", "", 0, 0, [](int) {}}};
   (void)commands;
 #elif defined(TEST_FAIL_SHELL_HANDLER_BAD_RETURN)
-  auto commands = shell::TupleRegistry{shell::Command{"a", "", "", 0, 0, [] { return std::string{}; }}};
+  auto commands = shell::TupleRegistry{shell::Command{"a", "", "", 0, 0, [] {
+                                                        return std::string{};
+                                                      }}};
   (void)commands;
 #elif defined(TEST_FAIL_SHELL_TEMPORARY_REGISTRY)
   auto sh = shell::Shell{shell::TupleRegistry{shell::Command{"a", "", "", 0, 0, [] {}}}};
@@ -43,7 +45,9 @@ int main() {
   auto sh = shell::make_shell<shell::Config{}>(shell::TupleRegistry{shell::Command{"a", "", "", 0, 0, [] {}}});
   (void)sh;
 #elif defined(TEST_FAIL_SHELL_BOOL_HANDLER)
-  auto commands = shell::TupleRegistry{shell::Command{"a", "", "", 0, 0, [] { return true; }}};
+  auto commands = shell::TupleRegistry{shell::Command{"a", "", "", 0, 0, [] {
+                                                        return true;
+                                                      }}};
   (void)commands;
 #elif defined(TEST_FAIL_SHELL_CONFIG_NO_ARGS)
   auto sh = shell::make_shell<shell::Config{.max_args = 0}>();

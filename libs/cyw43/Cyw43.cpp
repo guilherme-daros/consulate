@@ -53,7 +53,9 @@ bool is_network(std::string_view ssid, std::string_view password) noexcept {
 }
 
 bool is_country(wifi::Country country) noexcept {
-  const auto is_capital = [](char ch) { return ch >= 'A' && ch <= 'Z'; };
+  const auto is_capital = [](char ch) {
+    return ch >= 'A' && ch <= 'Z';
+  };
   return is_capital(country.first) && is_capital(country.second);
 }
 std::uint32_t driver_country(wifi::Country country) noexcept {
@@ -525,7 +527,9 @@ std::expected<std::size_t, wifi::Error> Cyw43::access_point_clients() noexcept {
   // The chip's refusal is not reported either. Then this is the question again: eight devices without addresses.
   for (auto i = std::uint32_t{0u}; i < count; ++i) {
     const auto address = std::span{buffer}.subspan(4u + 6u * i, 6u);
-    if (std::ranges::all_of(address, [](std::uint8_t byte) { return byte == 0u; })) {
+    if (std::ranges::all_of(address, [](std::uint8_t byte) {
+          return byte == 0u;
+        })) {
       return std::unexpected(wifi::Error::NoResponse);
     }
   }

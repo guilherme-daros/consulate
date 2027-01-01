@@ -272,15 +272,31 @@ struct AdvertiserTransitionTable {
     constexpr auto advertising = state<Advertising>;
     constexpr auto failed = state<Failed>;
 
-    constexpr auto sets_address = [](const Answered& ev) noexcept { return ev.commands.sets_address(); };
-    constexpr auto has_address = [](const Answered& ev) noexcept { return !ev.commands.sets_address(); };
-    constexpr auto data_changed = [](const MaySend& ev) noexcept { return ev.commands.data_changed(); };
+    constexpr auto sets_address = [](const Answered& ev) noexcept {
+      return ev.commands.sets_address();
+    };
+    constexpr auto has_address = [](const Answered& ev) noexcept {
+      return !ev.commands.sets_address();
+    };
+    constexpr auto data_changed = [](const MaySend& ev) noexcept {
+      return ev.commands.data_changed();
+    };
 
-    constexpr auto send_reset = [](const MaySend& ev) noexcept { ev.commands.reset(ev.now_us); };
-    constexpr auto send_address = [](const MaySend& ev) noexcept { ev.commands.set_address(ev.now_us); };
-    constexpr auto send_parameters = [](const MaySend& ev) noexcept { ev.commands.set_parameters(ev.now_us); };
-    constexpr auto send_data = [](const MaySend& ev) noexcept { ev.commands.set_data(ev.now_us); };
-    constexpr auto send_enable = [](const MaySend& ev) noexcept { ev.commands.enable(ev.now_us); };
+    constexpr auto send_reset = [](const MaySend& ev) noexcept {
+      ev.commands.reset(ev.now_us);
+    };
+    constexpr auto send_address = [](const MaySend& ev) noexcept {
+      ev.commands.set_address(ev.now_us);
+    };
+    constexpr auto send_parameters = [](const MaySend& ev) noexcept {
+      ev.commands.set_parameters(ev.now_us);
+    };
+    constexpr auto send_data = [](const MaySend& ev) noexcept {
+      ev.commands.set_data(ev.now_us);
+    };
+    constexpr auto send_enable = [](const MaySend& ev) noexcept {
+      ev.commands.enable(ev.now_us);
+    };
 
     // clang-format off
     return make_transition_table(

@@ -353,14 +353,23 @@ net::Link::Receiver g_receiver = nullptr;
 std::vector<Bytes> g_sent;
 
 constexpr auto kLink = net::Link{
-    .address = []() noexcept { return kMac; },
-    .up = []() noexcept { return g_up; },
+    .address =
+        []() noexcept {
+          return kMac;
+        },
+    .up =
+        []() noexcept {
+          return g_up;
+        },
     .send =
         [](std::span<const std::uint8_t> frame) noexcept {
           g_sent.emplace_back(frame.begin(), frame.end());
           return true;
         },
-    .set_receiver = [](net::Link::Receiver receiver) noexcept { g_receiver = receiver; },
+    .set_receiver =
+        [](net::Link::Receiver receiver) noexcept {
+          g_receiver = receiver;
+        },
     .poll = []() noexcept {},
 };
 

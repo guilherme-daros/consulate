@@ -147,6 +147,8 @@ TEST_F(PinWaitTest, AnAlarmFromBeforeDoesNotEndTheSleepAndNoneIsLeft) {
 }
 
 TEST_F(PinWaitTest, AVeryLongTimeIsCutToWhatTheAlarmCanDo) {
-  hal::wait_for_high<Masked>(pin, alarm, nvic, 0xffff'ffffu, [&] { target = timer_regs.alarm[3].read(); });
+  hal::wait_for_high<Masked>(pin, alarm, nvic, 0xffff'ffffu, [&] {
+    target = timer_regs.alarm[3].read();
+  });
   EXPECT_EQ(target, 1000u + 0x7fff'ffffu);  // the longest that an alarm can wait
 }

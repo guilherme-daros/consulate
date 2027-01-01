@@ -15,7 +15,11 @@ namespace {
 template <typename... Args>
 std::string fmt(consulate::io::FormatString<Args...> format_str, const Args&... args) {
   std::string out;
-  consulate::io::print([&](std::string_view sv) { out.append(sv); }, format_str, args...);
+  consulate::io::print(
+      [&](std::string_view sv) {
+        out.append(sv);
+      },
+      format_str, args...);
   return out;
 }
 
@@ -45,7 +49,11 @@ struct consulate::io::Formatter<Point> {
   }
 
   static void format(const Point& p, const consulate::io::FormatSpec&, consulate::io::OutputStream out) noexcept {
-    consulate::io::print([&](std::string_view sv) noexcept { out.write(sv); }, "({}, {})", p.x, p.y);
+    consulate::io::print(
+        [&](std::string_view sv) noexcept {
+          out.write(sv);
+        },
+        "({}, {})", p.x, p.y);
   }
 };
 
@@ -187,6 +195,10 @@ TEST(FormatTest, SinkAdaptersAndLineEndings) {
   EXPECT_EQ(uart.out, "baud=115200\r\n");
 
   std::string generic;
-  consulate::io::println([&](std::string_view sv) { generic.append(sv); }, "ok");
+  consulate::io::println(
+      [&](std::string_view sv) {
+        generic.append(sv);
+      },
+      "ok");
   EXPECT_EQ(generic, "ok\n");
 }

@@ -206,7 +206,9 @@ void save_bonds() noexcept {
 // One that was saved here, and not with less than what the program asks for now.
 [[nodiscard]] bool may_use(const std::uint8_t* bond) noexcept {
   const auto key = std::span{bond + kLinkKeyAt, 16u};
-  if (bond[0] > BD_ADDR_TYPE_LE_RANDOM || std::ranges::all_of(key, [](std::uint8_t byte) { return byte == 0u; })) {
+  if (bond[0] > BD_ADDR_TYPE_LE_RANDOM || std::ranges::all_of(key, [](std::uint8_t byte) {
+        return byte == 0u;
+      })) {
     return false;
   }
   return g_pairing != Pairing::Passkey || bond[kPasskeyAt] != 0u;

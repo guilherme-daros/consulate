@@ -498,8 +498,12 @@ TEST(UartBootloaderTable, WriteVerifyActivateThenPowerUpBootsTheSlot) {
 
 TEST(UartBootloaderTable, AWrittenButNeverActivatedImageDoesNotBootByItself) {
   auto rig = TableRig{};
-  rig.reboot([&](auto& engine) { install(rig, engine, 0x10000u); });
-  rig.reboot([&](auto& engine) { EXPECT_FALSE(engine.auto_boot_ready()); });
+  rig.reboot([&](auto& engine) {
+    install(rig, engine, 0x10000u);
+  });
+  rig.reboot([&](auto& engine) {
+    EXPECT_FALSE(engine.auto_boot_ready());
+  });
 }
 
 TEST(UartBootloaderTable, TheRunningSlotCannotBeErasedOrWrittenWithoutForce) {
@@ -543,7 +547,9 @@ TEST(UartBootloaderTable, ForceErasingTheRunningSlotDoesNotExposeTheFallback) {
     EXPECT_EQ(rig.send(engine, Command::Erase, erase).status, Status::SlotBusy);  // slot 0 is all that can boot
     EXPECT_EQ(rig.send(engine, Command::Write, std::vector<std::uint8_t>(260u, 0u)).status, Status::SlotBusy);
   });
-  rig.reboot([&](auto& engine) { EXPECT_EQ(engine.commit_auto_boot(), kFlashXipBase + 0x10000u); });
+  rig.reboot([&](auto& engine) {
+    EXPECT_EQ(engine.commit_auto_boot(), kFlashXipBase + 0x10000u);
+  });
 }
 
 TEST(UartBootloaderTable, ANormalInstallCommitsNoTableRecordPerPage) {
@@ -685,7 +691,9 @@ TEST(UartBootloaderTable, SlotOverrideBootsTheOtherSlotOnceWithoutTouchingTheTab
       },
       /*boot_other=*/true);
   EXPECT_EQ(rig.store->record().seq, seq_before);
-  rig.reboot([&](auto& engine) { EXPECT_EQ(engine.commit_auto_boot(), kFlashXipBase + 0x10000u); });
+  rig.reboot([&](auto& engine) {
+    EXPECT_EQ(engine.commit_auto_boot(), kFlashXipBase + 0x10000u);
+  });
 }
 
 namespace {
@@ -715,7 +723,9 @@ TEST(UartBootloaderTable, TheOverrideCanBeTakenAfterPowerUpAndBootsTheOtherSlotW
     EXPECT_EQ(engine.commit_auto_boot(), kFlashXipBase + 0x20000u);
   });
   EXPECT_EQ(rig.store->record().seq, seq_before);
-  rig.reboot([&](auto& engine) { EXPECT_EQ(engine.commit_auto_boot(), kFlashXipBase + 0x10000u); });
+  rig.reboot([&](auto& engine) {
+    EXPECT_EQ(engine.commit_auto_boot(), kFlashXipBase + 0x10000u);
+  });
 }
 
 TEST(UartBootloaderTable, ALateOverrideSpendsNoTrialBootAndTheTrialStillRunsNextTime) {

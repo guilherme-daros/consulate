@@ -120,9 +120,13 @@ TEST(Rp2040DoubleTapTest, ResetInsideTheWindowIsReportedOnce) {
   auto slot = rp2040::hal::DoubleTapSlot{.magic = rp2040::hal::kDoubleTapMagic, .check = ~rp2040::hal::kDoubleTapMagic};
   auto waits = 0;
 
-  EXPECT_TRUE(rp2040::hal::detect_double_tap(slot, [&] { ++waits; }));
+  EXPECT_TRUE(rp2040::hal::detect_double_tap(slot, [&] {
+    ++waits;
+  }));
   EXPECT_EQ(waits, 0);
-  EXPECT_FALSE(rp2040::hal::detect_double_tap(slot, [&] { ++waits; }));
+  EXPECT_FALSE(rp2040::hal::detect_double_tap(slot, [&] {
+    ++waits;
+  }));
   EXPECT_EQ(waits, 1);
 }
 

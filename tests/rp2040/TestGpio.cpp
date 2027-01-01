@@ -215,7 +215,9 @@ TEST(Rp2040GpioIrqTest, PerCoreDormantWakeAndDispatcher) {
 
   rp2040::hal::GpioPort<SimOps> port(hw.io, hw.pads, hw.sio);
   std::vector<std::pair<unsigned, rp2040::hal::IrqEvent>> seen;
-  port.dispatch_irqs([&](unsigned pin, rp2040::hal::IrqEvent ev) { seen.emplace_back(pin, ev); });
+  port.dispatch_irqs([&](unsigned pin, rp2040::hal::IrqEvent ev) {
+    seen.emplace_back(pin, ev);
+  });
 
   ASSERT_EQ(seen.size(), 2u);
   EXPECT_EQ(seen[0].first, 3u);

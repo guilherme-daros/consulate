@@ -48,7 +48,9 @@ class BlePairingTest : public testing::Test {
     ASSERT_TRUE(Peripheral::start(Bytes{2u, 1u, 6u}));
     run();
     ASSERT_EQ(Peripheral::state(), State::Advertising);
-    ASSERT_TRUE(std::ranges::none_of(g_all_commands, [](const auto& sent) { return sent.first == 0xfc01u; }));
+    ASSERT_TRUE(std::ranges::none_of(g_all_commands, [](const auto& sent) {
+      return sent.first == 0xfc01u;
+    }));
     ASSERT_FALSE(Peripheral::allow_pairing(Peripheral::Pairing::Refused));
   }
   void SetUp() override {
@@ -141,7 +143,10 @@ TEST_F(BlePairingTest, MakesKeysOfItsOwnAtEachStart) {
       defaults += (parameters[0] == 0x3fu && parameters[15] == 0x30u) ? 1 : 0;
     }
   }
-  EXPECT_NE(std::ranges::find(g_all_commands, 0x2017u, [](const auto& entry) { return entry.first; }),
+  EXPECT_NE(std::ranges::find(g_all_commands, 0x2017u,
+                              [](const auto& entry) {
+                                return entry.first;
+                              }),
             g_all_commands.end());
   EXPECT_EQ(defaults, 0);
 }

@@ -107,7 +107,9 @@ class ByteStream {
     if (!backend_.connected()) {
       // Nobody is listening any more: release writers instead of leaving them blocked on a dead link.
       const IrqLock lock;
-      writers_.release_if([](detail::WaitNode&) { return true; });
+      writers_.release_if([](detail::WaitNode&) {
+        return true;
+      });
     }
   }
 

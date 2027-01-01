@@ -87,7 +87,9 @@ class ScanResults {
 
   constexpr void add(Network network) noexcept {
     const auto end = items_.begin() + static_cast<std::ptrdiff_t>(count_);
-    const auto known = std::find_if(items_.begin(), end, [&](const auto& n) { return n.bssid == network.bssid; });
+    const auto known = std::find_if(items_.begin(), end, [&](const auto& n) {
+      return n.bssid == network.bssid;
+    });
     if (known != end) {
       if (network.ssid_length == 0u || known->rssi >= network.rssi) {
         // Beacons may hide a name that a probe response tells.
@@ -128,9 +130,10 @@ class ScanResults {
   // network from being joined, which is the lesser harm. Nobody vouches for a scan, so whoever needs WPA3 for certain
   // has to ask for it.
   [[nodiscard]] constexpr Protection protection_for(std::string_view ssid) const noexcept {
-    return std::ranges::any_of(
-               networks(),
-               [&](const Network& network) { return network.ssid() == ssid && network.security == Security::Wpa3; })
+    return std::ranges::any_of(networks(),
+                               [&](const Network& network) {
+                                 return network.ssid() == ssid && network.security == Security::Wpa3;
+                               })
                ? Protection::Wpa3
                : Protection::Wpa2;
   }

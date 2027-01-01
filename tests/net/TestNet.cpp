@@ -45,15 +45,27 @@ net::Link::Receiver g_receiver = nullptr;
 std::vector<Bytes> g_sent;
 
 constexpr auto kLink = net::Link{
-    .address = []() noexcept { return g_radio_on ? kMac : std::array<std::uint8_t, 6>{}; },
-    .up = []() noexcept { return g_up; },
+    .address =
+        []() noexcept {
+          return g_radio_on ? kMac : std::array<std::uint8_t, 6>{};
+        },
+    .up =
+        []() noexcept {
+          return g_up;
+        },
     .send =
         [](std::span<const std::uint8_t> frame) noexcept {
           g_sent.emplace_back(frame.begin(), frame.end());
           return true;
         },
-    .set_receiver = [](net::Link::Receiver receiver) noexcept { g_receiver = receiver; },
-    .poll = []() noexcept { ++g_link_polls; },
+    .set_receiver =
+        [](net::Link::Receiver receiver) noexcept {
+          g_receiver = receiver;
+        },
+    .poll =
+        []() noexcept {
+          ++g_link_polls;
+        },
 };
 
 void put(Bytes& out, std::initializer_list<int> bytes) {
@@ -222,7 +234,9 @@ class Server {
         next_ += static_cast<std::uint32_t>(end - start) + ((flags & kFin) != 0u ? 1u : 0u);
       }
     }
-    std::erase_if(g_sent, [this](const Bytes& frame) { return is_mine(frame); });
+    std::erase_if(g_sent, [this](const Bytes& frame) {
+      return is_mine(frame);
+    });
   }
 
   void send(std::uint8_t with, std::string_view data = {}) {
@@ -371,7 +385,11 @@ TEST_F(NetTest, KeepsAskingWhileNobodyAnswers) {
   g_up = true;
   run(20000u, false);
   EXPECT_FALSE(Net::config());
-  EXPECT_GE(std::ranges::count_if(g_sent, [](const auto& frame) { return dhcp_type(frame) != 0; }), 3);
+  EXPECT_GE(std::ranges::count_if(g_sent,
+                                  [](const auto& frame) {
+                                    return dhcp_type(frame) != 0;
+                                  }),
+            3);
   run(70000u, true);
   EXPECT_TRUE(Net::config());
 }
@@ -930,7 +948,9 @@ TEST_F(NetTest, FetchesAPartOfAFile) {
   join();
   auto http = net::HttpGet<net::LwipStack>{};
   ASSERT_TRUE(http.set_url("http://192.168.7.1/app.rpimg"));
-  const auto now_us = [] { return std::uint64_t{g_now_ms} * 1000u; };
+  const auto now_us = [] {
+    return std::uint64_t{g_now_ms} * 1000u;
+  };
   const auto step = [&] {
     http.update(now_us());
     run(10u, false);

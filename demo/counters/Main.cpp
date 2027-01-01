@@ -187,8 +187,9 @@ void run_fast_clocks() {
     const auto measure = [&] {
       const auto timer = hal::Timer{};
       const auto start = timer.now_us_32();
-      return clocks.measure_khz(hal::Fc0Src::Gpin0, hal::kDefaultXoscHz / 1000u, 10u,
-                                [&] { return timer.now_us_32() - start < 100'000u; });
+      return clocks.measure_khz(hal::Fc0Src::Gpin0, hal::kDefaultXoscHz / 1000u, 10u, [&] {
+        return timer.now_us_32() - start < 100'000u;
+      });
     };
     output.start(hal::GpoutSrc::Xosc, 12u);
     check("crystal / 12, kHz", measure(), 1000u, 2u);
@@ -300,10 +301,22 @@ int main() {
   hal::GpioPin<kClockInPin>{}.set_pulls(hal::Pull::None);
 
   auto commands = io::CommandTable{
-      io::Command{"p", "check PWM input (no wiring)", [] { run_pwm_input(); }},
-      io::Command{"c", "check slow clock outputs (no wiring)", [] { run_clock_output(); }},
-      io::Command{"j", "check fast clock outputs (jumper GP20 - GP21)", [] { run_fast_clocks(); }},
-      io::Command{"x", "check the flash cache counters", [] { run_cache(); }},
+      io::Command{"p", "check PWM input (no wiring)",
+                  [] {
+                    run_pwm_input();
+                  }},
+      io::Command{"c", "check slow clock outputs (no wiring)",
+                  [] {
+                    run_clock_output();
+                  }},
+      io::Command{"j", "check fast clock outputs (jumper GP20 - GP21)",
+                  [] {
+                    run_fast_clocks();
+                  }},
+      io::Command{"x", "check the flash cache counters",
+                  [] {
+                    run_cache();
+                  }},
       io::HelpCommand{"h"},
   };
 

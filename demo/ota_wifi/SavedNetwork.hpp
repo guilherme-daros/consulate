@@ -153,7 +153,9 @@ class SavedNetwork {
     if (!flash_.erase(kOffset, rp2040::hal::kFlashSectorSize)) {
       return false;
     }
-    const auto is_blank = std::ranges::all_of(pages, [](std::uint8_t byte) { return byte == 0xffu; });
+    const auto is_blank = std::ranges::all_of(pages, [](std::uint8_t byte) {
+      return byte == 0xffu;
+    });
     return (is_blank || flash_.program(kOffset, pages).has_value()) &&
            std::ranges::equal(flash_.read_view(kOffset, pages.size()), pages);
   }

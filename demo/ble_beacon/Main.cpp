@@ -99,7 +99,9 @@ int main() {
   rp2040::hal::Resets{}.reset_unreset_block_blocking<rp2040::hal::ResetBlock::Adc>();
   auto adc = rp2040::hal::Adc{};
   adc.enable().set_temp_sensor_enabled(true);
-  const auto temperature = [&] { return adc.raw_to_temp_c_x10(adc.read_input(rp2040::hal::AdcInput::TempSensor)); };
+  const auto temperature = [&] {
+    return adc.raw_to_temp_c_x10(adc.read_input(rp2040::hal::AdcInput::TempSensor));
+  };
 
   const auto address = cyw43::Bluetooth::address();
   auto advertiser = ble::Advertiser{cyw43::kController};

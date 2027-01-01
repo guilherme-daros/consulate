@@ -341,8 +341,14 @@ int main() {
   auto telemetry_tick = time::Periodic{1000ms, timer.now_us()};
 
   auto commands = io::CommandTable{
-      io::Command{"p", "probe / re-initialize sensors & OLED on I2C0", [&] { probe_all(bus, rig); }},
-      io::Command{"r", "read single telemetry snapshot", [&] { read_and_display(rig); }},
+      io::Command{"p", "probe / re-initialize sensors & OLED on I2C0",
+                  [&] {
+                    probe_all(bus, rig);
+                  }},
+      io::Command{"r", "read single telemetry snapshot",
+                  [&] {
+                    read_and_display(rig);
+                  }},
       io::Command{"c", "toggle continuous 1 Hz telemetry stream",
                   [&] {
                     streaming = !streaming;
