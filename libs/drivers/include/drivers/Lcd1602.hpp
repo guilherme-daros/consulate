@@ -55,26 +55,9 @@ class Lcd1602 {
     }
     timer_.busy_wait_us(1'000u);
 
-    // Initialization by instruction: three 0x30 strobes, then 0x20 for 4-bit mode.
-    if (const auto res = write_nibble(0x30u, false); !res.has_value()) {
+    if (const auto res = enter_4bit_mode(); !res.has_value()) {
       return res;
     }
-    timer_.busy_wait_us(4'500u);
-
-    if (const auto res = write_nibble(0x30u, false); !res.has_value()) {
-      return res;
-    }
-    timer_.busy_wait_us(200u);
-
-    if (const auto res = write_nibble(0x30u, false); !res.has_value()) {
-      return res;
-    }
-    timer_.busy_wait_us(200u);
-
-    if (const auto res = write_nibble(0x20u, false); !res.has_value()) {
-      return res;
-    }
-    timer_.busy_wait_us(200u);
 
     // Now in 4-bit interface mode: send full 8-bit configuration commands.
     constexpr auto kFuncSet = static_cast<std::uint8_t>(0x20u | (Rows > 1u ? 0x08u : 0x00u));
@@ -191,6 +174,23 @@ class Lcd1602 {
 
  private:
   [[nodiscard]] std::uint8_t backlight_mask() const noexcept { return backlight_ ? kPinBacklight : 0x00u; }
+
+  // Initialization by instruction: three 0x30 strobes, then 0x20 for 4-bit mode.
+  [[nodiscard]] std::expected<void, BusError> enter_4bit_mode() noexcept {
+    struct Strobe {
+      std::uint8_t nibble;
+      std::uint16_t wait_us;
+    };
+    constexpr auto kStrobes =
+        std::array{Strobe{0x30u, 4'500u}, Strobe{0x30u, 200u}, Strobe{0x30u, 200u}, Strobe{0x20u, 200u}};
+    for (const auto& strobe : kStrobes) {
+      if (const auto res = write_nibble(strobe.nibble, false); !res.has_value()) {
+        return res;
+      }
+      timer_.busy_wait_us(strobe.wait_us);
+    }
+    return {};
+  }
 
   [[nodiscard]] std::expected<void, BusError> write_expander(std::uint8_t value) noexcept {
     const auto frame = std::array<std::byte, 1>{std::byte{value}};

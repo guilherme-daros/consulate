@@ -126,10 +126,14 @@ class DhcpLeases {
     }
   }
 
+  // A request (1) from an Ethernet address (1), which has 6 bytes.
+  [[nodiscard]] static bool is_request(std::span<const std::uint8_t> bytes) noexcept {
+    return bytes.size() >= kOptionsAt && bytes[0] == 1u && bytes[1] == 1u && bytes[2] == 6u &&
+           std::ranges::equal(bytes.subspan(kMagicAt, 4u), kMagic);
+  }
+
   [[nodiscard]] static std::optional<Message> parse(std::span<const std::uint8_t> bytes) noexcept {
-    // A request (1) from an Ethernet address (1), which has 6 bytes.
-    if (bytes.size() < kOptionsAt || bytes[0] != 1u || bytes[1] != 1u || bytes[2] != 6u ||
-        !std::ranges::equal(bytes.subspan(kMagicAt, 4u), kMagic)) {
+    if (!is_request(bytes)) {
       return std::nullopt;
     }
     auto message = Message{.current = read_address(bytes.subspan(kCurrentAt)), .head = bytes.first(kOptionsAt)};

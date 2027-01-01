@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <span>
 
@@ -176,48 +177,17 @@ class OtaUpdater {
     if (!header.has_value()) {
       return OtaStatus::BadHeader;
     }
-    if (header->key_id != key_id_) {
-      return OtaStatus::WrongKey;
+    if (const auto status = check(*header, relocs); status != OtaStatus::Ok) {
+      return status;
     }
-    if (header->reloc_count != relocs.size() || header->image_size == 0u ||
-        header->reloc_count > header->image_size / 4u || (header->link_base % hal::kFlashSectorSize) != 0u) {
-      return OtaStatus::BadHeader;
-    }
-    // An early look; flush() checks and hashes each offset again as it is applied, because the caller owns the list.
-    if (!relocs_are_valid(relocs, header->image_size)) {
-      return OtaStatus::BadRelocs;
-    }
-
-    if (!store_.load()) {
-      return OtaStatus::NoTable;
-    }
-    if (!is_new_enough(store_.record(), header->app_version)) {
-      return OtaStatus::TooOld;
-    }
-    // Running a slot that is not the active one (the GP15 override) is not a state to update from.
-    const auto running = slot_containing(store_.record(), running_address_);
-    if (running.has_value() && *running != store_.record().active) {
-      return OtaStatus::BadState;
-    }
-    const auto target = inactive_slot(store_.record(), running_address_);
+    const auto target = find_target(*header);
     if (!target.has_value()) {
-      return OtaStatus::NoSlot;
-    }
-    const auto& entry = store_.record().slots[*target];
-    if (header->image_size > entry.size) {
-      return OtaStatus::TooLarge;
+      return target.error();
     }
     abort();  // not before: what is refused does not end another one
-    auto next = store_.record();
-    if (begin_rewrite(next, *target, false) != TableError::None) {
-      return OtaStatus::SlotBusy;
-    }
-    if (!(next == store_.record()) && !store_.commit(next)) {
-      return OtaStatus::TableFailed;
-    }
-    const auto sectors = (header->image_size + hal::kFlashSectorSize - 1u) / hal::kFlashSectorSize;
-    if (!flash_.erase(entry.offset, sectors * hal::kFlashSectorSize)) {
-      return OtaStatus::FlashFailed;
+    const auto slot_offset = store_.record().slots[*target].offset;
+    if (const auto status = clear_slot(*target, slot_offset, header->image_size); status != OtaStatus::Ok) {
+      return status;
     }
 
     header_ = *header;
@@ -227,8 +197,8 @@ class OtaUpdater {
     next_min_ = 0u;
     image_hash_ = Sha256{};
     slot_ = *target;
-    slot_offset_ = entry.offset;
-    delta_ = static_cast<std::uint32_t>(hal::kFlashXipBase + entry.offset) - header->link_base;
+    slot_offset_ = slot_offset;
+    delta_ = static_cast<std::uint32_t>(hal::kFlashXipBase + slot_offset) - header->link_base;
     received_ = 0u;
     programmed_ = 0u;
     fill_ = 0u;
@@ -315,26 +285,72 @@ class OtaUpdater {
     return true;
   }
 
+  // What can be said without the slot table.
+  [[nodiscard]] OtaStatus check(const SignedHeader& header, std::span<const std::uint32_t> relocs) const noexcept {
+    if (header.key_id != key_id_) {
+      return OtaStatus::WrongKey;
+    }
+    if (header.reloc_count != relocs.size() || header.image_size == 0u || header.reloc_count > header.image_size / 4u ||
+        (header.link_base % hal::kFlashSectorSize) != 0u) {
+      return OtaStatus::BadHeader;
+    }
+    // An early look; flush() checks and hashes each offset again as it is applied, because the caller owns the list.
+    return relocs_are_valid(relocs, header.image_size) ? OtaStatus::Ok : OtaStatus::BadRelocs;
+  }
+
+  // The slot for the image, by the table as it is in the flash now.
+  [[nodiscard]] std::expected<std::uint8_t, OtaStatus> find_target(const SignedHeader& header) noexcept {
+    if (!store_.load()) {
+      return std::unexpected(OtaStatus::NoTable);
+    }
+    if (!is_new_enough(store_.record(), header.app_version)) {
+      return std::unexpected(OtaStatus::TooOld);
+    }
+    // Running a slot that is not the active one (the GP15 override) is not a state to update from.
+    const auto running = slot_containing(store_.record(), running_address_);
+    if (running.has_value() && *running != store_.record().active) {
+      return std::unexpected(OtaStatus::BadState);
+    }
+    const auto target = inactive_slot(store_.record(), running_address_);
+    if (!target.has_value()) {
+      return std::unexpected(OtaStatus::NoSlot);
+    }
+    if (header.image_size > store_.record().slots[*target].size) {
+      return std::unexpected(OtaStatus::TooLarge);
+    }
+    return *target;
+  }
+
+  // The table calls the slot Empty before its first sector is erased.
+  [[nodiscard]] OtaStatus clear_slot(std::uint8_t slot, std::uint32_t slot_offset, std::uint32_t image_size) noexcept {
+    auto next = store_.record();
+    if (begin_rewrite(next, slot, false) != TableError::None) {
+      return OtaStatus::SlotBusy;
+    }
+    if (!(next == store_.record()) && !store_.commit(next)) {
+      return OtaStatus::TableFailed;
+    }
+    const auto sectors = (image_size + hal::kFlashSectorSize - 1u) / hal::kFlashSectorSize;
+    return flash_.erase(slot_offset, sectors * hal::kFlashSectorSize) ? OtaStatus::Ok : OtaStatus::FlashFailed;
+  }
+
   enum class State : std::uint8_t { Idle, Receiving };
 
   static constexpr std::uint32_t kSramBase = 0x20000000u;
   static constexpr std::uint32_t kSramEnd = 0x20042000u;
 
-  // Programs the buffered page (fill_ bytes, padded with 0xFF), relocated, and reads it back.
-  [[nodiscard]] OtaStatus flush() noexcept {
-    auto page = std::array<std::uint8_t, hal::kFlashPageSize>{};
-    page.fill(0xFFu);
-    std::copy_n(page_.begin(), fill_, page.begin());
-    auto in_page = std::array<std::uint16_t, kMaxPageRelocs>{};
+  // Takes the offsets that fall inside the buffered page off the list, and hashes them. Returns how many, or nothing if
+  // it is not the list that begin() saw.
+  [[nodiscard]] std::optional<std::size_t> take_page_relocs(std::span<std::uint16_t> in_page) noexcept {
     auto count = std::size_t{0u};
     while (next_reloc_ < relocs_.size()) {
       const auto offset = relocs_[next_reloc_];  // read once: the list is the caller's
-      if (offset >= programmed_ + page.size()) {
+      if (offset >= programmed_ + hal::kFlashPageSize) {
         break;
       }
       if (offset < next_min_ || offset < programmed_ || (offset & 3u) != 0u || count == in_page.size() ||
           static_cast<std::uint64_t>(offset) + 4u > header_.image_size) {
-        return OtaStatus::BadRelocs;  // not the list that begin() saw
+        return std::nullopt;
       }
       auto word = std::array<std::uint8_t, 4>{};
       write_u32_le(word.data(), offset);
@@ -343,7 +359,20 @@ class OtaUpdater {
       in_page[count++] = static_cast<std::uint16_t>(offset - programmed_);
       ++next_reloc_;
     }
-    if (!relocate_page(std::span{page}.first(fill_), {in_page.data(), count}, delta_)) {
+    return count;
+  }
+
+  // Programs the buffered page (fill_ bytes, padded with 0xFF), relocated, and reads it back.
+  [[nodiscard]] OtaStatus flush() noexcept {
+    auto page = std::array<std::uint8_t, hal::kFlashPageSize>{};
+    page.fill(0xFFu);
+    std::copy_n(page_.begin(), fill_, page.begin());
+    auto in_page = std::array<std::uint16_t, kMaxPageRelocs>{};
+    const auto count = take_page_relocs(in_page);
+    if (!count) {
+      return OtaStatus::BadRelocs;
+    }
+    if (!relocate_page(std::span{page}.first(fill_), {in_page.data(), *count}, delta_)) {
       return OtaStatus::BadRelocs;
     }
     if (!flash_.program(slot_offset_ + programmed_, page)) {
@@ -358,15 +387,20 @@ class OtaUpdater {
     return OtaStatus::Ok;
   }
 
-  // The signature is good: checks the vector table, then Written + active in one table commit.
-  [[nodiscard]] OtaStatus install(bool trial) noexcept {
+  // The image starts with a stack pointer in RAM, and the address of its first instruction, which is in the image.
+  [[nodiscard]] bool has_sane_vectors() const noexcept {
     const auto vectors = flash_.read_view(slot_offset_, 8u);
     const auto sp = read_u32_le(&vectors[0]);
     const auto reset = read_u32_le(&vectors[4]);
     const auto entry = reset & ~std::uint32_t{1u};
     const auto base = static_cast<std::uint32_t>(hal::kFlashXipBase + slot_offset_);
-    if (sp < kSramBase || sp > kSramEnd || (sp & 7u) != 0u || (reset & 1u) == 0u || entry < base ||
-        entry >= base + header_.image_size) {
+    return sp >= kSramBase && sp <= kSramEnd && (sp & 7u) == 0u && (reset & 1u) != 0u && entry >= base &&
+           entry < base + header_.image_size;
+  }
+
+  // The signature is good: checks the vector table, then Written + active in one table commit.
+  [[nodiscard]] OtaStatus install(bool trial) noexcept {
+    if (!has_sane_vectors()) {
       return OtaStatus::BadImage;
     }
     // The table may have moved on during a long download (the app confirmed itself, say): look again.

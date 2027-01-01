@@ -201,6 +201,18 @@ struct PeripheralMachine {
 using Machine = PeripheralMachine;
 constinit boost::sml::sm<Machine> g_machine{};
 
+// Whether there is room for one like that, and sense in it.
+[[nodiscard]] bool may_add(Peripheral::Access access, std::size_t value_size) noexcept {
+  if (!g_has_service || stack::started() || g_count == g_values.size() || value_size > Peripheral::kMaxValueLength) {
+    return false;
+  }
+  if (access.secure && g_pairing == Peripheral::Pairing::Refused) {
+    return false;
+  }
+  // Declaration, value and subscription setting are at most 40 bytes of the database.
+  return (access.read || access.write || access.notify) && att_db_util_get_size() + 40u <= MAX_ATT_DB_SIZE;
+}
+
 void on_event(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint16_t) {
   if (type != HCI_EVENT_PACKET || stack::failed()) {
     return;
@@ -299,10 +311,7 @@ bool Peripheral::add_service(std::uint16_t uuid) noexcept {
 std::optional<Peripheral::Characteristic> Peripheral::add_characteristic(std::uint16_t uuid, Access access,
                                                                          std::span<const std::uint8_t> value,
                                                                          WriteHandler on_write) noexcept {
-  // Declaration, value and subscription setting are at most 40 bytes of the database.
-  if (!g_has_service || stack::started() || g_count == g_values.size() || value.size() > kMaxValueLength ||
-      (!access.read && !access.write && !access.notify) || (access.secure && g_pairing == Pairing::Refused) ||
-      att_db_util_get_size() + 40u > MAX_ATT_DB_SIZE) {
+  if (!may_add(access, value.size())) {
     return std::nullopt;
   }
   auto properties = std::uint16_t{ATT_PROPERTY_DYNAMIC};

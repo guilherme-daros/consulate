@@ -62,11 +62,11 @@ struct RtcAlarm {
   }
 
   [[nodiscard]] constexpr bool is_valid() const noexcept {
-    const auto in_range = in_field(year, 0u, 4095u) && in_field(month, 1u, 12u) && in_field(day, 1u, 31u) &&
-                          in_field(dotw, 0u, 6u) && in_field(hour, 0u, 23u) && in_field(min, 0u, 59u) &&
-                          in_field(sec, 0u, 59u);
-    return in_range && (year || month || day || dotw || hour || min || sec);
+    return in_field(year, 0u, 4095u) && in_field(month, 1u, 12u) && in_field(day, 1u, 31u) && in_field(dotw, 0u, 6u) &&
+           in_field(hour, 0u, 23u) && in_field(min, 0u, 59u) && in_field(sec, 0u, 59u) && has_field();
   }
+
+  [[nodiscard]] constexpr bool has_field() const noexcept { return year || month || day || dotw || hour || min || sec; }
 
   [[nodiscard]] constexpr bool repeats() const noexcept {
     return !year || !month || !day || !dotw || !hour || !min || !sec;

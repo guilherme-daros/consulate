@@ -355,14 +355,7 @@ class UsbHostController {
     const auto dir = detail::usb_ep_dir(ep_addr);
 
     if (ep_num == 0u) {
-      if (type != UsbTransferType::Control) {
-        return false;
-      }
-      ep0_mps_[dev_addr & 0x7fu] = static_cast<std::uint8_t>(max_packet_size);
-      if (!epx_.active) {  // opening EP0 of another device must not disturb a control transfer that is in flight
-        configure_epx(dev_addr, ep_addr, max_packet_size);
-      }
-      return true;
+      return open_ep0(dev_addr, ep_addr, max_packet_size, type);
     }
 
     if (type == UsbTransferType::Control) {
@@ -404,15 +397,7 @@ class UsbHostController {
                              dpram_offset(slot.hw_data_buf);
     *slot.buffer_control = 0u;
 
-    auto addr_reg = static_cast<std::uint32_t>(dev_addr & 0x7fu) |
-                    (static_cast<std::uint32_t>(ep_num & 0x0fu) << UsbRegs::AddrEndp1::Endpoint::offset);
-    if (dir == UsbDirection::Out) {
-      addr_reg |= UsbRegs::AddrEndp1::IntepDir::shifted_mask;
-    }
-    if (need_preamble) {
-      addr_reg |= UsbRegs::AddrEndp1::IntepPreamble::shifted_mask;
-    }
-    write_int_ep_addr_ctrl(slot_idx, addr_reg);
+    write_int_ep_addr_ctrl(slot_idx, int_ep_address(dev_addr, ep_addr, need_preamble));
 
     usb_.int_ep_ctrl.set_mask(std::uint32_t{1u} << (slot_idx + 1u));
     return true;
@@ -456,23 +441,13 @@ class UsbHostController {
       return false;
     }
 
-    const auto ep_num = detail::usb_ep_num(ep_addr);
     auto* ep = find_endpoint(dev_addr, ep_addr);
     if (ep == nullptr || !ep->configured || ep->active) {
       return false;
     }
 
     if (ep == &epx_) {
-      // Control endpoint EP0 flips direction between SETUP (0x00), DATA (0x00/0x80), and STATUS (0x80/0x00).
-      // Per USB 2.0 §8.5.3, each direction flip resets the expected data toggle to DATA1.
-      if (ep_addr != epx_.ep_addr || dev_addr != epx_.dev_addr) {
-        configure_epx(dev_addr, ep_addr, ep0_max_packet_size(dev_addr));
-      }
-      epx_.sending_setup = false;
-    }
-
-    if (ep == &epx_) {
-      clear_epx_error();
+      turn_epx(dev_addr, ep_addr);
     }
     ep->remaining_len = total_len;
     ep->xferred_len = 0u;
@@ -482,18 +457,8 @@ class UsbHostController {
     start_next_buffer(*ep);
 
     if (ep == &epx_) {
-      usb_.addr_endp.write(UsbRegs::AddrEndp::Address::value(dev_addr & 0x7fu),
-                           UsbRegs::AddrEndp::Endpoint::value(ep_num & 0x0fu));
-
-      const auto dir_bit =
-          epx_.rx ? UsbRegs::SieCtrl::ReceiveData::shifted_mask : UsbRegs::SieCtrl::SendData::shifted_mask;
-      const auto flags =
-          sie_ctrl_base_ | dir_bit | (need_preamble ? UsbRegs::SieCtrl::PreambleEn::shifted_mask : std::uint32_t{0u});
-      usb_.sie_ctrl.write_raw(flags);
-      detail::usb_buf_ctrl_delay();
-      usb_.sie_ctrl.write_raw(flags | UsbRegs::SieCtrl::StartTrans::shifted_mask);
+      start_epx(dev_addr, ep_addr, need_preamble);
     }
-
     return true;
   }
 
@@ -661,6 +626,56 @@ class UsbHostController {
   [[nodiscard]] std::uint32_t dpram_offset(const std::uint8_t* ptr) const noexcept {
     const auto* base = reinterpret_cast<const std::uint8_t*>(&dpram_);
     return static_cast<std::uint32_t>(ptr - base);
+  }
+
+  bool open_ep0(std::uint8_t dev_addr, std::uint8_t ep_addr, std::uint16_t max_packet_size,
+                UsbTransferType type) noexcept {
+    if (type != UsbTransferType::Control) {
+      return false;
+    }
+    ep0_mps_[dev_addr & 0x7fu] = static_cast<std::uint8_t>(max_packet_size);
+    if (!epx_.active) {  // opening EP0 of another device must not disturb a control transfer that is in flight
+      configure_epx(dev_addr, ep_addr, max_packet_size);
+    }
+    return true;
+  }
+
+  // Readies EPX for a DATA or STATUS transfer. Control endpoint EP0 flips direction between SETUP (0x00), DATA
+  // (0x00/0x80), and STATUS (0x80/0x00). Per USB 2.0 §8.5.3, each direction flip resets the expected data toggle to
+  // DATA1.
+  void turn_epx(std::uint8_t dev_addr, std::uint8_t ep_addr) noexcept {
+    if (ep_addr != epx_.ep_addr || dev_addr != epx_.dev_addr) {
+      configure_epx(dev_addr, ep_addr, ep0_max_packet_size(dev_addr));
+    }
+    epx_.sending_setup = false;
+    clear_epx_error();
+  }
+
+  void start_epx(std::uint8_t dev_addr, std::uint8_t ep_addr, bool need_preamble) noexcept {
+    usb_.addr_endp.write(UsbRegs::AddrEndp::Address::value(dev_addr & 0x7fu),
+                         UsbRegs::AddrEndp::Endpoint::value(detail::usb_ep_num(ep_addr) & 0x0fu));
+
+    const auto dir_bit =
+        epx_.rx ? UsbRegs::SieCtrl::ReceiveData::shifted_mask : UsbRegs::SieCtrl::SendData::shifted_mask;
+    const auto flags =
+        sie_ctrl_base_ | dir_bit | (need_preamble ? UsbRegs::SieCtrl::PreambleEn::shifted_mask : std::uint32_t{0u});
+    usb_.sie_ctrl.write_raw(flags);
+    detail::usb_buf_ctrl_delay();
+    usb_.sie_ctrl.write_raw(flags | UsbRegs::SieCtrl::StartTrans::shifted_mask);
+  }
+
+  [[nodiscard]] static std::uint32_t int_ep_address(std::uint8_t dev_addr, std::uint8_t ep_addr,
+                                                    bool need_preamble) noexcept {
+    auto address =
+        static_cast<std::uint32_t>(dev_addr & 0x7fu) |
+        (static_cast<std::uint32_t>(detail::usb_ep_num(ep_addr) & 0x0fu) << UsbRegs::AddrEndp1::Endpoint::offset);
+    if (detail::usb_ep_dir(ep_addr) == UsbDirection::Out) {
+      address |= UsbRegs::AddrEndp1::IntepDir::shifted_mask;
+    }
+    if (need_preamble) {
+      address |= UsbRegs::AddrEndp1::IntepPreamble::shifted_mask;
+    }
+    return address;
   }
 
   void write_int_ep_addr_ctrl(std::size_t slot_idx, std::uint32_t val) noexcept {
@@ -1008,15 +1023,7 @@ class UsbHostController {
     if (data_seq) {
       usb_.sie_status.template clear_flags<typename UsbRegs::SieStatus::DataSeqError>();
     }
-    auto epx_failed = false;
-    if ((rx_timeout || data_seq) && !epx_completed_this_irq && epx_.active) {
-      epx_failed = epx_error_is_epxs();
-    }
-    if ((epx_error_pending_ || (status & UsbRegs::Ints::HostSof::shifted_mask) != 0u) &&
-        epx_deadline_passed(epx_completed_this_irq)) {
-      epx_failed = true;
-    }
-    if (epx_failed) {
+    if (epx_has_failed(status, rx_timeout || data_seq, epx_completed_this_irq)) {
       const auto dev_addr = epx_.dev_addr;
       const auto ep_addr = epx_.ep_addr;
       const auto xferred = epx_.xferred_len;
@@ -1025,6 +1032,19 @@ class UsbHostController {
       sink.on_xfer_complete(dev_addr, ep_addr, xferred,
                             (rx_timeout || !data_seq) ? UsbHostXferResult::Timeout : UsbHostXferResult::Failed);
     }
+  }
+
+  // Both are always asked: the first may start the deadline that the second looks at.
+  [[nodiscard]] bool epx_has_failed(std::uint32_t status, bool has_error, bool epx_completed_this_irq) noexcept {
+    auto failed = false;
+    if (has_error && !epx_completed_this_irq && epx_.active) {
+      failed = epx_error_is_epxs();
+    }
+    if ((epx_error_pending_ || (status & UsbRegs::Ints::HostSof::shifted_mask) != 0u) &&
+        epx_deadline_passed(epx_completed_this_irq)) {
+      failed = true;
+    }
+    return failed;
   }
 
   // Reading SOF_RD acknowledges the SOF interrupt, so it is read whenever that interrupt fired: one that nobody

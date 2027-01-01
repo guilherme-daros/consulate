@@ -384,6 +384,15 @@ class I2s {
     cfg_.irq_line == 0u ? channel.template clear_irq<0>() : channel.template clear_irq<1>();
   }
 
+  // Both done means a whole block went by unnoticed; the usable one is the one not being transferred now.
+  template <typename First>
+  [[nodiscard]] static unsigned usable_half(First& first, bool done0, bool done1) noexcept {
+    if (done0 && done1) {
+      return first.is_busy() ? 1u : 0u;
+    }
+    return done1 ? 1u : 0u;
+  }
+
   template <typename First, typename Second>
   bool handle(First& first, Second& second) noexcept {
     const auto done0 = irq_pending(first);
@@ -397,8 +406,7 @@ class I2s {
     if (done1) {
       clear_irq(second);
     }
-    // Both done means a whole block went by unnoticed; the usable one is the one not being transferred now.
-    const unsigned half = (done0 && done1) ? (first.is_busy() ? 1u : 0u) : (done1 ? 1u : 0u);
+    const auto half = usable_half(first, done0, done1);
     if ((done0 && done1) || pending_.has_value() || held_) {
       missed_ = missed_ + 1u;
     }

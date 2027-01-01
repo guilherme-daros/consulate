@@ -258,138 +258,48 @@ struct HidConsumerReport {
   }
 };
 
+// What a key types, without and with Shift.
+struct HidSymbol {
+  std::uint8_t keycode;
+  char plain;
+  char shifted;
+};
+
+// The US-ANSI keys that type something, other than A..Z.
+inline constexpr auto kHidSymbols = std::array{
+    HidSymbol{HidKey::Num1, '1', '!'},        HidSymbol{HidKey::Num2, '2', '@'},
+    HidSymbol{HidKey::Num3, '3', '#'},        HidSymbol{HidKey::Num4, '4', '$'},
+    HidSymbol{HidKey::Num5, '5', '%'},        HidSymbol{HidKey::Num6, '6', '^'},
+    HidSymbol{HidKey::Num7, '7', '&'},        HidSymbol{HidKey::Num8, '8', '*'},
+    HidSymbol{HidKey::Num9, '9', '('},        HidSymbol{HidKey::Num0, '0', ')'},
+    HidSymbol{HidKey::Enter, '\n', '\n'},     HidSymbol{HidKey::Backspace, '\b', '\b'},
+    HidSymbol{HidKey::Tab, '\t', '\t'},       HidSymbol{HidKey::Space, ' ', ' '},
+    HidSymbol{HidKey::Minus, '-', '_'},       HidSymbol{HidKey::Equal, '=', '+'},
+    HidSymbol{HidKey::BracketLeft, '[', '{'}, HidSymbol{HidKey::BracketRight, ']', '}'},
+    HidSymbol{HidKey::Backslash, '\\', '|'},  HidSymbol{HidKey::Semicolon, ';', ':'},
+    HidSymbol{HidKey::Apostrophe, '\'', '"'}, HidSymbol{HidKey::Grave, '`', '~'},
+    HidSymbol{HidKey::Comma, ',', '<'},       HidSymbol{HidKey::Period, '.', '>'},
+    HidSymbol{HidKey::Slash, '/', '?'},
+};
+
 // Maps US-ANSI printable ASCII (' '..'~') plus '\b', '\t', '\n', '\r' to a HID {modifier, keycode} pair.
 [[nodiscard]] constexpr std::optional<HidKeystroke> ascii_to_hid(char ch) noexcept {
-  const auto code = static_cast<unsigned char>(ch);
-  if (code >= static_cast<unsigned char>('a') && code <= static_cast<unsigned char>('z')) {
-    return HidKeystroke{HidModifier::None, static_cast<std::uint8_t>(HidKey::A + (code - 'a'))};
+  if (ch >= 'a' && ch <= 'z') {
+    return HidKeystroke{HidModifier::None, static_cast<std::uint8_t>(HidKey::A + (ch - 'a'))};
   }
-  if (code >= static_cast<unsigned char>('A') && code <= static_cast<unsigned char>('Z')) {
-    return HidKeystroke{HidModifier::LeftShift, static_cast<std::uint8_t>(HidKey::A + (code - 'A'))};
+  if (ch >= 'A' && ch <= 'Z') {
+    return HidKeystroke{HidModifier::LeftShift, static_cast<std::uint8_t>(HidKey::A + (ch - 'A'))};
   }
-  if (code >= static_cast<unsigned char>('1') && code <= static_cast<unsigned char>('9')) {
-    return HidKeystroke{HidModifier::None, static_cast<std::uint8_t>(HidKey::Num1 + (code - '1'))};
+  const auto typed = ch == '\r' ? '\n' : ch;
+  for (const auto& symbol : kHidSymbols) {
+    if (symbol.plain == typed) {
+      return HidKeystroke{HidModifier::None, symbol.keycode};
+    }
+    if (symbol.shifted == typed) {
+      return HidKeystroke{HidModifier::LeftShift, symbol.keycode};
+    }
   }
-
-  switch (ch) {
-    case '0':
-      return HidKeystroke{HidModifier::None, HidKey::Num0};
-    case '\b':
-      return HidKeystroke{HidModifier::None, HidKey::Backspace};
-    case '\t':
-      return HidKeystroke{HidModifier::None, HidKey::Tab};
-    case '\n':
-    case '\r':
-      return HidKeystroke{HidModifier::None, HidKey::Enter};
-    case ' ':
-      return HidKeystroke{HidModifier::None, HidKey::Space};
-    case '!':
-      return HidKeystroke{HidModifier::LeftShift, HidKey::Num1};
-    case '@':
-      return HidKeystroke{HidModifier::LeftShift, HidKey::Num2};
-    case '#':
-      return HidKeystroke{HidModifier::LeftShift, HidKey::Num3};
-    case '$':
-      return HidKeystroke{HidModifier::LeftShift, HidKey::Num4};
-    case '%':
-      return HidKeystroke{HidModifier::LeftShift, HidKey::Num5};
-    case '^':
-      return HidKeystroke{HidModifier::LeftShift, HidKey::Num6};
-    case '&':
-      return HidKeystroke{HidModifier::LeftShift, HidKey::Num7};
-    case '*':
-      return HidKeystroke{HidModifier::LeftShift, HidKey::Num8};
-    case '(':
-      return HidKeystroke{HidModifier::LeftShift, HidKey::Num9};
-    case ')':
-      return HidKeystroke{HidModifier::LeftShift, HidKey::Num0};
-    case '-':
-      return HidKeystroke{HidModifier::None, HidKey::Minus};
-    case '_':
-      return HidKeystroke{HidModifier::LeftShift, HidKey::Minus};
-    case '=':
-      return HidKeystroke{HidModifier::None, HidKey::Equal};
-    case '+':
-      return HidKeystroke{HidModifier::LeftShift, HidKey::Equal};
-    case '[':
-      return HidKeystroke{HidModifier::None, HidKey::BracketLeft};
-    case '{':
-      return HidKeystroke{HidModifier::LeftShift, HidKey::BracketLeft};
-    case ']':
-      return HidKeystroke{HidModifier::None, HidKey::BracketRight};
-    case '}':
-      return HidKeystroke{HidModifier::LeftShift, HidKey::BracketRight};
-    case '\\':
-      return HidKeystroke{HidModifier::None, HidKey::Backslash};
-    case '|':
-      return HidKeystroke{HidModifier::LeftShift, HidKey::Backslash};
-    case ';':
-      return HidKeystroke{HidModifier::None, HidKey::Semicolon};
-    case ':':
-      return HidKeystroke{HidModifier::LeftShift, HidKey::Semicolon};
-    case '\'':
-      return HidKeystroke{HidModifier::None, HidKey::Apostrophe};
-    case '"':
-      return HidKeystroke{HidModifier::LeftShift, HidKey::Apostrophe};
-    case '`':
-      return HidKeystroke{HidModifier::None, HidKey::Grave};
-    case '~':
-      return HidKeystroke{HidModifier::LeftShift, HidKey::Grave};
-    case ',':
-      return HidKeystroke{HidModifier::None, HidKey::Comma};
-    case '<':
-      return HidKeystroke{HidModifier::LeftShift, HidKey::Comma};
-    case '.':
-      return HidKeystroke{HidModifier::None, HidKey::Period};
-    case '>':
-      return HidKeystroke{HidModifier::LeftShift, HidKey::Period};
-    case '/':
-      return HidKeystroke{HidModifier::None, HidKey::Slash};
-    case '?':
-      return HidKeystroke{HidModifier::LeftShift, HidKey::Slash};
-    default:
-      return std::nullopt;
-  }
-}
-
-// What a US-ANSI key other than A..Z and 1..9 types, without and with Shift; '\0' if nothing.
-[[nodiscard]] constexpr std::array<char, 2> hid_symbol(std::uint8_t keycode) noexcept {
-  switch (keycode) {
-    case HidKey::Num0:
-      return {'0', ')'};
-    case HidKey::Enter:
-      return {'\n', '\n'};
-    case HidKey::Backspace:
-      return {'\b', '\b'};
-    case HidKey::Tab:
-      return {'\t', '\t'};
-    case HidKey::Space:
-      return {' ', ' '};
-    case HidKey::Minus:
-      return {'-', '_'};
-    case HidKey::Equal:
-      return {'=', '+'};
-    case HidKey::BracketLeft:
-      return {'[', '{'};
-    case HidKey::BracketRight:
-      return {']', '}'};
-    case HidKey::Backslash:
-      return {'\\', '|'};
-    case HidKey::Semicolon:
-      return {';', ':'};
-    case HidKey::Apostrophe:
-      return {'\'', '"'};
-    case HidKey::Grave:
-      return {'`', '~'};
-    case HidKey::Comma:
-      return {',', '<'};
-    case HidKey::Period:
-      return {'.', '>'};
-    case HidKey::Slash:
-      return {'/', '?'};
-    default:
-      return {'\0', '\0'};
-  }
+  return std::nullopt;
 }
 
 // Inverse US-ANSI mapper: converts a HID Keyboard/Keypad Page (0x07) keycode + modifier bitmask
@@ -402,13 +312,12 @@ struct HidConsumerReport {
     return static_cast<char>(base + (keycode - HidKey::A));
   }
 
-  if (keycode >= HidKey::Num1 && keycode <= HidKey::Num9) {
-    constexpr char kShiftedDigits[] = "!@#$%^&*(";
-    const auto idx = static_cast<std::size_t>(keycode - HidKey::Num1);
-    return shifted ? kShiftedDigits[idx] : static_cast<char>('1' + idx);
+  for (const auto& symbol : kHidSymbols) {
+    if (symbol.keycode == keycode) {
+      return shifted ? symbol.shifted : symbol.plain;
+    }
   }
-
-  return hid_symbol(keycode)[shifted ? 1u : 0u];
+  return '\0';
 }
 
 }  // namespace rp2040::usb

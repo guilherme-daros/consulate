@@ -162,18 +162,25 @@ static_assert(kSlotsOffset + kTableMaxSlots * kSlotEntryBytes <= kRecordCrcOffse
   return false;
 }
 
+// By its size, magic, version and CRC.
+[[nodiscard]] constexpr bool is_record(std::span<const std::uint8_t> bytes) noexcept {
+  return bytes.size() == kRecordSize && read_u32_le(&bytes[0]) == kRecordMagic && bytes[8] == kRecordVersion &&
+         read_u32_le(&bytes[kRecordCrcOffset]) == crc32({bytes.data(), kRecordCrcOffset});
+}
+
+[[nodiscard]] constexpr bool indices_are_valid(const TableRecord& rec) noexcept {
+  if (rec.slot_count == 0u || rec.slot_count > kTableMaxSlots || rec.active >= rec.slot_count) {
+    return false;
+  }
+  return rec.fallback == kNoSlot || (rec.fallback < rec.slot_count && rec.fallback != rec.active);
+}
+
 // Decodes and validates one 128-byte cell. Anything that could make the bootloader pick or write a wrong place is
 // rejected: bad magic/version/CRC, an out-of-range or unaligned slot, overlapping slots, slots that start below the
 // first slot offset (inside the bootloader or the table), a bad state.
 [[nodiscard]] constexpr std::optional<TableRecord> decode_record(std::span<const std::uint8_t> bytes,
                                                                  std::uint32_t flash_size) noexcept {
-  if (bytes.size() != kRecordSize) {
-    return std::nullopt;
-  }
-  if (read_u32_le(&bytes[0]) != kRecordMagic || bytes[8] != kRecordVersion) {
-    return std::nullopt;
-  }
-  if (read_u32_le(&bytes[kRecordCrcOffset]) != crc32({bytes.data(), kRecordCrcOffset})) {
+  if (!is_record(bytes)) {
     return std::nullopt;
   }
   auto rec = TableRecord{};
@@ -182,10 +189,7 @@ static_assert(kSlotsOffset + kTableMaxSlots * kSlotEntryBytes <= kRecordCrcOffse
   rec.active = bytes[10];
   rec.fallback = bytes[11];
   rec.min_version = read_u32_le(&bytes[12]);
-  if (rec.slot_count == 0u || rec.slot_count > kTableMaxSlots || rec.active >= rec.slot_count) {
-    return std::nullopt;
-  }
-  if (rec.fallback != kNoSlot && (rec.fallback >= rec.slot_count || rec.fallback == rec.active)) {
+  if (!indices_are_valid(rec)) {
     return std::nullopt;
   }
   for (auto i = std::size_t{0u}; i < rec.slot_count; ++i) {
@@ -287,6 +291,30 @@ constexpr void set_confirmed(TableRecord& rec, SlotEntry& entry) noexcept {
     rec.min_version = entry.app_version;
   }
 }
+
+// A trial needs a boot to spend. One of the one good image would leave nothing to fall back to.
+[[nodiscard]] constexpr bool may_try(const TableRecord& rec, std::uint8_t slot, std::uint8_t boots) noexcept {
+  return boots != 0u && !(slot == rec.active && rec.slots[slot].state == SlotState::Confirmed);
+}
+
+constexpr void make_active(TableRecord& rec, std::uint8_t slot) noexcept {
+  auto& old = rec.slots[rec.active];
+  if (old.state == SlotState::Confirmed) {
+    rec.fallback = rec.active;  // the image we are leaving is the way back
+  } else if (old.state == SlotState::Trial) {
+    old.state = SlotState::Written;  // never confirmed, but a complete image; the earlier fallback stays
+    old.boots_left = 0u;
+  }
+  rec.active = slot;
+  if (rec.fallback == slot) {
+    rec.fallback = kNoSlot;
+  }
+}
+
+[[nodiscard]] constexpr bool has_fallback(const TableRecord& rec) noexcept {
+  return rec.fallback != kNoSlot && rec.fallback < rec.slot_count &&
+         rec.slots[rec.fallback].state == SlotState::Confirmed;
+}
 }  // namespace detail
 
 // Makes `slot` the one to boot. `trial`: it must confirm itself within `boots` boots or the previous Confirmed slot
@@ -300,24 +328,11 @@ constexpr void set_confirmed(TableRecord& rec, SlotEntry& entry) noexcept {
   if (target.state != SlotState::Written && target.state != SlotState::Confirmed) {
     return TableError::BadState;
   }
-  if (trial && boots == 0u) {
+  if (trial && !detail::may_try(rec, slot, boots)) {
     return TableError::BadState;
   }
-  if (trial && slot == rec.active && target.state == SlotState::Confirmed) {
-    return TableError::BadState;  // a trial of the one good image would leave nothing to fall back to
-  }
   if (slot != rec.active) {
-    auto& old = rec.slots[rec.active];
-    if (old.state == SlotState::Confirmed) {
-      rec.fallback = rec.active;  // the image we are leaving is the way back
-    } else if (old.state == SlotState::Trial) {
-      old.state = SlotState::Written;  // never confirmed, but a complete image; the earlier fallback stays
-      old.boots_left = 0u;
-    }
-    rec.active = slot;
-    if (rec.fallback == slot) {
-      rec.fallback = kNoSlot;
-    }
+    detail::make_active(rec, slot);
   }
   if (trial) {
     target.state = SlotState::Trial;
@@ -344,8 +359,7 @@ constexpr void set_confirmed(TableRecord& rec, SlotEntry& entry) noexcept {
 // Switch back to the fallback slot. A trial that never confirmed is marked Bad; a confirmed slot stays Confirmed and
 // becomes the new fallback, so rolling back twice returns to where it started.
 [[nodiscard]] constexpr TableError rollback(TableRecord& rec) noexcept {
-  if (rec.fallback == kNoSlot || rec.fallback >= rec.slot_count ||
-      rec.slots[rec.fallback].state != SlotState::Confirmed) {
+  if (!detail::has_fallback(rec)) {
     return TableError::NoFallback;
   }
   auto& leaving = rec.slots[rec.active];
@@ -391,8 +405,7 @@ template <typename Bootable>
   }
 
   const auto fallback = rec.fallback;
-  if (fallback != kNoSlot && fallback < rec.slot_count && rec.slots[fallback].state == SlotState::Confirmed &&
-      bootable(fallback)) {
+  if (detail::has_fallback(rec) && bootable(fallback)) {
     plan.next.active = fallback;
     plan.next.fallback = kNoSlot;
     plan.changed = true;

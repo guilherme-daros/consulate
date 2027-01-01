@@ -146,8 +146,7 @@ class BtBus {
       offset = ring->to_host_out;
       read_ring(offset, header, kHeaderSize);
       length = std::size_t{header[0]} | (std::size_t{header[1]} << 8u) | (std::size_t{header[2]} << 16u);
-      // Compared without padding first: a huge length must not overflow it.
-      if (waiting >= kHeaderSize && length <= waiting - kHeaderSize && padded(length) <= waiting - kHeaderSize) {
+      if (is_complete(length, waiting)) {
         break;
       }
       if (attempt == kReadTries) {
@@ -184,6 +183,12 @@ class BtBus {
 
   [[nodiscard]] static constexpr std::size_t padded(std::size_t bytes) noexcept {
     return (bytes + 3u) & ~std::size_t{3u};
+  }
+
+  // Whether a packet of this length is among the `waiting` bytes. Compared without padding first: a huge length must
+  // not overflow it.
+  [[nodiscard]] static constexpr bool is_complete(std::size_t length, std::uint32_t waiting) noexcept {
+    return waiting >= kHeaderSize && length <= waiting - kHeaderSize && padded(length) <= waiting - kHeaderSize;
   }
 
   [[nodiscard]] static constexpr std::uint32_t word(std::span<const std::uint8_t> bytes) noexcept {

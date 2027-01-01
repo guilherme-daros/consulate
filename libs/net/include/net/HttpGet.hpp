@@ -45,6 +45,16 @@ namespace detail {
 [[nodiscard]] constexpr std::size_t find(std::string_view text, char ch) noexcept {
   return static_cast<std::size_t>(std::ranges::find(text, ch) - text.begin());
 }
+[[nodiscard]] constexpr bool belongs_in_url(char ch) noexcept {
+  return ch > ' ' && ch <= '~' && ch != '#' && ch != '@' && ch != '[';
+}
+[[nodiscard]] constexpr std::optional<std::uint16_t> parse_port(std::string_view text) noexcept {
+  auto port = std::uint16_t{0u};
+  const auto* const end = text.data() + text.size();
+  const auto parsed = std::from_chars(text.data(), end, port);
+  const auto is_port = parsed.ec == std::errc{} && parsed.ptr == end && port != 0u;
+  return is_port ? std::optional{port} : std::nullopt;
+}
 }  // namespace detail
 
 struct HttpUrl {
@@ -56,8 +66,7 @@ struct HttpUrl {
 // "http://host[:port]/path". The path may be missing, and is then empty.
 [[nodiscard]] constexpr std::optional<HttpUrl> parse_http_url(std::string_view url) noexcept {
   constexpr auto kScheme = std::string_view{"http://"};
-  const auto is_odd = [](char ch) { return ch <= ' ' || ch > '~' || ch == '#' || ch == '@' || ch == '['; };
-  if (!detail::starts_with(url, kScheme) || std::ranges::any_of(url, is_odd)) {
+  if (!detail::starts_with(url, kScheme) || !std::ranges::all_of(url, detail::belongs_in_url)) {
     return std::nullopt;
   }
   url.remove_prefix(kScheme.size());
@@ -68,14 +77,13 @@ struct HttpUrl {
   const auto colon = detail::find(server, ':');
   out.host = detail::part(server, 0u, colon);
   if (colon != server.size()) {
-    const auto port = detail::from(server, colon + 1u);
-    const auto* const end = port.data() + port.size();
-    if (const auto parsed = std::from_chars(port.data(), end, out.port);
-        parsed.ec != std::errc{} || parsed.ptr != end) {
+    const auto port = detail::parse_port(detail::from(server, colon + 1u));
+    if (!port) {
       return std::nullopt;
     }
+    out.port = *port;
   }
-  if (out.host.empty() || out.port == 0u || std::ranges::contains(out.host, '?')) {
+  if (out.host.empty() || std::ranges::contains(out.host, '?')) {
     return std::nullopt;
   }
   return out;

@@ -99,6 +99,42 @@ class OtaReceiver {
     return status;
   }
 
+  [[nodiscard]] std::uint8_t take_prefix(std::span<const std::uint8_t> payload) noexcept {
+    if (payload.size() != prefix_.size()) {
+      return static_cast<std::uint8_t>(OtaReply::BadFrame);
+    }
+    drop_update();
+    std::copy(payload.begin(), payload.end(), prefix_.begin());
+    reloc_count_ = 0u;
+    have_prefix_ = true;
+    return 0u;
+  }
+
+  [[nodiscard]] std::uint8_t start(std::span<const std::uint8_t> payload) noexcept {
+    if (!payload.empty()) {
+      return static_cast<std::uint8_t>(OtaReply::BadFrame);
+    }
+    if (!have_prefix_) {
+      return static_cast<std::uint8_t>(OtaReply::BadOrder);
+    }
+    have_prefix_ = false;
+    return static_cast<std::uint8_t>(begin());
+  }
+
+  [[nodiscard]] std::uint8_t finish(std::span<const std::uint8_t> payload) noexcept {
+    if (payload.size() != ed25519::kSignatureBytes + 1u) {
+      return static_cast<std::uint8_t>(OtaReply::BadFrame);
+    }
+    if (!owns_update()) {
+      return static_cast<std::uint8_t>(OtaStatus::BadState);
+    }
+    const auto status = updater_.finish(
+        std::span<const std::uint8_t, ed25519::kSignatureBytes>{payload.data(), ed25519::kSignatureBytes},
+        payload[ed25519::kSignatureBytes] != 0u);
+    installed_ = status == OtaStatus::Ok;
+    return static_cast<std::uint8_t>(status);
+  }
+
   [[nodiscard]] std::uint8_t add_relocs(std::span<const std::uint8_t> payload) noexcept {
     if (payload.size() % 4u != 0u) {
       return static_cast<std::uint8_t>(OtaReply::BadFrame);
@@ -117,40 +153,15 @@ class OtaReceiver {
     const auto payload = std::span<const std::uint8_t>{payload_.data(), payload_size_};
     switch (header_[0]) {
       case 'P':
-        if (payload.size() != prefix_.size()) {
-          return static_cast<std::uint8_t>(OtaReply::BadFrame);
-        }
-        drop_update();
-        std::copy(payload.begin(), payload.end(), prefix_.begin());
-        reloc_count_ = 0u;
-        have_prefix_ = true;
-        return 0u;
+        return take_prefix(payload);
       case 'R':
         return add_relocs(payload);
       case 'S':
-        if (!payload.empty()) {
-          return static_cast<std::uint8_t>(OtaReply::BadFrame);
-        }
-        if (!have_prefix_) {
-          return static_cast<std::uint8_t>(OtaReply::BadOrder);
-        }
-        have_prefix_ = false;
-        return static_cast<std::uint8_t>(begin());
+        return start(payload);
       case 'W':
         return static_cast<std::uint8_t>(owns_update() ? updater_.write(payload) : OtaStatus::BadState);
-      case 'F': {
-        if (payload.size() != ed25519::kSignatureBytes + 1u) {
-          return static_cast<std::uint8_t>(OtaReply::BadFrame);
-        }
-        if (!owns_update()) {
-          return static_cast<std::uint8_t>(OtaStatus::BadState);
-        }
-        const auto status = updater_.finish(
-            std::span<const std::uint8_t, ed25519::kSignatureBytes>{payload.data(), ed25519::kSignatureBytes},
-            payload[ed25519::kSignatureBytes] != 0u);
-        installed_ = status == OtaStatus::Ok;
-        return static_cast<std::uint8_t>(status);
-      }
+      case 'F':
+        return finish(payload);
       case 'A':
         if (!payload.empty()) {
           return static_cast<std::uint8_t>(OtaReply::BadFrame);

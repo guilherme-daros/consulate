@@ -157,11 +157,21 @@ class LineEditorBase {
   static constexpr auto kClasses = static_cast<std::size_t>(ByteClass::Count);
 
   [[nodiscard]] static constexpr ByteClass classify(std::uint8_t byte) noexcept {
-    if (byte == 0x1B) return ByteClass::Esc;
-    if (byte == '[' || byte == 'O') return ByteClass::Introducer;
-    if (byte >= '0' && byte <= '9') return ByteClass::Digit;
-    if (byte == ';') return ByteClass::Semicolon;
-    if (byte >= 0x40 && byte <= 0x7E) return ByteClass::Final;
+    if (byte == 0x1B) {
+      return ByteClass::Esc;
+    }
+    if (byte == '[' || byte == 'O') {
+      return ByteClass::Introducer;
+    }
+    if (byte >= '0' && byte <= '9') {
+      return ByteClass::Digit;
+    }
+    if (byte == ';') {
+      return ByteClass::Semicolon;
+    }
+    if (byte >= 0x40 && byte <= 0x7E) {
+      return ByteClass::Final;
+    }
     return ByteClass::Other;
   }
 

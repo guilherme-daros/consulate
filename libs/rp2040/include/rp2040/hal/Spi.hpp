@@ -272,24 +272,13 @@ class Spi {
     }
 
     const std::size_t len = std::max(tx.size(), rx.size());
-    constexpr std::size_t kFifoDepth = 8u;
     std::size_t rx_remaining = len;
     std::size_t tx_remaining = len;
 
     while (rx_remaining > 0u || tx_remaining > 0u) {
-      bool progressed = false;
-      if (tx_remaining > 0u && is_writable() && (rx_remaining - tx_remaining) < kFifoDepth) {
-        regs_.sspdr.write_raw(byte_to_send(tx, len - tx_remaining));
-        --tx_remaining;
-        progressed = true;
-      }
-      if (rx_remaining > 0u && is_readable()) {
-        const auto in_byte = static_cast<std::byte>(regs_.sspdr.read() & 0xffu);
-        keep_received(rx, len - rx_remaining, in_byte);
-        --rx_remaining;
-        progressed = true;
-      }
-      if (!progressed) {
+      const auto sent = send_next(tx, len, tx_remaining, rx_remaining);
+      const auto received = receive_next(rx, len, rx_remaining);
+      if (!sent && !received) {
         on_wait();
       }
     }
@@ -322,6 +311,27 @@ class Spi {
     if (index < rx.size()) {
       rx[index] = value;
     }
+  }
+
+  // Only as much is under way as the receive FIFO can hold.
+  [[nodiscard]] bool send_next(std::span<const std::byte> tx, std::size_t len, std::size_t& tx_remaining,
+                               std::size_t rx_remaining) noexcept {
+    constexpr std::size_t kFifoDepth = 8u;
+    if (tx_remaining == 0u || !is_writable() || (rx_remaining - tx_remaining) >= kFifoDepth) {
+      return false;
+    }
+    regs_.sspdr.write_raw(byte_to_send(tx, len - tx_remaining));
+    --tx_remaining;
+    return true;
+  }
+
+  [[nodiscard]] bool receive_next(std::span<std::byte> rx, std::size_t len, std::size_t& rx_remaining) noexcept {
+    if (rx_remaining == 0u || !is_readable()) {
+      return false;
+    }
+    keep_received(rx, len - rx_remaining, static_cast<std::byte>(regs_.sspdr.read() & 0xffu));
+    --rx_remaining;
+    return true;
   }
 
   template <unsigned SckPin, unsigned TxPin, unsigned RxPin>

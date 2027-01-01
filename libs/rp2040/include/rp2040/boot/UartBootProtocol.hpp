@@ -526,16 +526,9 @@ class UartBootloaderEngine {
     }
     // The slot stops being a valid image before its first sector is erased, so a power cut mid-erase never leaves a
     // Written / Confirmed slot with half an image.
-    if (ctx.table != nullptr) {
-      auto next = ctx.table->record();
-      if (const auto err = begin_rewrite(next, static_cast<std::uint8_t>(ctx.target), force); err != TableError::None) {
-        send_response(ctx, map_table_error(err), seq, {});
-        return;
-      }
-      if (!(next == ctx.table->record()) && !ctx.table->commit(next)) {
-        send_response(ctx, Status::TableFailed, seq, {});
-        return;
-      }
+    if (const auto status = empty_target(ctx, force); status != Status::Ok) {
+      send_response(ctx, status, seq, {});
+      return;
     }
     // A new image makes the old crash report meaningless (only once the request is known to be in range).
     if constexpr (requires(Actions& actions) { actions.clear_fault(); }) {
@@ -571,6 +564,11 @@ class UartBootloaderEngine {
 
   // SignedBegin: the first 64 bytes of the .rpimg header. Everything the device will hash and apply is pinned down here
   // (size, relocation count, link base, build id), so the pages that follow can be checked as they arrive.
+  [[nodiscard]] static bool fits(const SignedHeader& header, std::uint32_t max_size) noexcept {
+    return header.image_size != 0u && header.image_size <= max_size && header.reloc_count <= header.image_size / 4u &&
+           (header.link_base % hal::kFlashSectorSize) == 0u;
+  }
+
   static void handle_signed_begin(Context& ctx, std::uint8_t seq, std::span<const std::uint8_t> payload) noexcept {
     ctx.auth = Context::Auth::None;
     if (payload.size() != ctx.auth_prefix.size()) {
@@ -582,10 +580,7 @@ class UartBootloaderEngine {
       send_response(ctx, Status::BadSignature, seq, {});
       return;
     }
-    const auto size = header->image_size;
-    const auto relocs = header->reloc_count;
-    const auto link_base = header->link_base;
-    if (size == 0u || size > ctx.app_max_size || relocs > size / 4u || (link_base % hal::kFlashSectorSize) != 0u) {
+    if (!fits(*header, ctx.app_max_size)) {
       send_response(ctx, Status::OutOfBounds, seq, {});
       return;
     }
@@ -597,9 +592,9 @@ class UartBootloaderEngine {
     for (auto i = std::size_t{0u}; i < payload.size(); ++i) {
       ctx.auth_prefix[i] = payload[i];
     }
-    ctx.auth_size = size;
-    ctx.auth_reloc_count = relocs;
-    ctx.auth_link_base = link_base;
+    ctx.auth_size = header->image_size;
+    ctx.auth_reloc_count = header->reloc_count;
+    ctx.auth_link_base = header->link_base;
     ctx.auth_build_id = header->build_id;
     ctx.auth_app_version = header->app_version;
     ctx.hashed_bytes = 0u;
@@ -716,17 +711,17 @@ class UartBootloaderEngine {
       ctx.auth = Context::Auth::None;
       return Status::BadState;
     }
-    return empty_target(ctx);
+    return empty_target(ctx, false);
   }
 
   // Programming over a slot that holds an image would AND the new bits into it while the table still calls it
   // Written / Confirmed: the slot becomes Empty first (a normal install erases first, so this is already so).
-  [[nodiscard]] static Status empty_target(Context& ctx) noexcept {
+  [[nodiscard]] static Status empty_target(Context& ctx, bool force) noexcept {
     if (ctx.table == nullptr) {
       return Status::Ok;
     }
     auto next = ctx.table->record();
-    if (const auto err = begin_rewrite(next, static_cast<std::uint8_t>(ctx.target), false); err != TableError::None) {
+    if (const auto err = begin_rewrite(next, static_cast<std::uint8_t>(ctx.target), force); err != TableError::None) {
       return map_table_error(err);
     }
     if (!(next == ctx.table->record()) && !ctx.table->commit(next)) {
@@ -786,73 +781,101 @@ class UartBootloaderEngine {
     return marked != TableError::None || next == ctx.table->record() || ctx.table->commit(next);
   }
 
+  // [size, crc] and optionally [link_base, build_id], which the slot table remembers for the image.
+  struct VerifyRequest {
+    std::uint32_t size;
+    std::uint32_t crc;
+    std::uint32_t link_base;
+    std::uint32_t build_id;
+    bool is_long;
+  };
+
+  [[nodiscard]] static VerifyRequest read_verify_request(std::span<const std::uint8_t> payload) noexcept {
+    const auto is_long = payload.size() == 16u;
+    return {.size = read_u32_le(&payload[0]),
+            .crc = read_u32_le(&payload[4]),
+            .link_base = is_long ? read_u32_le(&payload[8]) : 0u,
+            .build_id = is_long ? read_u32_le(&payload[12]) : 0u,
+            .is_long = is_long};
+  }
+
+  [[nodiscard]] static bool is_signed_image(const Context& ctx, const VerifyRequest& request) noexcept {
+    return request.is_long && request.size == ctx.auth_size && request.link_base == ctx.auth_link_base &&
+           request.build_id == ctx.auth_build_id;
+  }
+
+  // Ok if the image may be taken, should its CRC be right.
+  [[nodiscard]] static Status admit_verify(const Context& ctx, const VerifyRequest& request) noexcept {
+    if (request.size == 0u || request.size > ctx.app_max_size) {
+      return Status::OutOfBounds;
+    }
+    if (ctx.require_signed && ctx.auth != Context::Auth::Verified) {
+      return Status::NotSigned;
+    }
+    if (ctx.auth == Context::Auth::Verified && !is_signed_image(ctx, request)) {
+      return Status::BadState;
+    }
+    // Checked again: a Confirm or an Activate since SignedBegin may have raised min_version.
+    if (ctx.require_signed && ctx.table != nullptr && !is_new_enough(ctx.table->record(), ctx.auth_app_version)) {
+      return Status::TooOld;
+    }
+    return Status::Ok;
+  }
+
   static void handle_verify(Context& ctx, std::uint8_t seq, std::span<const std::uint8_t> payload) noexcept {
-    // [size, crc] and optionally [link_base, build_id], which the slot table remembers for the image.
     if (payload.size() != 8u && payload.size() != 16u) {
       send_response(ctx, Status::InvalidLength, seq, {});
       return;
     }
-    const auto size = read_u32_le(&payload[0]);
-    const auto expected_crc = read_u32_le(&payload[4]);
-    const auto link_base = payload.size() == 16u ? read_u32_le(&payload[8]) : 0u;
-    const auto build_id = payload.size() == 16u ? read_u32_le(&payload[12]) : 0u;
-    if (size == 0u || size > ctx.app_max_size) {
-      send_response(ctx, Status::OutOfBounds, seq, {});
+    const auto request = read_verify_request(payload);
+    if (const auto status = admit_verify(ctx, request); status != Status::Ok) {
+      send_response(ctx, status, seq, {});
       return;
     }
-    if (ctx.require_signed && ctx.auth != Context::Auth::Verified) {
-      send_response(ctx, Status::NotSigned, seq, {});
-      return;
-    }
-    if (ctx.auth == Context::Auth::Verified && (payload.size() != 16u || size != ctx.auth_size ||
-                                                link_base != ctx.auth_link_base || build_id != ctx.auth_build_id)) {
-      send_response(ctx, Status::BadState, seq, {});  // not the image that was signed
-      return;
-    }
-    // Checked again: a Confirm or an Activate since SignedBegin may have raised min_version.
-    if (ctx.require_signed && ctx.table != nullptr && !is_new_enough(ctx.table->record(), ctx.auth_app_version)) {
-      send_response(ctx, Status::TooOld, seq, {});
-      return;
-    }
-    const auto view = ctx.flash.read_view(ctx.app_offset, size);
-    const auto actual_crc = crc32(view);
+    const auto actual_crc = crc32(ctx.flash.read_view(ctx.app_offset, request.size));
     auto crc_reply = std::array<std::uint8_t, 4>{};
     write_u32_le(crc_reply.data(), actual_crc);
-    if (actual_crc != expected_crc) {
+    if (actual_crc != request.crc) {
       send_response(ctx, Status::CrcMismatch, seq, crc_reply);
       return;
     }
-    if (!remember_written(ctx, size, actual_crc, link_base, build_id)) {
+    if (!remember_written(ctx, request.size, actual_crc, request.link_base, request.build_id)) {
       send_response(ctx, Status::TableFailed, seq, {});
       return;
     }
     send_response(ctx, Status::Ok, seq, crc_reply);
   }
 
+  // Only a slot the table calls installed (Verify makes it Written, and only after a good signature): a half written
+  // one is Empty, whatever its vector table looks like.
+  [[nodiscard]] static bool target_is_installed(const Context& ctx) noexcept {
+    return ctx.table != nullptr && ctx.table->record().slots[ctx.target].state != SlotState::Empty &&
+           ctx.table->record().slots[ctx.target].state != SlotState::Bad;
+  }
+
+  // Booting the active Trial slot by hand spends a trial boot like a power-up would.
+  static void spend_trial_boot(Context& ctx) noexcept {
+    if (ctx.table == nullptr) {
+      return;
+    }
+    auto next = ctx.table->record();
+    auto& entry = next.slots[ctx.target];
+    if (ctx.target == next.active && entry.state == SlotState::Trial && entry.boots_left > 0u) {
+      --entry.boots_left;
+      (void)ctx.table->commit(next);
+    }
+  }
+
   static void handle_boot(Context& ctx, std::uint8_t seq) noexcept {
-    if (ctx.require_signed) {
-      // Only a slot the table calls installed (Verify makes it Written, and only after a good signature): a half
-      // written one is Empty, whatever its vector table looks like.
-      const auto installed = ctx.table != nullptr && ctx.table->record().slots[ctx.target].state != SlotState::Empty &&
-                             ctx.table->record().slots[ctx.target].state != SlotState::Bad;
-      if (!installed) {
-        send_response(ctx, Status::NotSigned, seq, {});
-        return;
-      }
+    if (ctx.require_signed && !target_is_installed(ctx)) {
+      send_response(ctx, Status::NotSigned, seq, {});
+      return;
     }
     if (!has_valid_app_in(ctx)) {
       send_response(ctx, Status::InvalidApp, seq, {});
       return;
     }
-    // Booting the active Trial slot by hand spends a trial boot like a power-up would.
-    if (ctx.table != nullptr) {
-      auto next = ctx.table->record();
-      auto& entry = next.slots[ctx.target];
-      if (ctx.target == next.active && entry.state == SlotState::Trial && entry.boots_left > 0u) {
-        --entry.boots_left;
-        (void)ctx.table->commit(next);
-      }
-    }
+    spend_trial_boot(ctx);
     send_response(ctx, Status::Ok, seq, {});
     ctx.transport.flush();
     if constexpr (requires(Actions& actions, std::uintptr_t base) { actions.boot_app(base); }) {
@@ -885,38 +908,40 @@ class UartBootloaderEngine {
     return is_valid_app_header(sp, reset_vec, hal::kFlashXipBase + slot.offset, slot.size);
   }
 
+  [[nodiscard]] static Status activate_slot(const Context& ctx, TableRecord& next,
+                                            std::span<const std::uint8_t> payload) noexcept {
+    if (payload.size() != 2u) {
+      return Status::InvalidLength;
+    }
+    if (payload[1] > 1u) {
+      return Status::BadState;
+    }
+    if (!image_ok(ctx, payload[0])) {
+      return payload[0] >= ctx.slot_count ? Status::OutOfBounds : Status::InvalidApp;
+    }
+    return map_table_error(activate(next, payload[0], payload[1] == 1u));
+  }
+
   static void handle_table_command(Context& ctx, Command cmd, std::uint8_t seq,
                                    std::span<const std::uint8_t> payload) noexcept {
     auto next = ctx.table->record();
-    auto err = TableError::None;
+    auto status = Status::Ok;
     switch (cmd) {
       case Command::Table:
         send_table(ctx, seq, payload.size() == 1u && payload[0] == 1u);
         return;
       case Command::Activate:
-        if (payload.size() != 2u) {
-          send_response(ctx, Status::InvalidLength, seq, {});
-          return;
-        }
-        if (payload[1] > 1u) {
-          send_response(ctx, Status::BadState, seq, {});
-          return;
-        }
-        if (!image_ok(ctx, payload[0])) {
-          send_response(ctx, payload[0] >= ctx.slot_count ? Status::OutOfBounds : Status::InvalidApp, seq, {});
-          return;
-        }
-        err = activate(next, payload[0], payload[1] == 1u);
+        status = activate_slot(ctx, next, payload);
         break;
       case Command::Confirm:
-        err = confirm(next);
+        status = map_table_error(confirm(next));
         break;
       default:  // Rollback
-        err = rollback(next);
+        status = map_table_error(rollback(next));
         break;
     }
-    if (err != TableError::None) {
-      send_response(ctx, map_table_error(err), seq, {});
+    if (status != Status::Ok) {
+      send_response(ctx, status, seq, {});
       return;
     }
     if (!(next == ctx.table->record()) && !ctx.table->commit(next)) {

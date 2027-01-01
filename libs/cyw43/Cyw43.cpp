@@ -442,6 +442,15 @@ std::optional<std::uint32_t> access_point_setting(std::string_view name) noexcep
   return value;
 }
 
+// How frames are encrypted, with AES, and how a device proves that it knows the password, for WPA and for WPA2. The
+// values matter: the driver does not tell if the chip refuses to answer.
+[[nodiscard]] bool access_point_is_right(bool is_open) noexcept {
+  constexpr auto kAes = std::uint32_t{4u};
+  constexpr auto kWpaOrWpa2 = std::uint32_t{0x84u};
+  return access_point_setting("bss") == 1u && access_point_setting("bsscfg:wsec") == (is_open ? 0u : kAes) &&
+         access_point_setting("bsscfg:wpa_auth") == (is_open ? 0u : kWpaOrWpa2);
+}
+
 // The driver leaves this as it was when it makes an open network after a protected one.
 void forget_access_point_protection() noexcept {
   constexpr auto kName = std::string_view{"bsscfg:wpa_auth"};
@@ -482,13 +491,7 @@ std::expected<void, wifi::Error> Cyw43::start_access_point(std::string_view ssid
   if (!access_point_runs()) {
     return std::unexpected(wifi::Error::NoResponse);
   }
-  // How frames are encrypted, with AES, and how a device proves that it knows the password, for WPA and for WPA2. The
-  // values matter: the driver does not tell if the chip refuses to answer.
-  constexpr auto kAes = std::uint32_t{4u};
-  constexpr auto kWpaOrWpa2 = std::uint32_t{0x84u};
-  const auto is_open = password.empty();
-  if (access_point_setting("bss") != 1u || access_point_setting("bsscfg:wsec") != (is_open ? 0u : kAes) ||
-      access_point_setting("bsscfg:wpa_auth") != (is_open ? 0u : kWpaOrWpa2)) {
+  if (!access_point_is_right(password.empty())) {
     stop_access_point();
     return std::unexpected(wifi::Error::NoResponse);
   }

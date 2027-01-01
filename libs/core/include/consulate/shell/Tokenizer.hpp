@@ -146,15 +146,19 @@ class ScratchWriter {
   return slice(text, 0u, length);
 }
 
+[[nodiscard]] constexpr bool is_at(std::string_view line, std::size_t pos, char ch) noexcept {
+  return pos < line.size() && line[pos] == ch;
+}
+
 // Parses a variable reference starting just after the '$' at line[pos]. On success appends its value to `out`,
 // advances `pos` past the reference and returns None. A '$' that does not start a reference is appended literally.
 [[nodiscard]] inline TokenizeError expand_variable(std::string_view line, std::size_t& pos, ScratchWriter& out,
                                                    const VarResolver& resolver) noexcept {
-  const auto braced = pos < line.size() && line[pos] == '{';
+  const auto braced = is_at(line, pos, '{');
   const auto start = braced ? pos + 1u : pos;
   const auto name = leading_name(slice(line, start, line.size() - start));
   const auto end = start + name.size();
-  if (braced && (name.empty() || end >= line.size() || line[end] != '}')) {
+  if (braced && (name.empty() || !is_at(line, end, '}'))) {
     return TokenizeError::BadVariable;
   }
   if (name.empty()) {

@@ -203,6 +203,15 @@ void save_bonds() noexcept {
   g_bonds_kept = g_storage->save(bytes);
 }
 
+// One that was saved here, and not with less than what the program asks for now.
+[[nodiscard]] bool may_use(const std::uint8_t* bond) noexcept {
+  const auto key = std::span{bond + kLinkKeyAt, 16u};
+  if (bond[0] > BD_ADDR_TYPE_LE_RANDOM || std::ranges::all_of(key, [](std::uint8_t byte) { return byte == 0u; })) {
+    return false;
+  }
+  return g_pairing != Pairing::Passkey || bond[kPasskeyAt] != 0u;
+}
+
 void load_bonds() noexcept {
   auto bytes = std::array<std::uint8_t, BondStorage::kSize>{};
   if (g_pairing == Pairing::Refused || !g_storage->load(bytes) || bytes[0] > kMaxBonds) {
@@ -210,13 +219,7 @@ void load_bonds() noexcept {
   }
   for (auto i = std::size_t{0u}; i < bytes[0]; ++i) {
     auto* const bond = &bytes[1u + i * BondStorage::kBytesPerBond];
-    const auto key = std::span{bond + kLinkKeyAt, 16u};
-    if (bond[0] > BD_ADDR_TYPE_LE_RANDOM || std::ranges::all_of(key, [](std::uint8_t byte) { return byte == 0u; })) {
-      continue;  // not one that was saved here
-    }
-    const auto passkey = bond[kPasskeyAt] != 0u;
-    // The program may have asked for less when the bond was made.
-    if (g_pairing == Pairing::Passkey && !passkey) {
+    if (!may_use(bond)) {
       continue;
     }
     const auto index = le_device_db_add(bond[0], bond + kAddressAt, bond + kIdentityAt);
@@ -224,7 +227,7 @@ void load_bonds() noexcept {
       return;
     }
     auto none = std::array<std::uint8_t, 8>{};  // these are for legacy pairing
-    le_device_db_encryption_set(index, 0u, none.data(), bond + kLinkKeyAt, 16, passkey ? 1 : 0, 0, 1);
+    le_device_db_encryption_set(index, 0u, none.data(), bond + kLinkKeyAt, 16, bond[kPasskeyAt] != 0u ? 1 : 0, 0, 1);
     g_bonded_at[static_cast<std::size_t>(index)] = ++g_bonds_made;
   }
 }
@@ -232,6 +235,11 @@ void load_bonds() noexcept {
 }  // namespace
 
 // After a pairing: at most one bond for an address, and a place free for the next one, as BTstack drops it otherwise.
+// `other` may be negative: none.
+[[nodiscard]] bool is_older(int index, int other) noexcept {
+  return other < 0 || g_bonded_at[static_cast<std::size_t>(index)] < g_bonded_at[static_cast<std::size_t>(other)];
+}
+
 void tidy_bonds(hci_con_handle_t connection) noexcept {
   const auto latest = sm_le_device_index(connection);
   if (latest < 0) {
@@ -253,7 +261,7 @@ void tidy_bonds(hci_con_handle_t connection) noexcept {
     }
     if (other_type == type && std::ranges::equal(other, address)) {
       le_device_db_remove(i);
-    } else if (oldest < 0 || g_bonded_at[static_cast<std::size_t>(i)] < g_bonded_at[static_cast<std::size_t>(oldest)]) {
+    } else if (is_older(i, oldest)) {
       oldest = i;
     }
   }

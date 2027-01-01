@@ -224,17 +224,10 @@ class ShellBase {
         complete(out);
         break;
       case LineEvent::HistoryPrev:
-        if (!history_.browsing()) {
-          editor_.stash();
-        }
-        if (const auto entry = history_.prev(); entry.has_value()) {
-          editor_.replace(*entry, out);
-        }
+        show_previous(out);
         break;
       case LineEvent::HistoryNext:
-        if (const auto entry = history_.next(); entry.has_value()) {
-          editor_.replace(history_.browsing() ? *entry : editor_.stashed(), out);
-        }
+        show_next(out);
         break;
     }
   }
@@ -349,23 +342,44 @@ class ShellBase {
       ++used;
     }
 
-    const auto args = words.subspan(used);
-    if (args.size() < node->min_args || args.size() > node->max_args) {
-      print_usage(words.first(used), *node, out);
+    return run(*node, words.first(used), words.subspan(used), out);
+  }
+
+  // `path` is how the command was called, without its arguments.
+  int run(const Node& node, Args path, Args args, io::OutputStream out) {
+    if (args.size() < node.min_args || args.size() > node.max_args) {
+      print_usage(path, node, out);
       return kUsage;
     }
-    const auto status = node->invoke(node->ctx, args, out);
+    const auto status = node.invoke(node.ctx, args, out);
     if (status == kOk) {
       ++commands_succeeded_;
     }
     if (status == kUsage) {
-      print_usage(words.first(used), *node, out);
+      print_usage(path, node, out);
     }
     return status;
   }
 
   static constexpr std::size_t kBuiltinCount = 7u;
   static constexpr std::size_t kListColumnLimit = 64u;
+
+  // ---- History --------------------------------------------------------------------------------------------------
+
+  void show_previous(io::OutputStream out) {
+    if (!history_.browsing()) {
+      editor_.stash();
+    }
+    if (const auto entry = history_.prev(); entry.has_value()) {
+      editor_.replace(*entry, out);
+    }
+  }
+
+  void show_next(io::OutputStream out) {
+    if (const auto entry = history_.next(); entry.has_value()) {
+      editor_.replace(history_.browsing() ? *entry : editor_.stashed(), out);
+    }
+  }
 
   // ---- Lookup ---------------------------------------------------------------------------------------------------
 
@@ -506,6 +520,10 @@ class ShellBase {
     }
   }
 
+  [[nodiscard]] static bool takes_variable(const Node& node) noexcept {
+    return node.invoke == &run_set || node.invoke == &run_unset || node.invoke == &run_printenv;
+  }
+
   // Passes `sink` everything that can follow `completed` (the finished words before the cursor): command and subcommand
   // names, then a command's arguments. `help` takes command names and `set` / `unset` / `printenv` variable names; for
   // other commands the choices written in the usage synopsis are offered.
@@ -522,7 +540,7 @@ class ShellBase {
     const auto args = completed.subspan(used);
     if (node->invoke == &run_help) {
       for_each_name(args, sink);
-    } else if (node->invoke == &run_set || node->invoke == &run_unset || node->invoke == &run_printenv) {
+    } else if (takes_variable(*node)) {
       if (args.empty()) {
         for (auto i = std::size_t{0u}; i < env_.size(); ++i) {
           sink(env_.key_at(i));
