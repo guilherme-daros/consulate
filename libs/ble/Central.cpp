@@ -183,8 +183,12 @@ struct CentralMachine {
     constexpr auto was_last = [](const QueryDone& ev) noexcept {
       return ev.status == ATT_ERROR_SUCCESS && g_next_service >= g_service_count;
     };
-    constexpr auto was_refused = [](const QueryDone& ev) noexcept { return ev.status != ATT_ERROR_SUCCESS; };
-    constexpr auto just_works = []() noexcept { return g_pairing == ble::Pairing::JustWorks; };
+    constexpr auto was_refused = [](const QueryDone& ev) noexcept {
+      return ev.status != ATT_ERROR_SUCCESS;
+    };
+    constexpr auto just_works = []() noexcept {
+      return g_pairing == ble::Pairing::JustWorks;
+    };
 
     constexpr auto start_scan = []() noexcept {
       g_device_count = 0u;
@@ -192,34 +196,50 @@ struct CentralMachine {
       gap_set_scan_parameters(1u, 96u, 48u);
       gap_start_scan();
     };
-    constexpr auto end_scan = []() noexcept { gap_stop_scan(); };
+    constexpr auto end_scan = []() noexcept {
+      gap_stop_scan();
+    };
     constexpr auto start_timer = []() noexcept {
       btstack_run_loop_set_timer(&g_connect_timer, kConnectTimeoutMs);
       btstack_run_loop_add_timer(&g_connect_timer);
     };
-    constexpr auto stop_timer = []() noexcept { btstack_run_loop_remove_timer(&g_connect_timer); };
+    constexpr auto stop_timer = []() noexcept {
+      btstack_run_loop_remove_timer(&g_connect_timer);
+    };
     constexpr auto keep_connection = [](const Opened& ev) noexcept {
       btstack_run_loop_remove_timer(&g_connect_timer);
       btstack_run_loop_set_timer(&g_connect_timer, kEncryptTimeoutMs);
       btstack_run_loop_add_timer(&g_connect_timer);
       g_connection = ev.connection;
     };
-    constexpr auto bonded = [](const Identified& ev) noexcept { return ev.bonded; };
+    constexpr auto bonded = [](const Identified& ev) noexcept {
+      return ev.bonded;
+    };
     // With a bond this pairs only if the bond is weaker than what pairing takes now, and Stack.cpp has none of those.
-    constexpr auto encrypt = []() noexcept { sm_request_pairing(g_connection); };
+    constexpr auto encrypt = []() noexcept {
+      sm_request_pairing(g_connection);
+    };
     constexpr auto discover = []() noexcept {
       btstack_run_loop_remove_timer(&g_connect_timer);
       ask_for_services();
     };
-    constexpr auto ask_next = []() noexcept { ask_for_next_characteristics(); };
-    constexpr auto hang_up = []() noexcept { give_up(); };
-    constexpr auto start_listening = []() noexcept { listen(); };
+    constexpr auto ask_next = []() noexcept {
+      ask_for_next_characteristics();
+    };
+    constexpr auto hang_up = []() noexcept {
+      give_up();
+    };
+    constexpr auto start_listening = []() noexcept {
+      listen();
+    };
     constexpr auto forget = []() noexcept {
       btstack_run_loop_remove_timer(&g_connect_timer);
       forget_connection();
     };
 
-    constexpr auto clear_error = []() noexcept { g_error = 0u; };
+    constexpr auto clear_error = []() noexcept {
+      g_error = 0u;
+    };
     constexpr auto keep_result = [](const QueryDone& ev) noexcept {
       g_error = ev.status;
       if (ev.status == ATT_ERROR_TIMEOUT) {
@@ -227,11 +247,21 @@ struct CentralMachine {
       }
     };
 
-    constexpr auto ask_to_pair = []() noexcept { sm_request_pairing(g_connection); };
-    constexpr auto confirm = [](const JustWorksAsked& ev) noexcept { sm_just_works_confirm(ev.connection); };
-    constexpr auto decline = [](const JustWorksAsked& ev) noexcept { sm_bonding_decline(ev.connection); };
-    constexpr auto send_passkey = [](const PasskeyEntered& ev) noexcept { sm_passkey_input(g_connection, ev.passkey); };
-    constexpr auto settle = [](const PairingDone& ev) noexcept { settle_bond(ev.connection, ev.status); };
+    constexpr auto ask_to_pair = []() noexcept {
+      sm_request_pairing(g_connection);
+    };
+    constexpr auto confirm = [](const JustWorksAsked& ev) noexcept {
+      sm_just_works_confirm(ev.connection);
+    };
+    constexpr auto decline = [](const JustWorksAsked& ev) noexcept {
+      sm_bonding_decline(ev.connection);
+    };
+    constexpr auto send_passkey = [](const PasskeyEntered& ev) noexcept {
+      sm_passkey_input(g_connection, ev.passkey);
+    };
+    constexpr auto settle = [](const PairingDone& ev) noexcept {
+      settle_bond(ev.connection, ev.status);
+    };
 
     // clang-format off
     return make_transition_table(
@@ -444,31 +474,21 @@ void on_connection_complete(const std::uint8_t* packet) {
   }
 }
 
-void on_event(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint16_t) {
-  if (type != HCI_EVENT_PACKET || stack::failed()) {
-    return;
+void on_stack_state(const std::uint8_t* packet) {
+  if (btstack_event_state_get_state(packet) == HCI_STATE_WORKING) {
+    g_machine.process_event(Machine::Working{});
   }
-  switch (hci_event_packet_get_type(packet)) {
-    case BTSTACK_EVENT_STATE:
-      if (btstack_event_state_get_state(packet) == HCI_STATE_WORKING) {
-        g_machine.process_event(Machine::Working{});
-      }
-      break;
-    case GAP_EVENT_ADVERTISING_REPORT:
-      if (is<Machine::Scanning>()) {
-        on_advertisement(packet);
-      }
-      break;
-    case HCI_EVENT_LE_META:
-      if (hci_event_le_meta_get_subevent_code(packet) == HCI_SUBEVENT_LE_CONNECTION_COMPLETE) {
-        on_connection_complete(packet);
-      }
-      break;
-    case HCI_EVENT_DISCONNECTION_COMPLETE:
-      if (hci_event_disconnection_complete_get_connection_handle(packet) == g_connection) {
-        g_machine.process_event(Machine::Closed{});
-      }
-      break;
+}
+
+void on_disconnection(const std::uint8_t* packet) {
+  if (hci_event_disconnection_complete_get_connection_handle(packet) == g_connection) {
+    g_machine.process_event(Machine::Closed{});
+  }
+}
+
+// Bonds and pairing.
+void on_security_event(std::uint8_t event, const std::uint8_t* packet) {
+  switch (event) {
     case SM_EVENT_IDENTITY_RESOLVING_SUCCEEDED:
       g_machine.process_event(Machine::Identified{true});
       break;
@@ -491,6 +511,39 @@ void on_event(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint1
     default:
       break;
   }
+}
+
+// The controller, the scan and the connection.
+void on_link_event(std::uint8_t event, const std::uint8_t* packet) {
+  switch (event) {
+    case BTSTACK_EVENT_STATE:
+      on_stack_state(packet);
+      break;
+    case GAP_EVENT_ADVERTISING_REPORT:
+      if (is<Machine::Scanning>()) {
+        on_advertisement(packet);
+      }
+      break;
+    case HCI_EVENT_LE_META:
+      if (hci_event_le_meta_get_subevent_code(packet) == HCI_SUBEVENT_LE_CONNECTION_COMPLETE) {
+        on_connection_complete(packet);
+      }
+      break;
+    case HCI_EVENT_DISCONNECTION_COMPLETE:
+      on_disconnection(packet);
+      break;
+    default:
+      on_security_event(event, packet);
+      break;
+  }
+}
+
+// Each group of events hands on what it does not know.
+void on_event(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint16_t) {
+  if (type != HCI_EVENT_PACKET || stack::failed()) {
+    return;
+  }
+  on_link_event(hci_event_packet_get_type(packet), packet);
 }
 
 [[nodiscard]] bool may_request(std::size_t n) noexcept {

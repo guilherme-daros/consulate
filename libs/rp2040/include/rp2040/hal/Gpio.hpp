@@ -77,6 +77,51 @@ struct PinStatus {
   bool irq_to_proc = false;
 };
 
+namespace detail {
+
+[[nodiscard]] constexpr bool pulls_up(Pull pull) noexcept { return pull == Pull::Up || pull == Pull::BusKeep; }
+[[nodiscard]] constexpr bool pulls_down(Pull pull) noexcept { return pull == Pull::Down || pull == Pull::BusKeep; }
+
+[[nodiscard]] constexpr Pull pull_from(bool up, bool down) noexcept {
+  if (up && down) {
+    return Pull::BusKeep;
+  }
+  if (up) {
+    return Pull::Up;
+  }
+  if (down) {
+    return Pull::Down;
+  }
+  return Pull::None;
+}
+
+template <typename Register>
+void set_or_clear_mask(Register& reg, std::uint32_t bits, bool set) noexcept {
+  if (set) {
+    reg.set_mask(bits);
+  } else {
+    reg.clear_mask(bits);
+  }
+}
+
+// The interrupt enable, force and status registers of one target.
+template <typename IoRegs, typename SioRegs>
+[[nodiscard]] typename IoRegs::IrqCtrl& irq_ctrl(IoRegs& io, const SioRegs& sio_regs, IrqTarget target) noexcept {
+  switch (target) {
+    case IrqTarget::Proc0:
+      return io.proc0_irq_ctrl;
+    case IrqTarget::Proc1:
+      return io.proc1_irq_ctrl;
+    case IrqTarget::DormantWake:
+      return io.dormant_wake_irq_ctrl;
+    case IrqTarget::CurrentCore:
+    default:
+      return io.irq_ctrl_for_core(sio_regs.cpuid.read());
+  }
+}
+
+}  // namespace detail
+
 // Compile-time checked RP2040 Bank 0 GPIO pin driver (GPIO 0..29).
 // Satisfies drivers::OutputPin and drivers::InputPin.
 // Owns its GPIO: making a second one stops the CPU, unless it is made with kUnowned (PinClaims.hpp).
@@ -132,11 +177,7 @@ class GpioPin {
   // level, muxes pin to SIO, then enables OE.
   GpioPin& init_output(bool initial_high = false) noexcept {
     sio_.clr_oe_mask(kMask);
-    if (initial_high) {
-      sio_.set_out_mask(kMask);
-    } else {
-      sio_.clr_out_mask(kMask);
-    }
+    write(initial_high);
     set_function(GpioFunction::Sio);
     sio_.set_oe_mask(kMask);
     return *this;
@@ -193,25 +234,15 @@ class GpioPin {
   // --- Pad electrical controls (PADS_BANK0) ---
 
   GpioPin& set_pulls(Pull pull) noexcept {
-    const bool up = (pull == Pull::Up || pull == Pull::BusKeep);
-    const bool down = (pull == Pull::Down || pull == Pull::BusKeep);
-    pads_.io[PinNum].modify(PadsRegs::PadCtrl::Pue::value(up), PadsRegs::PadCtrl::Pde::value(down));
+    pads_.io[PinNum].modify(PadsRegs::PadCtrl::Pue::value(detail::pulls_up(pull)),
+                            PadsRegs::PadCtrl::Pde::value(detail::pulls_down(pull)));
     return *this;
   }
 
   Pull pull() const noexcept {
     const bool up = pads_.io[PinNum].template read<typename PadsRegs::PadCtrl::Pue>();
     const bool down = pads_.io[PinNum].template read<typename PadsRegs::PadCtrl::Pde>();
-    if (up && down) {
-      return Pull::BusKeep;
-    }
-    if (up) {
-      return Pull::Up;
-    }
-    if (down) {
-      return Pull::Down;
-    }
-    return Pull::None;
+    return detail::pull_from(up, down);
   }
 
   GpioPin& set_drive_strength(DriveStrength drive) noexcept {
@@ -308,23 +339,13 @@ class GpioPin {
     // Clear stale edge events before enabling to avoid spurious IRQ entry.
     acknowledge_irq(events);
     const std::uint32_t bits = (static_cast<std::uint32_t>(events) & 0xfu) << kIrqShift;
-    auto& ctrl = irq_ctrl(target);
-    if (enabled) {
-      ctrl.inte[kIrqWord].set_mask(bits);
-    } else {
-      ctrl.inte[kIrqWord].clear_mask(bits);
-    }
+    detail::set_or_clear_mask(detail::irq_ctrl(io_, sio_, target).inte[kIrqWord], bits, enabled);
     return *this;
   }
 
   GpioPin& force_irq(IrqEvent events, bool forced, IrqTarget target = IrqTarget::CurrentCore) noexcept {
     const std::uint32_t bits = (static_cast<std::uint32_t>(events) & 0xfu) << kIrqShift;
-    auto& ctrl = irq_ctrl(target);
-    if (forced) {
-      ctrl.intf[kIrqWord].set_mask(bits);
-    } else {
-      ctrl.intf[kIrqWord].clear_mask(bits);
-    }
+    detail::set_or_clear_mask(detail::irq_ctrl(io_, sio_, target).intf[kIrqWord], bits, forced);
     return *this;
   }
 
@@ -333,38 +354,10 @@ class GpioPin {
   }
 
   IrqEvent irq_events_pending(IrqTarget target = IrqTarget::CurrentCore) const noexcept {
-    return static_cast<IrqEvent>((irq_ctrl(target).ints[kIrqWord].read() >> kIrqShift) & 0xfu);
+    return static_cast<IrqEvent>((detail::irq_ctrl(io_, sio_, target).ints[kIrqWord].read() >> kIrqShift) & 0xfu);
   }
 
  private:
-  typename IoRegs::IrqCtrl& irq_ctrl(IrqTarget target) noexcept {
-    switch (target) {
-      case IrqTarget::Proc0:
-        return io_.proc0_irq_ctrl;
-      case IrqTarget::Proc1:
-        return io_.proc1_irq_ctrl;
-      case IrqTarget::DormantWake:
-        return io_.dormant_wake_irq_ctrl;
-      case IrqTarget::CurrentCore:
-      default:
-        return io_.irq_ctrl_for_core(sio_.cpuid.read());
-    }
-  }
-
-  const typename IoRegs::IrqCtrl& irq_ctrl(IrqTarget target) const noexcept {
-    switch (target) {
-      case IrqTarget::Proc0:
-        return io_.proc0_irq_ctrl;
-      case IrqTarget::Proc1:
-        return io_.proc1_irq_ctrl;
-      case IrqTarget::DormantWake:
-        return io_.dormant_wake_irq_ctrl;
-      case IrqTarget::CurrentCore:
-      default:
-        return io_.irq_ctrl_for_core(sio_.cpuid.read());
-    }
-  }
-
   [[no_unique_address]] PinClaim<PinNum, AtomicOps> claim_{};
   IoRegs& io_;
   PadsRegs& pads_;
@@ -439,7 +432,7 @@ class GpioPort {
   // W1C, and invokes `callback(GpioIrqEvent)` or `callback(unsigned pin, IrqEvent events)`.
   template <typename Callback>
   void dispatch_irqs(Callback&& callback, IrqTarget target = IrqTarget::CurrentCore) noexcept {
-    const auto& ctrl = irq_ctrl(target);
+    const auto& ctrl = detail::irq_ctrl(io_, sio_, target);
     for (unsigned word = 0; word < 4u; ++word) {
       std::uint32_t events8 = ctrl.ints[word].read();
       const unsigned base_pin = word * 8u;
@@ -463,20 +456,6 @@ class GpioPort {
   }
 
  private:
-  const typename IoRegs::IrqCtrl& irq_ctrl(IrqTarget target) const noexcept {
-    switch (target) {
-      case IrqTarget::Proc0:
-        return io_.proc0_irq_ctrl;
-      case IrqTarget::Proc1:
-        return io_.proc1_irq_ctrl;
-      case IrqTarget::DormantWake:
-        return io_.dormant_wake_irq_ctrl;
-      case IrqTarget::CurrentCore:
-      default:
-        return io_.irq_ctrl_for_core(sio_.cpuid.read());
-    }
-  }
-
   IoRegs& io_;
   PadsRegs& pads_;
   SioRegs& sio_;

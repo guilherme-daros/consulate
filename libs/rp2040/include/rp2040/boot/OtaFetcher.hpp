@@ -1,13 +1,13 @@
 #ifndef CONSULATE_RP2040_BOOT_OTA_FETCHER_HPP
 #define CONSULATE_RP2040_BOOT_OTA_FETCHER_HPP
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
 
+#include "rp2040/boot/OtaFetchSchedule.hpp"
+#include "rp2040/boot/OtaFileParts.hpp"
 #include "rp2040/boot/OtaUpdate.hpp"
 
 // Updates that the board fetches by itself: looks now and then whether there is another image than the one that runs,
@@ -44,13 +44,30 @@ enum class FetchEvent : std::uint8_t {
   Installed,     // restart, to try it out
 };
 
+namespace detail {
+
+// Why an image is not fetched, if it is not.
+[[nodiscard]] constexpr FetchEvent reason_to_skip(Known known) noexcept {
+  switch (known) {
+    case Known::Running:
+      return FetchEvent::UpToDate;
+    case Known::Failed:
+      return FetchEvent::FailedBefore;
+    case Known::No:
+      break;
+  }
+  return FetchEvent::None;
+}
+
+}  // namespace detail
+
 template <typename Updater, typename Source, std::size_t MaxRelocs>
 class OtaFetcher {
  public:
-  static constexpr std::uint64_t kPeriodUs = 3'600'000'000u;
-  static constexpr std::uint64_t kFirstDelayUs = 5'000'000u;
-  static constexpr std::uint64_t kLongestDelayUs = 300'000'000u;
-  static constexpr std::uint32_t kMaxTries = 8u;
+  static constexpr std::uint64_t kPeriodUs = detail::OtaFetchSchedule::kPeriodUs;
+  static constexpr std::uint64_t kFirstDelayUs = detail::OtaFetchSchedule::kFirstDelayUs;
+  static constexpr std::uint64_t kLongestDelayUs = detail::OtaFetchSchedule::kLongestDelayUs;
+  static constexpr std::uint32_t kMaxTries = detail::OtaFetchSchedule::kMaxTries;
 
   OtaFetcher(Updater& updater, Source& source) noexcept : updater_{updater}, source_{source} {}
   OtaFetcher(const OtaFetcher&) = delete;
@@ -59,20 +76,17 @@ class OtaFetcher {
   // Looks for an update now, unless it is about one already.
   void check(std::uint64_t now_us) noexcept {
     if (stage_ == Stage::Idle) {
-      wait_until(now_us);
+      schedule_.wait_until(now_us);
     } else {
-      due_us_ = now_us;  // of a wait, if there is one
+      schedule_.set_due(now_us);
     }
   }
 
   // Gives up what runs, until check().
   void stop() noexcept {
     source_.stop();
-    if (owns_update()) {
-      updater_.abort();
-    }
-    stage_ = Stage::Idle;
-    waiting_ = false;
+    leave(Stage::Idle);
+    schedule_.end_wait();
   }
 
   // Call it from the main loop while there is a network. It blocks for seconds when an update begins, to erase the
@@ -81,17 +95,57 @@ class OtaFetcher {
     if (stage_ == Stage::Image && !owns_update()) {
       return end(FetchEvent::Overtaken, now_us);
     }
-    if (waiting_) {
-      if (now_us >= due_us_) {
+    if (schedule_.is_waiting()) {
+      if (schedule_.is_due(now_us)) {
         go_on(now_us);
       }
       return FetchEvent::None;
     }
-    if (stage_ == Stage::Idle) {
-      return FetchEvent::None;
+    return stage_ == Stage::Idle ? FetchEvent::None : receive(now_us);
+  }
+
+  // Something is being asked for right now.
+  [[nodiscard]] bool looking() const noexcept { return stage_ != Stage::Idle && !schedule_.is_waiting(); }
+  // An image is on its way into the slot, or waits for the rest of it.
+  [[nodiscard]] bool receiving() const noexcept { return stage_ == Stage::Image; }
+  [[nodiscard]] OtaStatus status() const noexcept { return status_; }
+  // How long after a failure the next try is.
+  [[nodiscard]] std::uint64_t retry_us() const noexcept { return schedule_.delay_us(); }
+
+ private:
+  using Stage = detail::OtaFetchStage;
+
+  [[nodiscard]] bool owns_update() const noexcept {
+    return stage_ == Stage::Image && updater_.busy() && updater_.session() == session_;
+  }
+
+  // For another stage than the image, whose update ends with that.
+  void leave(Stage next) noexcept {
+    if (owns_update()) {
+      updater_.abort();
     }
+    stage_ = next;
+  }
+
+  // After a wait: with a new look, or with the rest of this one.
+  void go_on(std::uint64_t now_us) noexcept {
+    schedule_.end_wait();
+    if (stage_ == Stage::Idle) {
+      stage_ = Stage::Header;
+      schedule_.begin_look();
+    }
+    ask(now_us);
+  }
+
+  // For what is missing of this stage's part of the file.
+  void ask(std::uint64_t now_us) noexcept {
+    file_.ask(source_, stage_, updater_.received(), now_us);
+    schedule_.begin_try();
+  }
+
+  FetchEvent receive(std::uint64_t now_us) noexcept {
     source_.update(now_us);
-    if (file_has_changed()) {
+    if (stage_ != Stage::Header && file_.has_changed(source_.total())) {
       return start_over(now_us);
     }
     if (const auto status = take_arrived(now_us); status != OtaStatus::Ok) {
@@ -100,72 +154,7 @@ class OtaFetcher {
     if (source_.finished()) {
       return next_stage(now_us);
     }
-    if (source_.error()) {
-      return retry(now_us);
-    }
-    return FetchEvent::None;
-  }
-
-  // Something is being asked for right now.
-  [[nodiscard]] bool looking() const noexcept { return stage_ != Stage::Idle && !waiting_; }
-  // An image is on its way into the slot, or waits for the rest of it.
-  [[nodiscard]] bool receiving() const noexcept { return stage_ == Stage::Image; }
-  [[nodiscard]] OtaStatus status() const noexcept { return status_; }
-  // How long after a failure the next try is.
-  [[nodiscard]] std::uint64_t retry_us() const noexcept { return delay_us_; }
-
- private:
-  enum class Stage : std::uint8_t { Idle, Header, Relocs, Image };
-
-  static constexpr std::uint32_t kHeaderBytes = 160u;
-  static constexpr std::size_t kSignatureAt = 96u;
-
-  [[nodiscard]] bool owns_update() const noexcept {
-    return stage_ == Stage::Image && updater_.busy() && updater_.session() == session_;
-  }
-
-  // The three parts of the file. The numbers of the header have to be sane.
-  [[nodiscard]] static std::uint32_t file_size(const SignedHeader& header) noexcept {
-    return kHeaderBytes + header.image_size + header.reloc_count * 4u;
-  }
-
-  void wait_until(std::uint64_t due_us) noexcept {
-    due_us_ = due_us;
-    waiting_ = true;
-  }
-
-  // After a wait: with a new look, or with the rest of this one.
-  void go_on(std::uint64_t now_us) noexcept {
-    waiting_ = false;
-    if (stage_ == Stage::Idle) {
-      stage_ = Stage::Header;
-      tries_ = 0u;
-      started_over_ = false;
-    }
-    ask(now_us);
-  }
-
-  [[nodiscard]] bool file_has_changed() const noexcept {
-    return stage_ != Stage::Header && source_.total() && *source_.total() != file_size(header_);
-  }
-
-  // For what is missing of this stage's part of the file.
-  void ask(std::uint64_t now_us) noexcept {
-    switch (stage_) {
-      case Stage::Header:
-        filled_ = 0u;
-        source_.start(0u, kHeaderBytes, now_us);
-        break;
-      case Stage::Relocs:
-        source_.start(kHeaderBytes + header_.image_size + filled_, header_.reloc_count * 4u - filled_, now_us);
-        break;
-      case Stage::Image:
-        source_.start(kHeaderBytes + updater_.received(), header_.image_size - updater_.received(), now_us);
-        break;
-      default:
-        break;
-    }
-    brought_ = 0u;
+    return source_.error() ? retry(now_us) : FetchEvent::None;
   }
 
   [[nodiscard]] OtaStatus take_arrived(std::uint64_t now_us) noexcept {
@@ -176,64 +165,36 @@ class OtaFetcher {
 
   [[nodiscard]] OtaStatus take(std::span<const std::uint8_t> data) noexcept {
     if (stage_ == Stage::Image) {
-      brought_ += static_cast<std::uint32_t>(data.size());
-      if (brought_ >= header_.image_size / 16u) {
-        tries_ = 0u;  // it gets on
-      }
+      schedule_.count(data.size(), file_.header().image_size);
       return updater_.write(data);
     }
-    for (const auto byte : data) {
-      if (stage_ == Stage::Header) {
-        file_header_[filled_] = byte;
-      } else {
-        auto& offset = relocs_[filled_ / 4u];
-        offset = (filled_ % 4u == 0u ? 0u : offset) | static_cast<std::uint32_t>(byte) << (filled_ % 4u * 8u);
-      }
-      ++filled_;
+    if (stage_ == Stage::Header) {
+      file_.add_header_bytes(data);
+    } else {
+      file_.add_reloc_bytes(data);
     }
     return OtaStatus::Ok;
   }
 
-  [[nodiscard]] std::span<const std::uint8_t, kSignedPrefixBytes> prefix() const noexcept {
-    return std::span{file_header_}.template first<kSignedPrefixBytes>();
-  }
-
   // All of this stage's part of the file is here.
   FetchEvent next_stage(std::uint64_t now_us) noexcept {
-    switch (stage_) {
-      case Stage::Header:
-        return take_header(now_us);
-      case Stage::Relocs:
-        return begin_image(now_us);
-      default:
-        return finish_image(now_us);
+    if (stage_ == Stage::Header) {
+      return take_header(now_us);
     }
+    return stage_ == Stage::Relocs ? begin_image(now_us) : finish_image(now_us);
   }
 
   FetchEvent take_header(std::uint64_t now_us) noexcept {
-    const auto header = parse_signed_header(prefix());
-    // The updater looks closer. This is so that the numbers can be used until then.
-    if (!header || header->image_size > hal::kFlashSizeBytes) {
-      return refuse(OtaStatus::BadHeader, now_us);
+    const auto header = file_.read_header(source_.total());
+    if (!header) {
+      return refuse(header.error(), now_us);
     }
-    if (header->reloc_count > relocs_.size()) {
-      return refuse(OtaStatus::BadRelocs, now_us);
+    if (const auto reason = detail::reason_to_skip(updater_.known(*header)); reason != FetchEvent::None) {
+      return end(reason, now_us);
     }
-    if (source_.total() && *source_.total() != file_size(*header)) {
-      return refuse(OtaStatus::BadHeader, now_us);
-    }
-    switch (updater_.known(*header)) {
-      case Known::Running:
-        return end(FetchEvent::UpToDate, now_us);
-      case Known::Failed:
-        return end(FetchEvent::FailedBefore, now_us);
-      case Known::No:
-        break;
-    }
-    header_ = *header;
-    filled_ = 0u;
+    file_.accept(*header);
     stage_ = Stage::Relocs;
-    if (header_.reloc_count == 0u) {
+    if (header->reloc_count == 0u) {
       return begin_image(now_us);
     }
     ask(now_us);
@@ -245,19 +206,17 @@ class OtaFetcher {
       return end(FetchEvent::Overtaken, now_us);
     }
     source_.stop();
-    if (const auto status = updater_.begin(prefix(), std::span{relocs_}.first(header_.reloc_count));
-        status != OtaStatus::Ok) {
+    if (const auto status = updater_.begin(file_.prefix(), file_.relocs()); status != OtaStatus::Ok) {
       return refuse(status, now_us);
     }
     session_ = updater_.session();
     stage_ = Stage::Image;
-    wait_until(now_us);  // with the time of the next call, as this one took long
+    schedule_.wait_until(now_us);  // with the time of the next call, as this one took long
     return FetchEvent::None;
   }
 
   FetchEvent finish_image(std::uint64_t now_us) noexcept {
-    const auto signature = std::span{file_header_}.template subspan<kSignatureAt, ed25519::kSignatureBytes>();
-    if (const auto status = updater_.finish(signature); status != OtaStatus::Ok) {
+    if (const auto status = updater_.finish(file_.signature()); status != OtaStatus::Ok) {
       return refuse(status, now_us);
     }
     stage_ = Stage::Idle;  // for good: check() after this would find the slot busy
@@ -265,26 +224,16 @@ class OtaFetcher {
   }
 
   FetchEvent retry(std::uint64_t now_us) noexcept {
-    if (++tries_ >= kMaxTries) {
-      return end(FetchEvent::GaveUp, now_us);
-    }
-    delay_us_ = std::min(kFirstDelayUs << (tries_ - 1u), kLongestDelayUs);
-    wait_until(now_us + delay_us_);
-    return FetchEvent::Retrying;
+    return schedule_.wait_for_retry(now_us) ? FetchEvent::Retrying : end(FetchEvent::GaveUp, now_us);
   }
 
-  // Once in each look: every time costs the slot an erase, and whoever is in between could do this without end.
   FetchEvent start_over(std::uint64_t now_us) noexcept {
-    if (started_over_) {
+    if (!schedule_.may_start_over()) {
       return end(FetchEvent::ChangedAgain, now_us);
     }
-    started_over_ = true;
     source_.stop();
-    if (owns_update()) {
-      updater_.abort();
-    }
-    stage_ = Stage::Header;
-    wait_until(now_us + kFirstDelayUs);
+    leave(Stage::Header);
+    schedule_.wait_until(now_us + kFirstDelayUs);
     return FetchEvent::Changed;
   }
 
@@ -298,29 +247,18 @@ class OtaFetcher {
     if (!source_.error()) {
       source_.stop();
     }
-    if (owns_update()) {
-      updater_.abort();
-    }
-    stage_ = Stage::Idle;
-    wait_until(now_us + kPeriodUs);
+    leave(Stage::Idle);
+    schedule_.wait_until(now_us + kPeriodUs);
     return event;
   }
 
   Updater& updater_;
   Source& source_;
-  Stage stage_{Stage::Idle};
-  bool waiting_{true};
-  std::uint64_t due_us_{0u};
-  std::uint64_t delay_us_{0u};
-  std::uint32_t tries_{0u};
-  std::uint32_t brought_{0u};  // of the image, by this try
-  bool started_over_{false};
-  std::uint32_t session_{0u};
-  OtaStatus status_{OtaStatus::Ok};
-  SignedHeader header_{};
-  std::array<std::uint8_t, kHeaderBytes> file_header_{};
-  std::uint32_t filled_{0u};  // bytes of the header or the relocation offsets
-  std::array<std::uint32_t, MaxRelocs> relocs_{};
+  Stage stage_ = Stage::Idle;
+  OtaStatus status_ = OtaStatus::Ok;
+  std::uint32_t session_ = 0u;
+  detail::OtaFetchSchedule schedule_;
+  detail::OtaFileParts<MaxRelocs> file_;
 };
 
 }  // namespace rp2040::boot

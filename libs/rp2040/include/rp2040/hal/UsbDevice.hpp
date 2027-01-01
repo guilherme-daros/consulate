@@ -119,6 +119,13 @@ inline void usb_byte_copy(std::uint8_t* dst, const std::uint8_t* src, std::size_
   }
 }
 
+inline void usb_zero_dpram(UsbDpram& dpram) noexcept {
+  auto* raw_dpram = reinterpret_cast<volatile std::uint8_t*>(&dpram);
+  for (std::size_t i = 0u; i < kUsbDpramSize; ++i) {
+    raw_dpram[i] = 0u;
+  }
+}
+
 [[nodiscard]] constexpr std::size_t usb_round_up_64(std::size_t size) noexcept {
   return (size == 0u) ? 64u : ((size + 63u) & ~std::size_t{63u});
 }
@@ -148,6 +155,442 @@ struct UsbEndpointState {
   std::uint8_t* user_buf = nullptr;
 };
 
+// An endpoint with the transfer that runs on it: cuts the transfer into packets and moves them through the endpoint's
+// DPRAM buffers and buffer control word.
+struct UsbDeviceEndpoint : UsbEndpointState {
+  void begin_transfer(std::uint8_t* buffer, std::uint16_t total_len) noexcept {
+    remaining_len = total_len;
+    xferred_len = 0u;
+    active = true;
+    pending = false;
+    user_buf = buffer;
+  }
+
+  void reset_transfer() noexcept {
+    active = false;
+    pending = false;
+    remaining_len = 0u;
+    xferred_len = 0u;
+    user_buf = nullptr;
+  }
+
+  [[nodiscard]] bool is_bulk_in() const noexcept { return !rx && (transfer_type == UsbTransferType::Bulk); }
+
+  [[nodiscard]] bool is_buffer_armed() const noexcept {
+    if (buffer_control == nullptr) {
+      return false;
+    }
+    return (*buffer_control & (usb_bits::kBufCtrlAvail | (usb_bits::kBufCtrlAvail << 16u))) != 0u;
+  }
+
+  [[nodiscard]] bool is_busy() const noexcept { return active || is_buffer_armed(); }
+
+  // Hands the next packet(s) to the hardware.
+  void start_next_buffer() noexcept {
+    std::uint32_t buf_ctrl = prepare_buffer(0u) | usb_bits::kBufCtrlSel;
+
+    if (endpoint_control != nullptr) {
+      std::uint32_t ep_ctrl = *endpoint_control;
+      // Only double-buffer non-EP0 Bulk IN endpoints; OUT stays single-buffered so short packets
+      // never leave a stale second buffer armed in hardware.
+      if (remaining_len > 0u && is_bulk_in()) {
+        buf_ctrl |= prepare_buffer(1u);
+        ep_ctrl &= ~usb_bits::kEpCtrlInterruptPerBuf;
+        ep_ctrl |= usb_bits::kEpCtrlDoubleBuffered | usb_bits::kEpCtrlInterruptPerDoubleBuf;
+      } else {
+        ep_ctrl &= ~(usb_bits::kEpCtrlDoubleBuffered | usb_bits::kEpCtrlInterruptPerDoubleBuf);
+        ep_ctrl |= usb_bits::kEpCtrlInterruptPerBuf;
+      }
+      *endpoint_control = ep_ctrl;
+    }
+
+    write_buf_ctrl(buf_ctrl);
+  }
+
+  // Takes what the finished buffer(s) moved. True when the transfer is complete.
+  bool take_finished_buffers() noexcept {
+    const std::uint16_t buf0_bytes = sync_buffer(0u);
+    if (endpoint_control != nullptr && ((*endpoint_control & usb_bits::kEpCtrlDoubleBuffered) != 0u)) {
+      if (buf0_bytes == max_packet_size) {
+        sync_buffer(1u);
+      }
+    }
+    return remaining_len == 0u;
+  }
+
+ private:
+  void write_buf_ctrl(std::uint32_t value) noexcept {
+    if ((value & (usb_bits::kBufCtrlAvail | (usb_bits::kBufCtrlAvail << 16u))) != 0u) {
+      // Write metadata with AVAIL cleared first, wait >= 12 cycles, then assert AVAIL.
+      *buffer_control = value & ~(usb_bits::kBufCtrlAvail | (usb_bits::kBufCtrlAvail << 16u));
+      detail::usb_buf_ctrl_delay();
+    }
+    *buffer_control = value;
+  }
+
+  [[nodiscard]] std::uint8_t* hw_buffer(std::uint8_t buf_id) const noexcept {
+    return hw_data_buf + static_cast<std::size_t>(buf_id) * 64u;
+  }
+
+  std::uint32_t prepare_buffer(std::uint8_t buf_id) noexcept {
+    const std::uint16_t buf_len = (remaining_len < max_packet_size) ? remaining_len : max_packet_size;
+    remaining_len = static_cast<std::uint16_t>(remaining_len - buf_len);
+
+    std::uint32_t buf_ctrl = static_cast<std::uint32_t>(buf_len) | usb_bits::kBufCtrlAvail;
+    if (next_pid != 0u) {
+      buf_ctrl |= usb_bits::kBufCtrlData1Pid;
+    }
+    next_pid ^= 1u;
+
+    if (!rx) {
+      copy_to_hardware(buf_id, buf_len);
+      buf_ctrl |= usb_bits::kBufCtrlFull;
+    }
+
+    if (remaining_len == 0u) {
+      buf_ctrl |= usb_bits::kBufCtrlLast;
+    }
+
+    if (buf_id != 0u) {
+      buf_ctrl <<= 16u;
+    }
+    return buf_ctrl;
+  }
+
+  void copy_to_hardware(std::uint8_t buf_id, std::uint16_t len) noexcept {
+    if (len > 0u && user_buf != nullptr) {
+      detail::usb_byte_copy(hw_buffer(buf_id), user_buf, len);
+      user_buf += len;
+    }
+  }
+
+  void copy_from_hardware(std::uint8_t buf_id, std::uint16_t len) noexcept {
+    if (len > 0u && user_buf != nullptr) {
+      detail::usb_byte_copy(user_buf, hw_buffer(buf_id), len);
+      user_buf += len;
+    }
+  }
+
+  std::uint16_t sync_buffer(std::uint8_t buf_id) noexcept {
+    std::uint32_t buf_ctrl = *buffer_control;
+    if (buf_id != 0u) {
+      buf_ctrl >>= 16u;
+    }
+    const std::uint16_t xferred = static_cast<std::uint16_t>(buf_ctrl & usb_bits::kBufCtrlLenMask);
+
+    if (rx) {
+      copy_from_hardware(buf_id, xferred);
+    }
+    xferred_len = static_cast<std::uint16_t>(xferred_len + xferred);
+
+    if (xferred < max_packet_size) {
+      remaining_len = 0u;  // Short packet terminates transfer early.
+    }
+    return xferred;
+  }
+};
+
+// All endpoints of the device, their control words and the DPRAM that is shared out to their data buffers.
+class UsbDeviceEndpointTable {
+ public:
+  explicit UsbDeviceEndpointTable(UsbDpram& dpram) noexcept : dpram_(dpram) {}
+
+  [[nodiscard]] UsbDeviceEndpoint& at(std::size_t num, UsbDirection dir) noexcept {
+    return endpoints_[num][static_cast<std::size_t>(dir)];
+  }
+
+  [[nodiscard]] UsbDeviceEndpoint& endpoint(std::uint8_t ep_addr) noexcept {
+    return at(detail::usb_ep_num(ep_addr), detail::usb_ep_dir(ep_addr));
+  }
+
+  [[nodiscard]] const UsbEndpointState& state(std::uint8_t ep_addr) const noexcept {
+    return endpoints_[detail::usb_ep_num(ep_addr)][static_cast<std::size_t>(detail::usb_ep_dir(ep_addr))];
+  }
+
+  [[nodiscard]] std::size_t allocated_bytes() const noexcept { return next_buffer_offset_; }
+
+  bool open(std::uint8_t ep_addr, std::uint16_t max_packet_size, UsbTransferType type) noexcept {
+    if (!init_endpoint(ep_addr, max_packet_size, type)) {
+      return false;
+    }
+    if (detail::usb_ep_num(ep_addr) != 0u) {
+      auto& ep = endpoint(ep_addr);
+      if (!alloc_buffer(ep, max_packet_size)) {
+        return false;
+      }
+      enable_endpoint(ep);
+    }
+    return true;
+  }
+
+  bool alloc_iso(std::uint8_t ep_addr, std::uint16_t largest_packet_size) noexcept {
+    if (!init_endpoint(ep_addr, largest_packet_size, UsbTransferType::Isochronous)) {
+      return false;
+    }
+    return alloc_buffer(endpoint(ep_addr), largest_packet_size);
+  }
+
+  bool activate_iso(std::uint8_t ep_addr, std::uint16_t max_packet_size) noexcept {
+    auto& ep = endpoint(ep_addr);
+    if (ep.hw_data_buf == nullptr) {
+      return false;
+    }
+    ep.max_packet_size = max_packet_size;
+    enable_endpoint(ep);
+    return true;
+  }
+
+  // Opens EP0 OUT (0x00) and EP0 IN (0x80) afresh.
+  void reopen_control() noexcept {
+    endpoints_[0][0] = UsbDeviceEndpoint{};
+    endpoints_[0][1] = UsbDeviceEndpoint{};
+    open(0x00u, 64u, UsbTransferType::Control);
+    open(0x80u, 64u, UsbTransferType::Control);
+  }
+
+  void reset_non_control() noexcept {
+    for (std::size_t i = 0u; i < kUsbMaxEndpoints - 1u; ++i) {
+      dpram_.ep_ctrl[i].in = 0u;
+      dpram_.ep_ctrl[i].out = 0u;
+    }
+    for (std::size_t i = 1u; i < kUsbMaxEndpoints; ++i) {
+      endpoints_[i][0] = UsbDeviceEndpoint{};
+      endpoints_[i][1] = UsbDeviceEndpoint{};
+    }
+    next_buffer_offset_ = 0u;
+  }
+
+ private:
+  [[nodiscard]] std::uint32_t dpram_offset(const std::uint8_t* ptr) const noexcept {
+    const auto* base = reinterpret_cast<const std::uint8_t*>(&dpram_);
+    return static_cast<std::uint32_t>(ptr - base);
+  }
+
+  bool init_endpoint(std::uint8_t ep_addr, std::uint16_t max_packet_size, UsbTransferType type) noexcept {
+    const std::uint8_t num = detail::usb_ep_num(ep_addr);
+    if (num >= kUsbMaxEndpoints) {
+      return false;
+    }
+    const UsbDirection dir = detail::usb_ep_dir(ep_addr);
+    auto& ep = endpoint(ep_addr);
+
+    ep.reset_transfer();
+    ep.configured = true;
+    ep.rx = (dir == UsbDirection::Out);
+    ep.ep_addr = ep_addr;
+    ep.next_pid = 0u;
+    ep.transfer_type = type;
+    ep.max_packet_size = max_packet_size;
+
+    ep.buffer_control = (dir == UsbDirection::In) ? &dpram_.ep_buf_ctrl[num].in : &dpram_.ep_buf_ctrl[num].out;
+    *ep.buffer_control = 0u;
+
+    if (num == 0u) {
+      ep.endpoint_control = nullptr;
+      ep.hw_data_buf = dpram_.ep0_buf_a;
+    } else {
+      ep.endpoint_control = (dir == UsbDirection::In) ? &dpram_.ep_ctrl[num - 1u].in : &dpram_.ep_ctrl[num - 1u].out;
+      ep.hw_data_buf = nullptr;
+    }
+    return true;
+  }
+
+  bool alloc_buffer(UsbDeviceEndpoint& ep, std::size_t packet_size) noexcept {
+    std::size_t size = detail::usb_round_up_64(packet_size);
+    if (ep.transfer_type == UsbTransferType::Bulk) {
+      size *= 2u;  // Double-buffered Bulk endpoints use two contiguous 64B slots.
+    }
+    if (next_buffer_offset_ + size > kUsbDpramEpxSize) {
+      return false;
+    }
+    ep.hw_data_buf = &dpram_.epx_data[next_buffer_offset_];
+    next_buffer_offset_ += size;
+    return true;
+  }
+
+  void enable_endpoint(UsbDeviceEndpoint& ep) noexcept {
+    if (ep.endpoint_control == nullptr || ep.hw_data_buf == nullptr) {
+      return;
+    }
+    const std::uint32_t type_bits = static_cast<std::uint32_t>(ep.transfer_type) << usb_bits::kEpCtrlBufferTypeShift;
+    const std::uint32_t reg = usb_bits::kEpCtrlEnable | type_bits | dpram_offset(ep.hw_data_buf);
+    *ep.endpoint_control = reg;
+  }
+
+  UsbDpram& dpram_;
+  std::array<std::array<UsbDeviceEndpoint, 2u>, kUsbMaxEndpoints> endpoints_{};
+  std::size_t next_buffer_offset_ = 0u;
+};
+
+// Takes endpoints away from the hardware: aborts armed buffers (RP2040-E2 decides how), stalls and un-stalls.
+template <typename AtomicOps>
+class UsbDeviceEndpointHalt {
+ public:
+  using UsbRegs = regs::svd::Usb<AtomicOps>;
+  using SysinfoRegs = regs::svd::Sysinfo<AtomicOps>;
+
+  UsbDeviceEndpointHalt(UsbRegs& usb_regs, SysinfoRegs& sysinfo_regs) noexcept
+      : usb_(usb_regs), sysinfo_(sysinfo_regs) {}
+
+  [[nodiscard]] std::uint32_t chip_revision() const noexcept {
+    return sysinfo_.chip_id.template read<typename SysinfoRegs::ChipId::Revision>();
+  }
+
+  // Cleanly aborts any armed hardware buffer on `ep` (using EP_ABORT on RP2040 B2+ silicon),
+  // clears stale BUFF_STATUS completion flags, and resets software transfer state.
+  void abort(UsbDeviceEndpoint& ep, std::uint32_t post_abort_buf_ctrl = usb_bits::kBufCtrlSel) noexcept {
+    if (ep.buffer_control == nullptr) {
+      ep.reset_transfer();
+      return;
+    }
+    const auto ep_bit = std::uint32_t{1} << ((detail::usb_ep_num(ep.ep_addr) * 2u) + (ep.rx ? 1u : 0u));
+    const auto armed = ep.is_buffer_armed();
+    if (armed && (chip_revision() >= 2u)) {
+      // RP2040-E2: EP_ABORT is valid on silicon revision B2 (>= 2) and later.
+      usb_.ep_abort.write_raw(usb_.ep_abort.read() | ep_bit);
+      while ((usb_.ep_abort_done.read() & ep_bit) != ep_bit) {
+      }
+      *ep.buffer_control = post_abort_buf_ctrl;
+      usb_.ep_abort_done.clear_flags_mask(ep_bit);
+      usb_.ep_abort.write_raw(usb_.ep_abort.read() & ~ep_bit);
+    } else if (armed) {
+      *ep.buffer_control = post_abort_buf_ctrl;
+    }
+    usb_.buff_status.clear_flags_mask(ep_bit);
+    ep.reset_transfer();
+  }
+
+  // `ep_addr` is passed along because an endpoint that was never opened does not know its own.
+  void stall(UsbDeviceEndpoint& ep, std::uint8_t ep_addr) noexcept {
+    abort(ep);
+    if (detail::usb_ep_num(ep_addr) == 0u) {
+      // EP0 STALL must be armed in EP_STALL_ARM so hardware auto-clears it on the next SETUP.
+      if (detail::usb_ep_dir(ep_addr) == UsbDirection::In) {
+        usb_.ep_stall_arm.template set<typename UsbRegs::EpStallArm::Ep0In>();
+      } else {
+        usb_.ep_stall_arm.template set<typename UsbRegs::EpStallArm::Ep0Out>();
+      }
+    }
+    if (ep.buffer_control != nullptr) {
+      *ep.buffer_control = usb_bits::kBufCtrlStall | usb_bits::kBufCtrlSel;
+    }
+  }
+
+  void clear_stall(UsbDeviceEndpoint& ep) noexcept {
+    ep.next_pid = 0u;  // USB 2.0: clearing halt resets toggle to DATA0.
+    if (ep.is_busy()) {
+      abort(ep);
+    } else if (ep.buffer_control != nullptr) {
+      const auto current = *ep.buffer_control;
+      constexpr auto kClearMask =
+          usb_bits::kBufCtrlStall | usb_bits::kBufCtrlData1Pid | (usb_bits::kBufCtrlData1Pid << 16u);
+      *ep.buffer_control = (current & ~kClearMask) | usb_bits::kBufCtrlSel;
+    }
+  }
+
+  // Readies one direction of EP0 for what follows a SETUP packet: the next packet (DATA stage or Status stage) always
+  // starts with DATA1 PID.
+  void restart_control(UsbDeviceEndpoint& ep) noexcept {
+    if (ep.is_busy()) {
+      abort(ep, usb_bits::kBufCtrlData1Pid | usb_bits::kBufCtrlSel);
+      if (ep.buffer_control != nullptr) {
+        *ep.buffer_control = usb_bits::kBufCtrlData1Pid | usb_bits::kBufCtrlSel;
+      }
+    }
+    ep.next_pid = 1u;
+  }
+
+ private:
+  UsbRegs& usb_;
+  SysinfoRegs& sysinfo_;
+};
+
+// RP2040-E15: avoid arming Bulk IN during the last 200 us of a 1 ms USB frame so
+// USB 2.0 hubs (such as Raspberry Pi 4) never hit EOF2 babble. Buffers that come too late wait for the next SOF,
+// so this also decides when the SOF interrupt is on.
+template <typename AtomicOps>
+class UsbBulkInScheduler {
+ public:
+  using UsbRegs = regs::svd::Usb<AtomicOps>;
+  using TimerRegs = regs::svd::Timer<AtomicOps>;
+
+  UsbBulkInScheduler(UsbRegs& usb_regs, TimerRegs& timer_regs) noexcept : usb_(usb_regs), timer_(timer_regs) {}
+
+  void reset() noexcept {
+    sof_user_enabled_ = false;
+    last_sof_us_ = 0u;
+  }
+
+  void set_sof_enabled(bool enabled) noexcept {
+    sof_user_enabled_ = enabled;
+    if (enabled) {
+      usb_.inte.template set<typename UsbRegs::Inte::DevSof>();
+    }
+    // Note: when disabling, leave DevSof alive if a Bulk IN transfer is active (RP2040-E15);
+    // the SOF handler will clear it automatically once no Bulk IN is active.
+  }
+
+  // Starts the first buffer of a transfer.
+  void start_first_buffer(UsbDeviceEndpoint& ep) noexcept {
+    if (ep.is_bulk_in()) {
+      usb_.inte.template set<typename UsbRegs::Inte::DevSof>();
+    }
+    start_or_defer(ep);
+  }
+
+  // Starts the next buffer now, or puts it off until the next frame.
+  void start_or_defer(UsbDeviceEndpoint& ep) noexcept {
+    if (is_critical_window(ep)) {
+      ep.pending = true;
+    } else {
+      ep.start_next_buffer();
+    }
+  }
+
+  // A new frame began: starts what was put off, and turns the SOF interrupt off when nobody needs it.
+  void on_sof(UsbDeviceEndpointTable& endpoints) noexcept {
+    bool keep_sof_alive = false;
+    last_sof_us_ = timer_.timerawl.read();
+
+    for (std::size_t i = 0u; i < kUsbMaxEndpoints; ++i) {
+      if (kick(endpoints.at(i, UsbDirection::In))) {
+        keep_sof_alive = true;
+      }
+    }
+
+    if (!keep_sof_alive && !sof_user_enabled_) {
+      usb_.inte.template clear<typename UsbRegs::Inte::DevSof>();
+    }
+  }
+
+ private:
+  // Starts the Bulk IN transfer of `ep` that was put off until this frame. False if it is not in one.
+  static bool kick(UsbDeviceEndpoint& ep) noexcept {
+    if (ep.transfer_type != UsbTransferType::Bulk || !ep.active) {
+      return false;
+    }
+    if (ep.pending) {
+      ep.pending = false;
+      ep.start_next_buffer();
+    }
+    return true;
+  }
+
+  [[nodiscard]] bool is_critical_window(const UsbDeviceEndpoint& ep) const noexcept {
+    if (!ep.is_bulk_in()) {
+      return false;
+    }
+    const std::uint32_t delta = timer_.timerawl.read() - last_sof_us_;
+    return (delta >= 800u && delta <= 998u);
+  }
+
+  UsbRegs& usb_;
+  TimerRegs& timer_;
+  bool sof_user_enabled_ = false;
+  volatile std::uint32_t last_sof_us_ = 0u;
+};
+
+// The device controller: brings the peripheral up, and passes requests and interrupts on to the parts above.
 template <typename AtomicOps = rp2040::HwAtomicOps>
 class UsbDeviceController {
  public:
@@ -158,15 +601,17 @@ class UsbDeviceController {
 
   UsbDeviceController() noexcept
     requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
-      : usb_(regs::svd::usb()),
-        dpram_(usb_dpram()),
-        resets_(regs::svd::resets()),
-        timer_(regs::svd::timer()),
-        sysinfo_(regs::svd::sysinfo()) {}
+      : UsbDeviceController(regs::svd::usb(), usb_dpram(), regs::svd::resets(), regs::svd::timer(),
+                            regs::svd::sysinfo()) {}
 
   UsbDeviceController(UsbRegs& usb_regs, UsbDpram& dpram, ResetsRegs& resets_regs, TimerRegs& timer_regs,
                       SysinfoRegs& sysinfo_regs) noexcept
-      : usb_(usb_regs), dpram_(dpram), resets_(resets_regs), timer_(timer_regs), sysinfo_(sysinfo_regs) {}
+      : usb_(usb_regs),
+        dpram_(dpram),
+        resets_(resets_regs),
+        endpoints_(dpram),
+        halt_(usb_regs, sysinfo_regs),
+        bulk_in_(usb_regs, timer_regs) {}
 
   UsbDeviceController(const UsbDeviceController&) = delete;
   UsbDeviceController& operator=(const UsbDeviceController&) = delete;
@@ -178,13 +623,8 @@ class UsbDeviceController {
     resets_hal.template reset_unreset_block_blocking<ResetBlock::UsbCtrl>();
 
     // 2. Zero all 4 KB of DPRAM.
-    auto* raw_dpram = reinterpret_cast<volatile std::uint8_t*>(&dpram_);
-    for (std::size_t i = 0u; i < kUsbDpramSize; ++i) {
-      raw_dpram[i] = 0u;
-    }
-
-    sof_user_enabled_ = false;
-    e15_last_sof_us_ = 0u;
+    detail::usb_zero_dpram(dpram_);
+    bulk_in_.reset();
 
     // 3. Mux USB controller to internal PHY with soft connect.
     usb_.usb_muxing.write(UsbRegs::UsbMuxing::ToPhy::enable(), UsbRegs::UsbMuxing::Softcon::enable());
@@ -193,11 +633,8 @@ class UsbDeviceController {
     usb_.usb_pwr.write(UsbRegs::UsbPwr::VbusDetect::enable(), UsbRegs::UsbPwr::VbusDetectOverrideEn::enable());
 
     // 5. Initialize control endpoints (EP0 OUT 0x00, EP0 IN 0x80) and reclaim EPx buffers.
-    endpoints_[0][0] = {};
-    endpoints_[0][1] = {};
-    open_endpoint(0x00u, 64u, UsbTransferType::Control);
-    open_endpoint(0x80u, 64u, UsbTransferType::Control);
-    reset_non_control_endpoints();
+    endpoints_.reopen_control();
+    endpoints_.reset_non_control();
 
     // 6. Enable controller in device mode (HostNdevice = 0).
     usb_.main_ctrl.write(UsbRegs::MainCtrl::ControllerEn::enable());
@@ -214,7 +651,7 @@ class UsbDeviceController {
 
   void deinit() noexcept {
     disconnect();
-    reset_non_control_endpoints();
+    endpoints_.reset_non_control();
     Resets<AtomicOps> resets_hal(resets_);
     resets_hal.template reset_unreset_block_blocking<ResetBlock::UsbCtrl>();
   }
@@ -228,14 +665,7 @@ class UsbDeviceController {
     usb_.sie_ctrl.template set<typename UsbRegs::SieCtrl::Resume>();
   }
 
-  void set_sof_enabled(bool enabled) noexcept {
-    sof_user_enabled_ = enabled;
-    if (enabled) {
-      usb_.inte.template set<typename UsbRegs::Inte::DevSof>();
-    }
-    // Note: when disabling, leave DevSof alive if a Bulk IN transfer is active (RP2040-E15);
-    // the SOF handler will clear it automatically once no Bulk IN is active.
-  }
+  void set_sof_enabled(bool enabled) noexcept { bulk_in_.set_sof_enabled(enabled); }
 
   // Called on SET_ADDRESS request: queue the zero-length status IN packet on EP0.
   // Hardware ADDR_ENDP is updated later in apply_device_address() after the status stage completes.
@@ -247,95 +677,34 @@ class UsbDeviceController {
   }
 
   bool open_endpoint(std::uint8_t ep_addr, std::uint16_t max_packet_size, UsbTransferType type) noexcept {
-    if (!init_endpoint(ep_addr, max_packet_size, type)) {
-      return false;
-    }
-    const std::uint8_t num = detail::usb_ep_num(ep_addr);
-    if (num != 0u) {
-      auto& ep = endpoint(ep_addr);
-      if (!alloc_endpoint_buffer(ep, max_packet_size)) {
-        return false;
-      }
-      enable_endpoint(ep);
-    }
-    return true;
+    return endpoints_.open(ep_addr, max_packet_size, type);
   }
 
   bool alloc_iso_endpoint(std::uint8_t ep_addr, std::uint16_t largest_packet_size) noexcept {
-    if (!init_endpoint(ep_addr, largest_packet_size, UsbTransferType::Isochronous)) {
-      return false;
-    }
-    return alloc_endpoint_buffer(endpoint(ep_addr), largest_packet_size);
+    return endpoints_.alloc_iso(ep_addr, largest_packet_size);
   }
 
   bool activate_iso_endpoint(std::uint8_t ep_addr, std::uint16_t max_packet_size) noexcept {
-    auto& ep = endpoint(ep_addr);
-    if (ep.hw_data_buf == nullptr) {
-      return false;
-    }
-    ep.max_packet_size = max_packet_size;
-    enable_endpoint(ep);
-    return true;
+    return endpoints_.activate_iso(ep_addr, max_packet_size);
   }
 
-  void close_all_non_control_endpoints() noexcept { reset_non_control_endpoints(); }
+  void close_all_non_control_endpoints() noexcept { endpoints_.reset_non_control(); }
 
   bool start_transfer(std::uint8_t ep_addr, std::uint8_t* buffer, std::uint16_t total_len) noexcept {
-    auto& ep = endpoint(ep_addr);
-    if (ep.active || is_buffer_armed(ep)) {
-      abort_endpoint_hardware(ep);
+    auto& ep = endpoints_.endpoint(ep_addr);
+    if (ep.is_busy()) {
+      halt_.abort(ep);
     }
-
-    ep.remaining_len = total_len;
-    ep.xferred_len = 0u;
-    ep.active = true;
-    ep.pending = false;
-    ep.user_buf = buffer;
-
-    if (is_e15_bulkin(ep)) {
-      usb_.inte.template set<typename UsbRegs::Inte::DevSof>();
-    }
-
-    if (is_e15_critical_window(ep)) {
-      ep.pending = true;
-    } else {
-      start_next_buffer(ep);
-    }
+    ep.begin_transfer(buffer, total_len);
+    bulk_in_.start_first_buffer(ep);
     return true;
   }
 
-  void stall_endpoint(std::uint8_t ep_addr) noexcept {
-    auto& ep = endpoint(ep_addr);
-    abort_endpoint_hardware(ep);
-    const auto num = detail::usb_ep_num(ep_addr);
-    const auto dir = detail::usb_ep_dir(ep_addr);
-    if (num == 0u) {
-      // EP0 STALL must be armed in EP_STALL_ARM so hardware auto-clears it on the next SETUP.
-      if (dir == UsbDirection::In) {
-        usb_.ep_stall_arm.template set<typename UsbRegs::EpStallArm::Ep0In>();
-      } else {
-        usb_.ep_stall_arm.template set<typename UsbRegs::EpStallArm::Ep0Out>();
-      }
-    }
-    if (ep.buffer_control != nullptr) {
-      *ep.buffer_control = usb_bits::kBufCtrlStall | usb_bits::kBufCtrlSel;
-    }
-  }
+  void stall_endpoint(std::uint8_t ep_addr) noexcept { halt_.stall(endpoints_.endpoint(ep_addr), ep_addr); }
 
   void clear_stall(std::uint8_t ep_addr) noexcept {
-    const auto num = detail::usb_ep_num(ep_addr);
-    if (num == 0u) {
-      return;
-    }
-    auto& ep = endpoint(ep_addr);
-    ep.next_pid = 0u;  // USB 2.0: clearing halt resets toggle to DATA0.
-    if (ep.active || is_buffer_armed(ep)) {
-      abort_endpoint_hardware(ep);
-    } else if (ep.buffer_control != nullptr) {
-      const auto current = *ep.buffer_control;
-      constexpr auto kClearMask =
-          usb_bits::kBufCtrlStall | usb_bits::kBufCtrlData1Pid | (usb_bits::kBufCtrlData1Pid << 16u);
-      *ep.buffer_control = (current & ~kClearMask) | usb_bits::kBufCtrlSel;
+    if (detail::usb_ep_num(ep_addr) != 0u) {
+      halt_.clear_stall(endpoints_.endpoint(ep_addr));
     }
   }
 
@@ -346,7 +715,9 @@ class UsbDeviceController {
 
     // 1. Start-Of-Frame (RP2040-E15 deferred Bulk IN kick + optional user SOF callback).
     if ((status & UsbRegs::Ints::DevSof::shifted_mask) != 0u) {
-      handle_sof(sink);
+      bulk_in_.on_sof(endpoints_);
+      const std::uint32_t frame_num = usb_.sof_rd.template read<typename UsbRegs::SofRd::Count>();
+      sink.on_sof(frame_num);
     }
 
     // 2. Buffer completion interrupts (processed BEFORE SETUP so transfers finish in bus order).
@@ -356,19 +727,13 @@ class UsbDeviceController {
 
     // 3. SETUP packet received on EP0.
     if ((status & UsbRegs::Ints::SetupReq::shifted_mask) != 0u) {
-      std::uint8_t setup[8]{};
-      for (std::size_t i = 0u; i < 8u; ++i) {
-        setup[i] = dpram_.setup_packet[i];
-      }
-      reset_ep0();
-      sink.on_setup_received(setup);
-      usb_.sie_status.template clear_flags<typename UsbRegs::SieStatus::SetupRec>();
+      handle_setup(sink);
     }
 
     // 4. USB Bus Reset (SE0 >= 2.5 us).
     if ((status & UsbRegs::Ints::BusReset::shifted_mask) != 0u) {
       usb_.addr_endp.write_raw(0u);
-      reset_non_control_endpoints();
+      endpoints_.reset_non_control();
       sink.on_bus_reset();
       usb_.sie_status.template clear_flags<typename UsbRegs::SieStatus::BusReset>();
     }
@@ -388,286 +753,35 @@ class UsbDeviceController {
 
   // Diagnostics / host-test inspection helpers.
   [[nodiscard]] const UsbEndpointState& endpoint_state(std::uint8_t ep_addr) const noexcept {
-    const std::uint8_t num = detail::usb_ep_num(ep_addr);
-    const std::size_t dir = static_cast<std::size_t>(detail::usb_ep_dir(ep_addr));
-    return endpoints_[num][dir];
+    return endpoints_.state(ep_addr);
   }
 
-  [[nodiscard]] std::size_t dpram_allocated_bytes() const noexcept { return next_buffer_offset_; }
+  [[nodiscard]] std::size_t dpram_allocated_bytes() const noexcept { return endpoints_.allocated_bytes(); }
 
-  [[nodiscard]] std::uint32_t chip_revision() const noexcept {
-    return sysinfo_.chip_id.template read<typename SysinfoRegs::ChipId::Revision>();
-  }
+  [[nodiscard]] std::uint32_t chip_revision() const noexcept { return halt_.chip_revision(); }
 
  private:
-  // Starts the Bulk IN transfer of `ep` that was put off until this frame. False if it is not in one.
-  bool kick_bulk_in(UsbEndpointState& ep) noexcept {
-    if (ep.transfer_type != UsbTransferType::Bulk || !ep.active) {
-      return false;
-    }
-    if (ep.pending) {
-      ep.pending = false;
-      start_next_buffer(ep);
-    }
-    return true;
-  }
-
   template <typename EventSink>
-  void handle_sof(EventSink& sink) noexcept {
-    bool keep_sof_alive = false;
-    e15_last_sof_us_ = timer_.timerawl.read();
-
-    for (std::size_t i = 0u; i < kUsbMaxEndpoints; ++i) {
-      if (kick_bulk_in(endpoints_[i][static_cast<std::size_t>(UsbDirection::In)])) {
-        keep_sof_alive = true;
-      }
+  void handle_setup(EventSink& sink) noexcept {
+    std::uint8_t setup[8]{};
+    for (std::size_t i = 0u; i < 8u; ++i) {
+      setup[i] = dpram_.setup_packet[i];
     }
-
-    if (!keep_sof_alive && !sof_user_enabled_) {
-      usb_.inte.template clear<typename UsbRegs::Inte::DevSof>();
-    }
-
-    const std::uint32_t frame_num = usb_.sof_rd.template read<typename UsbRegs::SofRd::Count>();
-    sink.on_sof(frame_num);
+    halt_.restart_control(endpoints_.at(0u, UsbDirection::Out));
+    halt_.restart_control(endpoints_.at(0u, UsbDirection::In));
+    sink.on_setup_received(setup);
+    usb_.sie_status.template clear_flags<typename UsbRegs::SieStatus::SetupRec>();
   }
 
-  [[nodiscard]] UsbEndpointState& endpoint(std::uint8_t ep_addr) noexcept {
-    const std::uint8_t num = detail::usb_ep_num(ep_addr);
-    const std::size_t dir = static_cast<std::size_t>(detail::usb_ep_dir(ep_addr));
-    return endpoints_[num][dir];
-  }
-
-  [[nodiscard]] std::uint32_t dpram_offset(const std::uint8_t* ptr) const noexcept {
-    const auto* base = reinterpret_cast<const std::uint8_t*>(&dpram_);
-    return static_cast<std::uint32_t>(ptr - base);
-  }
-
-  bool init_endpoint(std::uint8_t ep_addr, std::uint16_t max_packet_size, UsbTransferType type) noexcept {
-    const std::uint8_t num = detail::usb_ep_num(ep_addr);
-    if (num >= kUsbMaxEndpoints) {
-      return false;
-    }
-    const UsbDirection dir = detail::usb_ep_dir(ep_addr);
-    auto& ep = endpoint(ep_addr);
-
-    ep.configured = true;
-    ep.active = false;
-    ep.pending = false;
-    ep.rx = (dir == UsbDirection::Out);
-    ep.ep_addr = ep_addr;
-    ep.next_pid = 0u;
-    ep.transfer_type = type;
-    ep.max_packet_size = max_packet_size;
-    ep.remaining_len = 0u;
-    ep.xferred_len = 0u;
-    ep.user_buf = nullptr;
-
-    ep.buffer_control = (dir == UsbDirection::In) ? &dpram_.ep_buf_ctrl[num].in : &dpram_.ep_buf_ctrl[num].out;
-    *ep.buffer_control = 0u;
-
-    if (num == 0u) {
-      ep.endpoint_control = nullptr;
-      ep.hw_data_buf = dpram_.ep0_buf_a;
-    } else {
-      ep.endpoint_control = (dir == UsbDirection::In) ? &dpram_.ep_ctrl[num - 1u].in : &dpram_.ep_ctrl[num - 1u].out;
-      ep.hw_data_buf = nullptr;
-    }
-    return true;
-  }
-
-  bool alloc_endpoint_buffer(UsbEndpointState& ep, std::size_t packet_size) noexcept {
-    std::size_t size = detail::usb_round_up_64(packet_size);
-    if (ep.transfer_type == UsbTransferType::Bulk) {
-      size *= 2u;  // Double-buffered Bulk endpoints use two contiguous 64B slots.
-    }
-    if (next_buffer_offset_ + size > kUsbDpramEpxSize) {
-      return false;
-    }
-    ep.hw_data_buf = &dpram_.epx_data[next_buffer_offset_];
-    next_buffer_offset_ += size;
-    return true;
-  }
-
-  void enable_endpoint(UsbEndpointState& ep) noexcept {
-    if (ep.endpoint_control == nullptr || ep.hw_data_buf == nullptr) {
-      return;
-    }
-    const std::uint32_t type_bits = static_cast<std::uint32_t>(ep.transfer_type) << usb_bits::kEpCtrlBufferTypeShift;
-    const std::uint32_t reg = usb_bits::kEpCtrlEnable | type_bits | dpram_offset(ep.hw_data_buf);
-    *ep.endpoint_control = reg;
-  }
-
-  void reset_transfer(UsbEndpointState& ep) noexcept {
-    ep.active = false;
-    ep.pending = false;
-    ep.remaining_len = 0u;
-    ep.xferred_len = 0u;
-    ep.user_buf = nullptr;
-  }
-
-  void reset_non_control_endpoints() noexcept {
-    for (std::size_t i = 0u; i < kUsbMaxEndpoints - 1u; ++i) {
-      dpram_.ep_ctrl[i].in = 0u;
-      dpram_.ep_ctrl[i].out = 0u;
-    }
-    for (std::size_t i = 1u; i < kUsbMaxEndpoints; ++i) {
-      endpoints_[i][0] = {};
-      endpoints_[i][1] = {};
-    }
-    next_buffer_offset_ = 0u;
-  }
-
-  [[nodiscard]] static bool is_buffer_armed(const UsbEndpointState& ep) noexcept {
-    if (ep.buffer_control == nullptr) {
-      return false;
-    }
-    return (*ep.buffer_control & (usb_bits::kBufCtrlAvail | (usb_bits::kBufCtrlAvail << 16u))) != 0u;
-  }
-
-  // Cleanly aborts any armed hardware buffer on `ep` (using EP_ABORT on RP2040 B2+ silicon),
-  // clears stale BUFF_STATUS completion flags, and resets software transfer state.
-  void abort_endpoint_hardware(UsbEndpointState& ep,
-                               std::uint32_t post_abort_buf_ctrl = usb_bits::kBufCtrlSel) noexcept {
-    if (ep.buffer_control == nullptr) {
-      reset_transfer(ep);
-      return;
-    }
-    const auto ep_bit = std::uint32_t{1} << ((detail::usb_ep_num(ep.ep_addr) * 2u) + (ep.rx ? 1u : 0u));
-    const auto armed = is_buffer_armed(ep);
-    if (armed && (chip_revision() >= 2u)) {
-      // RP2040-E2: EP_ABORT is valid on silicon revision B2 (>= 2) and later.
-      usb_.ep_abort.write_raw(usb_.ep_abort.read() | ep_bit);
-      while ((usb_.ep_abort_done.read() & ep_bit) != ep_bit) {
-      }
-      *ep.buffer_control = post_abort_buf_ctrl;
-      usb_.ep_abort_done.clear_flags_mask(ep_bit);
-      usb_.ep_abort.write_raw(usb_.ep_abort.read() & ~ep_bit);
-    } else if (armed) {
-      *ep.buffer_control = post_abort_buf_ctrl;
-    }
-    usb_.buff_status.clear_flags_mask(ep_bit);
-    reset_transfer(ep);
-  }
-
-  void reset_ep0() noexcept {
-    // Next packet after SETUP (DATA stage or Status stage) always starts with DATA1 PID.
-    for (auto dir_idx = std::size_t{0u}; dir_idx < 2u; ++dir_idx) {
-      auto& ep = endpoints_[0][dir_idx];
-      if (ep.active || is_buffer_armed(ep)) {
-        abort_endpoint_hardware(ep, usb_bits::kBufCtrlData1Pid | usb_bits::kBufCtrlSel);
-        if (ep.buffer_control != nullptr) {
-          *ep.buffer_control = usb_bits::kBufCtrlData1Pid | usb_bits::kBufCtrlSel;
-        }
-      }
-      ep.next_pid = 1u;
-    }
-  }
-
-  void write_buf_ctrl(UsbEndpointState& ep, std::uint32_t value) noexcept {
-    if ((value & (usb_bits::kBufCtrlAvail | (usb_bits::kBufCtrlAvail << 16u))) != 0u) {
-      // Write metadata with AVAIL cleared first, wait >= 12 cycles, then assert AVAIL.
-      *ep.buffer_control = value & ~(usb_bits::kBufCtrlAvail | (usb_bits::kBufCtrlAvail << 16u));
-      detail::usb_buf_ctrl_delay();
-    }
-    *ep.buffer_control = value;
-  }
-
-  std::uint32_t prepare_buffer(UsbEndpointState& ep, std::uint8_t buf_id) noexcept {
-    const std::uint16_t buf_len = (ep.remaining_len < ep.max_packet_size) ? ep.remaining_len : ep.max_packet_size;
-    ep.remaining_len = static_cast<std::uint16_t>(ep.remaining_len - buf_len);
-
-    std::uint32_t buf_ctrl = static_cast<std::uint32_t>(buf_len) | usb_bits::kBufCtrlAvail;
-    if (ep.next_pid != 0u) {
-      buf_ctrl |= usb_bits::kBufCtrlData1Pid;
-    }
-    ep.next_pid ^= 1u;
-
-    if (!ep.rx) {
-      if (buf_len > 0u && ep.user_buf != nullptr) {
-        detail::usb_byte_copy(ep.hw_data_buf + static_cast<std::size_t>(buf_id) * 64u, ep.user_buf, buf_len);
-        ep.user_buf += buf_len;
-      }
-      buf_ctrl |= usb_bits::kBufCtrlFull;
-    }
-
-    if (ep.remaining_len == 0u) {
-      buf_ctrl |= usb_bits::kBufCtrlLast;
-    }
-
-    if (buf_id != 0u) {
-      buf_ctrl <<= 16u;
-    }
-    return buf_ctrl;
-  }
-
-  void start_next_buffer(UsbEndpointState& ep) noexcept {
-    std::uint32_t buf_ctrl = prepare_buffer(ep, 0u) | usb_bits::kBufCtrlSel;
-
-    // Only double-buffer non-EP0 Bulk IN endpoints; OUT stays single-buffered so short packets
-    // never leave a stale second buffer armed in hardware.
-    const bool allow_double_buf =
-        (ep.endpoint_control != nullptr) && !ep.rx && (ep.transfer_type == UsbTransferType::Bulk);
-
-    if (ep.endpoint_control != nullptr) {
-      std::uint32_t ep_ctrl = *ep.endpoint_control;
-      if (ep.remaining_len > 0u && allow_double_buf) {
-        buf_ctrl |= prepare_buffer(ep, 1u);
-        ep_ctrl &= ~usb_bits::kEpCtrlInterruptPerBuf;
-        ep_ctrl |= usb_bits::kEpCtrlDoubleBuffered | usb_bits::kEpCtrlInterruptPerDoubleBuf;
-      } else {
-        ep_ctrl &= ~(usb_bits::kEpCtrlDoubleBuffered | usb_bits::kEpCtrlInterruptPerDoubleBuf);
-        ep_ctrl |= usb_bits::kEpCtrlInterruptPerBuf;
-      }
-      *ep.endpoint_control = ep_ctrl;
-    }
-
-    write_buf_ctrl(ep, buf_ctrl);
-  }
-
-  std::uint16_t sync_buffer(UsbEndpointState& ep, std::uint8_t buf_id) noexcept {
-    std::uint32_t buf_ctrl = *ep.buffer_control;
-    if (buf_id != 0u) {
-      buf_ctrl >>= 16u;
-    }
-    const std::uint16_t xferred = static_cast<std::uint16_t>(buf_ctrl & usb_bits::kBufCtrlLenMask);
-
-    if (!ep.rx) {
-      ep.xferred_len = static_cast<std::uint16_t>(ep.xferred_len + xferred);
-    } else {
-      if (xferred > 0u && ep.user_buf != nullptr) {
-        detail::usb_byte_copy(ep.user_buf, ep.hw_data_buf + static_cast<std::size_t>(buf_id) * 64u, xferred);
-        ep.user_buf += xferred;
-      }
-      ep.xferred_len = static_cast<std::uint16_t>(ep.xferred_len + xferred);
-    }
-
-    if (xferred < ep.max_packet_size) {
-      ep.remaining_len = 0u;  // Short packet terminates transfer early.
-    }
-    return xferred;
-  }
-
-  bool continue_transfer(UsbEndpointState& ep) noexcept {
+  // Takes the finished buffer(s) and goes on with the transfer. True when it is complete.
+  bool continue_transfer(UsbDeviceEndpoint& ep) noexcept {
     if (!ep.active) {
       return false;
     }
-
-    const std::uint16_t buf0_bytes = sync_buffer(ep, 0u);
-    if (ep.endpoint_control != nullptr && ((*ep.endpoint_control & usb_bits::kEpCtrlDoubleBuffered) != 0u)) {
-      if (buf0_bytes == ep.max_packet_size) {
-        sync_buffer(ep, 1u);
-      }
-    }
-
-    if (ep.remaining_len == 0u) {
+    if (ep.take_finished_buffers()) {
       return true;
     }
-
-    if (is_e15_critical_window(ep)) {
-      ep.pending = true;
-    } else {
-      start_next_buffer(ep);
-    }
+    bulk_in_.start_or_defer(ep);
     return false;
   }
 
@@ -680,14 +794,13 @@ class UsbDeviceController {
         usb_.buff_status.clear_flags_mask(bit);
 
         // Even bit = IN, odd bit = OUT (matches BUFF_STATUS layout EP0_IN=bit0, EP0_OUT=bit1, ...).
-        const std::uint8_t ep_num = static_cast<std::uint8_t>(bit_idx >> 1u);
         const UsbDirection dir = ((bit_idx & 1u) != 0u) ? UsbDirection::Out : UsbDirection::In;
-        auto& ep = endpoints_[ep_num][static_cast<std::size_t>(dir)];
+        auto& ep = endpoints_.at(static_cast<std::size_t>(bit_idx >> 1u), dir);
 
         if (continue_transfer(ep)) {
           const std::uint8_t ep_addr = ep.ep_addr;
           const std::uint32_t xferred = ep.xferred_len;
-          reset_transfer(ep);
+          ep.reset_transfer();
           sink.on_xfer_complete(ep_addr, xferred);
         }
         remaining &= ~bit;
@@ -695,30 +808,13 @@ class UsbDeviceController {
     }
   }
 
-  // RP2040-E15: avoid arming Bulk IN during the last 200 us of a 1 ms USB frame so
-  // USB 2.0 hubs (such as Raspberry Pi 4) never hit EOF2 babble.
-  [[nodiscard]] bool is_e15_bulkin(const UsbEndpointState& ep) const noexcept {
-    return !ep.rx && (ep.transfer_type == UsbTransferType::Bulk);
-  }
-
-  [[nodiscard]] bool is_e15_critical_window(const UsbEndpointState& ep) const noexcept {
-    if (!is_e15_bulkin(ep)) {
-      return false;
-    }
-    const std::uint32_t delta = timer_.timerawl.read() - e15_last_sof_us_;
-    return (delta >= 800u && delta <= 998u);
-  }
-
   UsbRegs& usb_;
   UsbDpram& dpram_;
   ResetsRegs& resets_;
-  TimerRegs& timer_;
-  SysinfoRegs& sysinfo_;
 
-  std::array<std::array<UsbEndpointState, 2u>, kUsbMaxEndpoints> endpoints_{};
-  std::size_t next_buffer_offset_ = 0u;
-  bool sof_user_enabled_ = false;
-  volatile std::uint32_t e15_last_sof_us_ = 0u;
+  UsbDeviceEndpointTable endpoints_;
+  UsbDeviceEndpointHalt<AtomicOps> halt_;
+  UsbBulkInScheduler<AtomicOps> bulk_in_;
 };
 
 }  // namespace rp2040::hal

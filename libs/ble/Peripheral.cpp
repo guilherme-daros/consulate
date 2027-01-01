@@ -180,10 +180,18 @@ struct PeripheralMachine {
     constexpr auto advertising = state<Advertising>;
     constexpr auto connected = state<Connected>;
 
-    constexpr auto keep_connection = [](const Opened& ev) noexcept { g_connection = ev.connection; };
-    constexpr auto show_passkey = [](const PasskeyMade& ev) noexcept { g_passkey = ev.passkey; };
-    constexpr auto hide_passkey = []() noexcept { g_passkey.reset(); };
-    constexpr auto forget = []() noexcept { forget_connection(); };
+    constexpr auto keep_connection = [](const Opened& ev) noexcept {
+      g_connection = ev.connection;
+    };
+    constexpr auto show_passkey = [](const PasskeyMade& ev) noexcept {
+      g_passkey = ev.passkey;
+    };
+    constexpr auto hide_passkey = []() noexcept {
+      g_passkey.reset();
+    };
+    constexpr auto forget = []() noexcept {
+      forget_connection();
+    };
 
     // clang-format off
     return make_transition_table(
@@ -213,22 +221,14 @@ constinit boost::sml::sm<Machine> g_machine{};
   return (access.read || access.write || access.notify) && att_db_util_get_size() + 40u <= MAX_ATT_DB_SIZE;
 }
 
-void on_event(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint16_t) {
-  if (type != HCI_EVENT_PACKET || stack::failed()) {
-    return;
+void on_stack_state(const std::uint8_t* packet) {
+  if (btstack_event_state_get_state(packet) == HCI_STATE_WORKING) {
+    g_machine.process_event(Machine::Working{});
   }
-  switch (hci_event_packet_get_type(packet)) {
-    case BTSTACK_EVENT_STATE:
-      if (btstack_event_state_get_state(packet) == HCI_STATE_WORKING) {
-        g_machine.process_event(Machine::Working{});
-      }
-      break;
-    case ATT_EVENT_CONNECTED:
-      g_machine.process_event(Machine::Opened{att_event_connected_get_handle(packet)});
-      break;
-    case ATT_EVENT_DISCONNECTED:
-      g_machine.process_event(Machine::Closed{});
-      break;
+}
+
+void on_security_event(std::uint8_t event, const std::uint8_t* packet) {
+  switch (event) {
     case SM_EVENT_JUST_WORKS_REQUEST:
       if (g_pairing == Peripheral::Pairing::JustWorks) {
         sm_just_works_confirm(sm_event_just_works_request_get_handle(packet));
@@ -248,6 +248,32 @@ void on_event(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint1
     default:
       break;
   }
+}
+
+// The controller and the connection.
+void on_link_event(std::uint8_t event, const std::uint8_t* packet) {
+  switch (event) {
+    case BTSTACK_EVENT_STATE:
+      on_stack_state(packet);
+      break;
+    case ATT_EVENT_CONNECTED:
+      g_machine.process_event(Machine::Opened{att_event_connected_get_handle(packet)});
+      break;
+    case ATT_EVENT_DISCONNECTED:
+      g_machine.process_event(Machine::Closed{});
+      break;
+    default:
+      on_security_event(event, packet);
+      break;
+  }
+}
+
+// Each group of events hands on what it does not know.
+void on_event(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint16_t) {
+  if (type != HCI_EVENT_PACKET || stack::failed()) {
+    return;
+  }
+  on_link_event(hci_event_packet_get_type(packet), packet);
 }
 
 }  // namespace

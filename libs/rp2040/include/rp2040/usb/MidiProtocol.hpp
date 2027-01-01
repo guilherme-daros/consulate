@@ -141,37 +141,91 @@ struct DecodedMidiMessage {
   }
 };
 
+namespace detail {
+
+[[nodiscard]] constexpr bool is_midi_data(std::uint8_t byte) noexcept { return (byte & 0x80u) == 0u; }
+
+[[nodiscard]] constexpr bool has_no_midi_data(std::uint8_t data1, std::uint8_t data2) noexcept {
+  return data1 == 0u && data2 == 0u;
+}
+
+[[nodiscard]] constexpr bool has_one_midi_data(std::uint8_t data1, std::uint8_t data2) noexcept {
+  return is_midi_data(data1) && data2 == 0u;
+}
+
+[[nodiscard]] constexpr bool has_two_midi_data(std::uint8_t data1, std::uint8_t data2) noexcept {
+  return is_midi_data(data1) && is_midi_data(data2);
+}
+
+// True for the messages that belong to one channel.
+[[nodiscard]] constexpr bool is_midi_channel_cin(MidiCin cin) noexcept {
+  return cin >= MidiCin::NoteOff && cin <= MidiCin::PitchBend;
+}
+
+[[nodiscard]] constexpr bool is_well_formed_midi_channel(MidiCin cin, std::uint8_t status, std::uint8_t data1,
+                                                         std::uint8_t data2) noexcept {
+  if ((status >> 4u) != static_cast<std::uint8_t>(cin)) {
+    return false;
+  }
+  if (cin == MidiCin::ProgramChange || cin == MidiCin::ChannelPressure) {
+    return has_one_midi_data(data1, data2);
+  }
+  return has_two_midi_data(data1, data2);
+}
+
+[[nodiscard]] constexpr bool is_well_formed_midi_system(MidiCin cin, std::uint8_t status, std::uint8_t data1,
+                                                        std::uint8_t data2) noexcept {
+  switch (cin) {
+    case MidiCin::SysCommon2Byte:
+      return (status == 0xf1u || status == 0xf3u) && has_one_midi_data(data1, data2);
+    case MidiCin::SysCommon1ByteOrSysExEnd1:
+      return (status == 0xf6u || status == 0xf7u) && has_no_midi_data(data1, data2);
+    default:
+      return false;
+  }
+}
+
+// The first byte of a SysEx message, or one of those after it.
+[[nodiscard]] constexpr bool is_in_midi_sysex(std::uint8_t byte) noexcept {
+  return byte == 0xf0u || is_midi_data(byte);
+}
+
+[[nodiscard]] constexpr bool is_well_formed_midi_sysex(MidiCin cin, std::uint8_t first, std::uint8_t data1,
+                                                       std::uint8_t data2) noexcept {
+  if (!is_in_midi_sysex(first)) {
+    return false;
+  }
+  switch (cin) {
+    case MidiCin::SysExStartOrContinue:
+      return has_two_midi_data(data1, data2);
+    case MidiCin::SysExEnd2:
+      return data1 == 0xf7u && data2 == 0u;
+    case MidiCin::SysExEnd3:
+      return is_midi_data(data1) && data2 == 0xf7u;
+    default:
+      return false;
+  }
+}
+
+}  // namespace detail
+
 // True if the bytes after the header are what its Code Index Number announces.
 [[nodiscard]] constexpr bool is_well_formed_midi(std::uint8_t cin, std::uint8_t status, std::uint8_t data1,
                                                  std::uint8_t data2) noexcept {
-  const auto is_data = [](std::uint8_t byte) { return (byte & 0x80u) == 0u; };
-  const auto in_sysex = status == 0xf0u || is_data(status);  // its first byte, or one of those after it
-  switch (static_cast<MidiCin>(cin)) {
+  const auto code = static_cast<MidiCin>(cin);
+  if (detail::is_midi_channel_cin(code)) {
+    return detail::is_well_formed_midi_channel(code, status, data1, data2);
+  }
+  switch (code) {
     case MidiCin::SysCommon2Byte:
-      return (status == 0xf1u || status == 0xf3u) && is_data(data1) && data2 == 0u;
-    case MidiCin::SysCommon3Byte:
-      return status == 0xf2u && is_data(data1) && is_data(data2);
-    case MidiCin::NoteOff:
-    case MidiCin::NoteOn:
-    case MidiCin::PolyKeyPress:
-    case MidiCin::ControlChange:
-    case MidiCin::PitchBend:
-      return (status >> 4u) == cin && is_data(data1) && is_data(data2);
-    case MidiCin::ProgramChange:
-    case MidiCin::ChannelPressure:
-      return (status >> 4u) == cin && is_data(data1) && data2 == 0u;
-    case MidiCin::SingleByte:
-      return data1 == 0u && data2 == 0u;
-    case MidiCin::SysExStartOrContinue:
-      return in_sysex && is_data(data1) && is_data(data2);
     case MidiCin::SysCommon1ByteOrSysExEnd1:
-      return (status == 0xf6u || status == 0xf7u) && data1 == 0u && data2 == 0u;
-    case MidiCin::SysExEnd2:
-      return in_sysex && data1 == 0xf7u && data2 == 0u;
-    case MidiCin::SysExEnd3:
-      return in_sysex && is_data(data1) && data2 == 0xf7u;
+      return detail::is_well_formed_midi_system(code, status, data1, data2);
+    case MidiCin::SysCommon3Byte:
+      return status == 0xf2u && detail::has_two_midi_data(data1, data2);
+    case MidiCin::SingleByte:
+      return detail::has_no_midi_data(data1, data2);
     default:
-      return false;
+      return detail::is_well_formed_midi_sysex(code, status, data1, data2);
   }
 }
 
@@ -182,8 +236,7 @@ struct DecodedMidiMessage {
   if (!is_well_formed_midi(cin, pkt[1], pkt[2], pkt[3])) {
     return std::nullopt;
   }
-  const auto has_channel =
-      cin >= static_cast<std::uint8_t>(MidiCin::NoteOff) && cin <= static_cast<std::uint8_t>(MidiCin::PitchBend);
+  const auto has_channel = detail::is_midi_channel_cin(static_cast<MidiCin>(cin));
   return DecodedMidiMessage{
       .cable = static_cast<std::uint8_t>(pkt[0] >> 4u),
       .cin = static_cast<MidiCin>(cin),

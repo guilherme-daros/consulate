@@ -6,14 +6,18 @@
 #include <cstdint>
 #include <span>
 
+#include "rp2040/boot/BoardActions.hpp"
 #include "rp2040/boot/BootSlots.hpp"
 #include "rp2040/boot/Bytes.hpp"
 #include "rp2040/boot/Ed25519.hpp"
 #include "rp2040/boot/FaultReport.hpp"
+#include "rp2040/boot/FrameLink.hpp"
+#include "rp2040/boot/InstallCommands.hpp"
 #include "rp2040/boot/Layout.hpp"
 #include "rp2040/boot/SlotInstaller.hpp"
 #include "rp2040/boot/SlotRecords.hpp"
 #include "rp2040/boot/SlotTable.hpp"
+#include "rp2040/boot/TableCommands.hpp"
 #include "rp2040/boot/UartBootFrame.hpp"
 #include "rp2040/hal/Bootrom.hpp"
 #include "rp2040/hal/Flash.hpp"
@@ -79,7 +83,7 @@ class UartBootloaderEngine {
   // One slot: from `app_flash_offset` to the end of flash.
   UartBootloaderEngine(Transport& transport, FlashBackend& flash, Actions& actions,
                        std::uint32_t app_flash_offset = kAppFlashOffset) noexcept
-      : transport_{transport},
+      : link_{transport},
         actions_{actions},
         slots_{flash, Slot{app_flash_offset, (FlashBackend::kTotalSize > app_flash_offset)
                                                  ? (FlashBackend::kTotalSize - app_flash_offset)
@@ -90,7 +94,7 @@ class UartBootloaderEngine {
   // with the Slot command (an index past the last slot falls back to slot 0).
   UartBootloaderEngine(Transport& transport, FlashBackend& flash, Actions& actions, std::span<const Slot> slots,
                        std::size_t initial = 0u) noexcept
-      : transport_{transport}, actions_{actions}, slots_{flash, slots, initial}, installer_{flash, slots_, records_} {}
+      : link_{transport}, actions_{actions}, slots_{flash, slots, initial}, installer_{flash, slots_, records_} {}
 
   // With a slot table: geometry and states come from `table` (already loaded or formatted). The engine boots what the
   // table says (see plan_boot): `boot_other` instead targets the slot that is not active, once, without touching the
@@ -99,7 +103,7 @@ class UartBootloaderEngine {
   // the state machine) and refuse to overwrite the running image.
   UartBootloaderEngine(Transport& transport, FlashBackend& flash, Actions& actions, SlotTableStore<FlashBackend>& table,
                        bool boot_other = false) noexcept
-      : transport_{transport},
+      : link_{transport},
         actions_{actions},
         slots_{flash, table, boot_other},
         records_{&table},
@@ -147,77 +151,57 @@ class UartBootloaderEngine {
 
   // Feeds one received UART byte into the frame parser. Returns true when a full frame was processed.
   bool feed_byte(std::uint8_t byte) noexcept {
-    const auto result = reader_.feed(byte);
+    const auto result = link_.feed(byte);
     if (result == FrameResult::Incomplete) {
       return false;
     }
     if (result == FrameResult::BadLength) {
-      reply(Status::InvalidLength);
-    } else if (!reader_.is_intact()) {
-      reply(Status::BadCrc);
+      link_.reply(Status::InvalidLength);
+    } else if (!link_.is_intact()) {
+      link_.reply(Status::BadCrc);
     } else {
       host_synced_ = true;
-      process_frame(reader_.command(), reader_.payload());
+      process_frame();
     }
     return true;
   }
 
  private:
-  // Answers the frame that was read last.
-  void reply(Status status, std::span<const std::uint8_t> payload = {}) noexcept {
-    send_frame(transport_, status, reader_.seq(), payload);
-  }
-
-  void process_frame(Command cmd, std::span<const std::uint8_t> payload) noexcept {
+  void process_frame() noexcept {
+    const auto cmd = link_.command();
     if (cmd != Command::Relocs && cmd != Command::Write) {
       installer_.drop_relocs();
     }
+    const auto before_erase = [this]() noexcept {
+      actions_.clear_fault();
+    };
+    if (!handle_board_command(cmd) && !detail::handle_install_command(link_, installer_, before_erase) &&
+        !detail::handle_table_command(link_, slots_, records_)) {
+      link_.reply(Status::UnknownCommand);
+    }
+  }
+
+  // Answers the commands about the bootloader itself and what it starts. False, and no answer, for any other.
+  [[nodiscard]] bool handle_board_command(Command cmd) noexcept {
     switch (cmd) {
       case Command::Ping:
         handle_ping();
-        return;
-      case Command::Erase:
-        reply(installer_.erase(payload, [this]() noexcept { clear_fault(); }));
-        return;
-      case Command::Write:
-        reply(installer_.write(payload));
-        return;
-      case Command::Verify:
-        handle_verify(payload);
-        return;
+        return true;
       case Command::Boot:
         handle_boot();
-        return;
+        return true;
       case Command::Bootsel:
         handle_bootsel();
-        return;
+        return true;
       case Command::Fault:
         handle_fault();
-        return;
+        return true;
       case Command::Slot:
-        handle_slot(payload);
-        return;
-      case Command::Relocs:
-        reply(installer_.take_relocs(payload));
-        return;
-      case Command::SignedBegin:
-      case Command::Signature:
-        if (installer_.signature().has_key()) {
-          reply(cmd == Command::SignedBegin ? installer_.begin_signed(payload) : installer_.signature().check(payload));
-          return;
-        }
-        break;
-      case Command::Table:
-      case Command::Activate:
-      case Command::Confirm:
-      case Command::Rollback:
-        if (records_.has_table()) {
-          handle_table_command(cmd, payload);
-          return;
-        }
-        break;
+        handle_slot(link_.payload());
+        return true;
+      default:
+        return false;
     }
-    reply(Status::UnknownCommand);
   }
 
   void handle_ping() noexcept {
@@ -227,16 +211,16 @@ class UartBootloaderEngine {
     write_u32_le(&info[8], slots_.target_slot().size);
     write_u32_le(&info[12], hal::kFlashPageSize);
     write_u32_le(&info[16], hal::kFlashSectorSize);
-    reply(Status::Ok, info);
+    link_.reply(Status::Ok, info);
   }
 
   void handle_slot(std::span<const std::uint8_t> payload) noexcept {
     if (payload.size() != 1u) {
-      reply(Status::InvalidLength);
+      link_.reply(Status::InvalidLength);
       return;
     }
     if (payload[0] >= slots_.count()) {
-      reply(Status::OutOfBounds);
+      link_.reply(Status::OutOfBounds);
       return;
     }
     slots_.select(payload[0]);
@@ -245,101 +229,44 @@ class UartBootloaderEngine {
     write_u32_le(&info[0], static_cast<std::uint32_t>(slots_.count()));
     write_u32_le(&info[4], static_cast<std::uint32_t>(target_base()));
     write_u32_le(&info[8], slots_.target_slot().size);
-    reply(Status::Ok, info);
+    link_.reply(Status::Ok, info);
   }
 
-  // Reports the HardFault the previous application ended in, if `Actions` can tell (`fault_report()`); empty if none.
+  // Reports the HardFault the previous application ended in; empty if none.
   void handle_fault() noexcept {
-    if constexpr (requires(Actions& actions) { actions.fault_report(); }) {
-      if (const auto report = actions_.fault_report(); report.has_value()) {
-        auto bytes = std::array<std::uint8_t, kFaultReportBytes>{};
-        write_fault_bytes(*report, bytes);
-        reply(Status::Ok, bytes);
-        return;
-      }
-    }
-    reply(Status::Ok);
-  }
-
-  // A new image makes the old crash report meaningless.
-  void clear_fault() noexcept {
-    if constexpr (requires(Actions& actions) { actions.clear_fault(); }) {
-      actions_.clear_fault();
-    }
-  }
-
-  void handle_verify(std::span<const std::uint8_t> payload) noexcept {
-    const auto result = installer_.verify(payload);
-    if (!result.crc.has_value()) {
-      reply(result.status);
+    const auto report = actions_.fault_report();
+    if (!report.has_value()) {
+      link_.reply(Status::Ok);
       return;
     }
-    auto crc = std::array<std::uint8_t, 4>{};
-    write_u32_le(crc.data(), *result.crc);
-    reply(result.status, crc);
+    auto bytes = std::array<std::uint8_t, kFaultReportBytes>{};
+    write_fault_bytes(*report, bytes);
+    link_.reply(Status::Ok, bytes);
   }
 
   void handle_boot() noexcept {
     if (installer_.signature().is_required() && !records_.is_installed(slots_.target())) {
-      reply(Status::NotSigned);
+      link_.reply(Status::NotSigned);
       return;
     }
     if (!has_valid_app()) {
-      reply(Status::InvalidApp);
+      link_.reply(Status::InvalidApp);
       return;
     }
     records_.spend_trial_boot(slots_.target());
-    reply(Status::Ok);
-    transport_.flush();
-    if constexpr (requires(Actions& actions, std::uintptr_t base) { actions.boot_app(base); }) {
-      actions_.boot_app(target_base());
-    } else {
-      actions_.boot_app();
-    }
+    link_.reply(Status::Ok);
+    link_.flush();
+    actions_.boot_app(target_base());
   }
 
   void handle_bootsel() noexcept {
-    reply(Status::Ok);
-    transport_.flush();
+    link_.reply(Status::Ok);
+    link_.flush();
     actions_.enter_bootsel();
   }
 
-  void handle_table_command(Command cmd, std::span<const std::uint8_t> payload) noexcept {
-    switch (cmd) {
-      case Command::Table: {
-        auto bytes = std::array<std::uint8_t, kTableReplyBytes>{};
-        const auto size = records_.write_reply(bytes, payload.size() == 1u && payload[0] == 1u);
-        reply(Status::Ok, std::span{bytes}.first(size));
-        return;
-      }
-      case Command::Activate:
-        reply(activate_slot(payload));
-        return;
-      case Command::Confirm:
-        reply(records_.confirm_active());
-        return;
-      default:  // Rollback
-        reply(records_.roll_back());
-        return;
-    }
-  }
-
-  [[nodiscard]] Status activate_slot(std::span<const std::uint8_t> payload) noexcept {
-    if (payload.size() != 2u) {
-      return Status::InvalidLength;
-    }
-    if (payload[1] > 1u) {
-      return Status::BadState;
-    }
-    if (!slots_.has_image(payload[0])) {
-      return payload[0] >= slots_.count() ? Status::OutOfBounds : Status::InvalidApp;
-    }
-    return records_.activate_slot(payload[0], payload[1] == 1u);
-  }
-
-  Transport& transport_;
-  Actions& actions_;
-  FrameReader reader_{};
+  FrameLink<Transport> link_;
+  BoardActions<Actions> actions_;
   BootSlots<FlashBackend> slots_;
   SlotRecords<FlashBackend> records_{};
   SlotInstaller<FlashBackend> installer_;
