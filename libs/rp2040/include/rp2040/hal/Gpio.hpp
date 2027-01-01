@@ -202,9 +202,15 @@ class GpioPin {
   Pull pull() const noexcept {
     const bool up = pads_.io[PinNum].template read<typename PadsRegs::PadCtrl::Pue>();
     const bool down = pads_.io[PinNum].template read<typename PadsRegs::PadCtrl::Pde>();
-    if (up && down) return Pull::BusKeep;
-    if (up) return Pull::Up;
-    if (down) return Pull::Down;
+    if (up && down) {
+      return Pull::BusKeep;
+    }
+    if (up) {
+      return Pull::Up;
+    }
+    if (down) {
+      return Pull::Down;
+    }
     return Pull::None;
   }
 

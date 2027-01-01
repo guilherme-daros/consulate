@@ -234,12 +234,16 @@ class EnvBase {
     return in_pool(text) && pool_offset(text) + text.size() > used_;
   }
 
+  [[nodiscard]] bool can_resize(std::size_t from, std::size_t to) const noexcept {
+    return to <= from || to - from <= pool_.size() - used_;
+  }
+
   // Replaces the value of entry `index`, shifting the entries stored after it. `value` may point into the pool (for
   // example `set("a", *get("b"))`) as long as it lies wholly before the value being replaced, inside it, or wholly
   // after it; a view that straddles those regions is refused with `Aliased` before anything changes.
   [[nodiscard]] EnvError replace_value(std::size_t index, std::string_view value) noexcept {
     const auto old_length = std::size_t{slots_[index].value_len};
-    if (value.size() > old_length && value.size() - old_length > pool_.size() - used_) {
+    if (!can_resize(old_length, value.size())) {
       return EnvError::NoSpace;
     }
     const auto value_offset = std::size_t{slots_[index].offset} + slots_[index].key_len;

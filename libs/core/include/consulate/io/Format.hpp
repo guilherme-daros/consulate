@@ -546,6 +546,43 @@ inline void write_padded(OutputStream out, std::string_view prefix, std::string_
   }
 }
 
+[[nodiscard]] constexpr unsigned base_of(char type) noexcept {
+  switch (type) {
+    case 'x':
+    case 'X':
+      return 16u;
+    case 'b':
+    case 'B':
+      return 2u;
+    case 'o':
+      return 8u;
+    default:
+      return 10u;
+  }
+}
+
+// The sign and, in the alternative form, what says the base. Returns how long that is.
+[[nodiscard]] constexpr std::size_t write_integer_prefix(std::array<char, 4>& out, bool negative, bool is_zero,
+                                                         const FormatSpec& spec) noexcept {
+  std::size_t length = 0u;
+  if (negative) {
+    out[length++] = '-';
+  } else if (spec.sign == '+' || spec.sign == ' ') {
+    out[length++] = spec.sign;
+  }
+  if (!spec.alt_form) {
+    return length;
+  }
+  const auto base = base_of(spec.type);
+  if (base == 16u || base == 2u) {
+    out[length++] = '0';
+    out[length++] = spec.type;
+  } else if (base == 8u && !is_zero) {
+    out[length++] = '0';
+  }
+  return length;
+}
+
 template <typename Uint>
 void format_integer_impl(Uint mag, bool negative, const FormatSpec& spec, OutputStream out) noexcept {
   if (spec.type == 'c') {
@@ -554,65 +591,22 @@ void format_integer_impl(Uint mag, bool negative, const FormatSpec& spec, Output
     return;
   }
 
-  Uint base = 10u;
-  bool upper = false;
-  switch (spec.type) {
-    case 'x':
-      base = 16u;
-      break;
-    case 'X':
-      base = 16u;
-      upper = true;
-      break;
-    case 'b':
-      base = 2u;
-      break;
-    case 'B':
-      base = 2u;
-      upper = true;
-      break;
-    case 'o':
-      base = 8u;
-      break;
-    default:
-      base = 10u;
-      break;
-  }
+  std::array<char, 4> prefix{};
+  const std::size_t prefix_len = write_integer_prefix(prefix, negative, mag == 0u, spec);
 
   constexpr char kLower[] = "0123456789abcdef";
   constexpr char kUpper[] = "0123456789ABCDEF";
-  const char* alphabet = upper ? kUpper : kLower;
-
+  const char* alphabet = spec.type == 'X' ? kUpper : kLower;
+  const Uint base = base_of(spec.type);
   std::array<char, 64> digits{};
   std::size_t pos = digits.size();
-  const bool is_zero = (mag == 0u);
   do {
     digits[--pos] = alphabet[mag % base];
     mag /= base;
   } while (mag != 0u);
 
-  std::array<char, 4> prefix_buf{};
-  std::size_t prefix_len = 0u;
-  if (negative) {
-    prefix_buf[prefix_len++] = '-';
-  } else if (spec.sign == '+' || spec.sign == ' ') {
-    prefix_buf[prefix_len++] = spec.sign;
-  }
-
-  if (spec.alt_form) {
-    if (spec.type == 'x' || spec.type == 'X') {
-      prefix_buf[prefix_len++] = '0';
-      prefix_buf[prefix_len++] = spec.type;
-    } else if (spec.type == 'b' || spec.type == 'B') {
-      prefix_buf[prefix_len++] = '0';
-      prefix_buf[prefix_len++] = spec.type;
-    } else if (spec.type == 'o' && !is_zero) {
-      prefix_buf[prefix_len++] = '0';
-    }
-  }
-
-  write_padded(out, std::string_view(prefix_buf.data(), prefix_len),
-               std::string_view(&digits[pos], digits.size() - pos), spec, '>');
+  write_padded(out, std::string_view(prefix.data(), prefix_len), std::string_view(&digits[pos], digits.size() - pos),
+               spec, '>');
 }
 
 inline void format_string_impl(std::string_view text, const FormatSpec& spec, OutputStream out) noexcept {

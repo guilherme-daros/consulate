@@ -82,32 +82,20 @@ class OtaFetcher {
       return end(FetchEvent::Overtaken, now_us);
     }
     if (waiting_) {
-      if (now_us < due_us_) {
-        return FetchEvent::None;
+      if (now_us >= due_us_) {
+        go_on(now_us);
       }
-      waiting_ = false;
-      if (stage_ == Stage::Idle) {
-        stage_ = Stage::Header;
-        tries_ = 0u;
-        started_over_ = false;
-      }
-      ask(now_us);
       return FetchEvent::None;
     }
     if (stage_ == Stage::Idle) {
       return FetchEvent::None;
     }
     source_.update(now_us);
-    if (stage_ != Stage::Header && source_.total() && *source_.total() != file_size(header_)) {
+    if (file_has_changed()) {
       return start_over(now_us);
     }
-    auto chunk = std::array<std::byte, 512>{};
-    const auto size = source_.read(chunk, now_us);
-    const auto data = std::span{reinterpret_cast<const std::uint8_t*>(chunk.data()), size};
-    if (!data.empty()) {
-      if (const auto status = take(data); status != OtaStatus::Ok) {
-        return refuse(status, now_us);
-      }
+    if (const auto status = take_arrived(now_us); status != OtaStatus::Ok) {
+      return refuse(status, now_us);
     }
     if (source_.finished()) {
       return next_stage(now_us);
@@ -146,6 +134,21 @@ class OtaFetcher {
     waiting_ = true;
   }
 
+  // After a wait: with a new look, or with the rest of this one.
+  void go_on(std::uint64_t now_us) noexcept {
+    waiting_ = false;
+    if (stage_ == Stage::Idle) {
+      stage_ = Stage::Header;
+      tries_ = 0u;
+      started_over_ = false;
+    }
+    ask(now_us);
+  }
+
+  [[nodiscard]] bool file_has_changed() const noexcept {
+    return stage_ != Stage::Header && source_.total() && *source_.total() != file_size(header_);
+  }
+
   // For what is missing of this stage's part of the file.
   void ask(std::uint64_t now_us) noexcept {
     switch (stage_) {
@@ -163,6 +166,12 @@ class OtaFetcher {
         break;
     }
     brought_ = 0u;
+  }
+
+  [[nodiscard]] OtaStatus take_arrived(std::uint64_t now_us) noexcept {
+    auto chunk = std::array<std::byte, 512>{};
+    const auto size = source_.read(chunk, now_us);
+    return size == 0u ? OtaStatus::Ok : take({reinterpret_cast<const std::uint8_t*>(chunk.data()), size});
   }
 
   [[nodiscard]] OtaStatus take(std::span<const std::uint8_t> data) noexcept {

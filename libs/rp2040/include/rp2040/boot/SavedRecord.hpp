@@ -64,10 +64,7 @@ class SavedRecord {
     std::ranges::copy(data, page.begin() + kHeaderBytes);
     write_u32_le(&page[kCrcAt], crc32(std::span{page}.first(kCrcAt)));
 
-    auto at = newest ? newest->page + 1u : 0u;
-    while (at < kPages && !is_blank(view(at))) {
-      ++at;  // a save that was cut off
-    }
+    auto at = find_blank(newest ? newest->page + 1u : 0u);
     if (at == kPages) {
       at = 0u;
       if (!erase()) {
@@ -100,6 +97,13 @@ class SavedRecord {
   }
   [[nodiscard]] static bool is_blank(std::span<const std::uint8_t> bytes) noexcept {
     return std::ranges::all_of(bytes, [](std::uint8_t byte) { return byte == 0xffu; });
+  }
+  // From this page on; kPages if there is none. One that is not blank is a save that was cut off.
+  [[nodiscard]] std::uint32_t find_blank(std::uint32_t page) const noexcept {
+    while (page < kPages && !is_blank(view(page))) {
+      ++page;
+    }
+    return page;
   }
   [[nodiscard]] bool is_sector_blank() const noexcept {
     return is_blank(flash_.read_view(offset_, hal::kFlashSectorSize));

@@ -35,12 +35,7 @@ class HistoryBase {
   // repeat of the newest entry, or longer than the whole pool).
   bool add(std::string_view line) noexcept {
     reset_navigation();
-    while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) {
-      line.remove_prefix(1u);
-    }
-    while (!line.empty() && (line.back() == ' ' || line.back() == '\t')) {
-      line.remove_suffix(1u);
-    }
+    line = trimmed(line);
     if (line.empty() || line.size() > pool_.size()) {
       return false;
     }
@@ -104,6 +99,16 @@ class HistoryBase {
   ~HistoryBase() = default;
 
  private:
+  [[nodiscard]] static std::string_view trimmed(std::string_view line) noexcept {
+    while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) {
+      line.remove_prefix(1u);
+    }
+    while (!line.empty() && (line.back() == ' ' || line.back() == '\t')) {
+      line.remove_suffix(1u);
+    }
+    return line;
+  }
+
   void evict_oldest() noexcept {
     if (count_ == 0u) {
       return;

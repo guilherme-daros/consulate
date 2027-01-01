@@ -299,38 +299,52 @@ void deliver(std::uint16_t handle, const std::uint8_t* value, std::uint16_t leng
   }
 }
 
+[[nodiscard]] bool is_connected() noexcept { return !stack::failed() && g_connection != HCI_CON_HANDLE_INVALID; }
+
+void add_service(const std::uint8_t* packet) noexcept {
+  if (g_service_count == g_services.size()) {
+    g_truncated = true;
+    return;
+  }
+  gatt_event_service_query_result_get_service(packet, &g_services[g_service_count++]);
+}
+
+void add_characteristic(const std::uint8_t* packet) noexcept {
+  if (g_characteristic_count == g_characteristics.size()) {
+    g_truncated = true;
+    return;
+  }
+  auto& handle = g_handles[g_characteristic_count];
+  gatt_event_characteristic_query_result_get_characteristic(packet, &handle);
+  auto& found = g_characteristics[g_characteristic_count++];
+  found.service = g_services[g_service].uuid16;
+  found.uuid = handle.uuid16;
+  std::ranges::copy(handle.uuid128, found.uuid128.begin());
+  found.read = (handle.properties & ATT_PROPERTY_READ) != 0u;
+  found.write = (handle.properties & (ATT_PROPERTY_WRITE | ATT_PROPERTY_WRITE_WITHOUT_RESPONSE)) != 0u;
+  found.notify = (handle.properties & (ATT_PROPERTY_NOTIFY | ATT_PROPERTY_INDICATE)) != 0u;
+}
+
+void deliver_read(const std::uint8_t* packet) noexcept {
+  if (g_on_value != nullptr) {
+    g_on_value(g_target, {gatt_event_characteristic_value_query_result_get_value(packet),
+                          gatt_event_characteristic_value_query_result_get_value_length(packet)});
+  }
+}
+
 void on_gatt(std::uint8_t type, std::uint16_t, std::uint8_t* packet, std::uint16_t) {
-  if (type != HCI_EVENT_PACKET || stack::failed() || g_connection == HCI_CON_HANDLE_INVALID) {
+  if (type != HCI_EVENT_PACKET || !is_connected()) {
     return;
   }
   switch (hci_event_packet_get_type(packet)) {
     case GATT_EVENT_SERVICE_QUERY_RESULT:
-      if (g_service_count < g_services.size()) {
-        gatt_event_service_query_result_get_service(packet, &g_services[g_service_count++]);
-      } else {
-        g_truncated = true;
-      }
+      add_service(packet);
       break;
     case GATT_EVENT_CHARACTERISTIC_QUERY_RESULT:
-      if (g_characteristic_count < g_characteristics.size()) {
-        auto& handle = g_handles[g_characteristic_count];
-        gatt_event_characteristic_query_result_get_characteristic(packet, &handle);
-        auto& found = g_characteristics[g_characteristic_count++];
-        found.service = g_services[g_service].uuid16;
-        found.uuid = handle.uuid16;
-        std::ranges::copy(handle.uuid128, found.uuid128.begin());
-        found.read = (handle.properties & ATT_PROPERTY_READ) != 0u;
-        found.write = (handle.properties & (ATT_PROPERTY_WRITE | ATT_PROPERTY_WRITE_WITHOUT_RESPONSE)) != 0u;
-        found.notify = (handle.properties & (ATT_PROPERTY_NOTIFY | ATT_PROPERTY_INDICATE)) != 0u;
-      } else {
-        g_truncated = true;
-      }
+      add_characteristic(packet);
       break;
     case GATT_EVENT_CHARACTERISTIC_VALUE_QUERY_RESULT:
-      if (g_on_value != nullptr) {
-        g_on_value(g_target, {gatt_event_characteristic_value_query_result_get_value(packet),
-                              gatt_event_characteristic_value_query_result_get_value_length(packet)});
-      }
+      deliver_read(packet);
       break;
     case GATT_EVENT_NOTIFICATION:
       deliver(gatt_event_notification_get_value_handle(packet), gatt_event_notification_get_value(packet),

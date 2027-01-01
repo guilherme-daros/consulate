@@ -58,33 +58,14 @@ struct PllConfig {
 
   // Validates all RP2040 datasheet PLL constraints at compile time or runtime.
   [[nodiscard]] constexpr bool is_valid() const noexcept {
-    if (xosc_hz < 1'000'000u || xosc_hz > 50'000'000u) {
-      return false;
-    }
-    if (refdiv < 1u || refdiv > 63u) {
-      return false;
-    }
-    if (fbdiv < 16u || fbdiv > 320u) {
-      return false;
-    }
-    if (postdiv1 < 1u || postdiv1 > 7u || postdiv2 < 1u || postdiv2 > 7u) {
-      return false;
-    }
-    if (postdiv1 < postdiv2) {
-      return false;
-    }
-    const std::uint32_t ref = ref_hz();
-    if (ref < kPllRefMinHz) {
-      return false;
-    }
-    const std::uint64_t vco = vco_hz_u64();
-    if (vco < kPllVcoMinHz || vco > kPllVcoMaxHz) {
-      return false;
-    }
-    if (ref > vco / 16u) {
-      return false;
-    }
-    return true;
+    return within(xosc_hz, 1'000'000u, 50'000'000u) && within(refdiv, 1u, 63u) && within(fbdiv, 16u, 320u) &&
+           within(postdiv1, 1u, 7u) && within(postdiv2, 1u, 7u) && postdiv1 >= postdiv2 && ref_hz() >= kPllRefMinHz &&
+           within(vco_hz_u64(), kPllVcoMinHz, kPllVcoMaxHz) && ref_hz() <= vco_hz_u64() / 16u;
+  }
+
+  [[nodiscard]] static constexpr bool within(std::uint64_t value, std::uint32_t lowest,
+                                             std::uint32_t highest) noexcept {
+    return value >= lowest && value <= highest;
   }
 };
 

@@ -1,6 +1,7 @@
 #ifndef CONSULATE_RP2040_HAL_I2C_HPP
 #define CONSULATE_RP2040_HAL_I2C_HPP
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -53,7 +54,6 @@ struct I2cSlaveRxByte {
   if (hcnt > 0xffffu || lcnt > 0xffffu || hcnt < 8u || lcnt < 8u) {
     return {};
   }
-  const std::uint32_t spklen = (lcnt < 16u) ? 1u : (lcnt / 16u);
   const std::uint32_t sda_hold = (baudrate_hz < 1'000'000u)
                                      ? (((sys_clock_hz * 3u) / 10'000'000u) + 1u)     // ~300 ns for Standard/Fast
                                      : (((sys_clock_hz * 12u) / 100'000'000u) + 1u);  // ~120 ns for Fast+
@@ -61,8 +61,8 @@ struct I2cSlaveRxByte {
   return I2cTiming{
       .hcnt = static_cast<std::uint16_t>(hcnt),
       .lcnt = static_cast<std::uint16_t>(lcnt),
-      .spklen = static_cast<std::uint8_t>(spklen > 0xffu ? 0xffu : spklen),
-      .sda_tx_hold = static_cast<std::uint16_t>(sda_hold > (lcnt - 2u) ? (lcnt - 2u) : sda_hold),
+      .spklen = static_cast<std::uint8_t>(std::clamp<std::uint32_t>(lcnt / 16u, 1u, 0xffu)),
+      .sda_tx_hold = static_cast<std::uint16_t>(std::min(sda_hold, lcnt - 2u)),
       .actual_hz = sys_clock_hz / period,
   };
 }

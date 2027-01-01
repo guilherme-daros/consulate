@@ -160,6 +160,30 @@ struct TlsSocket::Io {
     }
     return tcp.finished() ? MBEDTLS_ERR_SSL_CONN_EOF : MBEDTLS_ERR_SSL_WANT_READ;
   }
+
+  // Returns mbedTLS's error, or 0.
+  [[nodiscard]] static int configure(TlsSocket& socket, const char* host) noexcept {
+    auto& session = g_session;
+    if (const auto code = mbedtls_hmac_drbg_seed(&session.random, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
+                                                 mbedtls_entropy_func, &session.entropy, nullptr, 0u);
+        code != 0) {
+      return code;
+    }
+    if (const auto code = mbedtls_ssl_config_defaults(&session.config, MBEDTLS_SSL_IS_CLIENT,
+                                                      MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
+        code != 0) {
+      return code;
+    }
+    mbedtls_ssl_conf_authmode(&session.config, MBEDTLS_SSL_VERIFY_REQUIRED);
+    mbedtls_ssl_conf_ca_chain(&session.config, &session.roots, nullptr);
+    mbedtls_ssl_conf_verify(&session.config, check_dates, nullptr);
+    mbedtls_ssl_conf_rng(&session.config, mbedtls_hmac_drbg_random, &session.random);
+    mbedtls_ssl_set_bio(&session.ssl, &socket, send, receive, nullptr);
+    if (const auto code = mbedtls_ssl_setup(&session.ssl, &session.config); code != 0) {
+      return code;
+    }
+    return mbedtls_ssl_set_hostname(&session.ssl, host);
+  }
 };
 
 std::expected<void, NetError> TlsSocket::connect(Ipv4Address address, std::uint16_t port,
@@ -199,23 +223,7 @@ std::expected<void, NetError> TlsSocket::connect(Ipv4Address address, std::uint1
     error_ = error;
     return {};
   }
-  auto code = mbedtls_hmac_drbg_seed(&session.random, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
-                                     mbedtls_entropy_func, &session.entropy, nullptr, 0u);
-  if (code == 0) {
-    code = mbedtls_ssl_config_defaults(&session.config, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
-                                       MBEDTLS_SSL_PRESET_DEFAULT);
-  }
-  if (code == 0) {
-    mbedtls_ssl_conf_authmode(&session.config, MBEDTLS_SSL_VERIFY_REQUIRED);
-    mbedtls_ssl_conf_ca_chain(&session.config, &session.roots, nullptr);
-    mbedtls_ssl_conf_verify(&session.config, check_dates, nullptr);
-    mbedtls_ssl_conf_rng(&session.config, mbedtls_hmac_drbg_random, &session.random);
-    mbedtls_ssl_set_bio(&session.ssl, this, Io::send, Io::receive, nullptr);
-    code = mbedtls_ssl_setup(&session.ssl, &session.config);
-  }
-  if (code == 0) {
-    code = mbedtls_ssl_set_hostname(&session.ssl, host.data());
-  }
+  const auto code = Io::configure(*this, host.data());
   if (code != 0) {
     fail(code);
   }
