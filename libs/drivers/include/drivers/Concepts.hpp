@@ -85,34 +85,19 @@ enum class SensorError : std::uint8_t {
   return "Unknown";
 }
 
-// The enumerator's own name, for logs and demos. Allocation-free and constexpr; a new enumerator without a case here
-// is a -Wswitch error, and the test in tests/drivers checks every name is distinct.
+namespace detail {
+// In the order of SensorError.
+inline constexpr auto kSensorErrorNames = std::array{
+    "InvalidArg", "NotEnabled", "Timeout",          "NackAddress", "NackData",    "ArbitrationLost",
+    "Overrun",    "Busy",       "DeviceIdMismatch", "NotReady",    "InvalidData",
+};
+static_assert(kSensorErrorNames.size() == static_cast<std::size_t>(SensorError::InvalidData) + 1u);
+}  // namespace detail
+
+// The same for a sensor's errors. The test in tests/drivers has the switch that a new enumerator breaks.
 [[nodiscard]] constexpr const char* name(SensorError err) noexcept {
-  switch (err) {
-    case SensorError::InvalidArg:
-      return "InvalidArg";
-    case SensorError::NotEnabled:
-      return "NotEnabled";
-    case SensorError::Timeout:
-      return "Timeout";
-    case SensorError::NackAddress:
-      return "NackAddress";
-    case SensorError::NackData:
-      return "NackData";
-    case SensorError::ArbitrationLost:
-      return "ArbitrationLost";
-    case SensorError::Overrun:
-      return "Overrun";
-    case SensorError::Busy:
-      return "Busy";
-    case SensorError::DeviceIdMismatch:
-      return "DeviceIdMismatch";
-    case SensorError::NotReady:
-      return "NotReady";
-    case SensorError::InvalidData:
-      return "InvalidData";
-  }
-  return "Unknown";
+  const auto index = static_cast<std::size_t>(err);
+  return index < detail::kSensorErrorNames.size() ? detail::kSensorErrorNames[index] : "Unknown";
 }
 
 template <typename PinT>

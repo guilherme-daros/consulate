@@ -1288,9 +1288,50 @@ TEST(DriversLcd1602Test, InitSequenceDelaysPrintCursorBacklightAndCgram) {
 
 // --- Error names (drivers::name) ---
 
+namespace {
+
+// The library looks these up in a table. This switch is what notices a new enumerator: without a case it does not
+// compile.
+constexpr const char* expected_name(drivers::SensorError error) {
+  switch (error) {
+    case drivers::SensorError::InvalidArg:
+      return "InvalidArg";
+    case drivers::SensorError::NotEnabled:
+      return "NotEnabled";
+    case drivers::SensorError::Timeout:
+      return "Timeout";
+    case drivers::SensorError::NackAddress:
+      return "NackAddress";
+    case drivers::SensorError::NackData:
+      return "NackData";
+    case drivers::SensorError::ArbitrationLost:
+      return "ArbitrationLost";
+    case drivers::SensorError::Overrun:
+      return "Overrun";
+    case drivers::SensorError::Busy:
+      return "Busy";
+    case drivers::SensorError::DeviceIdMismatch:
+      return "DeviceIdMismatch";
+    case drivers::SensorError::NotReady:
+      return "NotReady";
+    case drivers::SensorError::InvalidData:
+      return "InvalidData";
+  }
+  return "Unknown";
+}
+
+}  // namespace
+
+TEST(ErrorNames, EverySensorErrorHasTheRightName) {
+  for (auto index = 0u; index <= static_cast<unsigned>(drivers::SensorError::InvalidData) + 1u; ++index) {
+    const auto error = static_cast<drivers::SensorError>(index);
+    EXPECT_STREQ(drivers::name(error), expected_name(error)) << index;
+  }
+}
+
 TEST(ErrorNames, EveryBusAndSensorErrorHasItsOwnName) {
-  // A new enumerator is a -Wswitch error in name(), which is what catches an appended one. These static_asserts catch
-  // one inserted before the current last; extend the list below with any new value.
+  // A new enumerator is a -Wswitch error in name() or expected_name(), which is what catches an appended one. These
+  // static_asserts catch one inserted before the current last; extend the list below with any new value.
   static_assert(static_cast<int>(drivers::BusError::Busy) == 7, "a BusError was added: extend this test");
   static_assert(static_cast<int>(drivers::SensorError::InvalidData) == 10, "a SensorError was added: extend this test");
 
