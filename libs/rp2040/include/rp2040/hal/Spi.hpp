@@ -1,7 +1,6 @@
 #ifndef CONSULATE_RP2040_HAL_SPI_HPP
 #define CONSULATE_RP2040_HAL_SPI_HPP
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -14,6 +13,7 @@
 #include "rp2040/AtomicOps.hpp"
 #include "rp2040/PinMap.hpp"
 #include "rp2040/hal/Gpio.hpp"
+#include "rp2040/hal/SpiTransfer.hpp"
 #include "rp2040/regs/svd/Spi.hpp"
 
 // RP2040 ARM PL022 SPI0 / SPI1 HAL driver built on SVD-generated regs::svd::Spi.
@@ -91,6 +91,32 @@ struct SpiDividers {
   };
 }
 
+namespace detail {
+
+[[nodiscard]] constexpr bool is_valid_spi_config(const SpiConfig& cfg) noexcept {
+  if (cfg.baudrate_hz == 0u || cfg.peri_clock_hz == 0u || cfg.baudrate_hz > cfg.peri_clock_hz || cfg.data_bits < 4u ||
+      cfg.data_bits > 16u) {
+    return false;
+  }
+  // PL022 slave clocking constraint: peripheral clock must be >= 12x external SCK rate.
+  return !cfg.slave ||
+         static_cast<std::uint64_t>(cfg.peri_clock_hz) >= 12u * static_cast<std::uint64_t>(cfg.baudrate_hz);
+}
+
+// Both directions have the same length, or one of them is unused.
+[[nodiscard]] constexpr bool spi_lengths_match(std::size_t tx_size, std::size_t rx_size) noexcept {
+  return tx_size == 0u || rx_size == 0u || tx_size == rx_size;
+}
+
+template <unsigned Index, unsigned SckPin, unsigned TxPin, unsigned RxPin>
+concept SpiDataPins =
+    pinmap::is_spi_sck(SckPin, Index) && pinmap::is_spi_tx(TxPin, Index) && pinmap::is_spi_rx(RxPin, Index);
+
+template <unsigned Index, unsigned SckPin, unsigned TxPin, unsigned RxPin, unsigned CsnPin>
+concept SpiSlavePins = SpiDataPins<Index, SckPin, TxPin, RxPin> && pinmap::is_spi_csn(CsnPin, Index);
+
+}  // namespace detail
+
 template <unsigned Index, typename AtomicOps = rp2040::HwAtomicOps>
 class Spi {
   static_assert(Index < 2u, "RP2040 only has SPI0 and SPI1");
@@ -111,12 +137,7 @@ class Spi {
   Spi& operator=(Spi&&) noexcept = default;
 
   [[nodiscard]] std::expected<std::uint32_t, drivers::BusError> init(const SpiConfig& cfg = {}) noexcept {
-    if (cfg.baudrate_hz == 0u || cfg.peri_clock_hz == 0u || cfg.baudrate_hz > cfg.peri_clock_hz || cfg.data_bits < 4u ||
-        cfg.data_bits > 16u) {
-      return std::unexpected(drivers::BusError::InvalidArg);
-    }
-    if (cfg.slave &&
-        static_cast<std::uint64_t>(cfg.peri_clock_hz) < 12u * static_cast<std::uint64_t>(cfg.baudrate_hz)) {
+    if (!detail::is_valid_spi_config(cfg)) {
       return std::unexpected(drivers::BusError::InvalidArg);
     }
 
@@ -161,7 +182,7 @@ class Spi {
   // The pins are muxed to the SPI function (pull settings are left as they are) after the block is configured, so
   // nothing is touched when `cfg` is invalid.
   template <unsigned SckPin, unsigned TxPin, unsigned RxPin>
-    requires(pinmap::is_spi_sck(SckPin, Index) && pinmap::is_spi_tx(TxPin, Index) && pinmap::is_spi_rx(RxPin, Index))
+    requires detail::SpiDataPins<Index, SckPin, TxPin, RxPin>
   [[nodiscard]] std::expected<std::uint32_t, drivers::BusError> init(GpioPin<SckPin, AtomicOps>& sck,
                                                                      GpioPin<TxPin, AtomicOps>& tx,
                                                                      GpioPin<RxPin, AtomicOps>& rx,
@@ -177,8 +198,7 @@ class Spi {
 
   // As a slave the hardware chip-select pad (CSn) is used too.
   template <unsigned SckPin, unsigned TxPin, unsigned RxPin, unsigned CsnPin>
-    requires(pinmap::is_spi_sck(SckPin, Index) && pinmap::is_spi_tx(TxPin, Index) && pinmap::is_spi_rx(RxPin, Index) &&
-             pinmap::is_spi_csn(CsnPin, Index))
+    requires detail::SpiSlavePins<Index, SckPin, TxPin, RxPin, CsnPin>
   [[nodiscard]] std::expected<std::uint32_t, drivers::BusError> init_slave(GpioPin<SckPin, AtomicOps>& sck,
                                                                            GpioPin<TxPin, AtomicOps>& tx,
                                                                            GpioPin<RxPin, AtomicOps>& rx,
@@ -234,12 +254,7 @@ class Spi {
 
   void set_irq_enabled(std::uint32_t mask, bool enabled) noexcept {
     constexpr auto kValidMask = std::uint32_t{0x0fu};
-    const auto bits = mask & kValidMask;
-    if (enabled) {
-      regs_.sspimsc.set_mask(bits);
-    } else {
-      regs_.sspimsc.clear_mask(bits);
-    }
+    detail::set_or_clear_mask(regs_.sspimsc, mask & kValidMask, enabled);
   }
 
   void set_irq_enabled(SpiIrq irq, bool enabled) noexcept { set_irq_enabled(static_cast<std::uint32_t>(irq), enabled); }
@@ -267,22 +282,17 @@ class Spi {
     if (!is_enabled()) {
       return std::unexpected(drivers::BusError::NotEnabled);
     }
-    if (!tx.empty() && !rx.empty() && tx.size() != rx.size()) {
+    if (!detail::spi_lengths_match(tx.size(), rx.size())) {
       return std::unexpected(drivers::BusError::InvalidArg);
     }
 
-    const std::size_t len = std::max(tx.size(), rx.size());
-    std::size_t rx_remaining = len;
-    std::size_t tx_remaining = len;
-
-    while (rx_remaining > 0u || tx_remaining > 0u) {
-      const auto sent = send_next(tx, len, tx_remaining, rx_remaining);
-      const auto received = receive_next(rx, len, rx_remaining);
-      if (!sent && !received) {
+    auto active = detail::SpiTransfer<Regs>{regs_, tx, rx};
+    while (!active.done()) {
+      if (!active.step()) {
         on_wait();
       }
     }
-    return len;
+    return active.size();
   }
 
   [[nodiscard]] std::expected<std::size_t, drivers::BusError> transfer(std::span<const std::byte> tx,
@@ -302,38 +312,6 @@ class Spi {
   [[nodiscard]] const Regs& regs() const noexcept { return regs_; }
 
  private:
-  // Without data to send the line stays high; without room for what comes in it is dropped.
-  [[nodiscard]] static std::uint8_t byte_to_send(std::span<const std::byte> tx, std::size_t index) noexcept {
-    return index < tx.size() ? std::to_integer<std::uint8_t>(tx[index]) : std::uint8_t{0xffu};
-  }
-
-  static void keep_received(std::span<std::byte> rx, std::size_t index, std::byte value) noexcept {
-    if (index < rx.size()) {
-      rx[index] = value;
-    }
-  }
-
-  // Only as much is under way as the receive FIFO can hold.
-  [[nodiscard]] bool send_next(std::span<const std::byte> tx, std::size_t len, std::size_t& tx_remaining,
-                               std::size_t rx_remaining) noexcept {
-    constexpr std::size_t kFifoDepth = 8u;
-    if (tx_remaining == 0u || !is_writable() || (rx_remaining - tx_remaining) >= kFifoDepth) {
-      return false;
-    }
-    regs_.sspdr.write_raw(byte_to_send(tx, len - tx_remaining));
-    --tx_remaining;
-    return true;
-  }
-
-  [[nodiscard]] bool receive_next(std::span<std::byte> rx, std::size_t len, std::size_t& rx_remaining) noexcept {
-    if (rx_remaining == 0u || !is_readable()) {
-      return false;
-    }
-    keep_received(rx, len - rx_remaining, static_cast<std::byte>(regs_.sspdr.read() & 0xffu));
-    --rx_remaining;
-    return true;
-  }
-
   template <unsigned SckPin, unsigned TxPin, unsigned RxPin>
   static void mux_pins(GpioPin<SckPin, AtomicOps>& sck, GpioPin<TxPin, AtomicOps>& tx,
                        GpioPin<RxPin, AtomicOps>& rx) noexcept {

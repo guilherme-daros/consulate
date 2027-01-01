@@ -14,10 +14,11 @@
 #include "rp2040/AtomicOps.hpp"
 #include "rp2040/hal/Dma.hpp"
 #include "rp2040/hal/Gpio.hpp"
+#include "rp2040/hal/I2sPins.hpp"
+#include "rp2040/hal/I2sStream.hpp"
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/hal/Pio.hpp"
 #include "rp2040/pio/i2s.pio.hpp"
-#include "rp2040/regs/types/IoBank0.hpp"
 
 // Stereo I2S audio, this chip as the bus master, on one PIO state machine and two or four DMA channels.
 //
@@ -153,11 +154,6 @@ template <std::size_t N>
 template <unsigned PioIndex, unsigned Sm, unsigned DoutPin, unsigned DinPin, unsigned BclkPin, unsigned FirstDma = 0u,
           typename AtomicOps = rp2040::HwAtomicOps>
 class I2s {
-  static_assert(BclkPin + 1u < regs::kNumBank0Gpios && DoutPin < regs::kNumBank0Gpios && DinPin < regs::kNumBank0Gpios,
-                "I2S pins must be GPIO 0..29, with room for LRCLK after BCLK");
-  static_assert(DoutPin != DinPin && DoutPin != BclkPin && DoutPin != BclkPin + 1u && DinPin != BclkPin &&
-                    DinPin != BclkPin + 1u,
-                "I2S DOUT, DIN, BCLK and LRCLK need four different pins");
   static_assert(FirstDma + 4u <= kDmaChannelCount, "I2S takes four DMA channels");
 
  public:
@@ -175,16 +171,7 @@ class I2s {
 
   I2s(typename Block::Regs& pio, regs::svd::Dma<AtomicOps>& dma, regs::svd::IoBank0<AtomicOps>& io,
       regs::svd::PadsBank0<AtomicOps>& pads, regs::svd::Sio<AtomicOps>& sio) noexcept
-      : block_(pio),
-        sm_(pio),
-        tx0_(dma),
-        tx1_(dma),
-        rx0_(dma),
-        rx1_(dma),
-        dout_(io, pads, sio),
-        din_(io, pads, sio),
-        bclk_(io, pads, sio),
-        lrclk_(io, pads, sio) {}
+      : block_(pio), sm_(pio), tx_dma_(dma), rx_dma_(dma), pins_(io, pads, sio) {}
 
   ~I2s() noexcept { stop(); }
   I2s(const I2s&) = delete;
@@ -224,17 +211,7 @@ class I2s {
     sm_cfg_ = sm_cfg;
 
     sm_.configure(sm_cfg_, start_pc_);
-    sm_.set_consecutive_pindirs(BclkPin, 2u, true);
-    StateMachine::take_pin(bclk_);
-    StateMachine::take_pin(lrclk_);
-    if (transmits()) {
-      sm_.set_consecutive_pindirs(DoutPin, 1u, true);
-      StateMachine::take_pin(dout_);
-    }
-    if (receives()) {
-      sm_.set_consecutive_pindirs(DinPin, 1u, false);
-      din_.set_function(PioIndex == 0u ? GpioFunction::Pio0 : GpioFunction::Pio1);  // also enables the input buffer
-    }
+    pins_.attach(sm_, transmits(), receives());
     initialised_ = true;
     return clocks->actual_rate;
   }
@@ -252,24 +229,32 @@ class I2s {
       rx_[half] = buffers.rx[half].words.data();
     }
     words_ = Words;
-    held_ = false;
-    pending_.reset();
-    missed_ = 0u;
+    halves_.reset();
     sm_.configure(sm_cfg_, start_pc_);  // empties the FIFOs and goes back to the entry point
 
     constexpr auto ring = static_cast<unsigned>(std::bit_width(Words * 4u) - 1);
     if (transmits()) {
-      arm(tx0_, tx1_, ring, /*to_fifo=*/true);
+      tx_dma_.arm({.buffers = tx_,
+                   .words = words_,
+                   .ring_bits = ring,
+                   .fifo = sm_.tx_fifo_addr(),
+                   .dreq = StateMachine::dreq_tx(),
+                   .to_fifo = true});
     }
     if (receives()) {
-      arm(rx0_, rx1_, ring, /*to_fifo=*/false);
-      enable_events(rx0_, rx1_);
-      rx0_.trigger();
+      rx_dma_.arm({.buffers = rx_,
+                   .words = words_,
+                   .ring_bits = ring,
+                   .fifo = sm_.rx_fifo_addr(),
+                   .dreq = StateMachine::dreq_rx(),
+                   .to_fifo = false});
+      rx_dma_.enable_events(cfg_.irq_line);
+      rx_dma_.trigger();
     } else {
-      enable_events(tx0_, tx1_);
+      tx_dma_.enable_events(cfg_.irq_line);
     }
     if (transmits()) {
-      tx0_.trigger();
+      tx_dma_.trigger();
     }
     running_ = true;
     sm_.set_enabled(true);
@@ -281,149 +266,53 @@ class I2s {
     }
     running_ = false;
     sm_.set_enabled(false);
-    halt(tx0_, tx1_);
-    halt(rx0_, rx1_);
+    tx_dma_.halt();
+    rx_dma_.halt();
   }
 
   // Call from the handler of the DMA interrupt chosen in the config. True if this stream had finished a block.
-  bool handle_irq() noexcept { return receives() ? handle(rx0_, rx1_) : handle(tx0_, tx1_); }
+  bool handle_irq() noexcept {
+    const auto finished = receives() ? rx_dma_.take_finished(cfg_.irq_line) : tx_dma_.take_finished(cfg_.irq_line);
+    if (!finished) {
+      return false;
+    }
+    halves_.finish(*finished);
+    return true;
+  }
 
   // The finished half, once. Call release() when done with it: a block finishing while one is waiting or still held
   // counts as missed.
   [[nodiscard]] std::optional<I2sHalf> take() noexcept {
     const auto guard = ScopedIrqDisable{};
-    if (!pending_) {
+    const auto half = halves_.take();
+    if (!half) {
       return std::nullopt;
     }
-    const auto half = *pending_;
-    pending_.reset();
-    held_ = true;
     auto view = I2sHalf{};
     if (receives()) {
-      view.in = {rx_[half], words_};
+      view.in = {rx_[*half], words_};
     }
     if (transmits()) {
-      view.out = {tx_[half], words_};
+      view.out = {tx_[*half], words_};
     }
     return view;
   }
 
-  void release() noexcept { held_ = false; }
+  void release() noexcept { halves_.release(); }
 
   // Blocks the program did not handle in time since start().
-  [[nodiscard]] std::uint32_t missed_blocks() const noexcept { return missed_; }
+  [[nodiscard]] std::uint32_t missed_blocks() const noexcept { return halves_.missed(); }
   [[nodiscard]] bool is_running() const noexcept { return running_; }
 
  private:
   [[nodiscard]] bool transmits() const noexcept { return cfg_.direction != I2sDirection::Receive; }
   [[nodiscard]] bool receives() const noexcept { return cfg_.direction != I2sDirection::Transmit; }
 
-  // Sets up the pair without starting it: each channel owns one buffer and starts the other when done.
-  template <typename First, typename Second>
-  void arm(First& first, Second& second, unsigned ring_bits, bool to_fifo) noexcept {
-    auto setup = [&](auto& channel, unsigned other, std::uint32_t* buffer) {
-      auto cfg = DmaConfig{};
-      cfg.chain_to = other;
-      cfg.ring_bits = ring_bits;
-      cfg.ring_write = !to_fifo;
-      cfg.incr_read = to_fifo;
-      cfg.incr_write = !to_fifo;
-      cfg.dreq = to_fifo ? StateMachine::dreq_tx() : StateMachine::dreq_rx();
-      const auto memory = reinterpret_cast<std::uintptr_t>(buffer);
-      channel.set_read_addr(to_fifo ? memory : sm_.rx_fifo_addr());
-      channel.set_write_addr(to_fifo ? sm_.tx_fifo_addr() : memory);
-      channel.set_transfer_count(static_cast<std::uint32_t>(words_));
-      channel.clear_dreq_counter();  // the FIFOs have just been emptied; forget requests from before
-      channel.configure(cfg);
-    };
-    setup(first, Second::kChannel, to_fifo ? tx_[0] : rx_[0]);
-    setup(second, First::kChannel, to_fifo ? tx_[1] : rx_[1]);
-  }
-
-  template <typename First, typename Second>
-  void enable_events(First& first, Second& second) noexcept {
-    auto enable = [this](auto& channel) {
-      if (cfg_.irq_line == 0u) {
-        channel.template clear_irq<0>();
-        channel.template set_irq_enabled<0>(true);
-      } else {
-        channel.template clear_irq<1>();
-        channel.template set_irq_enabled<1>(true);
-      }
-    };
-    enable(first);
-    enable(second);
-  }
-
-  // Both channels are disabled before either is aborted, so neither can restart the other (and interrupts are masked
-  // first: aborting can raise a spurious completion, RP2040-E13).
-  template <typename First, typename Second>
-  void halt(First& first, Second& second) noexcept {
-    first.template set_irq_enabled<0>(false);
-    first.template set_irq_enabled<1>(false);
-    second.template set_irq_enabled<0>(false);
-    second.template set_irq_enabled<1>(false);
-    first.disable();
-    second.disable();
-    first.abort();
-    second.abort();
-    first.template clear_irq<0>();
-    first.template clear_irq<1>();
-    second.template clear_irq<0>();
-    second.template clear_irq<1>();
-  }
-
-  // On the interrupt line in use.
-  template <typename Chan>
-  [[nodiscard]] bool irq_pending(Chan& channel) const noexcept {
-    return cfg_.irq_line == 0u ? channel.template irq_pending<0>() : channel.template irq_pending<1>();
-  }
-
-  template <typename Chan>
-  void clear_irq(Chan& channel) const noexcept {
-    cfg_.irq_line == 0u ? channel.template clear_irq<0>() : channel.template clear_irq<1>();
-  }
-
-  // Both done means a whole block went by unnoticed; the usable one is the one not being transferred now.
-  template <typename First>
-  [[nodiscard]] static unsigned usable_half(First& first, bool done0, bool done1) noexcept {
-    if (done0 && done1) {
-      return first.is_busy() ? 1u : 0u;
-    }
-    return done1 ? 1u : 0u;
-  }
-
-  template <typename First, typename Second>
-  bool handle(First& first, Second& second) noexcept {
-    const auto done0 = irq_pending(first);
-    const auto done1 = irq_pending(second);
-    if (!done0 && !done1) {
-      return false;
-    }
-    if (done0) {
-      clear_irq(first);
-    }
-    if (done1) {
-      clear_irq(second);
-    }
-    const auto half = usable_half(first, done0, done1);
-    if ((done0 && done1) || pending_.has_value() || held_) {
-      missed_ = missed_ + 1u;
-    }
-    pending_ = half;
-    return true;
-  }
-
   Block block_{};
   StateMachine sm_{};
-  Channel<0> tx0_{};
-  Channel<1> tx1_{};
-  Channel<2> rx0_{};
-  Channel<3> rx1_{};
-  GpioPin<DoutPin, AtomicOps> dout_{};
-  GpioPin<DinPin, AtomicOps> din_{};
-  GpioPin<BclkPin, AtomicOps> bclk_{};
-  GpioPin<BclkPin + 1u, AtomicOps> lrclk_{};
+  i2s_detail::DmaPair<FirstDma, AtomicOps> tx_dma_{};
+  i2s_detail::DmaPair<FirstDma + 2u, AtomicOps> rx_dma_{};
+  i2s_detail::Pins<DoutPin, DinPin, BclkPin, AtomicOps> pins_{};
 
   I2sConfig cfg_{};
   PioSmConfig sm_cfg_{};
@@ -431,9 +320,7 @@ class I2s {
   std::array<std::uint32_t*, 2> tx_{};
   std::array<std::uint32_t*, 2> rx_{};
   std::size_t words_ = 0u;
-  std::optional<unsigned> pending_{};  // finished half not yet taken
-  bool held_ = false;                  // taken and not yet released
-  volatile std::uint32_t missed_ = 0u;
+  i2s_detail::HalfTracker halves_{};
   bool initialised_ = false;
   bool running_ = false;
 };

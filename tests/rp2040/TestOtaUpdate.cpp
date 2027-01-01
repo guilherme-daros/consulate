@@ -384,4 +384,51 @@ TEST(OtaUpdate, APageThatDoesNotReadBackAsWrittenFailsTheUpdate) {
   EXPECT_EQ(device.table().slots[1].state, SlotState::Empty);
 }
 
+// The library looks these up in a table. This switch is what notices a new enumerator: without a case it does not
+// compile.
+constexpr const char* expected_name(OtaStatus status) {
+  switch (status) {
+    case OtaStatus::Ok:
+      return "ok";
+    case OtaStatus::NoTable:
+      return "not started by the bootloader";
+    case OtaStatus::NoSlot:
+      return "no other slot";
+    case OtaStatus::SlotBusy:
+      return "the other slot is the only way back";
+    case OtaStatus::BadHeader:
+      return "not a signed image";
+    case OtaStatus::WrongKey:
+      return "signed with another key";
+    case OtaStatus::TooLarge:
+      return "too large for the slot";
+    case OtaStatus::BadRelocs:
+      return "damaged relocation offsets, or too many";
+    case OtaStatus::BadState:
+      return "out of order";
+    case OtaStatus::TooMuchData:
+      return "more data than announced";
+    case OtaStatus::Incomplete:
+      return "not all of it came";
+    case OtaStatus::FlashFailed:
+      return "the flash did not take it";
+    case OtaStatus::TableFailed:
+      return "the slot table could not be written";
+    case OtaStatus::BadSignature:
+      return "wrong signature";
+    case OtaStatus::BadImage:
+      return "not a program";
+    case OtaStatus::TooOld:
+      return "older than what has been confirmed here";
+  }
+  return "unknown";
+}
+
+TEST(OtaStatusNames, EveryStatusHasTheRightName) {
+  for (auto index = 0u; index <= static_cast<unsigned>(OtaStatus::TooOld) + 1u; ++index) {
+    const auto status = static_cast<OtaStatus>(index);
+    EXPECT_STREQ(name(status), expected_name(status)) << index;
+  }
+}
+
 }  // namespace

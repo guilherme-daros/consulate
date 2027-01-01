@@ -8,6 +8,8 @@
 #include <expected>
 #include <span>
 
+#include "cyw43/BtFirmware.hpp"
+
 // The Bluetooth side of the CYW43439. It has no bus of its own over SPI: HCI packets go through two ring buffers
 // in the chip's RAM, which the host reaches over the same bus as Wi-Fi. This loads the Bluetooth firmware and moves
 // packets through the rings. cyw43/Bluetooth.hpp is what programs use.
@@ -34,15 +36,15 @@ enum class BtBusError : std::uint8_t {
 template <typename Chip>
 class BtBus {
  public:
-  static constexpr std::size_t kBlockSize = 64u;
+  static constexpr std::size_t kBlockSize = detail::kBtBlockSize;
   static constexpr std::uint32_t kRingSize = 0x1000u;
   static constexpr std::size_t kHeaderSize = 4u;  // length (3 bytes), packet type
   // A read can come back corrupted while Wi-Fi is busy, so what makes no sense is read again, this often in all.
   static constexpr unsigned kReadTries = 4u;
 
-  static constexpr std::uint32_t kFirmwareBase = 0x19000000u;
-  static constexpr std::uint32_t kPowerUpAddress = kFirmwareBase + 0x640894u;
-  static constexpr std::uint32_t kPowerUpValue = 0x03u;
+  static constexpr std::uint32_t kFirmwareBase = detail::kBtFirmwareBase;
+  static constexpr std::uint32_t kPowerUpAddress = detail::kBtPowerUpAddress;
+  static constexpr std::uint32_t kPowerUpValue = detail::kBtPowerUpValue;
   static constexpr std::uint32_t kBtControl = 0x18000c7cu;
   static constexpr std::uint32_t kHostControl = 0x18000d6cu;
   static constexpr std::uint32_t kRamBaseRegister = 0x18000d68u;
@@ -64,8 +66,8 @@ class BtBus {
   [[nodiscard]] std::expected<void, BtBusError> init(std::span<const std::uint8_t> firmware) noexcept {
     host_control_ = 0u;
     ram_base_ = 0u;
-    if (const auto loaded = load(firmware); !loaded) {
-      return loaded;
+    if (!detail::BtFirmwareLoader<Chip>{chip_}.load(firmware)) {
+      return std::unexpected(BtBusError::BadFirmware);
     }
     chip_.delay_ms(kStartDelayMs);
     if (!wait_for(kFirmwareReady)) {
@@ -85,7 +87,7 @@ class BtBus {
 
   // One HCI packet, without the type byte that UART transports put in front.
   [[nodiscard]] std::expected<void, BtBusError> send(std::uint8_t type, std::span<const std::uint8_t> packet) noexcept {
-    const auto total = padded(kHeaderSize + packet.size());
+    const auto total = detail::padded(kHeaderSize + packet.size());
     if (packet.size() >= kRingSize || total > kRingSize - 4u) {
       return std::unexpected(BtBusError::TooLong);
     }
@@ -158,7 +160,7 @@ class BtBus {
     if (length <= buffer.size()) {
       read_ring(offset, buffer, length);
     }
-    release((offset + static_cast<std::uint32_t>(padded(length))) & (kRingSize - 1u));
+    release((offset + static_cast<std::uint32_t>(detail::padded(length))) & (kRingSize - 1u));
     if (length > buffer.size()) {
       return std::unexpected(BtBusError::TooLong);
     }
@@ -168,11 +170,6 @@ class BtBus {
  private:
   static constexpr std::uint32_t kStartDelayMs = 150u;
   static constexpr unsigned kPolls = 300u;  // a millisecond apart
-  static constexpr std::uint8_t kData = 0x00u;
-  static constexpr std::uint8_t kEndOfData = 0x01u;
-  static constexpr std::uint8_t kSegmentAddress = 0x02u;
-  static constexpr std::uint8_t kExtendedAddress = 0x04u;
-  static constexpr std::uint8_t kLinearAddress = 0x05u;
 
   struct Indices {
     std::uint32_t to_chip_in;
@@ -181,93 +178,15 @@ class BtBus {
     std::uint32_t to_host_out;
   };
 
-  [[nodiscard]] static constexpr std::size_t padded(std::size_t bytes) noexcept {
-    return (bytes + 3u) & ~std::size_t{3u};
-  }
-
   // Whether a packet of this length is among the `waiting` bytes. Compared without padding first: a huge length must
   // not overflow it.
   [[nodiscard]] static constexpr bool is_complete(std::size_t length, std::uint32_t waiting) noexcept {
-    return waiting >= kHeaderSize && length <= waiting - kHeaderSize && padded(length) <= waiting - kHeaderSize;
+    return waiting >= kHeaderSize && length <= waiting - kHeaderSize && detail::padded(length) <= waiting - kHeaderSize;
   }
 
   [[nodiscard]] static constexpr std::uint32_t word(std::span<const std::uint8_t> bytes) noexcept {
     return std::uint32_t{bytes[0]} | (std::uint32_t{bytes[1]} << 8u) | (std::uint32_t{bytes[2]} << 16u) |
            (std::uint32_t{bytes[3]} << 24u);
-  }
-
-  // Does what one record of the firmware says; false if it makes no sense. `upper` is added to the address of data.
-  [[nodiscard]] bool load_record(std::uint8_t type, std::uint32_t address, std::span<const std::uint8_t> data,
-                                 std::uint32_t& upper) noexcept {
-    if (type == kData) {
-      write_unaligned(kFirmwareBase + upper + address, data);
-      return true;
-    }
-    if ((type == kExtendedAddress || type == kSegmentAddress) && data.size() == 2u) {
-      const auto high = (std::uint32_t{data[0]} << 8u) | data[1];
-      upper = type == kExtendedAddress ? high << 16u : high << 4u;
-      return true;
-    }
-    if (type == kLinearAddress && data.size() == 4u) {
-      upper =
-          (std::uint32_t{data[0]} << 24u) | (std::uint32_t{data[1]} << 16u) | (std::uint32_t{data[2]} << 8u) | data[3];
-      return true;
-    }
-    return false;
-  }
-
-  [[nodiscard]] std::expected<void, BtBusError> load(std::span<const std::uint8_t> firmware) noexcept {
-    const auto bad = std::unexpected(BtBusError::BadFirmware);
-    // Length of the version string with its zero, the string, and a count of records.
-    if (firmware.empty() || firmware.size() < std::size_t{firmware[0]} + 2u || firmware[firmware[0]] != 0u) {
-      return bad;
-    }
-    auto rest = firmware.subspan(std::size_t{firmware[0]} + 2u);
-    chip_.write_reg(kPowerUpAddress, kPowerUpValue);
-
-    auto upper = std::uint32_t{0u};  // added to the address of each data record
-    while (true) {
-      if (rest.size() < 4u) {
-        return bad;
-      }
-      const auto count = std::size_t{rest[0]};
-      const auto address = (std::uint32_t{rest[1]} << 8u) | rest[2];
-      const auto type = rest[3];
-      rest = rest.subspan(4u);
-      if (count == 0u || type == kEndOfData) {
-        return {};
-      }
-      if (rest.size() < count) {
-        return bad;
-      }
-      const auto data = rest.first(count);
-      rest = rest.subspan(count);
-      if (!load_record(type, address, data, upper)) {
-        return bad;
-      }
-    }
-  }
-
-  // Writes any range in the whole words and pages that the chip takes, keeping the bytes around it.
-  void write_unaligned(std::uint32_t address, std::span<const std::uint8_t> data) noexcept {
-    auto block = std::array<std::uint8_t, kBlockSize>{};
-    while (!data.empty()) {
-      const auto start = address & ~3u;
-      const auto lead = std::size_t{address - start};
-      const auto room = std::min(kBlockSize, std::size_t{0x1000u - (start & 0xfffu)});
-      const auto count = std::min(data.size(), room - lead);
-      const auto size = padded(lead + count);
-      if (lead != 0u) {
-        chip_.read(start, std::span{block}.first(4u));
-      }
-      if (lead + count != size && (size > 4u || lead == 0u)) {
-        chip_.read(start + static_cast<std::uint32_t>(size) - 4u, std::span{block}.subspan(size - 4u, 4u));
-      }
-      std::ranges::copy(data.first(count), block.begin() + static_cast<std::ptrdiff_t>(lead));
-      chip_.write(start, std::span{block}.first(size));
-      address += static_cast<std::uint32_t>(count);
-      data = data.subspan(count);
-    }
   }
 
   [[nodiscard]] bool wait_for(std::uint32_t bit) noexcept {
@@ -304,7 +223,9 @@ class BtBus {
       const auto view = std::span<const std::uint8_t>{bytes};
       const auto result = Indices{word(view), word(view.subspan(4u)), word(view.subspan(8u)), word(view.subspan(12u))};
       const auto all = std::array{result.to_chip_in, result.to_chip_out, result.to_host_in, result.to_host_out};
-      if (std::ranges::all_of(all, [](std::uint32_t index) { return index < kRingSize && index % 4u == 0u; })) {
+      if (std::ranges::all_of(all, [](std::uint32_t index) {
+            return index < kRingSize && index % 4u == 0u;
+          })) {
         return result;
       }
     }
@@ -315,7 +236,7 @@ class BtBus {
   void read_ring(std::uint32_t offset, std::span<std::uint8_t> out, std::size_t count) noexcept {
     auto block = std::array<std::uint8_t, kBlockSize>{};
     for (auto done = std::size_t{0u}; done < count;) {
-      const auto size = std::min({padded(count - done), kBlockSize, std::size_t{kRingSize - offset}});
+      const auto size = std::min({detail::padded(count - done), kBlockSize, std::size_t{kRingSize - offset}});
       chip_.read(ram_base_ + kToHostRing + offset, std::span{block}.first(size));
       const auto used = std::min(size, count - done);
       std::ranges::copy(std::span{block}.first(used), out.begin() + static_cast<std::ptrdiff_t>(done));
