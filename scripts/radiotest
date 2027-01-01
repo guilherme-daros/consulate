@@ -282,17 +282,20 @@ def use_from_pc(ble: WindowsBle, console: Console, passkey: str, meanwhile=lambd
 @contextlib.contextmanager
 def forgetting(console: Console, command: str):
     """The board keeps its bonds in flash. This leaves none with this PC there, also if a check fails."""
+    passed = False
     try:
         yield
-    except BaseException:
-        with contextlib.suppress(*ERRORS):  # what went wrong first is what counts
-            for _ in range(5):  # the board may be starting
-                start = len(console.text)
-                console.port.write_all(command.encode())
-                if console.wait(r"^Forgotten$", 2.0, start):
-                    break
-        raise
-    console.ask(command, r"^Forgotten$", 5.0, "the board did not forget this PC")
+        passed = True
+    finally:
+        if passed:
+            console.ask(command, r"^Forgotten$", 5.0, "the board did not forget this PC")
+        else:
+            with contextlib.suppress(*ERRORS):  # what went wrong first is what counts
+                for _ in range(5):  # the board may be starting
+                    start = len(console.text)
+                    console.port.write_all(command.encode())
+                    if console.wait(r"^Forgotten$", 2.0, start):
+                        break
 
 
 def check_peripheral(board: Board, ble: WindowsBle) -> str:
@@ -387,13 +390,13 @@ def check_central(board: Board, ble: WindowsBle) -> str:
 def network_number(listing: str, name: str) -> str | None:
     """The number of the network called `name` in WifiStation's list, which has a dot for every byte that is not ASCII."""
     shown = "".join(chr(byte) if 0x20 <= byte < 0x7F else "." for byte in name.encode())
-    found = re.search(rf"^\s+(\d+)  {re.escape(shown.ljust(32))}  ", listing, re.M)
+    found = re.search(rf"^ +(\d+)  {re.escape(shown.ljust(32))}  ", listing, re.M)
     return found[1] if found else None
 
 
 def ping_result(output: str) -> tuple[int, str]:
     """(answers, average ms) of ping's output."""
-    received = re.search(r"(\d+) received", output)
+    received = re.search(r"\b(\d{1,9}) received", output)
     average = re.search(r"= [\d.]+/([\d.]+)/", output)
     return int(received[1]) if received else 0, average[1] if average else "-"
 
@@ -402,7 +405,8 @@ class Page:
     """The board's web page."""
 
     def __init__(self, address: str) -> None:
-        self.url = f"http://{address}"
+        # The page that the board serves, on the local network. The board has no HTTPS server.
+        self.url = f"http://{address}"  # NOSONAR
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         self.fetched = self.failed = 0
 

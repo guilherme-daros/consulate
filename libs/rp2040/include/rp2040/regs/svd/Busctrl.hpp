@@ -39,74 +39,11 @@ enum class BusctrlPerfsel0Perfsel0 : std::uint32_t {
   Rom = 0x13u,
 };
 
-enum class BusctrlPerfsel1Perfsel1 : std::uint32_t {
-  ApbContested = 0x0u,
-  Apb = 0x1u,
-  FastperiContested = 0x2u,
-  Fastperi = 0x3u,
-  Sram5Contested = 0x4u,
-  Sram5 = 0x5u,
-  Sram4Contested = 0x6u,
-  Sram4 = 0x7u,
-  Sram3Contested = 0x8u,
-  Sram3 = 0x9u,
-  Sram2Contested = 0xau,
-  Sram2 = 0xbu,
-  Sram1Contested = 0xcu,
-  Sram1 = 0xdu,
-  Sram0Contested = 0xeu,
-  Sram0 = 0xfu,
-  XipMainContested = 0x10u,
-  XipMain = 0x11u,
-  RomContested = 0x12u,
-  Rom = 0x13u,
-};
+using BusctrlPerfsel1Perfsel1 = BusctrlPerfsel0Perfsel0;
 
-enum class BusctrlPerfsel2Perfsel2 : std::uint32_t {
-  ApbContested = 0x0u,
-  Apb = 0x1u,
-  FastperiContested = 0x2u,
-  Fastperi = 0x3u,
-  Sram5Contested = 0x4u,
-  Sram5 = 0x5u,
-  Sram4Contested = 0x6u,
-  Sram4 = 0x7u,
-  Sram3Contested = 0x8u,
-  Sram3 = 0x9u,
-  Sram2Contested = 0xau,
-  Sram2 = 0xbu,
-  Sram1Contested = 0xcu,
-  Sram1 = 0xdu,
-  Sram0Contested = 0xeu,
-  Sram0 = 0xfu,
-  XipMainContested = 0x10u,
-  XipMain = 0x11u,
-  RomContested = 0x12u,
-  Rom = 0x13u,
-};
+using BusctrlPerfsel2Perfsel2 = BusctrlPerfsel0Perfsel0;
 
-enum class BusctrlPerfsel3Perfsel3 : std::uint32_t {
-  ApbContested = 0x0u,
-  Apb = 0x1u,
-  FastperiContested = 0x2u,
-  Fastperi = 0x3u,
-  Sram5Contested = 0x4u,
-  Sram5 = 0x5u,
-  Sram4Contested = 0x6u,
-  Sram4 = 0x7u,
-  Sram3Contested = 0x8u,
-  Sram3 = 0x9u,
-  Sram2Contested = 0xau,
-  Sram2 = 0xbu,
-  Sram1Contested = 0xcu,
-  Sram1 = 0xdu,
-  Sram0Contested = 0xeu,
-  Sram0 = 0xfu,
-  XipMainContested = 0x10u,
-  XipMain = 0x11u,
-  RomContested = 0x12u,
-  Rom = 0x13u,
-};
+using BusctrlPerfsel3Perfsel3 = BusctrlPerfsel0Perfsel0;
 
 template <typename AtomicOps = rp2040::HwAtomicOps>
 struct Busctrl {

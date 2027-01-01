@@ -372,7 +372,7 @@ def assemble(text: str) -> list:
         elif directive.startswith(".") and directive != ".word":
             raise PioError(number, f"unknown directive '{words[0]}'")
         else:
-            label = re.match(r"(?:(public)\s+)?([A-Za-z_]\w*)\s*:(?!:)\s*(.*)$", line, re.I)
+            label = re.match(r"(?:(public)\s+)?([A-Za-z_]\w*)\s*:(?!:)", line, re.I)
             if label:
                 name = label[2]
                 if name in current.labels:
@@ -380,7 +380,7 @@ def assemble(text: str) -> list:
                 current.labels[name] = len(current.lines)
                 if label[1]:
                     program.public[name] = len(current.lines)
-                line = label[3].strip()
+                line = line[label.end() :].strip()
             if line:
                 current.lines.append((number, line))
 

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
@@ -117,6 +118,27 @@ class Overrides(unittest.TestCase):
                 emit([register("ICR", 0)], spec)
         with self.assertRaisesRegex(ValueError, "no peripheral"):
             svd2mmio.make_view("Nvic", {"source": "PBP", "base_offset": 0, "prefix": "NVIC_"}, [])
+
+
+class Output(unittest.TestCase):
+    def test_repeated_enums_are_aliases(self):
+        def control(name, offset, *values):
+            enums = [svd2mmio.SvdEnumVal(f"V{value}", value) for value in values]
+            return replace(
+                register(name, offset), fields=[svd2mmio.SvdField("MODE", 0, 2, "read-write", False, False, enums)]
+            )
+
+        header = emit([control("CH0", 0, 1, 2), control("CH1", 4, 1, 2), control("CH2", 8, 1), control("X", 12, 1)], {})
+        self.assertIn("using BlockCh1Mode = BlockCh0Mode;", header)
+        self.assertIn("mmio::EnumField<Ch1, 0, 2, BlockCh1Mode>", header)
+        for name in ("BlockCh0Mode", "BlockCh2Mode", "BlockXMode"):  # other values, or not the same register
+            self.assertIn(f"enum class {name} ", header)
+
+    def test_a_long_description_is_wrapped(self):
+        block = svd2mmio.SvdPeripheral("BLOCK", 0x40000000, None, "many words " * 50, [register("ICR", 0)])
+        lines = svd2mmio.emit_header("Block", block, [block], {}).splitlines()
+        self.assertLessEqual(max(map(len, lines)), 120)
+        self.assertEqual(sum(line.count("words") for line in lines if line.startswith("// ")), 50)
 
 
 class Selection(unittest.TestCase):

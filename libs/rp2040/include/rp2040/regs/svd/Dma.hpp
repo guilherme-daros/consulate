@@ -74,643 +74,71 @@ enum class DmaCh0CtrlTrigTreqSel : std::uint32_t {
   Permanent = 0x3fu,
 };
 
-enum class DmaCh1CtrlTrigDataSize : std::uint32_t {
-  SizeByte = 0x0u,
-  SizeHalfword = 0x1u,
-  SizeWord = 0x2u,
-};
+using DmaCh1CtrlTrigDataSize = DmaCh0CtrlTrigDataSize;
 
-enum class DmaCh1CtrlTrigRingSize : std::uint32_t {
-  RingNone = 0x0u,
-};
+using DmaCh1CtrlTrigRingSize = DmaCh0CtrlTrigRingSize;
 
-enum class DmaCh1CtrlTrigTreqSel : std::uint32_t {
-  Pio0Tx0 = 0x0u,
-  Pio0Tx1 = 0x1u,
-  Pio0Tx2 = 0x2u,
-  Pio0Tx3 = 0x3u,
-  Pio0Rx0 = 0x4u,
-  Pio0Rx1 = 0x5u,
-  Pio0Rx2 = 0x6u,
-  Pio0Rx3 = 0x7u,
-  Pio1Tx0 = 0x8u,
-  Pio1Tx1 = 0x9u,
-  Pio1Tx2 = 0xau,
-  Pio1Tx3 = 0xbu,
-  Pio1Rx0 = 0xcu,
-  Pio1Rx1 = 0xdu,
-  Pio1Rx2 = 0xeu,
-  Pio1Rx3 = 0xfu,
-  Spi0Tx = 0x10u,
-  Spi0Rx = 0x11u,
-  Spi1Tx = 0x12u,
-  Spi1Rx = 0x13u,
-  Uart0Tx = 0x14u,
-  Uart0Rx = 0x15u,
-  Uart1Tx = 0x16u,
-  Uart1Rx = 0x17u,
-  PwmWrap0 = 0x18u,
-  PwmWrap1 = 0x19u,
-  PwmWrap2 = 0x1au,
-  PwmWrap3 = 0x1bu,
-  PwmWrap4 = 0x1cu,
-  PwmWrap5 = 0x1du,
-  PwmWrap6 = 0x1eu,
-  PwmWrap7 = 0x1fu,
-  I2c0Tx = 0x20u,
-  I2c0Rx = 0x21u,
-  I2c1Tx = 0x22u,
-  I2c1Rx = 0x23u,
-  Adc = 0x24u,
-  XipStream = 0x25u,
-  XipSsitx = 0x26u,
-  XipSsirx = 0x27u,
-  Timer0 = 0x3bu,
-  Timer1 = 0x3cu,
-  Timer2 = 0x3du,
-  Timer3 = 0x3eu,
-  Permanent = 0x3fu,
-};
+using DmaCh1CtrlTrigTreqSel = DmaCh0CtrlTrigTreqSel;
 
-enum class DmaCh2CtrlTrigDataSize : std::uint32_t {
-  SizeByte = 0x0u,
-  SizeHalfword = 0x1u,
-  SizeWord = 0x2u,
-};
+using DmaCh2CtrlTrigDataSize = DmaCh0CtrlTrigDataSize;
 
-enum class DmaCh2CtrlTrigRingSize : std::uint32_t {
-  RingNone = 0x0u,
-};
+using DmaCh2CtrlTrigRingSize = DmaCh0CtrlTrigRingSize;
 
-enum class DmaCh2CtrlTrigTreqSel : std::uint32_t {
-  Pio0Tx0 = 0x0u,
-  Pio0Tx1 = 0x1u,
-  Pio0Tx2 = 0x2u,
-  Pio0Tx3 = 0x3u,
-  Pio0Rx0 = 0x4u,
-  Pio0Rx1 = 0x5u,
-  Pio0Rx2 = 0x6u,
-  Pio0Rx3 = 0x7u,
-  Pio1Tx0 = 0x8u,
-  Pio1Tx1 = 0x9u,
-  Pio1Tx2 = 0xau,
-  Pio1Tx3 = 0xbu,
-  Pio1Rx0 = 0xcu,
-  Pio1Rx1 = 0xdu,
-  Pio1Rx2 = 0xeu,
-  Pio1Rx3 = 0xfu,
-  Spi0Tx = 0x10u,
-  Spi0Rx = 0x11u,
-  Spi1Tx = 0x12u,
-  Spi1Rx = 0x13u,
-  Uart0Tx = 0x14u,
-  Uart0Rx = 0x15u,
-  Uart1Tx = 0x16u,
-  Uart1Rx = 0x17u,
-  PwmWrap0 = 0x18u,
-  PwmWrap1 = 0x19u,
-  PwmWrap2 = 0x1au,
-  PwmWrap3 = 0x1bu,
-  PwmWrap4 = 0x1cu,
-  PwmWrap5 = 0x1du,
-  PwmWrap6 = 0x1eu,
-  PwmWrap7 = 0x1fu,
-  I2c0Tx = 0x20u,
-  I2c0Rx = 0x21u,
-  I2c1Tx = 0x22u,
-  I2c1Rx = 0x23u,
-  Adc = 0x24u,
-  XipStream = 0x25u,
-  XipSsitx = 0x26u,
-  XipSsirx = 0x27u,
-  Timer0 = 0x3bu,
-  Timer1 = 0x3cu,
-  Timer2 = 0x3du,
-  Timer3 = 0x3eu,
-  Permanent = 0x3fu,
-};
+using DmaCh2CtrlTrigTreqSel = DmaCh0CtrlTrigTreqSel;
 
-enum class DmaCh3CtrlTrigDataSize : std::uint32_t {
-  SizeByte = 0x0u,
-  SizeHalfword = 0x1u,
-  SizeWord = 0x2u,
-};
+using DmaCh3CtrlTrigDataSize = DmaCh0CtrlTrigDataSize;
 
-enum class DmaCh3CtrlTrigRingSize : std::uint32_t {
-  RingNone = 0x0u,
-};
+using DmaCh3CtrlTrigRingSize = DmaCh0CtrlTrigRingSize;
 
-enum class DmaCh3CtrlTrigTreqSel : std::uint32_t {
-  Pio0Tx0 = 0x0u,
-  Pio0Tx1 = 0x1u,
-  Pio0Tx2 = 0x2u,
-  Pio0Tx3 = 0x3u,
-  Pio0Rx0 = 0x4u,
-  Pio0Rx1 = 0x5u,
-  Pio0Rx2 = 0x6u,
-  Pio0Rx3 = 0x7u,
-  Pio1Tx0 = 0x8u,
-  Pio1Tx1 = 0x9u,
-  Pio1Tx2 = 0xau,
-  Pio1Tx3 = 0xbu,
-  Pio1Rx0 = 0xcu,
-  Pio1Rx1 = 0xdu,
-  Pio1Rx2 = 0xeu,
-  Pio1Rx3 = 0xfu,
-  Spi0Tx = 0x10u,
-  Spi0Rx = 0x11u,
-  Spi1Tx = 0x12u,
-  Spi1Rx = 0x13u,
-  Uart0Tx = 0x14u,
-  Uart0Rx = 0x15u,
-  Uart1Tx = 0x16u,
-  Uart1Rx = 0x17u,
-  PwmWrap0 = 0x18u,
-  PwmWrap1 = 0x19u,
-  PwmWrap2 = 0x1au,
-  PwmWrap3 = 0x1bu,
-  PwmWrap4 = 0x1cu,
-  PwmWrap5 = 0x1du,
-  PwmWrap6 = 0x1eu,
-  PwmWrap7 = 0x1fu,
-  I2c0Tx = 0x20u,
-  I2c0Rx = 0x21u,
-  I2c1Tx = 0x22u,
-  I2c1Rx = 0x23u,
-  Adc = 0x24u,
-  XipStream = 0x25u,
-  XipSsitx = 0x26u,
-  XipSsirx = 0x27u,
-  Timer0 = 0x3bu,
-  Timer1 = 0x3cu,
-  Timer2 = 0x3du,
-  Timer3 = 0x3eu,
-  Permanent = 0x3fu,
-};
+using DmaCh3CtrlTrigTreqSel = DmaCh0CtrlTrigTreqSel;
 
-enum class DmaCh4CtrlTrigDataSize : std::uint32_t {
-  SizeByte = 0x0u,
-  SizeHalfword = 0x1u,
-  SizeWord = 0x2u,
-};
+using DmaCh4CtrlTrigDataSize = DmaCh0CtrlTrigDataSize;
 
-enum class DmaCh4CtrlTrigRingSize : std::uint32_t {
-  RingNone = 0x0u,
-};
+using DmaCh4CtrlTrigRingSize = DmaCh0CtrlTrigRingSize;
 
-enum class DmaCh4CtrlTrigTreqSel : std::uint32_t {
-  Pio0Tx0 = 0x0u,
-  Pio0Tx1 = 0x1u,
-  Pio0Tx2 = 0x2u,
-  Pio0Tx3 = 0x3u,
-  Pio0Rx0 = 0x4u,
-  Pio0Rx1 = 0x5u,
-  Pio0Rx2 = 0x6u,
-  Pio0Rx3 = 0x7u,
-  Pio1Tx0 = 0x8u,
-  Pio1Tx1 = 0x9u,
-  Pio1Tx2 = 0xau,
-  Pio1Tx3 = 0xbu,
-  Pio1Rx0 = 0xcu,
-  Pio1Rx1 = 0xdu,
-  Pio1Rx2 = 0xeu,
-  Pio1Rx3 = 0xfu,
-  Spi0Tx = 0x10u,
-  Spi0Rx = 0x11u,
-  Spi1Tx = 0x12u,
-  Spi1Rx = 0x13u,
-  Uart0Tx = 0x14u,
-  Uart0Rx = 0x15u,
-  Uart1Tx = 0x16u,
-  Uart1Rx = 0x17u,
-  PwmWrap0 = 0x18u,
-  PwmWrap1 = 0x19u,
-  PwmWrap2 = 0x1au,
-  PwmWrap3 = 0x1bu,
-  PwmWrap4 = 0x1cu,
-  PwmWrap5 = 0x1du,
-  PwmWrap6 = 0x1eu,
-  PwmWrap7 = 0x1fu,
-  I2c0Tx = 0x20u,
-  I2c0Rx = 0x21u,
-  I2c1Tx = 0x22u,
-  I2c1Rx = 0x23u,
-  Adc = 0x24u,
-  XipStream = 0x25u,
-  XipSsitx = 0x26u,
-  XipSsirx = 0x27u,
-  Timer0 = 0x3bu,
-  Timer1 = 0x3cu,
-  Timer2 = 0x3du,
-  Timer3 = 0x3eu,
-  Permanent = 0x3fu,
-};
+using DmaCh4CtrlTrigTreqSel = DmaCh0CtrlTrigTreqSel;
 
-enum class DmaCh5CtrlTrigDataSize : std::uint32_t {
-  SizeByte = 0x0u,
-  SizeHalfword = 0x1u,
-  SizeWord = 0x2u,
-};
+using DmaCh5CtrlTrigDataSize = DmaCh0CtrlTrigDataSize;
 
-enum class DmaCh5CtrlTrigRingSize : std::uint32_t {
-  RingNone = 0x0u,
-};
+using DmaCh5CtrlTrigRingSize = DmaCh0CtrlTrigRingSize;
 
-enum class DmaCh5CtrlTrigTreqSel : std::uint32_t {
-  Pio0Tx0 = 0x0u,
-  Pio0Tx1 = 0x1u,
-  Pio0Tx2 = 0x2u,
-  Pio0Tx3 = 0x3u,
-  Pio0Rx0 = 0x4u,
-  Pio0Rx1 = 0x5u,
-  Pio0Rx2 = 0x6u,
-  Pio0Rx3 = 0x7u,
-  Pio1Tx0 = 0x8u,
-  Pio1Tx1 = 0x9u,
-  Pio1Tx2 = 0xau,
-  Pio1Tx3 = 0xbu,
-  Pio1Rx0 = 0xcu,
-  Pio1Rx1 = 0xdu,
-  Pio1Rx2 = 0xeu,
-  Pio1Rx3 = 0xfu,
-  Spi0Tx = 0x10u,
-  Spi0Rx = 0x11u,
-  Spi1Tx = 0x12u,
-  Spi1Rx = 0x13u,
-  Uart0Tx = 0x14u,
-  Uart0Rx = 0x15u,
-  Uart1Tx = 0x16u,
-  Uart1Rx = 0x17u,
-  PwmWrap0 = 0x18u,
-  PwmWrap1 = 0x19u,
-  PwmWrap2 = 0x1au,
-  PwmWrap3 = 0x1bu,
-  PwmWrap4 = 0x1cu,
-  PwmWrap5 = 0x1du,
-  PwmWrap6 = 0x1eu,
-  PwmWrap7 = 0x1fu,
-  I2c0Tx = 0x20u,
-  I2c0Rx = 0x21u,
-  I2c1Tx = 0x22u,
-  I2c1Rx = 0x23u,
-  Adc = 0x24u,
-  XipStream = 0x25u,
-  XipSsitx = 0x26u,
-  XipSsirx = 0x27u,
-  Timer0 = 0x3bu,
-  Timer1 = 0x3cu,
-  Timer2 = 0x3du,
-  Timer3 = 0x3eu,
-  Permanent = 0x3fu,
-};
+using DmaCh5CtrlTrigTreqSel = DmaCh0CtrlTrigTreqSel;
 
-enum class DmaCh6CtrlTrigDataSize : std::uint32_t {
-  SizeByte = 0x0u,
-  SizeHalfword = 0x1u,
-  SizeWord = 0x2u,
-};
+using DmaCh6CtrlTrigDataSize = DmaCh0CtrlTrigDataSize;
 
-enum class DmaCh6CtrlTrigRingSize : std::uint32_t {
-  RingNone = 0x0u,
-};
+using DmaCh6CtrlTrigRingSize = DmaCh0CtrlTrigRingSize;
 
-enum class DmaCh6CtrlTrigTreqSel : std::uint32_t {
-  Pio0Tx0 = 0x0u,
-  Pio0Tx1 = 0x1u,
-  Pio0Tx2 = 0x2u,
-  Pio0Tx3 = 0x3u,
-  Pio0Rx0 = 0x4u,
-  Pio0Rx1 = 0x5u,
-  Pio0Rx2 = 0x6u,
-  Pio0Rx3 = 0x7u,
-  Pio1Tx0 = 0x8u,
-  Pio1Tx1 = 0x9u,
-  Pio1Tx2 = 0xau,
-  Pio1Tx3 = 0xbu,
-  Pio1Rx0 = 0xcu,
-  Pio1Rx1 = 0xdu,
-  Pio1Rx2 = 0xeu,
-  Pio1Rx3 = 0xfu,
-  Spi0Tx = 0x10u,
-  Spi0Rx = 0x11u,
-  Spi1Tx = 0x12u,
-  Spi1Rx = 0x13u,
-  Uart0Tx = 0x14u,
-  Uart0Rx = 0x15u,
-  Uart1Tx = 0x16u,
-  Uart1Rx = 0x17u,
-  PwmWrap0 = 0x18u,
-  PwmWrap1 = 0x19u,
-  PwmWrap2 = 0x1au,
-  PwmWrap3 = 0x1bu,
-  PwmWrap4 = 0x1cu,
-  PwmWrap5 = 0x1du,
-  PwmWrap6 = 0x1eu,
-  PwmWrap7 = 0x1fu,
-  I2c0Tx = 0x20u,
-  I2c0Rx = 0x21u,
-  I2c1Tx = 0x22u,
-  I2c1Rx = 0x23u,
-  Adc = 0x24u,
-  XipStream = 0x25u,
-  XipSsitx = 0x26u,
-  XipSsirx = 0x27u,
-  Timer0 = 0x3bu,
-  Timer1 = 0x3cu,
-  Timer2 = 0x3du,
-  Timer3 = 0x3eu,
-  Permanent = 0x3fu,
-};
+using DmaCh6CtrlTrigTreqSel = DmaCh0CtrlTrigTreqSel;
 
-enum class DmaCh7CtrlTrigDataSize : std::uint32_t {
-  SizeByte = 0x0u,
-  SizeHalfword = 0x1u,
-  SizeWord = 0x2u,
-};
+using DmaCh7CtrlTrigDataSize = DmaCh0CtrlTrigDataSize;
 
-enum class DmaCh7CtrlTrigRingSize : std::uint32_t {
-  RingNone = 0x0u,
-};
+using DmaCh7CtrlTrigRingSize = DmaCh0CtrlTrigRingSize;
 
-enum class DmaCh7CtrlTrigTreqSel : std::uint32_t {
-  Pio0Tx0 = 0x0u,
-  Pio0Tx1 = 0x1u,
-  Pio0Tx2 = 0x2u,
-  Pio0Tx3 = 0x3u,
-  Pio0Rx0 = 0x4u,
-  Pio0Rx1 = 0x5u,
-  Pio0Rx2 = 0x6u,
-  Pio0Rx3 = 0x7u,
-  Pio1Tx0 = 0x8u,
-  Pio1Tx1 = 0x9u,
-  Pio1Tx2 = 0xau,
-  Pio1Tx3 = 0xbu,
-  Pio1Rx0 = 0xcu,
-  Pio1Rx1 = 0xdu,
-  Pio1Rx2 = 0xeu,
-  Pio1Rx3 = 0xfu,
-  Spi0Tx = 0x10u,
-  Spi0Rx = 0x11u,
-  Spi1Tx = 0x12u,
-  Spi1Rx = 0x13u,
-  Uart0Tx = 0x14u,
-  Uart0Rx = 0x15u,
-  Uart1Tx = 0x16u,
-  Uart1Rx = 0x17u,
-  PwmWrap0 = 0x18u,
-  PwmWrap1 = 0x19u,
-  PwmWrap2 = 0x1au,
-  PwmWrap3 = 0x1bu,
-  PwmWrap4 = 0x1cu,
-  PwmWrap5 = 0x1du,
-  PwmWrap6 = 0x1eu,
-  PwmWrap7 = 0x1fu,
-  I2c0Tx = 0x20u,
-  I2c0Rx = 0x21u,
-  I2c1Tx = 0x22u,
-  I2c1Rx = 0x23u,
-  Adc = 0x24u,
-  XipStream = 0x25u,
-  XipSsitx = 0x26u,
-  XipSsirx = 0x27u,
-  Timer0 = 0x3bu,
-  Timer1 = 0x3cu,
-  Timer2 = 0x3du,
-  Timer3 = 0x3eu,
-  Permanent = 0x3fu,
-};
+using DmaCh7CtrlTrigTreqSel = DmaCh0CtrlTrigTreqSel;
 
-enum class DmaCh8CtrlTrigDataSize : std::uint32_t {
-  SizeByte = 0x0u,
-  SizeHalfword = 0x1u,
-  SizeWord = 0x2u,
-};
+using DmaCh8CtrlTrigDataSize = DmaCh0CtrlTrigDataSize;
 
-enum class DmaCh8CtrlTrigRingSize : std::uint32_t {
-  RingNone = 0x0u,
-};
+using DmaCh8CtrlTrigRingSize = DmaCh0CtrlTrigRingSize;
 
-enum class DmaCh8CtrlTrigTreqSel : std::uint32_t {
-  Pio0Tx0 = 0x0u,
-  Pio0Tx1 = 0x1u,
-  Pio0Tx2 = 0x2u,
-  Pio0Tx3 = 0x3u,
-  Pio0Rx0 = 0x4u,
-  Pio0Rx1 = 0x5u,
-  Pio0Rx2 = 0x6u,
-  Pio0Rx3 = 0x7u,
-  Pio1Tx0 = 0x8u,
-  Pio1Tx1 = 0x9u,
-  Pio1Tx2 = 0xau,
-  Pio1Tx3 = 0xbu,
-  Pio1Rx0 = 0xcu,
-  Pio1Rx1 = 0xdu,
-  Pio1Rx2 = 0xeu,
-  Pio1Rx3 = 0xfu,
-  Spi0Tx = 0x10u,
-  Spi0Rx = 0x11u,
-  Spi1Tx = 0x12u,
-  Spi1Rx = 0x13u,
-  Uart0Tx = 0x14u,
-  Uart0Rx = 0x15u,
-  Uart1Tx = 0x16u,
-  Uart1Rx = 0x17u,
-  PwmWrap0 = 0x18u,
-  PwmWrap1 = 0x19u,
-  PwmWrap2 = 0x1au,
-  PwmWrap3 = 0x1bu,
-  PwmWrap4 = 0x1cu,
-  PwmWrap5 = 0x1du,
-  PwmWrap6 = 0x1eu,
-  PwmWrap7 = 0x1fu,
-  I2c0Tx = 0x20u,
-  I2c0Rx = 0x21u,
-  I2c1Tx = 0x22u,
-  I2c1Rx = 0x23u,
-  Adc = 0x24u,
-  XipStream = 0x25u,
-  XipSsitx = 0x26u,
-  XipSsirx = 0x27u,
-  Timer0 = 0x3bu,
-  Timer1 = 0x3cu,
-  Timer2 = 0x3du,
-  Timer3 = 0x3eu,
-  Permanent = 0x3fu,
-};
+using DmaCh8CtrlTrigTreqSel = DmaCh0CtrlTrigTreqSel;
 
-enum class DmaCh9CtrlTrigDataSize : std::uint32_t {
-  SizeByte = 0x0u,
-  SizeHalfword = 0x1u,
-  SizeWord = 0x2u,
-};
+using DmaCh9CtrlTrigDataSize = DmaCh0CtrlTrigDataSize;
 
-enum class DmaCh9CtrlTrigRingSize : std::uint32_t {
-  RingNone = 0x0u,
-};
+using DmaCh9CtrlTrigRingSize = DmaCh0CtrlTrigRingSize;
 
-enum class DmaCh9CtrlTrigTreqSel : std::uint32_t {
-  Pio0Tx0 = 0x0u,
-  Pio0Tx1 = 0x1u,
-  Pio0Tx2 = 0x2u,
-  Pio0Tx3 = 0x3u,
-  Pio0Rx0 = 0x4u,
-  Pio0Rx1 = 0x5u,
-  Pio0Rx2 = 0x6u,
-  Pio0Rx3 = 0x7u,
-  Pio1Tx0 = 0x8u,
-  Pio1Tx1 = 0x9u,
-  Pio1Tx2 = 0xau,
-  Pio1Tx3 = 0xbu,
-  Pio1Rx0 = 0xcu,
-  Pio1Rx1 = 0xdu,
-  Pio1Rx2 = 0xeu,
-  Pio1Rx3 = 0xfu,
-  Spi0Tx = 0x10u,
-  Spi0Rx = 0x11u,
-  Spi1Tx = 0x12u,
-  Spi1Rx = 0x13u,
-  Uart0Tx = 0x14u,
-  Uart0Rx = 0x15u,
-  Uart1Tx = 0x16u,
-  Uart1Rx = 0x17u,
-  PwmWrap0 = 0x18u,
-  PwmWrap1 = 0x19u,
-  PwmWrap2 = 0x1au,
-  PwmWrap3 = 0x1bu,
-  PwmWrap4 = 0x1cu,
-  PwmWrap5 = 0x1du,
-  PwmWrap6 = 0x1eu,
-  PwmWrap7 = 0x1fu,
-  I2c0Tx = 0x20u,
-  I2c0Rx = 0x21u,
-  I2c1Tx = 0x22u,
-  I2c1Rx = 0x23u,
-  Adc = 0x24u,
-  XipStream = 0x25u,
-  XipSsitx = 0x26u,
-  XipSsirx = 0x27u,
-  Timer0 = 0x3bu,
-  Timer1 = 0x3cu,
-  Timer2 = 0x3du,
-  Timer3 = 0x3eu,
-  Permanent = 0x3fu,
-};
+using DmaCh9CtrlTrigTreqSel = DmaCh0CtrlTrigTreqSel;
 
-enum class DmaCh10CtrlTrigDataSize : std::uint32_t {
-  SizeByte = 0x0u,
-  SizeHalfword = 0x1u,
-  SizeWord = 0x2u,
-};
+using DmaCh10CtrlTrigDataSize = DmaCh0CtrlTrigDataSize;
 
-enum class DmaCh10CtrlTrigRingSize : std::uint32_t {
-  RingNone = 0x0u,
-};
+using DmaCh10CtrlTrigRingSize = DmaCh0CtrlTrigRingSize;
 
-enum class DmaCh10CtrlTrigTreqSel : std::uint32_t {
-  Pio0Tx0 = 0x0u,
-  Pio0Tx1 = 0x1u,
-  Pio0Tx2 = 0x2u,
-  Pio0Tx3 = 0x3u,
-  Pio0Rx0 = 0x4u,
-  Pio0Rx1 = 0x5u,
-  Pio0Rx2 = 0x6u,
-  Pio0Rx3 = 0x7u,
-  Pio1Tx0 = 0x8u,
-  Pio1Tx1 = 0x9u,
-  Pio1Tx2 = 0xau,
-  Pio1Tx3 = 0xbu,
-  Pio1Rx0 = 0xcu,
-  Pio1Rx1 = 0xdu,
-  Pio1Rx2 = 0xeu,
-  Pio1Rx3 = 0xfu,
-  Spi0Tx = 0x10u,
-  Spi0Rx = 0x11u,
-  Spi1Tx = 0x12u,
-  Spi1Rx = 0x13u,
-  Uart0Tx = 0x14u,
-  Uart0Rx = 0x15u,
-  Uart1Tx = 0x16u,
-  Uart1Rx = 0x17u,
-  PwmWrap0 = 0x18u,
-  PwmWrap1 = 0x19u,
-  PwmWrap2 = 0x1au,
-  PwmWrap3 = 0x1bu,
-  PwmWrap4 = 0x1cu,
-  PwmWrap5 = 0x1du,
-  PwmWrap6 = 0x1eu,
-  PwmWrap7 = 0x1fu,
-  I2c0Tx = 0x20u,
-  I2c0Rx = 0x21u,
-  I2c1Tx = 0x22u,
-  I2c1Rx = 0x23u,
-  Adc = 0x24u,
-  XipStream = 0x25u,
-  XipSsitx = 0x26u,
-  XipSsirx = 0x27u,
-  Timer0 = 0x3bu,
-  Timer1 = 0x3cu,
-  Timer2 = 0x3du,
-  Timer3 = 0x3eu,
-  Permanent = 0x3fu,
-};
+using DmaCh10CtrlTrigTreqSel = DmaCh0CtrlTrigTreqSel;
 
-enum class DmaCh11CtrlTrigDataSize : std::uint32_t {
-  SizeByte = 0x0u,
-  SizeHalfword = 0x1u,
-  SizeWord = 0x2u,
-};
+using DmaCh11CtrlTrigDataSize = DmaCh0CtrlTrigDataSize;
 
-enum class DmaCh11CtrlTrigRingSize : std::uint32_t {
-  RingNone = 0x0u,
-};
+using DmaCh11CtrlTrigRingSize = DmaCh0CtrlTrigRingSize;
 
-enum class DmaCh11CtrlTrigTreqSel : std::uint32_t {
-  Pio0Tx0 = 0x0u,
-  Pio0Tx1 = 0x1u,
-  Pio0Tx2 = 0x2u,
-  Pio0Tx3 = 0x3u,
-  Pio0Rx0 = 0x4u,
-  Pio0Rx1 = 0x5u,
-  Pio0Rx2 = 0x6u,
-  Pio0Rx3 = 0x7u,
-  Pio1Tx0 = 0x8u,
-  Pio1Tx1 = 0x9u,
-  Pio1Tx2 = 0xau,
-  Pio1Tx3 = 0xbu,
-  Pio1Rx0 = 0xcu,
-  Pio1Rx1 = 0xdu,
-  Pio1Rx2 = 0xeu,
-  Pio1Rx3 = 0xfu,
-  Spi0Tx = 0x10u,
-  Spi0Rx = 0x11u,
-  Spi1Tx = 0x12u,
-  Spi1Rx = 0x13u,
-  Uart0Tx = 0x14u,
-  Uart0Rx = 0x15u,
-  Uart1Tx = 0x16u,
-  Uart1Rx = 0x17u,
-  PwmWrap0 = 0x18u,
-  PwmWrap1 = 0x19u,
-  PwmWrap2 = 0x1au,
-  PwmWrap3 = 0x1bu,
-  PwmWrap4 = 0x1cu,
-  PwmWrap5 = 0x1du,
-  PwmWrap6 = 0x1eu,
-  PwmWrap7 = 0x1fu,
-  I2c0Tx = 0x20u,
-  I2c0Rx = 0x21u,
-  I2c1Tx = 0x22u,
-  I2c1Rx = 0x23u,
-  Adc = 0x24u,
-  XipStream = 0x25u,
-  XipSsitx = 0x26u,
-  XipSsirx = 0x27u,
-  Timer0 = 0x3bu,
-  Timer1 = 0x3cu,
-  Timer2 = 0x3du,
-  Timer3 = 0x3eu,
-  Permanent = 0x3fu,
-};
+using DmaCh11CtrlTrigTreqSel = DmaCh0CtrlTrigTreqSel;
 
 enum class DmaSniffCtrlCalc : std::uint32_t {
   Crc32 = 0x0u,

@@ -13,7 +13,8 @@
 #include "rp2040/regs/types/Sio.hpp"
 
 // Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.
-// Peripheral: SIO (Single-cycle IO block Provides core-local and inter-core hardware for the two processors, with single-cycle access.)
+// Peripheral: SIO (Single-cycle IO block Provides core-local and inter-core hardware for the two processors, with
+// single-cycle access.)
 
 namespace rp2040::regs::svd {
 

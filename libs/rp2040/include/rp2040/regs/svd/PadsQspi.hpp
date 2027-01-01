@@ -30,26 +30,11 @@ enum class PadsQspiGpioQspiSd0Drive : std::uint32_t {
   V12ma = 0x3u,
 };
 
-enum class PadsQspiGpioQspiSd1Drive : std::uint32_t {
-  V2ma = 0x0u,
-  V4ma = 0x1u,
-  V8ma = 0x2u,
-  V12ma = 0x3u,
-};
+using PadsQspiGpioQspiSd1Drive = PadsQspiGpioQspiSd0Drive;
 
-enum class PadsQspiGpioQspiSd2Drive : std::uint32_t {
-  V2ma = 0x0u,
-  V4ma = 0x1u,
-  V8ma = 0x2u,
-  V12ma = 0x3u,
-};
+using PadsQspiGpioQspiSd2Drive = PadsQspiGpioQspiSd0Drive;
 
-enum class PadsQspiGpioQspiSd3Drive : std::uint32_t {
-  V2ma = 0x0u,
-  V4ma = 0x1u,
-  V8ma = 0x2u,
-  V12ma = 0x3u,
-};
+using PadsQspiGpioQspiSd3Drive = PadsQspiGpioQspiSd0Drive;
 
 enum class PadsQspiGpioQspiSsDrive : std::uint32_t {
   V2ma = 0x0u,

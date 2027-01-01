@@ -16,6 +16,7 @@ Features:
 import argparse
 import re
 import sys
+import textwrap
 import tomllib
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field, replace
@@ -469,6 +470,16 @@ class Emitter:
         self.raw = raw_field_names(spec)
         self.unused_enums = set(self.enums)
         self.enum_decls: list[str] = []
+        self.repeated_enums: dict[tuple[str, str], str] = {}  # (name without its numbers, enumerators): first name
+
+    def declare_enum(self, name: str, source: SvdField) -> None:
+        """An enum class, or an alias of the one that a register with another number (CH0_CTRL, CH1_CTRL) already has."""
+        enumerators = [f"  {ev.name} = 0x{ev.value:x}u," for ev in source.enums]
+        first = self.repeated_enums.setdefault((re.sub(r"\d+", "#", name), "\n".join(enumerators)), name)
+        if first == name:
+            self.enum_decls.extend([f"enum class {name} : std::uint32_t {{", *enumerators, "};", ""])
+        else:
+            self.enum_decls.extend([f"using {name} = {first};", ""])
 
     def register_type(self, item: Item, path: str, indent: str) -> list[str]:
         reg = item.register
@@ -483,9 +494,7 @@ class Emitter:
             self.unused_enums.discard(key)
             if enum_type is None and f.enums and f.width > 1 and key not in self.raw:
                 enum_type = f"{self.struct_name}{path.replace('.', '')}{name}{to_pascal(f.name)}"
-                self.enum_decls.append(f"enum class {enum_type} : std::uint32_t {{")
-                self.enum_decls.extend(f"  {ev.name} = 0x{ev.value:x}u," for ev in f.enums)
-                self.enum_decls.extend(["};", ""])
+                self.declare_enum(enum_type, f)
             if enum_type is not None:
                 out.append(f"{indent}  using {fname} = mmio::EnumField<{name}, {f.lsb}, {f.width}, {enum_type}>;")
             elif f.width == 1:
@@ -556,6 +565,12 @@ def has_field(items: list[Item], path: list[str]) -> bool:
     return False
 
 
+def comment(text: str) -> list[str]:
+    """`text` as // lines of at most 120 columns."""
+    return textwrap.wrap(text, 120, initial_indent="// ", subsequent_indent="// ", break_long_words=False,
+                         break_on_hyphens=False)
+
+
 def emit_header(struct_name: str, base_periph: SvdPeripheral, instances: list[SvdPeripheral], spec: dict) -> str:
     guard = f"CONSULATE_RP2040_REGS_SVD_{struct_name.upper()}_HPP"
     includes = ["mmio/Access.hpp", "rp2040/AtomicOps.hpp", "mmio/Field.hpp", "mmio/Register.hpp",
@@ -608,7 +623,7 @@ def emit_header(struct_name: str, base_periph: SvdPeripheral, instances: list[Sv
         *[f'#include "{name}"' for name in sorted(includes)],
         "",
         "// Auto-generated from RP2040.svd by scripts/internal/svd2mmio — DO NOT EDIT BY HAND.",
-        f"// Peripheral: {base_periph.name}" + (f" ({base_periph.description})" if base_periph.description else ""),
+        *comment(f"Peripheral: {base_periph.name}" + (f" ({base_periph.description})" if base_periph.description else "")),
         "",
         "namespace rp2040::regs::svd {",
         "",
