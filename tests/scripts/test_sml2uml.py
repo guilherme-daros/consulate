@@ -27,7 +27,7 @@ TABLES = {
     "demo/uart_bootloader/Main.cpp": ("BootloaderStateMachine", 3, ["Startup"], 5, 7),
     "libs/rp2040/include/rp2040/hal/I2cSlaveMemEngine.hpp": ("I2cSlaveMemEngine", 3, ["Idle"], 15, 0),
     "libs/rp2040/include/rp2040/hal/UsbHost.hpp": ("UsbHostPortTransitionTable", 4, ["UsbHostPortDetached"], 11, 0),
-    "libs/rp2040/include/rp2040/boot/UartBootProtocol.hpp": ("UartBootloaderEngine", 4, ["WaitMagic0"], 7, 2),
+    "libs/rp2040/include/rp2040/boot/UartBootFrame.hpp": ("FrameTransitionTable", 4, ["WaitMagic0"], 7, 2),
     "libs/wifi/include/wifi/Station.hpp": ("Station", 4, ["Off"], 13, 1),
     "libs/ble/include/ble/Advertiser.hpp": ("AdvertiserTransitionTable", 9, ["Off"], 9, 6),
     "libs/ble/Peripheral.cpp": ("PeripheralMachine", 4, ["Off"], 4, 2),

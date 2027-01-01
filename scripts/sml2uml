@@ -6,7 +6,7 @@ vertical lane, so no label can cover another label or a state.
 
 Usage:
   ./scripts/sml2uml demo/uart_bootloader/Main.cpp
-  ./scripts/sml2uml libs/rp2040/include/rp2040/boot/UartBootProtocol.hpp -o output/rx_fsm.svg
+  ./scripts/sml2uml libs/rp2040/include/rp2040/boot/UartBootFrame.hpp -o output/rx_fsm.svg
   ./scripts/sml2uml demo/uart_bootloader/Main.cpp --format mermaid
 """
 

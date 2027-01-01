@@ -1,4 +1,4 @@
-"""The host end of the bootloader protocol (libs/rp2040/include/rp2040/boot/UartBootProtocol.hpp).
+"""The host end of the bootloader protocol (libs/rp2040/include/rp2040/boot/UartBootFrame.hpp).
 
   Frame: [0x52, 0x50, cmd_or_status(u8), seq(u8), len(u16_le), payload(len), crc32(u32_le)]
   CRC32: standard IEEE 802.3 (zlib.crc32) over [cmd_or_status, seq, len_lo, len_hi, payload...].
