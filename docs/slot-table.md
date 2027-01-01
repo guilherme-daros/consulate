@@ -6,7 +6,8 @@ confirm itself, the bootloader boots the previous slot again. Nothing is copied:
 is one table record.
 
 Code: `libs/rp2040/include/rp2040/boot/` — `Layout.hpp` (addresses), `SlotTable.hpp` (records, state machine, flash
-journal), `UartBootProtocol.hpp` (host commands), `AppSlot.hpp` (what an application calls),
+journal), `UartBootProtocol.hpp` (host commands; `BootSlots.hpp` picks the slot to boot, `SlotRecords.hpp` changes the table,
+`SlotInstaller.hpp` and `SignatureCheck.hpp` install an image), `AppSlot.hpp` (what an application calls),
 `SavedRecord.hpp` (an application's own data in the spare flash). Host tool: `scripts/flash`.
 
 ## Flash layout
