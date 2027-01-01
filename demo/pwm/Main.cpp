@@ -2,7 +2,7 @@
 
 #include "consulate/time/Chrono.hpp"
 #include "rp2040/BinaryInfo.hpp"
-#include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/hal/Pwm.hpp"
 #include "rp2040/hal/Timer.hpp"
 
@@ -10,13 +10,14 @@ using namespace std::chrono_literals;
 
 namespace info = rp2040::binary_info;
 
+// GP25 on a Pico, an external LED on GP16 on a Pico W (StatusLed.hpp). The slice and channel follow from the pin.
+using LedPwm = rp2040::hal::PwmOutput<rp2040::board::kStatusLedPin>;
+
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
-constexpr auto kInfo = info::entries<info::Description<"Fades the LED with PWM">,
-                                     info::Port<rp2040::hal::PwmOutput<rp2040::board::pico::kLedPin>>>;
+constexpr auto kInfo = info::entries<info::Description<"Fades the LED with PWM">, info::Port<LedPwm>>;
 
 int main() {
-  // GP25 (onboard LED) -> compile-time deduced PWM Slice 4, Channel B
-  rp2040::hal::PwmOutput<rp2040::board::pico::kLedPin> led_pwm;
+  LedPwm led_pwm;
   rp2040::hal::Timer timer;
 
   // 125 MHz / (4 * 65536) ~= 477 Hz PWM carrier (flicker-free LED dimming)

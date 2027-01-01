@@ -157,7 +157,7 @@ Our `hal::UsbDeviceController`, `hal::UsbHostController`, and upstream TinyUSB `
 Brings full Wi-Fi and Bluetooth LE support to your **Pico W** board with the same upstream-C-stack + pure-C++23-hardware-bridge pattern that worked so cleanly for TinyUSB!
 
 ### 5.1 Multi-Board Abstraction (`board/PicoW.hpp`, `-DCONSULATE_BOARD=pico|pico_w`)
-> **Status:** implemented (`board/PicoW.hpp`, `board/Board.hpp`, `scripts/build --board pico_w`) and verified on a Pico W with `demo/blink`. `demo/blink` follows the board; the other demos keep `board::pico`, so on a Pico W they run without the LED. The LED pin type is `cyw43::Cyw43GpioPin<0>`.
+> **Status:** implemented (`board/PicoW.hpp`, `board/Board.hpp`, `scripts/build --board pico_w`) and verified on a Pico W with `demo/blink`. `demo/blink` follows the board; the other bare-metal demos use `board::StatusLed` (`board/StatusLed.hpp`), which on a Pico W is an external LED on GP16, except `demo/dma`, whose SPI loopback needs that pin. The LED pin type is `cyw43::Cyw43GpioPin<0>`.
 
 - **Covers:** `blink` (Pico W), `status_led`
 - **Implementation:**

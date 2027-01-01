@@ -4,7 +4,7 @@
 #include "consulate/io/Format.hpp"
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/BinaryInfo.hpp"
-#include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/hal/Adc.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/PinPlan.hpp"
@@ -23,19 +23,19 @@ struct consulate::io::DefaultSink {
 // Standalone bare-metal 12-bit SAR ADC (On-Chip Temp + GP26/ADC0) + USB CDC demo.
 // Zero pico-sdk, zero newlib, zero printf, zero heap allocation.
 
-static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::hal::GpioPin<26>>());
+static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::StatusLedPin, rp2040::hal::GpioPin<26>>());
 
 namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
 constexpr auto kInfo =
     info::entries<info::Description<"Reads ADC0 and the temperature sensor">,
-                  info::Pins<"LED", rp2040::board::pico::LedPin>, info::Pins<"ADC0", rp2040::hal::GpioPin<26>>>;
+                  info::Pins<"LED", rp2040::board::StatusLedPin>, info::Pins<"ADC0", rp2040::hal::GpioPin<26>>>;
 
 int main() {
   rp2040::usb::UsbSerial usb;
 
-  rp2040::board::pico::OnboardLed led;
+  rp2040::board::StatusLed led;
   led.init(/*initial_on=*/false);
 
   // Release ADC from reset, power it on, and enable the internal temp sensor.

@@ -17,6 +17,7 @@
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/hal/CoreLockout.hpp"
 #include "rp2040/hal/CoreRunner.hpp"
 #include "rp2040/hal/Flash.hpp"
@@ -238,7 +239,7 @@ void check_restart(const auto& timer, const auto& multicore) {
 int main() {
   const auto timer = hal::Timer{};
   const auto multicore = hal::Multicore{};
-  auto led = rp2040::board::pico::OnboardLed{};
+  auto led = rp2040::board::StatusLed{};
   led.init(/*initial_on=*/false);
   io::println();
   io::println("=== Consulate core 1 worker ===");

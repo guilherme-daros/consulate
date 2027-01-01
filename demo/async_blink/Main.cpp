@@ -4,7 +4,7 @@
 #include "consulate/async/TimerQueue.hpp"
 #include "consulate/time/Chrono.hpp"
 #include "rp2040/BinaryInfo.hpp"
-#include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/TimerAlarm.hpp"
@@ -30,10 +30,10 @@ void on_timer_irq() {
   g_sleeper.on_alarm();
 }
 
-// Toggles the onboard GP25 LED every 500 ms. sleep_until(next += period) keeps the rate fixed even when a wakeup is
+// Toggles the LED every 500 ms. sleep_until(next += period) keeps the rate fixed even when a wakeup is
 // serviced late; sleep_for(500ms) would add that latency to every period.
 Runtime::Task blink_task() {
-  auto led = rp2040::board::pico::OnboardLed{};
+  auto led = rp2040::board::StatusLed{};
   led.init(/*initial_on=*/false);
 
   auto next_us = g_sleeper.now_us();
@@ -50,7 +50,7 @@ namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
 constexpr auto kInfo = info::entries<info::Description<"Blinks the LED from a coroutine that sleeps on a timer alarm">,
-                                     info::Pins<"LED", rp2040::board::pico::LedPin>>;
+                                     info::Pins<"LED", rp2040::board::StatusLedPin>>;
 
 int main() {
   auto nvic = rp2040::hal::Nvic{};

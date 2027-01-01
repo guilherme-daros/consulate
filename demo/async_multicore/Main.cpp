@@ -8,7 +8,7 @@
 #include "consulate/sync/RingBuffer.hpp"
 #include "consulate/time/Chrono.hpp"
 #include "rp2040/BinaryInfo.hpp"
-#include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/hal/FifoDoorbell.hpp"
 #include "rp2040/hal/Multicore.hpp"
 #include "rp2040/hal/Nvic.hpp"
@@ -71,7 +71,7 @@ sync::RingBuffer<Result, 8> g_results;  // producer: Core 1 worker, consumer: Co
 Doorbell g_bell0;
 Doorbell g_bell1;
 
-auto g_led = rp2040::board::pico::OnboardLed{};
+auto g_led = rp2040::board::StatusLed{};
 auto g_timer = rp2040::hal::Timer{};
 auto g_alarm0 = rp2040::hal::TimerAlarm<0>{g_timer};  // Core 0's sleep timer
 auto g_sleeper0 = async::TimerQueue{g_alarm0};
@@ -237,7 +237,7 @@ namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
 constexpr auto kInfo = info::entries<info::Description<"Coroutines on both cores that wake each other">,
-                                     info::Pins<"LED", rp2040::board::pico::LedPin>>;
+                                     info::Pins<"LED", rp2040::board::StatusLedPin>>;
 
 int main() {
   auto usb = rp2040::usb::UsbSerial{};

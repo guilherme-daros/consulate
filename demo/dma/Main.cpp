@@ -218,6 +218,7 @@ void run_spi() {
 
 }  // namespace
 
+// Not board::StatusLed: on a Pico W that is GP16, which the SPI loopback needs, so there this demo has no LED.
 static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::board::pico::Spi0>());
 
 namespace info = rp2040::binary_info;

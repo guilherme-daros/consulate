@@ -1,4 +1,4 @@
-// The onboard LED blinked by a PIO state machine, with the CPU only counting the edges it sees on the pin.
+// The LED blinked by a PIO state machine, with the CPU only counting the edges it sees on the pin.
 //   [1] 1 Hz   [t] 100 Hz   [k] 10 kHz (LED looks half lit)
 // Each command then counts rising edges for one second and ends in ok or FAIL.
 
@@ -12,6 +12,7 @@
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/Pio.hpp"
 #include "rp2040/hal/Resets.hpp"
@@ -29,7 +30,7 @@ using namespace std::chrono_literals;
 namespace {
 
 constexpr auto kSettleUs = std::uint64_t{500'000u};
-constexpr auto kPin = rp2040::board::pico::kLedPin;
+constexpr auto kPin = rp2040::board::kStatusLedPin;
 
 using Sm = rp2040::hal::PioStateMachine<0, 0>;
 

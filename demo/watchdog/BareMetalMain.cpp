@@ -6,7 +6,7 @@
 #include "consulate/time/Chrono.hpp"
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/BinaryInfo.hpp"
-#include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/hal/Watchdog.hpp"
 #include "rp2040/usb/UsbSerial.hpp"
@@ -62,10 +62,10 @@ namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
 constexpr auto kInfo = info::entries<info::Description<"Watchdog resets and the boot count that survives them">,
-                                     info::Pins<"LED", rp2040::board::pico::LedPin>>;
+                                     info::Pins<"LED", rp2040::board::StatusLedPin>>;
 
 int main() {
-  rp2040::board::pico::OnboardLed led;
+  rp2040::board::StatusLed led;
   led.init(/*initial_on=*/false);
   rp2040::hal::Timer timer;
   rp2040::hal::Watchdog watchdog;

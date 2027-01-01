@@ -9,7 +9,7 @@
 #include "consulate/io/Format.hpp"
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/BinaryInfo.hpp"
-#include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/hal/Timer.hpp"
 #include "rp2040/usb/MidiProtocol.hpp"
 #include "rp2040/usb/MscRamDisk.hpp"
@@ -167,10 +167,10 @@ namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
 constexpr auto kInfo =
-    info::entries<info::Description<"USB drive in RAM and USB MIDI">, info::Pins<"LED", rp2040::board::pico::LedPin>>;
+    info::entries<info::Description<"USB drive in RAM and USB MIDI">, info::Pins<"LED", rp2040::board::StatusLedPin>>;
 
 int main() {
-  auto led = rp2040::board::pico::OnboardLed{};
+  auto led = rp2040::board::StatusLed{};
   led.init(/*initial_on=*/false);
   auto timer = rp2040::hal::Timer{};
 

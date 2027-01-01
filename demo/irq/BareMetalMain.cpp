@@ -6,7 +6,7 @@
 #include "consulate/sync/RingBuffer.hpp"
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/BinaryInfo.hpp"
-#include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/hal/Gpio.hpp"
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/hal/PinPlan.hpp"
@@ -32,7 +32,7 @@ sync::RingBuffer<rp2040::hal::GpioIrqEvent, 16> g_irq_events;
 
 void on_io_bank0_irq() {
   rp2040::hal::GpioPort port;
-  rp2040::board::pico::OnboardLed led{rp2040::hal::kUnowned};  // main() owns the pins
+  rp2040::board::StatusLed led{rp2040::hal::kUnowned};  // main() owns the pins
 
   port.dispatch_irqs([&](rp2040::hal::GpioIrqEvent ev) {
     // Clear any software-forced bit on kButtonPin so forced IRQs fire once cleanly.
@@ -55,19 +55,19 @@ void print_banner() {
 
 }  // namespace
 
-static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, rp2040::hal::GpioPin<kButtonPin>>());
+static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::StatusLedPin, rp2040::hal::GpioPin<kButtonPin>>());
 
 namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
 constexpr auto kInfo = info::entries<info::Description<"Counts GPIO interrupts from a button">,
-                                     info::Pins<"LED", rp2040::board::pico::LedPin>,
+                                     info::Pins<"LED", rp2040::board::StatusLedPin>,
                                      info::Pins<"button to GND", rp2040::hal::GpioPin<kButtonPin>>>;
 
 int main() {
   rp2040::usb::UsbSerial serial;
 
-  rp2040::board::pico::OnboardLed led;
+  rp2040::board::StatusLed led;
   led.init(/*initial_on=*/false);
 
   rp2040::hal::GpioPin<kButtonPin> button;

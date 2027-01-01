@@ -18,6 +18,7 @@
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/hal/I2s.hpp"
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/hal/PinPlan.hpp"
@@ -184,17 +185,17 @@ void service(Audio& audio) {
 
 }  // namespace
 
-static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::pico::LedPin, Audio, MasterClock>());
+static_assert(rp2040::hal::pins_are_exclusive<rp2040::board::StatusLedPin, Audio, MasterClock>());
 
 namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
 constexpr auto kInfo = info::entries<info::Description<"I2S audio: tone, pass-through and self-checks">,
-                                     info::Pins<"LED", rp2040::board::pico::LedPin>,
+                                     info::Pins<"LED", rp2040::board::StatusLedPin>,
                                      info::Pins<"BCLK|LRCLK|DOUT|DIN", Audio>, info::Pins<"MCLK", MasterClock>>;
 
 int main() {
-  auto led = rp2040::board::pico::OnboardLed{};
+  auto led = rp2040::board::StatusLed{};
   led.init(/*initial_on=*/false);
   rp2040::hal::Resets{}.reset_unreset_block_blocking<rp2040::hal::ResetBlock::Pio0>();
   rp2040::hal::Resets{}.reset_unreset_block_blocking<rp2040::hal::ResetBlock::Dma>();

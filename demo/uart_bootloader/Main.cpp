@@ -7,6 +7,7 @@
 #include "drivers/Led.hpp"
 #include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/boot/UartBootProtocol.hpp"
 #include "rp2040/hal/Flash.hpp"
 #include "rp2040/hal/Gpio.hpp"
@@ -65,12 +66,7 @@ inline constexpr unsigned kSlotSelectPin = 15u;
 
 using BootUart = rp2040::board::pico::Uart0;
 
-#if defined(CONSULATE_BOARD_PICO_W) && CONSULATE_BOARD_PICO_W
-inline constexpr unsigned kBootLedPin = 16u;
-#else
-inline constexpr unsigned kBootLedPin = rp2040::board::pico::kLedPin;
-#endif
-using BootLedPin = rp2040::hal::GpioPin<kBootLedPin>;
+using BootLedPin = rp2040::board::StatusLedPin;
 
 #if defined(CONSULATE_BOARD_PICO_W) && CONSULATE_BOARD_PICO_W
 // The external LED is dimmed with PWM: at full duty it glares even through a large resistor.
@@ -100,7 +96,7 @@ class BootLed {
     pwm_.set_level(on ? kOnLevel : 0u);
   }
 
-  rp2040::hal::PwmOutput<kBootLedPin> pwm_{};
+  rp2040::hal::PwmOutput<rp2040::board::kStatusLedPin> pwm_{};
   bool on_{false};
 };
 #else
@@ -318,7 +314,7 @@ int main() {
   // Double tap on RUN: the boot before this one was reset while the marker was still armed. A watchdog reboot is not a
   // tap. The window is closed from the main loop, so it costs no boot time.
   if (rp2040::hal::take_double_tap(rp2040::hal::__double_tap_slot) && !rp2040::hal::Watchdog{}.caused_reboot()) {
-    rp2040::hal::bootrom::reset_usb_boot(1u << kBootLedPin);
+    rp2040::hal::bootrom::reset_usb_boot(1u << rp2040::board::kStatusLedPin);
   }
   rp2040::hal::arm_double_tap(rp2040::hal::__double_tap_slot);
   const auto tap_deadline_us = rp2040::hal::Timer{}.now_us() + rp2040::hal::kDoubleTapWindowUs;

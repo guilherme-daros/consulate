@@ -179,15 +179,19 @@ def check_led(board: Board) -> str:
 
 def check_pwm(board: Board) -> str:
     board.flash(PWM, "--no-trial")
+    # Only a pico_w bootloader drives GP16; the app's LED is on the same pin there, and on GP25 on a Pico.
+    bootloader = board.words(GPIO16_CTRL, before=("reset run", "sleep 700"))
+    on_pico_w = bootloader[GPIO16_CTRL] & 31 == FUNC_PWM
+    pin, control, compare, shift = (16, GPIO16_CTRL, PWM0_CC, 0) if on_pico_w else (25, GPIO25_CTRL, PWM4_CC, 16)
     time.sleep(4.0)
     levels = set()
     for _ in range(3):
-        values = board.words(GPIO25_CTRL, PWM4_CC)
-        expect(values[GPIO25_CTRL] & 31 == FUNC_PWM, "GP25 is not on PWM in the PWM app")
-        levels.add(values[PWM4_CC] >> 16)
+        values = board.words(control, compare)
+        expect(values[control] & 31 == FUNC_PWM, f"GP{pin} is not on PWM in the PWM app")
+        levels.add(values[compare] >> shift & 0xFFFF)
         time.sleep(0.3)
     expect(len(levels) > 1, f"the PWM level does not change: {levels}")
-    return "the PWM app fades GP25"
+    return f"the PWM app fades GP{pin}"
 
 
 CHECKS = (("Shell", check_shell), ("Paste", check_paste), ("Trial", check_trial), ("Rollback", check_rollback),

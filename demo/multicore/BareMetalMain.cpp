@@ -7,7 +7,7 @@
 #include "consulate/sync/RingBuffer.hpp"
 #include "consulate/time/Periodic.hpp"
 #include "rp2040/BinaryInfo.hpp"
-#include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/hal/Multicore.hpp"
 #include "rp2040/hal/Nvic.hpp"
 #include "rp2040/hal/SpinLock.hpp"
@@ -28,7 +28,7 @@ struct consulate::io::DefaultSource {
 // Standalone bare-metal RP2040 dual-core demo (zero pico-sdk, zero newlib, zero printf, zero heap).
 //
 //   Core 0: USB CDC console + SIO_IRQ_PROC0 handler that moves Core 1's replies into a lock-free RingBuffer.
-//   Core 1: owns the onboard LED (blink period set from Core 0), does background number crunching, and answers
+//   Core 1: owns the LED (blink period set from Core 0), does background number crunching, and answers
 //           pings. Its work counters are shared with Core 0 through a hardware SpinLock<0>.
 //
 // Core -> core traffic uses the 8-deep SIO mailbox FIFOs; each word is `(tag << 24) | 24-bit payload`.
@@ -66,7 +66,7 @@ rp2040::hal::SpinLock<0> g_stats_lock;
   rp2040::hal::Timer timer;
   rp2040::hal::SioFifo fifo;
   rp2040::hal::Multicore multicore;
-  rp2040::board::pico::OnboardLed led{rp2040::hal::kUnowned};  // Core 0 owns and configured it; Core 1 only toggles it
+  rp2040::board::StatusLed led{rp2040::hal::kUnowned};  // Core 0 owns and configured it; Core 1 only toggles it
 
   auto blink = time::Periodic{500ms, timer.now_us()};
   auto iterations = std::uint32_t{0u};
@@ -155,10 +155,10 @@ namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
 constexpr auto kInfo = info::entries<info::Description<"Work on both cores, with FIFO messages and a spinlock">,
-                                     info::Pins<"LED", rp2040::board::pico::LedPin>>;
+                                     info::Pins<"LED", rp2040::board::StatusLedPin>>;
 
 int main() {
-  rp2040::board::pico::OnboardLed led;
+  rp2040::board::StatusLed led;
   led.init(/*initial_on=*/false);
   rp2040::hal::Timer timer;
   rp2040::hal::Multicore multicore;

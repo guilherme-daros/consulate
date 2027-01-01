@@ -10,6 +10,7 @@
 #include "consulate/time/Chrono.hpp"
 #include "rp2040/BinaryInfo.hpp"
 #include "rp2040/board/Pico.hpp"
+#include "rp2040/board/StatusLed.hpp"
 #include "rp2040/boot/AppSlot.hpp"
 #include "rp2040/boot/FaultReport.hpp"
 #include "rp2040/hal/Adc.hpp"
@@ -257,7 +258,7 @@ static int list_pins(shell::Args args, io::OutputStream out) {
     if (args[0] != "twice") {
       return shell::kUsage;
     }
-    [[maybe_unused]] const auto second = rp2040::board::pico::OnboardLed{};  // main() has one
+    [[maybe_unused]] const auto second = rp2040::board::StatusLed{};  // main() has one
   }
   const auto claimed = rp2040::hal::claimed_pins();
   for (auto pin = 0u; pin < rp2040::regs::kNumBank0Gpios; ++pin) {
@@ -280,11 +281,11 @@ namespace info = rp2040::binary_info;
 
 [[gnu::used, gnu::section(".binary_info.keep.consulate")]]
 constexpr auto kInfo =
-    info::entries<info::Description<"Command shell over UART0">, info::Pins<"LED", rp2040::board::pico::LedPin>,
+    info::entries<info::Description<"Command shell over UART0">, info::Pins<"LED", rp2040::board::StatusLedPin>,
                   info::Port<rp2040::board::pico::Uart0>>;
 
 int main() {
-  auto led = rp2040::board::pico::OnboardLed{};
+  auto led = rp2040::board::StatusLed{};
   led.init(/*initial_on=*/false);
   (void)Console::uart().init({.baudrate = 115200u, .rx_pull_up = true});
   Console::listen();
