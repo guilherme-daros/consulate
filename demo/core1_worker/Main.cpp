@@ -6,6 +6,7 @@
 //
 // Core 1 runs from flash all the time, so without the hold it would crash as soon as the flash goes off.
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -153,38 +154,47 @@ void check_runner(const auto& timer) {
   check("nothing is left over", !g_runner.try_take().has_value() && g_runner.under_way() == 0u);
 }
 
+// What came of holding core 1 again and again.
+struct Holds {
+  unsigned held{0u};
+  unsigned moved{0u};  // it went on all the same
+  unsigned read{0u};
+  std::uint64_t longest_us{0u};
+  std::optional<hal::FlashUniqueId> id{};
+  bool same_id{true};
+};
+
+void read_flash_in_hold(const auto& timer, Holds& holds) {
+  const auto asked = timer.now_us();
+  const auto hold = hold_core1(timer);
+  if (!hold) {
+    return;
+  }
+  holds.longest_us = std::max(holds.longest_us, timer.now_us() - asked);
+  ++holds.held;
+  const auto before = g_steps;
+  if (const auto id = hal::Flash{}.read_unique_id()) {  // turns the flash off and on
+    ++holds.read;
+    holds.same_id = holds.same_id && (!holds.id || *holds.id == *id);
+    holds.id = *id;
+  }
+  timer.busy_wait_us(20u);
+  holds.moved += g_steps == before ? 0u : 1u;
+}
+
 void check_lockout(const auto& timer) {
   const auto begin = g_steps;
   check("a long job is started", g_runner.try_submit(sum, Range{1u, kLongJob}) && wait_for_step(timer, begin));
 
-  auto held = 0u;
-  auto moved = 0u;
-  auto read = 0u;
-  auto longest_us = std::uint64_t{0u};
-  auto id = hal::FlashUniqueId{};
-  auto same_id = true;
+  auto holds = Holds{};
   for (auto i = 0u; i < kFlashReads; ++i) {
-    const auto asked = timer.now_us();
-    if (const auto hold = hold_core1(timer)) {
-      const auto took = timer.now_us() - asked;
-      longest_us = took > longest_us ? took : longest_us;
-      ++held;
-      const auto before = g_steps;
-      const auto flash_id = hal::Flash{}.read_unique_id();  // turns the flash off and on
-      read += flash_id.has_value() ? 1u : 0u;
-      if (flash_id.has_value()) {
-        same_id = same_id && (i == 0u || *flash_id == id);
-        id = *flash_id;
-      }
-      timer.busy_wait_us(20u);
-      moved += g_steps == before ? 0u : 1u;
-    }
+    read_flash_in_hold(timer, holds);
     timer.busy_wait_us(50u);
   }
-  io::println("  core 1 held {} times, stopped within {} us", held, longest_us);
-  check("it was held every time", held == kFlashReads);
-  check("it stood still every time", moved == 0u);
-  check("the flash was off and on every time", read == kFlashReads && same_id);
+  io::println("  core 1 held {} times, stopped within {} us", holds.held, holds.longest_us);
+  check("it was held every time", holds.held == kFlashReads);
+  check("it stood still every time", holds.moved == 0u);
+  check("the flash was off and on every time", holds.read == kFlashReads && holds.same_id);
   check("the job was still running after that", !g_runner.try_take().has_value());
   check("and its result is right", take(timer) == kLongJobSum);
 }
