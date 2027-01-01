@@ -60,107 +60,138 @@ constexpr auto kInfo =
     info::entries<info::Description<"A Wi-Fi network of its own, with a page that switches the LED">,
                   info::Pins<"CYW43 power|CYW43 data|CYW43 CS|CYW43 clock", rp2040::board::pico_w::Radio>>;
 
+using Radio = std::expected<void, wifi::Error>;
+
+// The network, and what the board serves on it.
+class AccessPoint {
+ public:
+  void start() {
+    radio_ = Cyw43::start();
+    if (radio_) {
+      radio_ = Cyw43::start_access_point(kSsid, password());
+    }
+    if (radio_) {
+      led_.init();
+      network_ = serve();
+    }
+  }
+
+  void print_status() const {
+    if (!radio_) {
+      io::println("The network did not start: {}", wifi::name(radio_.error()));
+      return;
+    }
+    if (!network_) {
+      io::println("The network has no server: {}", net::name(network_.error()));
+      return;
+    }
+    const auto address = net::Net::config().value_or(net::Ipv4Config{}).address.octets;
+    io::println("Join \"{}\" with the password {}", kSsid, password());
+    io::println("and open http://{}.{}.{}.{}/", address[0], address[1], address[2], address[3]);
+    if (const auto clients = Cyw43::access_point_clients()) {
+      io::println("{} joined, {} with an address", *clients, dhcp_.active(rp2040::hal::Timer{}.now_us()));
+    } else {
+      io::println("The chip does not say who has joined: {}", wifi::name(clients.error()));
+    }
+  }
+
+  void update(std::uint64_t now_us) {
+    if (!radio_) {
+      return;
+    }
+    net::Net::poll();
+    dhcp_.update(now_us);
+    page_.update(now_us, lit_);
+    if (lit_ != shown_lit_) {
+      shown_lit_ = lit_;
+      lit_ ? led_.on() : led_.off();
+      io::println("The LED is {}", lit_ ? "on" : "off");
+    }
+    if (const auto active = dhcp_.active(now_us); active != known_) {
+      io::println("Devices with an address: {}", active);
+      known_ = active;
+    }
+  }
+
+ private:
+  [[nodiscard]] std::string_view password() const { return {password_.data(), password_.size()}; }
+
+  [[nodiscard]] std::expected<void, net::NetError> serve() {
+    const auto network = net::Net::serve(cyw43::kAccessPointLink, "consulate");
+    net::Net::poll();  // sees that the link is up
+    if (!network) {
+      return network;
+    }
+    const auto addresses = dhcp_.start();
+    return addresses ? page_.start() : addresses;
+  }
+
+  std::array<char, 12> password_{new_password()};
+  Radio radio_{};
+  std::expected<void, net::NetError> network_{};
+  rp2040::board::pico_w::OnboardLed led_{};
+  net::DhcpServer dhcp_{};
+  demo::LedPage page_{};
+  bool lit_{false};
+  bool shown_lit_{false};
+  std::size_t known_{0u};  // devices with an address
+};
+
+// Commands from USB. What arrives as a terminal opens is not typed, and is dropped.
+class UsbTerminal {
+ public:
+  // Calls `greet` once a new terminal has settled.
+  void update(rp2040::usb::UsbSerial& usb, std::uint64_t now_us, auto& commands, const auto& greet) {
+    const auto connected = usb.connected();
+    if (link_.update(connected) == io::Edge::Rising) {
+      greet_at_ = now_us + kSettleUs;
+    }
+    if (!connected || greet_at_ != 0u) {
+      while (usb.read_byte()) {
+      }
+    } else if (const auto byte = usb.read_byte()) {
+      static_cast<void>(commands.dispatch(static_cast<char>(*byte)));
+    }
+    if (connected && greet_at_ != 0u && now_us >= greet_at_) {
+      greet_at_ = 0u;
+      greet();
+    }
+  }
+
+ private:
+  io::EdgeDetector link_{};
+  std::uint64_t greet_at_{0u};  // 0 = nothing pending
+};
+
 }  // namespace
 
 int main() {
   // Before USB: starting the chip blocks for longer than a host waits for a new device to answer.
-  const auto password = new_password();
-  const auto password_text = std::string_view{password.data(), password.size()};
-  auto radio = Cyw43::start();
-  if (radio) {
-    radio = Cyw43::start_access_point(kSsid, password_text);
-  }
-  auto led = rp2040::board::pico_w::OnboardLed{};
-  if (radio) {
-    led.init();
-  }
-
-  auto dhcp = net::DhcpServer{};
-  auto page = demo::LedPage{};
-  auto network = std::expected<void, net::NetError>{};
-  if (radio) {
-    network = net::Net::serve(cyw43::kAccessPointLink, "consulate");
-    net::Net::poll();  // sees that the link is up
-    if (network) {
-      network = dhcp.start();
-    }
-    if (network) {
-      network = page.start();
-    }
-  }
+  auto access_point = AccessPoint{};
+  access_point.start();
 
   const auto timer = rp2040::hal::Timer{};
   auto usb = rp2040::usb::UsbSerial{};
   auto& uart = TwoConsoles::uart();
-  auto lit = false;
-  auto shown_lit = false;
 
-  const auto print_status = [&] {
-    if (!radio) {
-      io::println("The network did not start: {}", wifi::name(radio.error()));
-      return;
-    }
-    if (!network) {
-      io::println("The network has no server: {}", net::name(network.error()));
-      return;
-    }
-    const auto address = net::Net::config().value_or(net::Ipv4Config{}).address.octets;
-    io::println("Join \"{}\" with the password {}", kSsid, password_text);
-    io::println("and open http://{}.{}.{}.{}/", address[0], address[1], address[2], address[3]);
-    if (const auto clients = Cyw43::access_point_clients()) {
-      io::println("{} joined, {} with an address", *clients, dhcp.active(timer.now_us()));
-    } else {
-      io::println("The chip does not say who has joined: {}", wifi::name(clients.error()));
-    }
-  };
   auto commands = io::CommandTable{
-      io::Command{"s", "status", print_status},
+      io::Command{"s", "status", [&] { access_point.print_status(); }},
       io::HelpCommand{"h"},
   };
   const auto greet = [&] {
     io::println();
     io::println("=== Consulate Wi-Fi access point ===");
     commands.print_help();
-    print_status();
+    access_point.print_status();
   };
   greet();
 
-  auto link = io::EdgeDetector{};
-  auto greet_at = std::uint64_t{0u};  // 0 = nothing pending
-  auto known = std::size_t{0u};
-
+  auto terminal = UsbTerminal{};
   while (true) {
     usb.poll();
     const auto now = timer.now_us();
-    if (radio) {
-      net::Net::poll();
-      dhcp.update(now);
-      page.update(now, lit);
-      if (lit != shown_lit) {
-        shown_lit = lit;
-        lit ? led.on() : led.off();
-        io::println("The LED is {}", lit ? "on" : "off");
-      }
-      if (const auto active = dhcp.active(now); active != known) {
-        io::println("Devices with an address: {}", active);
-        known = active;
-      }
-    }
-
-    const auto connected = usb.connected();
-    if (link.update(connected) == io::Edge::Rising) {
-      greet_at = now + kSettleUs;
-    }
-    if (!connected || greet_at != 0u) {
-      while (usb.read_byte()) {
-      }
-    } else if (const auto byte = usb.read_byte()) {
-      static_cast<void>(commands.dispatch(static_cast<char>(*byte)));
-    }
-    if (connected && greet_at != 0u && now >= greet_at) {
-      greet_at = 0u;
-      greet();
-    }
+    access_point.update(now);
+    terminal.update(usb, now, commands, greet);
     if (uart.is_readable()) {
       static_cast<void>(commands.dispatch(static_cast<char>(uart.read_frame_blocking().data)));
     }
