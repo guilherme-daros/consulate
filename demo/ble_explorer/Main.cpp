@@ -186,8 +186,15 @@ struct Explorer {
     } else if (command == "pair") {
       report(Central::pair());
     } else if (command == "forget") {
-      io::println("{}", Central::forget_bonds() ? "Forgotten" : demo::kNotForgotten);
-    } else if (command == "c") {
+      forget();
+    } else {
+      run_on_item(command, line);
+    }
+  }
+
+  // The commands that take a number; `line` is what follows the command.
+  static void run_on_item(std::string_view command, std::string_view line) noexcept {
+    if (command == "c") {
       connect(line);
     } else if (command == "r") {
       read(line);
@@ -199,6 +206,8 @@ struct Explorer {
       help();
     }
   }
+
+  static void forget() noexcept { io::println("{}", Central::forget_bonds() ? "Forgotten" : demo::kNotForgotten); }
 
   void scan(std::uint32_t now_ms) noexcept {
     const auto started = Central::scan();
@@ -393,7 +402,9 @@ class LineInput {
 
 int main() {
   const auto timer = rp2040::hal::Timer{};
-  const auto now_ms = [&] { return static_cast<std::uint32_t>(timer.now_us() / 1000u); };
+  const auto now_ms = [&] {
+    return static_cast<std::uint32_t>(timer.now_us() / 1000u);
+  };
   io::println();
   io::println("=== Consulate BLE explorer ===");
 

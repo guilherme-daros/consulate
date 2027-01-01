@@ -89,42 +89,30 @@ namespace {
   }
 }
 
+struct KeyLabel {
+  std::uint8_t keycode;
+  std::string_view text;
+};
+
+constexpr auto kSpecialKeys = std::array{
+    KeyLabel{rp2040::usb::HidKey::Enter, "[ENTER]"},    KeyLabel{rp2040::usb::HidKey::Escape, "[ESC]"},
+    KeyLabel{rp2040::usb::HidKey::Backspace, "[BS]"},   KeyLabel{rp2040::usb::HidKey::Tab, "[TAB]"},
+    KeyLabel{rp2040::usb::HidKey::CapsLock, "[CAPS]"},  KeyLabel{rp2040::usb::HidKey::Insert, "[INS]"},
+    KeyLabel{rp2040::usb::HidKey::Home, "[HOME]"},      KeyLabel{rp2040::usb::HidKey::PageUp, "[PGUP]"},
+    KeyLabel{rp2040::usb::HidKey::Delete, "[DEL]"},     KeyLabel{rp2040::usb::HidKey::End, "[END]"},
+    KeyLabel{rp2040::usb::HidKey::PageDown, "[PGDN]"},  KeyLabel{rp2040::usb::HidKey::ArrowRight, "[RIGHT]"},
+    KeyLabel{rp2040::usb::HidKey::ArrowLeft, "[LEFT]"}, KeyLabel{rp2040::usb::HidKey::ArrowDown, "[DOWN]"},
+    KeyLabel{rp2040::usb::HidKey::ArrowUp, "[UP]"},
+};
+
+// Empty for a key that has no label.
 [[nodiscard]] std::string_view special_key_label(std::uint8_t keycode) noexcept {
-  using rp2040::usb::HidKey;
-  switch (keycode) {
-    case HidKey::Enter:
-      return "[ENTER]";
-    case HidKey::Escape:
-      return "[ESC]";
-    case HidKey::Backspace:
-      return "[BS]";
-    case HidKey::Tab:
-      return "[TAB]";
-    case HidKey::CapsLock:
-      return "[CAPS]";
-    case HidKey::Insert:
-      return "[INS]";
-    case HidKey::Home:
-      return "[HOME]";
-    case HidKey::PageUp:
-      return "[PGUP]";
-    case HidKey::Delete:
-      return "[DEL]";
-    case HidKey::End:
-      return "[END]";
-    case HidKey::PageDown:
-      return "[PGDN]";
-    case HidKey::ArrowRight:
-      return "[RIGHT]";
-    case HidKey::ArrowLeft:
-      return "[LEFT]";
-    case HidKey::ArrowDown:
-      return "[DOWN]";
-    case HidKey::ArrowUp:
-      return "[UP]";
-    default:
-      return {};
+  for (const auto& key : kSpecialKeys) {
+    if (key.keycode == keycode) {
+      return key.text;
+    }
   }
+  return {};
 }
 
 struct KeyboardTracker {
@@ -273,9 +261,15 @@ int main() {
   auto keyboard_tracker = KeyboardTracker{};
 
   auto commands = io::CommandTable{
-      io::Command{"s", "show USB host status and SOF frame number", [] { print_status(); }},
+      io::Command{"s", "show USB host status and SOF frame number",
+                  [] {
+                    print_status();
+                  }},
       io::HelpCommand{"h"},
-      io::Command{"\r\n", "", [] { io::println(); }},
+      io::Command{"\r\n", "",
+                  [] {
+                    io::println();
+                  }},
   };
 
   print_banner(actual_baud);
