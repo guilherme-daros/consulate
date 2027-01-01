@@ -196,8 +196,7 @@ class ServerUpdates {
 
   // `installed`: another update already is. News waits while something is being typed.
   void update(const RunningSlot& slot, bool installed, bool typing) noexcept {
-    // Not on trial: the other slot is the way back then.
-    if (source_size_ != 0u && net::Net::config() && slot.number && !slot.trial && !installed && !fetched_) {
+    if (!installed && may_fetch(slot)) {
       const auto event = fetcher_.update(rp2040::hal::Timer{}.now_us());
       fetched_ = event == boot::FetchEvent::Installed;
       // The reason for a retry is gone with the next try, so it is shown now or never.
@@ -211,6 +210,11 @@ class ServerUpdates {
   }
 
  private:
+  // Not on trial: the other slot is the way back then.
+  [[nodiscard]] bool may_fetch(const RunningSlot& slot) const noexcept {
+    return source_size_ != 0u && net::Net::config() && slot.number && !slot.trial && !fetched_;
+  }
+
   // What went wrong with the server, in words.
   void print_reason() const noexcept {
     if (const auto error = http_.network_error()) {
@@ -565,6 +569,12 @@ class Questions {
   return step == 0u || (in_slot_b && step == 2u);
 }
 
+void switch_led(rp2040::board::pico_w::OnboardLed& led, bool lit) noexcept {
+  if (lit != led.is_on()) {
+    led.toggle();
+  }
+}
+
 // Commands come from USB and the UART. What arrives as a terminal opens on USB is not typed, and is dropped.
 class Consoles {
  public:
@@ -583,8 +593,8 @@ class Consoles {
 
     if (!connected || greet_at_ != 0u) {
       discard_input(usb);
-    } else if (const auto byte = usb.read_byte()) {
-      take(Source::Usb, *byte, commands);
+    } else {
+      take_usb(usb, commands);
     }
     if (connected && greet_at_ != 0u && now >= greet_at_ && !questions_.pending()) {
       greet_at_ = 0u;
@@ -596,6 +606,12 @@ class Consoles {
   }
 
  private:
+  void take_usb(Usb& usb, auto& commands) noexcept {
+    if (const auto byte = usb.read_byte()) {
+      take(Source::Usb, *byte, commands);
+    }
+  }
+
   void take(Source source, std::uint8_t byte, auto& commands) noexcept {
     if (!questions_.take(source, byte)) {
       static_cast<void>(commands.dispatch(static_cast<char>(byte)));
@@ -676,8 +692,8 @@ int main() {
     }
 
     const auto lit = receiver.receiving() || is_flashing(now, connection.slot().number == 1u);
-    if (radio && lit != led.is_on()) {
-      led.toggle();
+    if (radio) {
+      switch_led(led, lit);
     }
 
     consoles.update(usb, now, commands, greet);

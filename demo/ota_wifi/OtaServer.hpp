@@ -43,17 +43,9 @@ class OtaServer {
       was_busy_ = false;
       heard_us_ = now_us;
     }
-    // Until a reply is due or nothing is left, as the main loop sleeps after this: a frame is longer than the buffer.
-    auto bytes = std::array<std::byte, 512>{};
-    while (!receiver_.installed() && !was_busy_) {
-      const auto arrived = std::span{bytes}.first(socket_.read(bytes));
-      if (arrived.empty()) {
-        break;
-      }
-      if (!feed(arrived)) {
-        drop();
-        return;
-      }
+    if (!take_arrived()) {
+      drop();
+      return;
     }
     if (socket_.finished()) {
       socket_.close();
@@ -64,6 +56,22 @@ class OtaServer {
   }
 
  private:
+  // Until a reply is due or nothing is left, as the main loop sleeps after this: a frame is longer than the buffer.
+  // False if it makes no sense.
+  [[nodiscard]] bool take_arrived() noexcept {
+    auto bytes = std::array<std::byte, 512>{};
+    while (!receiver_.installed() && !was_busy_) {
+      const auto arrived = std::span{bytes}.first(socket_.read(bytes));
+      if (arrived.empty()) {
+        break;
+      }
+      if (!feed(arrived)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   // Answers a frame that is complete. False if there is more behind it: the other side did not wait for the reply.
   [[nodiscard]] bool feed(std::span<const std::byte> arrived) noexcept {
     for (auto i = std::size_t{0u}; i < arrived.size(); ++i) {

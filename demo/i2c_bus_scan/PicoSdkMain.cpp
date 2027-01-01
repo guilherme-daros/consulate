@@ -170,6 +170,25 @@ void test_loopback_write_read(rp2040::hal::I2c<0>& i2c0, const auto& timer, std:
               static_cast<unsigned>(std::to_integer<std::uint8_t>(rx[3])), match ? "OK" : "MISMATCH");
 }
 
+void run_command(int ch, auto& i2c0, const auto& timer, std::uint8_t& counter) {
+  switch (ch) {
+    case 's':
+      scan_i2c_bus(i2c0, timer);
+      break;
+    case 'm':
+      dump_slave_memory();
+      break;
+    case 'w':
+      test_loopback_write_read(i2c0, timer, counter);
+      break;
+    case 'h':
+      print_banner();
+      break;
+    default:
+      break;
+  }
+}
+
 }  // namespace
 
 static_assert(
@@ -235,21 +254,6 @@ int main() {
     if (ch == PICO_ERROR_TIMEOUT) {
       continue;
     }
-    switch (ch) {
-      case 's':
-        scan_i2c_bus(i2c0, timer);
-        break;
-      case 'm':
-        dump_slave_memory();
-        break;
-      case 'w':
-        test_loopback_write_read(i2c0, timer, counter);
-        break;
-      case 'h':
-        print_banner();
-        break;
-      default:
-        break;
-    }
+    run_command(ch, i2c0, timer, counter);
   }
 }
