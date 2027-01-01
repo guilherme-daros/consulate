@@ -30,201 +30,61 @@ enum class UsbDeviceDpramEp1OutControlEndpointType : std::uint32_t {
   Interrupt = 0x3u,
 };
 
-enum class UsbDeviceDpramEp2InControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp2InControlEndpointType = UsbDeviceDpramEp1InControlEndpointType;
 
-enum class UsbDeviceDpramEp2OutControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp2OutControlEndpointType = UsbDeviceDpramEp1OutControlEndpointType;
 
-enum class UsbDeviceDpramEp3InControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp3InControlEndpointType = UsbDeviceDpramEp1InControlEndpointType;
 
-enum class UsbDeviceDpramEp3OutControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp3OutControlEndpointType = UsbDeviceDpramEp1OutControlEndpointType;
 
-enum class UsbDeviceDpramEp4InControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp4InControlEndpointType = UsbDeviceDpramEp1InControlEndpointType;
 
-enum class UsbDeviceDpramEp4OutControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp4OutControlEndpointType = UsbDeviceDpramEp1OutControlEndpointType;
 
-enum class UsbDeviceDpramEp5InControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp5InControlEndpointType = UsbDeviceDpramEp1InControlEndpointType;
 
-enum class UsbDeviceDpramEp5OutControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp5OutControlEndpointType = UsbDeviceDpramEp1OutControlEndpointType;
 
-enum class UsbDeviceDpramEp6InControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp6InControlEndpointType = UsbDeviceDpramEp1InControlEndpointType;
 
-enum class UsbDeviceDpramEp6OutControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp6OutControlEndpointType = UsbDeviceDpramEp1OutControlEndpointType;
 
-enum class UsbDeviceDpramEp7InControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp7InControlEndpointType = UsbDeviceDpramEp1InControlEndpointType;
 
-enum class UsbDeviceDpramEp7OutControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp7OutControlEndpointType = UsbDeviceDpramEp1OutControlEndpointType;
 
-enum class UsbDeviceDpramEp8InControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp8InControlEndpointType = UsbDeviceDpramEp1InControlEndpointType;
 
-enum class UsbDeviceDpramEp8OutControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp8OutControlEndpointType = UsbDeviceDpramEp1OutControlEndpointType;
 
-enum class UsbDeviceDpramEp9InControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp9InControlEndpointType = UsbDeviceDpramEp1InControlEndpointType;
 
-enum class UsbDeviceDpramEp9OutControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp9OutControlEndpointType = UsbDeviceDpramEp1OutControlEndpointType;
 
-enum class UsbDeviceDpramEp10InControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp10InControlEndpointType = UsbDeviceDpramEp1InControlEndpointType;
 
-enum class UsbDeviceDpramEp10OutControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp10OutControlEndpointType = UsbDeviceDpramEp1OutControlEndpointType;
 
-enum class UsbDeviceDpramEp11InControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp11InControlEndpointType = UsbDeviceDpramEp1InControlEndpointType;
 
-enum class UsbDeviceDpramEp11OutControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp11OutControlEndpointType = UsbDeviceDpramEp1OutControlEndpointType;
 
-enum class UsbDeviceDpramEp12InControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp12InControlEndpointType = UsbDeviceDpramEp1InControlEndpointType;
 
-enum class UsbDeviceDpramEp12OutControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp12OutControlEndpointType = UsbDeviceDpramEp1OutControlEndpointType;
 
-enum class UsbDeviceDpramEp13InControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp13InControlEndpointType = UsbDeviceDpramEp1InControlEndpointType;
 
-enum class UsbDeviceDpramEp13OutControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp13OutControlEndpointType = UsbDeviceDpramEp1OutControlEndpointType;
 
-enum class UsbDeviceDpramEp14InControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp14InControlEndpointType = UsbDeviceDpramEp1InControlEndpointType;
 
-enum class UsbDeviceDpramEp14OutControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp14OutControlEndpointType = UsbDeviceDpramEp1OutControlEndpointType;
 
-enum class UsbDeviceDpramEp15InControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp15InControlEndpointType = UsbDeviceDpramEp1InControlEndpointType;
 
-enum class UsbDeviceDpramEp15OutControlEndpointType : std::uint32_t {
-  Control = 0x0u,
-  Isochronous = 0x1u,
-  Bulk = 0x2u,
-  Interrupt = 0x3u,
-};
+using UsbDeviceDpramEp15OutControlEndpointType = UsbDeviceDpramEp1OutControlEndpointType;
 
 enum class UsbDeviceDpramEp0InBufferControlDoubleBufferIsoOffset : std::uint32_t {
   V128 = 0x0u,
@@ -240,215 +100,65 @@ enum class UsbDeviceDpramEp0OutBufferControlDoubleBufferIsoOffset : std::uint32_
   V1024 = 0x3u,
 };
 
-enum class UsbDeviceDpramEp1InBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp1InBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0InBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp1OutBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp1OutBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0OutBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp2InBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp2InBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0InBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp2OutBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp2OutBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0OutBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp3InBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp3InBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0InBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp3OutBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp3OutBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0OutBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp4InBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp4InBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0InBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp4OutBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp4OutBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0OutBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp5InBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp5InBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0InBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp5OutBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp5OutBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0OutBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp6InBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp6InBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0InBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp6OutBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp6OutBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0OutBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp7InBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp7InBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0InBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp7OutBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp7OutBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0OutBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp8InBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp8InBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0InBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp8OutBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp8OutBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0OutBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp9InBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp9InBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0InBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp9OutBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp9OutBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0OutBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp10InBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp10InBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0InBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp10OutBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp10OutBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0OutBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp11InBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp11InBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0InBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp11OutBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp11OutBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0OutBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp12InBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp12InBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0InBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp12OutBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp12OutBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0OutBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp13InBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp13InBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0InBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp13OutBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp13OutBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0OutBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp14InBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp14InBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0InBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp14OutBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp14OutBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0OutBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp15InBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp15InBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0InBufferControlDoubleBufferIsoOffset;
 
-enum class UsbDeviceDpramEp15OutBufferControlDoubleBufferIsoOffset : std::uint32_t {
-  V128 = 0x0u,
-  V256 = 0x1u,
-  V512 = 0x2u,
-  V1024 = 0x3u,
-};
+using UsbDeviceDpramEp15OutBufferControlDoubleBufferIsoOffset = UsbDeviceDpramEp0OutBufferControlDoubleBufferIsoOffset;
 
 template <typename AtomicOps = rp2040::HwAtomicOps>
 struct UsbDeviceDpram {

@@ -124,33 +124,13 @@ enum class IoQspiGpioQspiSd1CtrlFuncsel : std::uint32_t {
   Null = 0x1fu,
 };
 
-enum class IoQspiGpioQspiSd1CtrlOutover : std::uint32_t {
-  Normal = 0x0u,
-  Invert = 0x1u,
-  Low = 0x2u,
-  High = 0x3u,
-};
+using IoQspiGpioQspiSd1CtrlOutover = IoQspiGpioQspiSd0CtrlOutover;
 
-enum class IoQspiGpioQspiSd1CtrlOeover : std::uint32_t {
-  Normal = 0x0u,
-  Invert = 0x1u,
-  Disable = 0x2u,
-  Enable = 0x3u,
-};
+using IoQspiGpioQspiSd1CtrlOeover = IoQspiGpioQspiSd0CtrlOeover;
 
-enum class IoQspiGpioQspiSd1CtrlInover : std::uint32_t {
-  Normal = 0x0u,
-  Invert = 0x1u,
-  Low = 0x2u,
-  High = 0x3u,
-};
+using IoQspiGpioQspiSd1CtrlInover = IoQspiGpioQspiSd0CtrlInover;
 
-enum class IoQspiGpioQspiSd1CtrlIrqover : std::uint32_t {
-  Normal = 0x0u,
-  Invert = 0x1u,
-  Low = 0x2u,
-  High = 0x3u,
-};
+using IoQspiGpioQspiSd1CtrlIrqover = IoQspiGpioQspiSd0CtrlIrqover;
 
 enum class IoQspiGpioQspiSd2CtrlFuncsel : std::uint32_t {
   XipSd2 = 0x0u,
@@ -158,33 +138,13 @@ enum class IoQspiGpioQspiSd2CtrlFuncsel : std::uint32_t {
   Null = 0x1fu,
 };
 
-enum class IoQspiGpioQspiSd2CtrlOutover : std::uint32_t {
-  Normal = 0x0u,
-  Invert = 0x1u,
-  Low = 0x2u,
-  High = 0x3u,
-};
+using IoQspiGpioQspiSd2CtrlOutover = IoQspiGpioQspiSd0CtrlOutover;
 
-enum class IoQspiGpioQspiSd2CtrlOeover : std::uint32_t {
-  Normal = 0x0u,
-  Invert = 0x1u,
-  Disable = 0x2u,
-  Enable = 0x3u,
-};
+using IoQspiGpioQspiSd2CtrlOeover = IoQspiGpioQspiSd0CtrlOeover;
 
-enum class IoQspiGpioQspiSd2CtrlInover : std::uint32_t {
-  Normal = 0x0u,
-  Invert = 0x1u,
-  Low = 0x2u,
-  High = 0x3u,
-};
+using IoQspiGpioQspiSd2CtrlInover = IoQspiGpioQspiSd0CtrlInover;
 
-enum class IoQspiGpioQspiSd2CtrlIrqover : std::uint32_t {
-  Normal = 0x0u,
-  Invert = 0x1u,
-  Low = 0x2u,
-  High = 0x3u,
-};
+using IoQspiGpioQspiSd2CtrlIrqover = IoQspiGpioQspiSd0CtrlIrqover;
 
 enum class IoQspiGpioQspiSd3CtrlFuncsel : std::uint32_t {
   XipSd3 = 0x0u,
@@ -192,33 +152,13 @@ enum class IoQspiGpioQspiSd3CtrlFuncsel : std::uint32_t {
   Null = 0x1fu,
 };
 
-enum class IoQspiGpioQspiSd3CtrlOutover : std::uint32_t {
-  Normal = 0x0u,
-  Invert = 0x1u,
-  Low = 0x2u,
-  High = 0x3u,
-};
+using IoQspiGpioQspiSd3CtrlOutover = IoQspiGpioQspiSd0CtrlOutover;
 
-enum class IoQspiGpioQspiSd3CtrlOeover : std::uint32_t {
-  Normal = 0x0u,
-  Invert = 0x1u,
-  Disable = 0x2u,
-  Enable = 0x3u,
-};
+using IoQspiGpioQspiSd3CtrlOeover = IoQspiGpioQspiSd0CtrlOeover;
 
-enum class IoQspiGpioQspiSd3CtrlInover : std::uint32_t {
-  Normal = 0x0u,
-  Invert = 0x1u,
-  Low = 0x2u,
-  High = 0x3u,
-};
+using IoQspiGpioQspiSd3CtrlInover = IoQspiGpioQspiSd0CtrlInover;
 
-enum class IoQspiGpioQspiSd3CtrlIrqover : std::uint32_t {
-  Normal = 0x0u,
-  Invert = 0x1u,
-  Low = 0x2u,
-  High = 0x3u,
-};
+using IoQspiGpioQspiSd3CtrlIrqover = IoQspiGpioQspiSd0CtrlIrqover;
 
 template <typename AtomicOps = rp2040::HwAtomicOps>
 struct IoQspi {

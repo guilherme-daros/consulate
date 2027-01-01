@@ -26,6 +26,8 @@ ACCESSOR = re.compile(
 SIZE = re.compile(r"static_assert\(sizeof\(Hw\w+\) == (0x[0-9a-f]+)\);")
 BASE = re.compile(r"constexpr std::uintptr_t (k\w+Base) = (0x[0-9a-f]+)u;")
 ENUM = re.compile(r"enum class (\w+) : [\w:]+ \{(.*?)\};", re.S)
+ENUMERATOR = re.compile(r"(\w+) = (0x[0-9a-fA-F]+|0b[01]+|\d+)u?")
+ENUM_ALIAS = re.compile(r"^using (\w+) = (\w+);$", re.M)
 
 
 @dataclass
@@ -54,7 +56,11 @@ class Struct:
 def parse_enums(text):
     enums = {}
     for name, body in ENUM.findall(text):
-        enums[name] = [(n, int(v, 0)) for n, v in re.findall(r"(\w+) = (0x[0-9a-fA-F]+|0b[01]+|\d+)u?", body)]
+        lines = (ENUMERATOR.match(line.strip()) for line in body.splitlines())
+        enums[name] = [(m[1], int(m[2], 0)) for m in lines if m]
+    for name, same in ENUM_ALIAS.findall(text):
+        if same in enums:
+            enums[name] = enums[same]
     return enums
 
 

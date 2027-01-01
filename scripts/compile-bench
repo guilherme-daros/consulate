@@ -125,6 +125,11 @@ def code_size(objects: list, prefix: str) -> int:
     return sum(int(line.split()[0]) for line in binutil([f"{prefix}size", *objects]).splitlines()[1:])
 
 
+def peripheral(section: str) -> str:
+    """`adc` for .text._Z12exercise_adcv: the mangled name ends with its parameters, v (none) or m (unsigned long)."""
+    return section.rpartition("exercise_")[2][:-1] if section.endswith(("v", "m")) else section
+
+
 def compare(typed: list, bare: list, prefix: str) -> tuple[int, list[str], list[str]]:
     """How many functions there are, the names of those whose machine code is not the same, and the sections that only
     the typed side has, such as a function that was not inlined."""
@@ -134,7 +139,7 @@ def compare(typed: list, bare: list, prefix: str) -> tuple[int, list[str], list[
         for name in (name for name in theirs if "exercise_" in name):
             count += 1
             if ours.get(name) != theirs[name]:
-                different.append(re.sub(r".*exercise_(\w+?)[vm]$", r"\1", name))
+                different.append(peripheral(name))
         extra += sorted(ours.keys() - theirs.keys())
     return count, different, extra
 

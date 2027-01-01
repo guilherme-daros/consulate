@@ -30,7 +30,7 @@ SPARE_CPUS = 2
 RAW = False  # stream the tools' output untouched
 
 NINJA_PROGRESS = re.compile(r"^\[(\d+)/(\d+)\]")
-CTEST_SUMMARY = re.compile(r"(\d+)% tests passed, (\d+) tests failed out of (\d+)")
+CTEST_SUMMARY = re.compile(r"\d% tests passed, (\d+) tests failed out of (\d+)")
 EXCERPT_LINES = 40
 
 
@@ -146,7 +146,7 @@ def test_summary(done: int, total: int, warnings: int, lines: list[str]) -> str:
     for line in lines:
         match = CTEST_SUMMARY.search(line)
         if match:
-            return f"{log.paint(match[3] + ' tests passed', 'green')}"
+            return f"{log.paint(match[2] + ' tests passed', 'green')}"
     return ""
 
 

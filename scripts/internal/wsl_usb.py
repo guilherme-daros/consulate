@@ -163,9 +163,7 @@ def parse_usbipd_list(usbipd: str) -> list[UsbDevice]:
 
     devices: list[UsbDevice] = []
     in_connected = False
-    row_re = re.compile(
-        r"^(\d+-\d+(?:\.\d+)*)\s+([0-9a-fA-F]{4}):([0-9a-fA-F]{4})\s+(.+?)\s{2,}(.+?)\s*$"
-    )
+    row_re = re.compile(r"(\d+-\d+(?:\.\d+)*)\s+([0-9a-fA-F]{4}):([0-9a-fA-F]{4})\s+")
     for raw_line in res.stdout.splitlines():
         line = raw_line.strip()
         if line.startswith("Connected:"):
@@ -178,7 +176,10 @@ def parse_usbipd_list(usbipd: str) -> list[UsbDevice]:
         m = row_re.match(line)
         if not m:
             continue
-        state = m.group(5).lower()
+        columns = re.split(r"\s{2,}", line[m.end() :], maxsplit=1)  # the description has single spaces in it
+        if len(columns) != 2:
+            continue
+        state = columns[1].lower()
         attached = "attached" in state
         shared = attached or ("shared" in state and "not shared" not in state)
         devices.append(
@@ -186,7 +187,7 @@ def parse_usbipd_list(usbipd: str) -> list[UsbDevice]:
                 busid=m.group(1),
                 vid=m.group(2).lower(),
                 pid=m.group(3).lower(),
-                description=m.group(4).strip(),
+                description=columns[0],
                 shared=shared,
                 attached=attached,
             )
