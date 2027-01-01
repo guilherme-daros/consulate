@@ -35,32 +35,32 @@ void print_banner() {
   std::printf("==========================================\r\n");
 }
 
+void echo(int ch) {
+  if (ch == '\r' || ch == '\n') {
+    std::printf("\r\n");
+    return;
+  }
+  std::printf("echo: '%c' (0x%02x)\r\n", static_cast<char>(ch), static_cast<unsigned>(ch & 0xff));
+}
+
 void run_command(int ch, auto& led, auto& adc) {
-  switch (ch) {
+  switch (ch | 0x20) {  // either case of a letter
     case 't':
-    case 'T':
       led.toggle();
       std::printf("LED -> %s\r\n", led.is_on() ? "ON" : "OFF");
       break;
     case 'r':
-    case 'R':
       print_temp(adc);
       std::printf("\r\n");
       break;
     case 'i':
-    case 'I':
       print_banner();
       break;
     case 'h':
-    case 'H':
       std::printf("Commands: [t]oggle LED, [r]ead temp, [i]nfo, [h]elp (any other key echoes)\r\n");
       break;
-    case '\r':
-    case '\n':
-      std::printf("\r\n");
-      break;
     default:
-      std::printf("echo: '%c' (0x%02x)\r\n", static_cast<char>(ch), static_cast<unsigned>(ch & 0xff));
+      echo(ch);
       break;
   }
 }

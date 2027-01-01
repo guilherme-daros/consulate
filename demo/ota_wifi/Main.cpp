@@ -141,6 +141,27 @@ void discard_input(Usb& usb) noexcept {
   }
 }
 
+struct News {
+  boot::FetchEvent event;
+  std::string_view text;
+};
+
+// What needs no more than a sentence. That an update is installed is for the main loop to say.
+constexpr auto kPlainNews = std::array{
+    News{boot::FetchEvent::UpToDate, "This is what the server has"},
+    News{boot::FetchEvent::FailedBefore, "The server has an update that failed here: not taking it again"},
+    News{boot::FetchEvent::Changed, "The file on the server has changed: starting over"},
+    News{boot::FetchEvent::ChangedAgain, "The file on the server keeps changing. Looking again in an hour"},
+    News{boot::FetchEvent::Overtaken, "Another update came first. Looking again in an hour"},
+};
+
+void show_plain_news(boot::FetchEvent event) noexcept {
+  const auto news = std::ranges::find(kPlainNews, event, &News::event);
+  if (news != kPlainNews.end()) {
+    io::println("{}", news->text);
+  }
+}
+
 // The updates that this fetches from a web server by itself.
 class ServerUpdates {
  public:
@@ -228,20 +249,6 @@ class ServerUpdates {
 
   void show(boot::FetchEvent event) const noexcept {
     switch (event) {
-      case boot::FetchEvent::None:
-        break;
-      case boot::FetchEvent::UpToDate:
-        io::println("This is what the server has");
-        break;
-      case boot::FetchEvent::FailedBefore:
-        io::println("The server has an update that failed here: not taking it again");
-        break;
-      case boot::FetchEvent::Changed:
-        io::println("The file on the server has changed: starting over");
-        break;
-      case boot::FetchEvent::ChangedAgain:
-        io::println("The file on the server keeps changing. Looking again in an hour");
-        break;
       case boot::FetchEvent::Retrying:
         print_reason();
         io::println(". Trying again in {} s", static_cast<std::uint32_t>(fetcher_.retry_us() / 1'000'000u));
@@ -253,10 +260,8 @@ class ServerUpdates {
       case boot::FetchEvent::Refused:
         io::println("Did not take the server's update: {}. Looking again in an hour", boot::name(fetcher_.status()));
         break;
-      case boot::FetchEvent::Overtaken:
-        io::println("Another update came first. Looking again in an hour");
-        break;
-      case boot::FetchEvent::Installed:  // the main loop says so
+      default:
+        show_plain_news(event);
         break;
     }
   }
@@ -515,10 +520,11 @@ class Questions {
  private:
   void feed(std::uint8_t byte) noexcept {
     // The password is not echoed: its editor gets an output that goes nowhere.
-    const auto echo =
-        prompt_ == Prompt::Password
-            ? io::OutputStream{}
-            : io::OutputStream{[](void*, std::string_view text) noexcept { Console::write(text); }, nullptr};
+    const auto echo = prompt_ == Prompt::Password ? io::OutputStream{}
+                                                  : io::OutputStream{[](void*, std::string_view text) noexcept {
+                                                                       Console::write(text);
+                                                                     },
+                                                                     nullptr};
     const auto event = editor_.feed(byte, echo);
     if (event == shell::LineEvent::Cancel) {
       prompt_ = Prompt::None;
@@ -652,12 +658,30 @@ int main() {
   auto consoles = Consoles{questions};
 
   auto commands = io::CommandTable{
-      io::Command{"j", "join a network", [&] { questions.ask_name(wifi::Protection::Wpa2); }},
-      io::Command{"3", "join one that takes WPA3 only", [&] { questions.ask_name(wifi::Protection::Wpa3); }},
-      io::Command{"f", "leave the network and forget it", [&] { connection.forget(); }},
-      io::Command{"u", "fetch updates from a server", [&] { questions.ask_server(); }},
-      io::Command{"c", "look for an update now", [&] { updates.look_now(connection.slot()); }},
-      io::Command{"s", "status", [&] { connection.print_status(); }},
+      io::Command{"j", "join a network",
+                  [&] {
+                    questions.ask_name(wifi::Protection::Wpa2);
+                  }},
+      io::Command{"3", "join one that takes WPA3 only",
+                  [&] {
+                    questions.ask_name(wifi::Protection::Wpa3);
+                  }},
+      io::Command{"f", "leave the network and forget it",
+                  [&] {
+                    connection.forget();
+                  }},
+      io::Command{"u", "fetch updates from a server",
+                  [&] {
+                    questions.ask_server();
+                  }},
+      io::Command{"c", "look for an update now",
+                  [&] {
+                    updates.look_now(connection.slot());
+                  }},
+      io::Command{"s", "status",
+                  [&] {
+                    connection.print_status();
+                  }},
       io::HelpCommand{"h"},
   };
 
