@@ -75,6 +75,21 @@ struct HidActionRunner {
     next_step_us = now_us;
   }
 
+  void press_play_pause(std::uint64_t now_us) noexcept {
+    if (rp2040::usb::UsbHid::send_consumer(rp2040::usb::HidConsumerUsage::PlayPause)) {
+      consumer_down = true;
+      mode = Mode::ConsumerRelease;
+      next_step_us = now_us + 25'000u;
+    }
+  }
+
+  void release_play_pause() noexcept {
+    if (rp2040::usb::UsbHid::send_consumer(rp2040::usb::HidConsumerUsage::None)) {
+      consumer_down = false;
+      mode = Mode::Idle;
+    }
+  }
+
   void step(std::uint64_t now_us) noexcept {
     if (!rp2040::usb::UsbHid::ready()) {
       return;
@@ -97,17 +112,10 @@ struct HidActionRunner {
         move_mouse(now_us);
         break;
       case Mode::ConsumerPress:
-        if (rp2040::usb::UsbHid::send_consumer(rp2040::usb::HidConsumerUsage::PlayPause)) {
-          consumer_down = true;
-          mode = Mode::ConsumerRelease;
-          next_step_us = now_us + 25'000u;
-        }
+        press_play_pause(now_us);
         break;
       case Mode::ConsumerRelease:
-        if (rp2040::usb::UsbHid::send_consumer(rp2040::usb::HidConsumerUsage::None)) {
-          consumer_down = false;
-          mode = Mode::Idle;
-        }
+        release_play_pause();
         break;
       case Mode::Idle:
         break;

@@ -90,13 +90,17 @@ class LedPage {
       busy = true;
     }
 
-    void update(std::uint64_t now_us, bool& lit) noexcept {
+    void read() noexcept {
       auto bytes = std::array<std::byte, 128>{};
       while (const auto size = socket.read(bytes)) {
         for (const auto byte : std::span{bytes}.first(size)) {
           take(static_cast<char>(byte));
         }
       }
+    }
+
+    void update(std::uint64_t now_us, bool& lit) noexcept {
+      read();
       if (line_ends >= 2u && response.empty()) {
         response = answer({request.data(), request_length}, lit);
       }

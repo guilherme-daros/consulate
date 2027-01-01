@@ -45,12 +45,7 @@ class SensorServices {
     added = Peripheral::add_service(0x1815u) && added;
     light_ = Peripheral::add_characteristic(0x2a56u, {.read = true, .write = true, .secure = true}, off, on_led_write);
 
-    auto advertisement = ble::AdvertisingData{};
-    added = advertisement.add_flags() && added;
-    added = advertisement.add_name(kName) && added;
-    constexpr auto kServices = std::array<std::uint8_t, 2>{0x1au, 0x18u};
-    added = advertisement.add(0x03u, kServices) && added;  // the complete list of 16-bit services
-    return added && temperature_ && light_ && Peripheral::start(advertisement.bytes());
+    return added && temperature_ && light_ && advertise();
   }
 
   // A new reading, in tenths of a degree, which it returns. Nothing if nobody has subscribed to it.
@@ -77,6 +72,14 @@ class SensorServices {
   }
 
  private:
+  [[nodiscard]] static bool advertise() noexcept {
+    constexpr auto kServices = std::array<std::uint8_t, 2>{0x1au, 0x18u};
+    auto advertisement = ble::AdvertisingData{};
+    return advertisement.add_flags() && advertisement.add_name(kName) &&
+           advertisement.add(0x03u, kServices) &&  // the complete list of 16-bit services
+           ble::Peripheral::start(advertisement.bytes());
+  }
+
   static void on_led_write(std::span<const std::uint8_t> value) noexcept {
     led_written_ = !value.empty() && value[0] != 0u;
   }

@@ -75,6 +75,31 @@ void on_fifo_irq() {
   multicore_fifo_clear_irq();
 }
 
+void run_command(int ch, std::uint32_t& blink_ms) {
+  switch (ch) {
+    case 'p':
+      multicore_fifo_push_blocking(pack(Tag::Ping));
+      break;
+    case '+':
+    case '-':
+      blink_ms = ch == '+' ? blink_ms / 2u : blink_ms * 2u;
+      blink_ms = blink_ms < 25u ? 25u : (blink_ms > 2000u ? 2000u : blink_ms);
+      multicore_fifo_push_blocking(pack(Tag::SetBlinkPeriodMs, blink_ms));
+      std::printf("blink period -> %u ms\n", static_cast<unsigned>(blink_ms));
+      break;
+    case 's': {
+      const auto saved = spin_lock_blocking(g_stats_lock);
+      const auto stats = g_stats;
+      spin_unlock(g_stats_lock, saved);
+      std::printf("Core 1: iterations=%u checksum=%#010x\n", static_cast<unsigned>(stats.iterations),
+                  static_cast<unsigned>(stats.checksum));
+      break;
+    }
+    default:
+      break;
+  }
+}
+
 }  // namespace
 
 namespace info = rp2040::binary_info;
@@ -103,27 +128,6 @@ int main() {
     if (ch == PICO_ERROR_TIMEOUT) {
       continue;
     }
-    switch (ch) {
-      case 'p':
-        multicore_fifo_push_blocking(pack(Tag::Ping));
-        break;
-      case '+':
-      case '-':
-        blink_ms = ch == '+' ? blink_ms / 2u : blink_ms * 2u;
-        blink_ms = blink_ms < 25u ? 25u : (blink_ms > 2000u ? 2000u : blink_ms);
-        multicore_fifo_push_blocking(pack(Tag::SetBlinkPeriodMs, blink_ms));
-        std::printf("blink period -> %u ms\n", static_cast<unsigned>(blink_ms));
-        break;
-      case 's': {
-        const auto saved = spin_lock_blocking(g_stats_lock);
-        const auto stats = g_stats;
-        spin_unlock(g_stats_lock, saved);
-        std::printf("Core 1: iterations=%u checksum=%#010x\n", static_cast<unsigned>(stats.iterations),
-                    static_cast<unsigned>(stats.checksum));
-        break;
-      }
-      default:
-        break;
-    }
+    run_command(ch, blink_ms);
   }
 }

@@ -82,6 +82,31 @@ void print_banner() {
   io::println("Address {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 }
 
+// A terminal that opens. It gets its greeting once it has settled.
+class Arrival {
+ public:
+  void update(bool connected, std::uint64_t now_us) noexcept {
+    if (link_.update(connected) == io::Edge::Rising) {
+      greet_at_ = now_us + kSettleUs;
+    }
+  }
+
+  [[nodiscard]] bool pending() const noexcept { return greet_at_ != 0u; }
+
+  // True once for each.
+  [[nodiscard]] bool take(std::uint64_t now_us) noexcept {
+    if (greet_at_ == 0u || now_us < greet_at_) {
+      return false;
+    }
+    greet_at_ = 0u;
+    return true;
+  }
+
+ private:
+  io::EdgeDetector link_{};
+  std::uint64_t greet_at_{0u};  // 0 = nothing pending
+};
+
 // What arrives before the terminal has settled is not typed, and is dropped.
 void read_commands(rp2040::usb::UsbSerial& usb, auto& commands, bool settled) {
   if (settled) {
@@ -120,8 +145,7 @@ int main() {
       io::Command{"s", "scan", scan},
       io::HelpCommand{"h"},
   };
-  auto link = io::EdgeDetector{};
-  auto greet_at = std::uint64_t{0u};  // 0 = nothing pending
+  auto arrival = Arrival{};
 
   while (true) {
     usb.poll();
@@ -132,12 +156,9 @@ int main() {
     }
 
     const auto connected = usb.connected();
-    if (link.update(connected) == io::Edge::Rising) {
-      greet_at = timer.now_us() + kSettleUs;
-    }
-    read_commands(usb, commands, connected && greet_at == 0u);
-    if (connected && greet_at != 0u && timer.now_us() >= greet_at) {
-      greet_at = 0u;
+    arrival.update(connected, timer.now_us());
+    read_commands(usb, commands, connected && !arrival.pending());
+    if (connected && arrival.take(timer.now_us())) {
       print_banner();
       commands.print_help();
       if (!scanning) {

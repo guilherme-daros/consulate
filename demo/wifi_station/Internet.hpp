@@ -127,20 +127,24 @@ class PageFetcher : public Client {
       answered_ms_ = elapsed_ms(now_us);
     }
     if (socket_.finished()) {
-      if (const auto* failure = Page::failure(socket_)) {
-        stop(failure);
-      } else {
-        io::println();
-        io::println("=== {} bytes in {} ms ===", received_, elapsed_ms(now_us));
-        io::println("After {} ms the address, {} ms connected, {} ms the first answer", found_ms_, connected_ms_,
-                    answered_ms_);
-        socket_.close();
-        state_ = State::Idle;
-      }
+      finish(now_us);
     }
   }
 
  private:
+  void finish(std::uint64_t now_us) {
+    if (const auto* failure = Page::failure(socket_)) {
+      stop(failure);
+      return;
+    }
+    io::println();
+    io::println("=== {} bytes in {} ms ===", received_, elapsed_ms(now_us));
+    io::println("After {} ms the address, {} ms connected, {} ms the first answer", found_ms_, connected_ms_,
+                answered_ms_);
+    socket_.close();
+    state_ = State::Idle;
+  }
+
   void show() {
     auto bytes = std::array<std::byte, kShownAtOnce>{};
     while (const auto size = socket_.read(bytes)) {
@@ -216,9 +220,7 @@ class TimeFetcher : public Client {
     }
     auto answer = std::array<std::byte, kPacketSize>{};
     const auto datagram = socket_.receive(answer);
-    // From the server, with a time (stratum 0 is a refusal).
-    if (!datagram || datagram->address != server_ || datagram->port != kPort || datagram->size < kPacketSize ||
-        (std::to_integer<unsigned>(answer[0]) & 0x7u) != 4u || answer[1] == std::byte{0}) {
+    if (!datagram || !is_from_server(*datagram) || !has_time(answer)) {
       return;
     }
     auto seconds = std::uint32_t{0u};
@@ -234,6 +236,15 @@ class TimeFetcher : public Client {
   static constexpr std::uint16_t kPort = 123u;
   static constexpr std::size_t kPacketSize = 48u;
   static constexpr std::uint32_t kSecondsTo1970 = 2'208'988'800u;  // NTP counts from 1900
+
+  [[nodiscard]] bool is_from_server(const auto& datagram) const noexcept {
+    return datagram.address == server_ && datagram.port == kPort && datagram.size >= kPacketSize;
+  }
+
+  // From a server (4), which does not refuse (stratum 0).
+  [[nodiscard]] static bool has_time(std::span<const std::byte, kPacketSize> answer) noexcept {
+    return (std::to_integer<unsigned>(answer[0]) & 0x7u) == 4u && answer[1] != std::byte{0};
+  }
 
   static void print_time(std::uint32_t unix_seconds) {
     const auto of_day = unix_seconds % 86'400u;

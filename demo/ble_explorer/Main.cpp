@@ -223,20 +223,27 @@ struct Explorer {
     report(n && *n < Central::devices().size() && Central::connect(Central::devices()[*n]));
   }
 
+  // Two digits for each byte. False if that is not what it is, or if there is no room for them.
+  [[nodiscard]] static bool parse_hex(std::string_view hex, std::span<std::uint8_t> out) noexcept {
+    if (hex.empty() || hex.size() % 2u != 0u || hex.size() / 2u > out.size()) {
+      return false;
+    }
+    for (auto i = std::size_t{0u}; i < hex.size(); i += 2u) {
+      const auto high = nibble(hex[i]);
+      const auto low = nibble(hex[i + 1u]);
+      if (!high || !low) {
+        return false;
+      }
+      out[i / 2u] = static_cast<std::uint8_t>((*high << 4u) | *low);
+    }
+    return true;
+  }
+
   static void write(std::string_view line) noexcept {
     const auto n = number(word(line));
     const auto hex = word(line);
     auto bytes = std::array<std::uint8_t, Central::kMaxWriteLength>{};
-    auto ok = n && !hex.empty() && hex.size() % 2u == 0u && hex.size() / 2u <= bytes.size();
-    for (auto i = std::size_t{0u}; ok && i < hex.size(); i += 2u) {
-      const auto high = nibble(hex[i]);
-      const auto low = nibble(hex[i + 1u]);
-      ok = high && low;
-      if (ok) {
-        bytes[i / 2u] = static_cast<std::uint8_t>((*high << 4u) | *low);
-      }
-    }
-    const auto accepted = ok && Central::write(*n, std::span{bytes}.first(hex.size() / 2u));
+    const auto accepted = n && parse_hex(hex, bytes) && Central::write(*n, std::span{bytes}.first(hex.size() / 2u));
     report(accepted);
     if (accepted && !Central::busy()) {
       io::println("Sent");  // a write that the other side does not answer
@@ -370,6 +377,18 @@ class LineInput {
   std::size_t length_ = 0u;
 };
 
+// Says why if it does not start.
+[[nodiscard]] bool start_bluetooth() {
+  const auto radio = cyw43::Bluetooth::start();
+  Central::on_value(print_value);
+  if (radio && Central::init(cyw43::kController, "consulate-explorer") &&
+      Central::allow_pairing(ble::Pairing::Passkey) && Central::keep_bonds(demo::kSavedBonds) && Central::start()) {
+    return true;
+  }
+  io::println("Bluetooth did not start: {}", radio ? "no reason known" : wifi::name(radio.error()));
+  return false;
+}
+
 }  // namespace
 
 int main() {
@@ -378,11 +397,7 @@ int main() {
   io::println();
   io::println("=== Consulate BLE explorer ===");
 
-  const auto radio = cyw43::Bluetooth::start();
-  Central::on_value(print_value);
-  if (!radio || !Central::init(cyw43::kController, "consulate-explorer") ||
-      !Central::allow_pairing(ble::Pairing::Passkey) || !Central::keep_bonds(demo::kSavedBonds) || !Central::start()) {
-    io::println("Bluetooth did not start: {}", radio ? "no reason known" : wifi::name(radio.error()));
+  if (!start_bluetooth()) {
     while (true) {
     }
   }

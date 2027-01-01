@@ -64,6 +64,17 @@ constexpr auto kRetryUs = std::uint64_t{5'000'000u};  // after the advertising f
   return data;
 }
 
+// The LED is at the wireless chip.
+[[nodiscard]] bool start_radio(rp2040::board::pico_w::OnboardLed& led) noexcept {
+  const auto radio = cyw43::Bluetooth::start();
+  if (!radio) {
+    io::println("Bluetooth did not start: {}", wifi::name(radio.error()));
+    return false;
+  }
+  led.init();
+  return true;
+}
+
 template <typename Advertiser>
 void print_state(const Advertiser& advertiser, const ble::Address& address) noexcept {
   using State = typename Advertiser::State;
@@ -82,14 +93,8 @@ int main() {
   io::println();
   io::println("=== Consulate BLE beacon ===");
 
-  const auto radio = cyw43::Bluetooth::start();
-  if (!radio) {
-    io::println("Bluetooth did not start: {}", wifi::name(radio.error()));
-  }
   auto led = rp2040::board::pico_w::OnboardLed{};
-  if (radio) {
-    led.init();
-  }
+  const auto has_radio = start_radio(led);
 
   rp2040::hal::Resets{}.reset_unreset_block_blocking<rp2040::hal::ResetBlock::Adc>();
   auto adc = rp2040::hal::Adc{};
@@ -99,7 +104,7 @@ int main() {
   const auto address = cyw43::Bluetooth::address();
   auto advertiser = ble::Advertiser{cyw43::kController};
   auto count = std::uint8_t{0u};
-  if (radio) {
+  if (has_radio) {
     advertiser.start(advertisement(temperature(), count).bytes());
   }
   auto shown = advertiser.state();
