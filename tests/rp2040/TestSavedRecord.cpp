@@ -89,7 +89,9 @@ TEST(SavedRecordTest, EraseLeavesNothingOfAnySaveAndNoOtherSectorIsTouched) {
   ASSERT_TRUE(record.save(Bytes{1u, 2u, 3u}));
   ASSERT_TRUE(record.save(Bytes{4u, 5u, 6u}));
   ASSERT_TRUE(record.erase());
-  EXPECT_TRUE(std::ranges::all_of(flash.read_view(kOffset, 4096u), [](auto byte) { return byte == 0xffu; }));
+  EXPECT_TRUE(std::ranges::all_of(flash.read_view(kOffset, 4096u), [](auto byte) {
+    return byte == 0xffu;
+  }));
   EXPECT_TRUE(std::ranges::equal(flash.read_view(kOffset - 256u, 256u), page));
   EXPECT_TRUE(std::ranges::equal(flash.read_view(kOffset + 4096u, 256u), page));
 }

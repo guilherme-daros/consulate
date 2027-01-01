@@ -76,7 +76,9 @@ auto g_copy = Block{};
 
 [[nodiscard]] bool copied(std::size_t words) {
   return std::equal(g_copy.begin(), g_copy.begin() + words, kData.begin()) &&
-         std::all_of(g_copy.begin() + words, g_copy.end(), [](std::uint32_t word) { return word == kNothing; });
+         std::all_of(g_copy.begin() + words, g_copy.end(), [](std::uint32_t word) {
+           return word == kNothing;
+         });
 }
 
 void check_stream(const hal::Timer<>& timer) {
@@ -163,7 +165,9 @@ template <typename Copy>
 [[nodiscard, gnu::noinline, gnu::flatten, gnu::section(".time_critical.flash_dma_demo.bulk")]] bool bulk_and_cache(
     std::uint32_t offset) {
   auto dma = hal::DmaChannel<0>{};
-  return leaves_the_cache_alone([&] { static_cast<void>(hal::read_flash_bulk(dma, offset, g_copy)); });
+  return leaves_the_cache_alone([&] {
+    static_cast<void>(hal::read_flash_bulk(dma, offset, g_copy));
+  });
 }
 
 void check_cache() {

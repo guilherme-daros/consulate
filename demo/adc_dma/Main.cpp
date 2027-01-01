@@ -140,9 +140,18 @@ int main() {
   auto usb = rp2040::usb::UsbSerial{};
 
   auto commands = io::CommandTable{
-      io::Command{"t", "temperature sensor at 10 ksps", [] { run_temperature(); }},
-      io::Command{"f", "GP26 at 500 ksps", [] { run_full_rate(); }},
-      io::Command{"r", "round robin GP26 + temperature", [] { run_round_robin(); }},
+      io::Command{"t", "temperature sensor at 10 ksps",
+                  [] {
+                    run_temperature();
+                  }},
+      io::Command{"f", "GP26 at 500 ksps",
+                  [] {
+                    run_full_rate();
+                  }},
+      io::Command{"r", "round robin GP26 + temperature",
+                  [] {
+                    run_round_robin();
+                  }},
       io::HelpCommand{"h"},
   };
 

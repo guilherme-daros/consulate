@@ -255,7 +255,9 @@ int main() {
     key[i] = static_cast<std::uint8_t>(std::strtoul(pair, nullptr, 16));
   }
 
-  signal(SIGUSR1, [](int) { g_dump = 1; });
+  signal(SIGUSR1, [](int) {
+    g_dump = 1;
+  });
 
   auto flash = SimFlash{};
   auto store = SlotTableStore<SimFlash>{flash};

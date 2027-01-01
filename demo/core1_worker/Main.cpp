@@ -118,7 +118,9 @@ void check(std::string_view what, bool ok) {
 }
 
 [[nodiscard]] auto hold_core1(const auto& timer) {
-  return g_lockout.hold([&timer, until = timer.now_us() + kHoldUs] { return timer.now_us() < until; });
+  return g_lockout.hold([&timer, until = timer.now_us() + kHoldUs] {
+    return timer.now_us() < until;
+  });
 }
 
 [[nodiscard]] std::optional<std::uint32_t> take(const auto& timer) {

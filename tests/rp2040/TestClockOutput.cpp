@@ -62,7 +62,9 @@ TEST(Rp2040ClockOutputTest, SourceCodesAreTheDatasheets) {
 TEST(Rp2040ClockOutputTest, TheDutyCorrectionFollowsTheDivider) {
   auto bench = Bench{};
   auto output = bench.output<21>();
-  const auto corrected = [&] { return (bench.clocks.clk[0].ctrl.read() & kDc50) != 0u; };
+  const auto corrected = [&] {
+    return (bench.clocks.clk[0].ctrl.read() & kDc50) != 0u;
+  };
 
   output.start(hal::GpoutSrc::Xosc, 7u, 128u).set_divider(5u);
   EXPECT_TRUE(corrected());
@@ -145,7 +147,9 @@ TEST(Rp2040ClockOutputTest, ANewSourceWaitsForAPeriodOfTheOldOutput) {
   EXPECT_GE(waited, 65'536u);
 
   waited = 0u;
-  output.start(hal::GpoutSrc::ClkSys, 7u, 0u, [&] { ++waited; });  // the same source needs no stop
+  output.start(hal::GpoutSrc::ClkSys, 7u, 0u, [&] {
+    ++waited;
+  });  // the same source needs no stop
   EXPECT_EQ(waited, 0u);
 }
 

@@ -38,7 +38,10 @@ inline constexpr auto kSavedBonds = ble::BondStorage{
         [](std::span<const std::uint8_t, ble::BondStorage::kSize> bytes) noexcept {
           return rp2040::boot::has_spare_flash() && saved_bonds_detail::record().save(bytes);
         },
-    .erase = []() noexcept { return !rp2040::boot::has_spare_flash() || saved_bonds_detail::record().erase(); },
+    .erase =
+        []() noexcept {
+          return !rp2040::boot::has_spare_flash() || saved_bonds_detail::record().erase();
+        },
 };
 
 inline constexpr auto kNotKept = "This pairing is lost at a reset: it could not be saved in flash";

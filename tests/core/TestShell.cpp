@@ -63,7 +63,9 @@ class Session {
   }
   [[nodiscard]] Terminal& terminal() { return terminal_; }
   [[nodiscard]] io::OutputStream stream() {
-    return io::OutputStream{[](void* ctx, std::string_view text) noexcept { static_cast<Terminal*>(ctx)->write(text); },
+    return io::OutputStream{[](void* ctx, std::string_view text) noexcept {
+                              static_cast<Terminal*>(ctx)->write(text);
+                            },
                             &terminal_};
   }
 
@@ -119,8 +121,10 @@ TEST(ShellParseTest, Choices) {
 
 TEST(ShellParseTest, InvalidValueMessage) {
   auto terminal = Terminal{};
-  const auto out = io::OutputStream{
-      [](void* ctx, std::string_view text) noexcept { static_cast<Terminal*>(ctx)->write(text); }, &terminal};
+  const auto out = io::OutputStream{[](void* ctx, std::string_view text) noexcept {
+                                      static_cast<Terminal*>(ctx)->write(text);
+                                    },
+                                    &terminal};
   EXPECT_EQ(shell::invalid_value(out, "pin", "99", "0..29"), shell::kFail);
   EXPECT_EQ(terminal.text(), "Invalid value '99' for 'pin' (expected 0..29)\r\n");
 }
@@ -157,9 +161,18 @@ TEST(ShellTest, PrintsThePromptAfterEveryLine) {
 TEST(ShellTest, AcceptsAllThreeHandlerShapes) {
   auto calls = 0;
   auto commands = shell::TupleRegistry{
-      shell::Command{"a", "", "", 0, 0, [&] { ++calls; }},
-      shell::Command{"b", "", "", 0, 0, [&](shell::Args) { ++calls; }},
-      shell::Command{"c", "", "", 0, 0, [&](shell::Args, io::OutputStream out) { ++calls, out.write("c ran\r\n"); }},
+      shell::Command{"a", "", "", 0, 0,
+                     [&] {
+                       ++calls;
+                     }},
+      shell::Command{"b", "", "", 0, 0,
+                     [&](shell::Args) {
+                       ++calls;
+                     }},
+      shell::Command{"c", "", "", 0, 0,
+                     [&](shell::Args, io::OutputStream out) {
+                       ++calls, out.write("c ran\r\n");
+                     }},
   };
   auto sh = shell::Shell{commands};
   auto session = Session{sh};
@@ -172,8 +185,10 @@ TEST(ShellTest, AcceptsAllThreeHandlerShapes) {
 }
 
 TEST(ShellTest, CountsOnlyCommandsThatSucceed) {
-  auto commands = shell::TupleRegistry{shell::Command{"ok", "", "", 0, 0, [] {}},
-                                       shell::Command{"fail", "", "", 0, 0, [] { return 7; }}};
+  auto commands =
+      shell::TupleRegistry{shell::Command{"ok", "", "", 0, 0, [] {}}, shell::Command{"fail", "", "", 0, 0, [] {
+                                                                                       return 7;
+                                                                                     }}};
   auto sh = shell::Shell{commands};
   auto session = Session{sh};
 
@@ -188,7 +203,9 @@ TEST(ShellTest, CountsOnlyCommandsThatSucceed) {
 }
 
 TEST(ShellTest, ReturnsTheHandlersStatus) {
-  auto commands = shell::TupleRegistry{shell::Command{"fail", "", "", 0, 0, [] { return 7; }}};
+  auto commands = shell::TupleRegistry{shell::Command{"fail", "", "", 0, 0, [] {
+                                                        return 7;
+                                                      }}};
   auto sh = shell::Shell{commands};
   auto session = Session{sh};
   EXPECT_EQ(sh.execute("fail", session.stream()), 7);
@@ -205,8 +222,9 @@ TEST(ShellTest, UnknownCommandIsReported) {
 
 TEST(ShellTest, WrongArgumentCountPrintsUsageWithoutCallingTheHandler) {
   auto called = false;
-  auto commands =
-      shell::TupleRegistry{shell::Command{"md", "dump memory", "<addr> [count]", 1, 2, [&] { called = true; }}};
+  auto commands = shell::TupleRegistry{shell::Command{"md", "dump memory", "<addr> [count]", 1, 2, [&] {
+                                                        called = true;
+                                                      }}};
   auto sh = shell::Shell{commands};
   auto session = Session{sh};
 
@@ -263,7 +281,9 @@ TEST(ShellGroupTest, DispatchesToSubcommands) {
   auto commands = shell::TupleRegistry{
       shell::Group{"i2c", "I2C tools",
                    shell::Command{"probe", "scan a bus", "<bus>", 1, 1,
-                                  [&](shell::Args args) { calls.push_back("probe " + std::string{args[0]}); }},
+                                  [&](shell::Args args) {
+                                    calls.push_back("probe " + std::string{args[0]});
+                                  }},
                    shell::Command{"read", "read bytes", "<addr> <count>", 2, 2, [&](shell::Args args) {
                                     calls.push_back("read " + std::string{args[0]} + " " + std::string{args[1]});
                                   }}}};
@@ -305,9 +325,10 @@ TEST(ShellGroupTest, BareGroupAndUnknownSubcommandListTheChoices) {
 
 TEST(ShellGroupTest, GroupsNest) {
   auto hit = std::string{};
-  auto commands = shell::TupleRegistry{shell::Group{
-      "sys", "system",
-      shell::Group{"clock", "clock tools", shell::Command{"get", "show", "", 0, 0, [&] { hit = "get"; }}}}};
+  auto commands = shell::TupleRegistry{
+      shell::Group{"sys", "system", shell::Group{"clock", "clock tools", shell::Command{"get", "show", "", 0, 0, [&] {
+                                                                                          hit = "get";
+                                                                                        }}}}};
   auto sh = shell::Shell{commands};
   auto session = Session{sh};
   EXPECT_EQ(sh.execute("sys clock get", session.stream()), shell::kOk);
@@ -394,12 +415,17 @@ TEST(ShellBuiltinTest, HistoryListsTypedLines) {
 }
 
 TEST(ShellBuiltinTest, RegistryCommandsOverrideBuiltinsAndEarlierRegistriesWin) {
-  auto first = shell::TupleRegistry{shell::Command{"echo", "custom echo", "", 0, 255,
-                                                   [](shell::Args, io::OutputStream out) { out.write("first\r\n"); }}};
-  auto second = shell::TupleRegistry{
-      shell::Command{"echo", "second echo", "", 0, 255,
-                     [](shell::Args, io::OutputStream out) { out.write("second\r\n"); }},
-      shell::Command{"only2", "", "", 0, 0, [](shell::Args, io::OutputStream out) { out.write("only2\r\n"); }}};
+  auto first =
+      shell::TupleRegistry{shell::Command{"echo", "custom echo", "", 0, 255, [](shell::Args, io::OutputStream out) {
+                                            out.write("first\r\n");
+                                          }}};
+  auto second = shell::TupleRegistry{shell::Command{"echo", "second echo", "", 0, 255,
+                                                    [](shell::Args, io::OutputStream out) {
+                                                      out.write("second\r\n");
+                                                    }},
+                                     shell::Command{"only2", "", "", 0, 0, [](shell::Args, io::OutputStream out) {
+                                                      out.write("only2\r\n");
+                                                    }}};
   auto sh = shell::Shell{first, second};
   auto session = Session{sh};
 
@@ -440,7 +466,9 @@ TEST(ShellInteractiveTest, UpAndDownBrowseHistoryAndRestoreTheTypedLine) {
 
 TEST(ShellInteractiveTest, RunningAHistoryEntryAgain) {
   auto count = 0;
-  auto commands = shell::TupleRegistry{shell::Command{"tick", "", "", 0, 0, [&] { ++count; }}};
+  auto commands = shell::TupleRegistry{shell::Command{"tick", "", "", 0, 0, [&] {
+                                                        ++count;
+                                                      }}};
   auto sh = shell::Shell{commands};
   auto session = Session{sh};
   session.line("tick");
@@ -559,7 +587,9 @@ TEST(ShellCompletionTest, CompletesArgumentsFromTheUsageChoices) {
 
 TEST(ShellCompletionTest, UsageChoicesStopAtTheFirstLine) {
   auto offered = std::string{};
-  const auto collect = [&](std::string_view choice) { offered.append(choice).append(","); };
+  const auto collect = [&](std::string_view choice) {
+    offered.append(choice).append(",");
+  };
 
   shell::detail::for_each_usage_choice("<addr>\r\n  a|b", 1u, collect);
   shell::detail::for_each_usage_choice("[args...]", 0u, collect);
@@ -574,8 +604,9 @@ TEST(ShellCompletionTest, UsageChoicesStopAtTheFirstLine) {
 TEST(ShellCompletionTest, UsageChoicesSkipWhatCannotBeTypedAsItStands) {
   const auto choices = [](std::string_view usage, std::size_t index) {
     auto offered = std::string{};
-    shell::detail::for_each_usage_choice(usage, index,
-                                         [&](std::string_view choice) { offered.append(choice).append(","); });
+    shell::detail::for_each_usage_choice(usage, index, [&](std::string_view choice) {
+      offered.append(choice).append(",");
+    });
     return offered;
   };
 
@@ -679,7 +710,9 @@ TEST(ShellCompletionTest, TabWhileACommandRunsLeavesItsArgumentsAlone) {
 
 TEST(ShellPollTest, DrainsASourceIntoASink) {
   auto ran = 0;
-  auto commands = shell::TupleRegistry{shell::Command{"go", "", "", 0, 0, [&] { ++ran; }}};
+  auto commands = shell::TupleRegistry{shell::Command{"go", "", "", 0, 0, [&] {
+                                                        ++ran;
+                                                      }}};
   auto sh = shell::Shell{commands};
   auto source = FakeSource{"go\rgo\r\nxx\x03"};
   auto sink = io::BufferSink<256>{};

@@ -113,8 +113,14 @@ static_assert(wifi::StationRadio<Cyw43>);
 // The network that the chip has joined, for net::Net::start().
 inline constexpr auto kLink = net::Link{
     .address = Cyw43::mac_address,
-    .up = []() noexcept { return Cyw43::join_status() == wifi::JoinStatus::Joined; },
-    .send = [](std::span<const std::uint8_t> frame) noexcept { return Cyw43::send_frame(frame).has_value(); },
+    .up =
+        []() noexcept {
+          return Cyw43::join_status() == wifi::JoinStatus::Joined;
+        },
+    .send =
+        [](std::span<const std::uint8_t> frame) noexcept {
+          return Cyw43::send_frame(frame).has_value();
+        },
     .set_receiver = Cyw43::set_receiver,
     .poll = Cyw43::poll,
 };
@@ -124,7 +130,9 @@ inline constexpr auto kAccessPointLink = net::Link{
     .address = Cyw43::mac_address,
     .up = Cyw43::access_point_runs,
     .send =
-        [](std::span<const std::uint8_t> frame) noexcept { return Cyw43::send_access_point_frame(frame).has_value(); },
+        [](std::span<const std::uint8_t> frame) noexcept {
+          return Cyw43::send_access_point_frame(frame).has_value();
+        },
     .set_receiver = Cyw43::set_access_point_receiver,
     .poll = Cyw43::poll,
 };

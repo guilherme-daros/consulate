@@ -11,9 +11,10 @@ class BlePeripheralTest : public testing::Test {
     ASSERT_TRUE(Peripheral::init(kController, "pico"));
     ASSERT_TRUE(Peripheral::add_service(0x181au));
     temperature = Peripheral::add_characteristic(0x2a6eu, {.read = true, .notify = true}, Bytes{0x34u, 0x0au});
-    light = Peripheral::add_characteristic(
-        0x2a56u, {.read = true, .write = true}, Bytes{0u},
-        [](std::span<const std::uint8_t> value) noexcept { g_written.emplace_back(value.begin(), value.end()); });
+    light = Peripheral::add_characteristic(0x2a56u, {.read = true, .write = true}, Bytes{0u},
+                                           [](std::span<const std::uint8_t> value) noexcept {
+                                             g_written.emplace_back(value.begin(), value.end());
+                                           });
     ASSERT_TRUE(temperature && light);
     ASSERT_TRUE(Peripheral::start(Bytes{2u, 1u, 6u}));
     run();

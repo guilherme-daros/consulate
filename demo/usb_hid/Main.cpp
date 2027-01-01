@@ -242,9 +242,15 @@ int main() {
                     io::println("HID consumer: Play/Pause");
                     runner.start_consumer_play_pause(timer.now_us());
                   }},
-      io::Command{"l", "show host keyboard LED state", [] { print_leds(); }},
+      io::Command{"l", "show host keyboard LED state",
+                  [] {
+                    print_leds();
+                  }},
       io::HelpCommand{"h"},
-      io::Command{"\r\n", "", [] { io::println(); }},
+      io::Command{"\r\n", "",
+                  [] {
+                    io::println();
+                  }},
   };
 
   auto link = io::EdgeDetector{};

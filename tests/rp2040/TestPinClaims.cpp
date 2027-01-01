@@ -122,7 +122,9 @@ TEST(PinClaimsDeathTest, TheLockIsFreeWhenItStops) {
   Board board;
   const auto pin = Pin<3>{board.io, board.pads, board.sio};
   const auto claim_again = [&board] {
-    const auto exit_with_lock_state = [](int) { std::_Exit(ClaimLock{g_lock_sio}.is_locked() ? 1 : 0); };
+    const auto exit_with_lock_state = [](int) {
+      std::_Exit(ClaimLock{g_lock_sio}.is_locked() ? 1 : 0);
+    };
     std::signal(SIGILL, exit_with_lock_state);   // __builtin_trap() on x86
     std::signal(SIGTRAP, exit_with_lock_state);  // and on Arm
     (void)Pin<3>{board.io, board.pads, board.sio};

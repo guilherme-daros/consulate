@@ -38,8 +38,14 @@ TEST(CommandTableTest, DispatchRunsMatchingHandlerOnly) {
   auto toggles = 0;
   auto reads = 0;
   auto commands = io::CommandTable{
-      io::Command{"t", "toggle", [&] { ++toggles; }},
-      io::Command{"r", "read", [&] { ++reads; }},
+      io::Command{"t", "toggle",
+                  [&] {
+                    ++toggles;
+                  }},
+      io::Command{"r", "read",
+                  [&] {
+                    ++reads;
+                  }},
   };
 
   EXPECT_TRUE(commands.dispatch('t'));
@@ -57,7 +63,9 @@ TEST(CommandTableTest, DispatchRunsMatchingHandlerOnly) {
 
 TEST(CommandTableTest, LettersMatchCaseInsensitivelyButSymbolsMatchExactly) {
   auto hits = 0;
-  auto commands = io::CommandTable{io::Command{"a+", "", [&] { ++hits; }}};
+  auto commands = io::CommandTable{io::Command{"a+", "", [&] {
+                                                 ++hits;
+                                               }}};
 
   EXPECT_TRUE(commands.dispatch('a'));
   EXPECT_TRUE(commands.dispatch('A'));
@@ -70,8 +78,13 @@ TEST(CommandTableTest, LettersMatchCaseInsensitivelyButSymbolsMatchExactly) {
 TEST(CommandTableTest, AnExactKeyBeatsACaseFoldedOneSoJAndLowerJCanBeDifferentCommands) {
   auto short_jobs = 0;
   auto long_jobs = 0;
-  auto commands =
-      io::CommandTable{io::Command{"j", "", [&] { ++short_jobs; }}, io::Command{"J", "", [&] { ++long_jobs; }}};
+  auto commands = io::CommandTable{io::Command{"j", "",
+                                               [&] {
+                                                 ++short_jobs;
+                                               }},
+                                   io::Command{"J", "", [&] {
+                                                 ++long_jobs;
+                                               }}};
 
   EXPECT_TRUE(commands.dispatch('j'));
   EXPECT_TRUE(commands.dispatch('J'));
@@ -83,7 +96,13 @@ TEST(CommandTableTest, AnExactKeyBeatsACaseFoldedOneSoJAndLowerJCanBeDifferentCo
 TEST(CommandTableTest, ExactBeatsFoldedRegardlessOfTableOrder) {
   auto upper = 0;
   auto lower = 0;
-  auto commands = io::CommandTable{io::Command{"J", "", [&] { ++upper; }}, io::Command{"j", "", [&] { ++lower; }}};
+  auto commands = io::CommandTable{io::Command{"J", "",
+                                               [&] {
+                                                 ++upper;
+                                               }},
+                                   io::Command{"j", "", [&] {
+                                                 ++lower;
+                                               }}};
 
   EXPECT_TRUE(commands.dispatch('j'));
   EXPECT_EQ(lower, 1);
@@ -93,7 +112,13 @@ TEST(CommandTableTest, ExactBeatsFoldedRegardlessOfTableOrder) {
 TEST(CommandTableTest, ALoneCommandStillAcceptsEitherCaseWhenItsOtherCaseIsFree) {
   auto jobs = 0;
   auto other = 0;
-  auto commands = io::CommandTable{io::Command{"j", "", [&] { ++jobs; }}, io::Command{"k", "", [&] { ++other; }}};
+  auto commands = io::CommandTable{io::Command{"j", "",
+                                               [&] {
+                                                 ++jobs;
+                                               }},
+                                   io::Command{"k", "", [&] {
+                                                 ++other;
+                                               }}};
 
   EXPECT_TRUE(commands.dispatch('J'));
   EXPECT_EQ(jobs, 1);
@@ -103,7 +128,13 @@ TEST(CommandTableTest, ALoneCommandStillAcceptsEitherCaseWhenItsOtherCaseIsFree)
 TEST(CommandTableTest, FoldedMatchTakesTheFirstCommandWhenSeveralAcceptTheKey) {
   auto first = 0;
   auto second = 0;
-  auto commands = io::CommandTable{io::Command{"j", "", [&] { ++first; }}, io::Command{"j", "", [&] { ++second; }}};
+  auto commands = io::CommandTable{io::Command{"j", "",
+                                               [&] {
+                                                 ++first;
+                                               }},
+                                   io::Command{"j", "", [&] {
+                                                 ++second;
+                                               }}};
 
   EXPECT_TRUE(commands.dispatch('J'));
   EXPECT_EQ(first, 1);
@@ -112,7 +143,9 @@ TEST(CommandTableTest, FoldedMatchTakesTheFirstCommandWhenSeveralAcceptTheKey) {
 
 TEST(CommandTableTest, UppercaseKeyInTableAlsoMatchesLowercaseInput) {
   auto hits = 0;
-  auto commands = io::CommandTable{io::Command{"Q", "", [&] { ++hits; }}};
+  auto commands = io::CommandTable{io::Command{"Q", "", [&] {
+                                                 ++hits;
+                                               }}};
   EXPECT_TRUE(commands.dispatch('q'));
   EXPECT_TRUE(commands.dispatch('Q'));
   EXPECT_EQ(hits, 2);
@@ -120,7 +153,9 @@ TEST(CommandTableTest, UppercaseKeyInTableAlsoMatchesLowercaseInput) {
 
 TEST(CommandTableTest, HandlerWithCharParameterReceivesTheTypedKey) {
   auto keys = std::string{};
-  auto commands = io::CommandTable{io::Command{"+-", "faster/slower", [&](char key) { keys.push_back(key); }}};
+  auto commands = io::CommandTable{io::Command{"+-", "faster/slower", [&](char key) {
+                                                 keys.push_back(key);
+                                               }}};
 
   EXPECT_TRUE(commands.dispatch('+'));
   EXPECT_TRUE(commands.dispatch('-'));
@@ -131,8 +166,14 @@ TEST(CommandTableTest, FirstMatchingCommandWins) {
   auto first = 0;
   auto second = 0;
   auto commands = io::CommandTable{
-      io::Command{"x", "", [&] { ++first; }},
-      io::Command{"x", "", [&] { ++second; }},
+      io::Command{"x", "",
+                  [&] {
+                    ++first;
+                  }},
+      io::Command{"x", "",
+                  [&] {
+                    ++second;
+                  }},
   };
   EXPECT_TRUE(commands.dispatch('x'));
   EXPECT_EQ(first, 1);
@@ -141,8 +182,9 @@ TEST(CommandTableTest, FirstMatchingCommandWins) {
 
 TEST(CommandTableTest, MutableHandlerKeepsItsOwnState) {
   auto observed = std::vector<int>{};
-  auto commands =
-      io::CommandTable{io::Command{"n", "", [&observed, count = 0]() mutable { observed.push_back(++count); }}};
+  auto commands = io::CommandTable{io::Command{"n", "", [&observed, count = 0]() mutable {
+                                                 observed.push_back(++count);
+                                               }}};
   commands.dispatch('n');
   commands.dispatch('n');
   commands.dispatch('n');
@@ -158,8 +200,14 @@ TEST(CommandTableTest, EmptyTableMatchesNothing) {
 TEST(CommandTableTest, PollDrainsSourceAndCountsMatches) {
   auto log = std::string{};
   auto commands = io::CommandTable{
-      io::Command{"a", "", [&] { log += 'A'; }},
-      io::Command{"b", "", [&] { log += 'B'; }},
+      io::Command{"a", "",
+                  [&] {
+                    log += 'A';
+                  }},
+      io::Command{"b", "",
+                  [&] {
+                    log += 'B';
+                  }},
   };
   auto source = FakeSource{"abXaZb"};
 
@@ -173,10 +221,14 @@ TEST(CommandTableTest, PollDrainsSourceAndCountsMatches) {
 TEST(CommandTableTest, PollPassesUnmatchedKeysToFallbackInOrder) {
   auto log = std::string{};
   auto unmatched = std::string{};
-  auto commands = io::CommandTable{io::Command{"a", "", [&] { log += 'A'; }}};
+  auto commands = io::CommandTable{io::Command{"a", "", [&] {
+                                                 log += 'A';
+                                               }}};
   auto source = FakeSource{"xaya"};
 
-  const auto matched = commands.poll(source, [&](char key) { unmatched.push_back(key); });
+  const auto matched = commands.poll(source, [&](char key) {
+    unmatched.push_back(key);
+  });
 
   EXPECT_EQ(matched, 2u);
   EXPECT_EQ(log, "AA");
@@ -219,7 +271,11 @@ TEST(CommandTableTest, HelpCommandIsListedLikeAnyOtherCommand) {
 
 TEST(CommandTableTest, CommandIsCopiedIntoTableSoTemporariesCannotDangle) {
   auto hits = 0;
-  auto make = [&] { return io::CommandTable{io::Command{"k", "", [&hits] { ++hits; }}}; };
+  auto make = [&] {
+    return io::CommandTable{io::Command{"k", "", [&hits] {
+                                          ++hits;
+                                        }}};
+  };
   auto commands = make();
   commands.dispatch('k');
   EXPECT_EQ(hits, 1);

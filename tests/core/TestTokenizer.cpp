@@ -28,8 +28,10 @@ struct Vars {
 };
 
 shell::VarResolver resolver_for(const Vars& vars) {
-  return shell::VarResolver{
-      [](const void* ctx, std::string_view name) noexcept { return static_cast<const Vars*>(ctx)->get(name); }, &vars};
+  return shell::VarResolver{[](const void* ctx, std::string_view name) noexcept {
+                              return static_cast<const Vars*>(ctx)->get(name);
+                            },
+                            &vars};
 }
 
 struct Parsed {
@@ -181,7 +183,9 @@ TEST(TokenizerTest, ErrorsHaveMessages) {
 TEST(TokenizerTest, OpenMeansTheLineEndsInsideAWordOrAComment) {
   auto scratch = std::array<char, 32>{};
   auto tokens = std::array<std::string_view, 4>{};
-  const auto open = [&](std::string_view line) { return shell::tokenize(line, scratch, tokens).open; };
+  const auto open = [&](std::string_view line) {
+    return shell::tokenize(line, scratch, tokens).open;
+  };
 
   EXPECT_FALSE(open(""));
   EXPECT_FALSE(open("a "));

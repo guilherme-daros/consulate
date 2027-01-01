@@ -98,8 +98,12 @@ int main() {
 
   auto round = consulate::time::Periodic{1s, timer.now_us()};
   for (auto count = 1u; g_failures == 0u; ++count) {
-    check_rescue("The PLL of clk_sys is turned off", clocks, timer, [&] { clocks.deinit_pll_sys(); });
-    check_rescue("The rescue is forced", clocks, timer, [&] { clocks.force_rescue(); });
+    check_rescue("The PLL of clk_sys is turned off", clocks, timer, [&] {
+      clocks.deinit_pll_sys();
+    });
+    check_rescue("The rescue is forced", clocks, timer, [&] {
+      clocks.force_rescue();
+    });
     io::println("Round {}: {} failures", count, g_failures);
     while (!round.due(timer.now_us())) {
     }

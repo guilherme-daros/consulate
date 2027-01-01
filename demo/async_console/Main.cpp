@@ -58,9 +58,14 @@ auto g_commands = io::CommandTable{
                   io::println("LED -> {}", g_led.is_on() ? "ON" : "OFF");
                 }},
     io::Command{"u", "uptime",
-                [] { io::println("uptime {} ms, {} button presses", g_sleeper.now_us() / 1000u, g_presses); }},
+                [] {
+                  io::println("uptime {} ms, {} button presses", g_sleeper.now_us() / 1000u, g_presses);
+                }},
     io::HelpCommand{"h"},
-    io::Command{"\r\n", "", [] { io::println(); }},
+    io::Command{"\r\n", "",
+                [] {
+                  io::println();
+                }},
 };
 
 void on_timer_irq() {
@@ -168,5 +173,7 @@ int main() {
   }
 
   // Runs only when no task is ready, with interrupts masked; WFI still wakes on a pending interrupt.
-  executor.run_forever([] { asm volatile("wfi"); });
+  executor.run_forever([] {
+    asm volatile("wfi");
+  });
 }

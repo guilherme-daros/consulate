@@ -140,7 +140,11 @@ class CommandTable {
       return false;
     }
     auto index = std::size_t{0u};
-    std::apply([&](auto&... command) { ((index++ == selected ? execute(command, key) : void()), ...); }, commands_);
+    std::apply(
+        [&](auto&... command) {
+          ((index++ == selected ? execute(command, key) : void()), ...);
+        },
+        commands_);
     return true;
   }
 
@@ -153,7 +157,11 @@ class CommandTable {
   // Same as above; `unmatched(char key)` is called for every byte no command accepted (e.g. to echo it).
   template <ByteSource Source, std::invocable<char> Unmatched>
   std::size_t poll(Source& source, Unmatched&& unmatched) {
-    return drain([&source] { return source.read_byte(); }, unmatched);
+    return drain(
+        [&source] {
+          return source.read_byte();
+        },
+        unmatched);
   }
 
   // Drains the compile-time `consulate::io::DefaultSource`.
@@ -174,7 +182,11 @@ class CommandTable {
                     "consulate::io::DefaultSource target must provide a static read_byte() returning "
                     "std::optional<std::uint8_t>.");
       if constexpr (StaticByteSource<Target>) {
-        return drain([] { return Target::read_byte(); }, unmatched);
+        return drain(
+            [] {
+              return Target::read_byte();
+            },
+            unmatched);
       }
     }
     return 0u;

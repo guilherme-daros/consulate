@@ -183,7 +183,10 @@ int main() {
   auto player = tune::Player{};
 
   auto commands = io::CommandTable{
-      io::Command{"i", "show RAM disk status & README.TXT preview", [] { print_disk_status(); }},
+      io::Command{"i", "show RAM disk status & README.TXT preview",
+                  [] {
+                    print_disk_status();
+                  }},
       io::Command{"r", "toggle RAM disk read-only protection",
                   [] {
                     g_ram_disk.set_read_only(!g_ram_disk.is_read_only());
@@ -223,7 +226,10 @@ int main() {
                     }
                   }},
       io::HelpCommand{"h"},
-      io::Command{"\r\n", "", [] { io::println(); }},
+      io::Command{"\r\n", "",
+                  [] {
+                    io::println();
+                  }},
   };
 
   auto link = io::EdgeDetector{};
@@ -245,7 +251,9 @@ int main() {
     }
 
     triad.step(now);
-    player.step(now, [](const auto& packet) { return rp2040::usb::UsbMidi::write_packet(packet); });
+    player.step(now, [](const auto& packet) {
+      return rp2040::usb::UsbMidi::write_packet(packet);
+    });
     poll_incoming_midi(led);
     commands.poll();
   }

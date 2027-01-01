@@ -85,7 +85,13 @@ void run_memory() {
   dma.clear_irq();
   dma.set_irq_enabled(true);
   dma.start_transfer(address_of(g_source.data()), address_of(g_dest.data()), g_source.size());
-  check("completion interrupt", wait_for([&] { return g_irqs != before; }) ? 1u : 0u, 1u);
+  check("completion interrupt",
+        wait_for([&] {
+          return g_irqs != before;
+        })
+            ? 1u
+            : 0u,
+        1u);
   dma.set_irq_enabled(false);
   auto wrong = std::uint32_t{0u};
   for (auto i = std::size_t{0}; i < g_source.size(); ++i) {
@@ -106,7 +112,9 @@ void sniff(const char* what, void (Sniffer::*enable)(unsigned) noexcept, std::ui
   cfg.sniff = true;
   (sniffer.*enable)(Data::kChannel);
   dma.start_transfer(address_of(kText), address_of(sink.data()), sink.size(), cfg);
-  (void)wait_for([&] { return !dma.is_busy(); });
+  (void)wait_for([&] {
+    return !dma.is_busy();
+  });
   check(what, sniffer.result() & mask, want);
   sniffer.disable();
 }
@@ -127,7 +135,9 @@ void run_ring() {
   auto cfg = Data::default_config();
   cfg.ring_bits = 4u;  // 16 bytes
   dma.start_transfer(address_of(pattern.data()), address_of(out.data()), out.size(), cfg);
-  (void)wait_for([&] { return !dma.is_busy(); });
+  (void)wait_for([&] {
+    return !dma.is_busy();
+  });
   auto wrong = std::uint32_t{0u};
   for (auto i = std::size_t{0}; i < out.size(); ++i) {
     wrong += out[i] == pattern[i % 4u] ? 0u : 1u;
@@ -166,7 +176,13 @@ void run_control_blocks() {
   // Line 0 is enabled in the channel's mask only while waiting, so INTS0 shows the flag; the NVIC handler clears it.
   const auto before = g_irqs;
   data.set_irq_enabled(true);
-  check("end-of-list interrupt", wait_for([&] { return g_irqs != before; }) ? 1u : 0u, 1u);
+  check("end-of-list interrupt",
+        wait_for([&] {
+          return g_irqs != before;
+        })
+            ? 1u
+            : 0u,
+        1u);
   data.set_irq_enabled(false);
   static constexpr auto kWant = std::array<std::uint32_t, 12>{9u, 10u, 11u, 12u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u};
   auto wrong = std::uint32_t{0u};
@@ -206,7 +222,13 @@ void run_spi() {
   tx_cfg.dreq = rp2040::hal::DmaDreq::Spi0Tx;
   send.start_transfer(address_of(tx.data()), spi.data_reg_addr(), tx.size(), tx_cfg);
 
-  check("finished", wait_for([&] { return !send.is_busy() && !receive.is_busy(); }) ? 1u : 0u, 1u);
+  check("finished",
+        wait_for([&] {
+          return !send.is_busy() && !receive.is_busy();
+        })
+            ? 1u
+            : 0u,
+        1u);
   auto wrong = std::uint32_t{0u};
   for (auto i = std::size_t{0}; i < tx.size(); ++i) {
     wrong += rx[i] == tx[i] ? 0u : 1u;
@@ -237,11 +259,26 @@ int main() {
   auto usb = rp2040::usb::UsbSerial{};
 
   auto commands = io::CommandTable{
-      io::Command{"m", "memory copy with completion interrupt", [] { run_memory(); }},
-      io::Command{"c", "checksum sniffer", [] { run_sniffer(); }},
-      io::Command{"r", "address ring", [] { run_ring(); }},
-      io::Command{"b", "control blocks", [] { run_control_blocks(); }},
-      io::Command{"s", "SPI loopback (jumper GP19-GP16)", [] { run_spi(); }},
+      io::Command{"m", "memory copy with completion interrupt",
+                  [] {
+                    run_memory();
+                  }},
+      io::Command{"c", "checksum sniffer",
+                  [] {
+                    run_sniffer();
+                  }},
+      io::Command{"r", "address ring",
+                  [] {
+                    run_ring();
+                  }},
+      io::Command{"b", "control blocks",
+                  [] {
+                    run_control_blocks();
+                  }},
+      io::Command{"s", "SPI loopback (jumper GP19-GP16)",
+                  [] {
+                    run_spi();
+                  }},
       io::HelpCommand{"h"},
   };
 

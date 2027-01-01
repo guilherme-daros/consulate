@@ -93,7 +93,9 @@ TEST(DefaultSinkTest, CommandTableHelpAndHelpCommandUseDefaultSink) {
 TEST(DefaultSinkTest, HelpCommandParticipatesInExactFirstMatching) {
   CaptureSerial::clear();
   auto upper = 0;
-  auto commands = io::CommandTable{io::HelpCommand{"h"}, io::Command{"H", "", [&] { ++upper; }}};
+  auto commands = io::CommandTable{io::HelpCommand{"h"}, io::Command{"H", "", [&] {
+                                                                       ++upper;
+                                                                     }}};
 
   EXPECT_TRUE(commands.dispatch('H'));
   EXPECT_EQ(upper, 1) << "'H' is registered exactly, so it must not fall through to the help command";
@@ -107,8 +109,14 @@ TEST(DefaultSinkTest, HelpCommandParticipatesInExactFirstMatching) {
 TEST(DefaultSinkTest, CommandTablePollReadsFromDefaultSource) {
   auto log = std::string{};
   auto commands = io::CommandTable{
-      io::Command{"a", "", [&] { log += 'A'; }},
-      io::Command{"b", "", [&] { log += 'B'; }},
+      io::Command{"a", "",
+                  [&] {
+                    log += 'A';
+                  }},
+      io::Command{"b", "",
+                  [&] {
+                    log += 'B';
+                  }},
   };
 
   ScriptedInput::pending() = "abxB";
@@ -122,6 +130,9 @@ TEST(DefaultSinkTest, CommandTablePollWithFallbackReadsFromDefaultSource) {
   auto commands = io::CommandTable{io::Command{"a", "", [] {}}};
 
   ScriptedInput::pending() = "xay";
-  EXPECT_EQ(commands.poll([&](char key) { unmatched.push_back(key); }), 1u);
+  EXPECT_EQ(commands.poll([&](char key) {
+    unmatched.push_back(key);
+  }),
+            1u);
   EXPECT_EQ(unmatched, "xy");
 }

@@ -72,7 +72,9 @@ int main() {
   (void)slave;
   std::printf("%s\n", ptsname(g_fd));
   std::fflush(stdout);
-  signal(SIGUSR1, [](int) { g_power_cycle = 1; });
+  signal(SIGUSR1, [](int) {
+    g_power_cycle = 1;
+  });
 
   auto flash = std::make_unique<SimFlash>();
   auto transport = Transport{};

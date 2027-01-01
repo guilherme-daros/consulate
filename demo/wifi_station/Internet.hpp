@@ -250,7 +250,9 @@ class TimeFetcher : public Client {
     const auto of_day = unix_seconds % 86'400u;
     auto day = unix_seconds / 86'400u;
     auto year = 1970u;
-    const auto is_leap = [&] { return year % 4u == 0u && (year % 100u != 0u || year % 400u == 0u); };
+    const auto is_leap = [&] {
+      return year % 4u == 0u && (year % 100u != 0u || year % 400u == 0u);
+    };
     while (day >= (is_leap() ? 366u : 365u)) {
       day -= is_leap() ? 366u : 365u;
       ++year;

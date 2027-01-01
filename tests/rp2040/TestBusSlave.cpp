@@ -199,7 +199,9 @@ TEST(Rp2040I2cMasterTest, WriteReadValidatesArgumentsAbortAndTimeout) {
   // Timeout when on_wait predicate returns false while waiting for RFNE.
   mmio::simulate_hw_state(regs.ic_status, Status::Tfnf::shifted_mask);
   auto polls = 0u;
-  const auto timed_out = i2c.write_read(0x42u, tx, rx, [&] { return ++polls < 3u; });
+  const auto timed_out = i2c.write_read(0x42u, tx, rx, [&] {
+    return ++polls < 3u;
+  });
   ASSERT_FALSE(timed_out.has_value());
   EXPECT_EQ(timed_out.error(), drivers::BusError::Timeout);
   EXPECT_EQ(polls, 3u);
@@ -271,7 +273,9 @@ TEST(Rp2040I2cMasterTest, ReservedAddressesProbeAndScanBus) {
   mmio::simulate_hw_state(scan_regs.ic_status, RecStatus::Tfnf::shifted_mask | RecStatus::Rfne::shifted_mask);
 
   auto found = std::vector<std::uint8_t>{};
-  const auto count = scan_i2c.scan_bus([&](std::uint8_t addr) { found.push_back(addr); });
+  const auto count = scan_i2c.scan_bus([&](std::uint8_t addr) {
+    found.push_back(addr);
+  });
   ASSERT_TRUE(count.has_value());
   EXPECT_EQ(*count, 3u);
   EXPECT_EQ(found, (std::vector<std::uint8_t>{0x24u, 0x42u, 0x50u}));
@@ -339,7 +343,9 @@ TEST(Rp2040I2cMasterTest, PrepareTargetPollsEnableStatusAndWaitsForMstActivity) 
   mmio::simulate_hw_state(regs.ic_status, Status::Tfnf::shifted_mask | Status::Rfne::shifted_mask);
   mmio::simulate_hw_state(regs.ic_raw_intr_stat, RawIntr::TxEmpty::shifted_mask);
   auto en_polls = 0u;
-  const auto en_timeout = i2c.write(0x42u, tx, [&] { return ++en_polls < 3u; });
+  const auto en_timeout = i2c.write(0x42u, tx, [&] {
+    return ++en_polls < 3u;
+  });
   ASSERT_FALSE(en_timeout.has_value());
   EXPECT_EQ(en_timeout.error(), drivers::BusError::Timeout);
   EXPECT_EQ(en_polls, 3u);
@@ -369,17 +375,32 @@ TEST(Rp2040I2cMasterTest, PrepareTargetPollsEnableStatusAndWaitsForMstActivity) 
                           Status::Tfnf::shifted_mask | Status::Rfne::shifted_mask | Status::MstActivity::shifted_mask);
 
   auto mst_polls = 0u;
-  EXPECT_EQ(i2c.write(0x42u, tx, [&] { return ++mst_polls < 2u; }).error(), drivers::BusError::Timeout);
+  EXPECT_EQ(i2c.write(0x42u, tx,
+                      [&] {
+                        return ++mst_polls < 2u;
+                      })
+                .error(),
+            drivers::BusError::Timeout);
   EXPECT_EQ(mst_polls, 2u);
   // Giving up asks the controller to abort, so a half-sent transfer does not leave SCL held.
   EXPECT_NE(regs.ic_enable.read() & rp2040::regs::svd::I2c<SimOps>::IcEnable::Abort::shifted_mask, 0u);
 
   mst_polls = 0u;
-  EXPECT_EQ(i2c.read(0x42u, rx, [&] { return ++mst_polls < 2u; }).error(), drivers::BusError::Timeout);
+  EXPECT_EQ(i2c.read(0x42u, rx,
+                     [&] {
+                       return ++mst_polls < 2u;
+                     })
+                .error(),
+            drivers::BusError::Timeout);
   EXPECT_EQ(mst_polls, 2u);
 
   mst_polls = 0u;
-  EXPECT_EQ(i2c.write_read(0x42u, tx, rx, [&] { return ++mst_polls < 2u; }).error(), drivers::BusError::Timeout);
+  EXPECT_EQ(i2c.write_read(0x42u, tx, rx,
+                           [&] {
+                             return ++mst_polls < 2u;
+                           })
+                .error(),
+            drivers::BusError::Timeout);
   EXPECT_EQ(mst_polls, 2u);
 }
 

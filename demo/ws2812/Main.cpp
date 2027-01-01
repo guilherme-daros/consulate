@@ -128,7 +128,10 @@ int main() {
   auto timer = rp2040::hal::Timer{};
   auto usb = rp2040::usb::UsbSerial{};
   auto commands = io::CommandTable{
-      io::Command{"t", "time one frame", [&] { time_frame(sm, dma); }},
+      io::Command{"t", "time one frame",
+                  [&] {
+                    time_frame(sm, dma);
+                  }},
       io::HelpCommand{"h"},
   };
 

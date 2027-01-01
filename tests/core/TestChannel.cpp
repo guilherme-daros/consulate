@@ -408,7 +408,9 @@ TEST(CoreChannelTest, ProducerAndConsumerPipelineKeepsOrderWithoutEverIdling) {
 
   ASSERT_TRUE(exec.spawn(send_n(ch, 1, 10, sent)));
   ASSERT_TRUE(exec.spawn(receive_n(ch, 10, got)));
-  exec.run_until_complete([&] { ++idle_calls; });
+  exec.run_until_complete([&] {
+    ++idle_calls;
+  });
 
   EXPECT_EQ(sent, 10);
   EXPECT_EQ(got, (std::vector<int>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}));

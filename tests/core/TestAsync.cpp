@@ -111,7 +111,9 @@ TEST(CoreAsyncTest, ZeroHeapCoroutinesInterleaveAndReclaimStaticSlots) {
   EXPECT_EQ(TestTask::Pool::active_slots(), 2u);
 
   unsigned idle_ticks = 0;
-  exec.run_until_complete([&] { ++idle_ticks; });
+  exec.run_until_complete([&] {
+    ++idle_ticks;
+  });
 
   EXPECT_EQ(exec.active_tasks(), 0u);
   EXPECT_EQ(TestTask::Pool::active_slots(), 0u);
@@ -123,7 +125,9 @@ TEST(CoreAsyncTest, ZeroHeapCoroutinesInterleaveAndReclaimStaticSlots) {
 
 TEST(CoreAsyncTest, PoolExhaustionFailsGracefullyWithoutHeapOrExceptions) {
   using TinyTask = async::StaticTask<192, 2>;
-  auto sleeper = []() -> TinyTask { co_await async::yield(); };
+  auto sleeper = []() -> TinyTask {
+    co_await async::yield();
+  };
 
   auto t1 = sleeper();
   auto t2 = sleeper();
@@ -147,8 +151,12 @@ TEST(CoreAsyncTest, PoolExhaustionFailsGracefullyWithoutHeapOrExceptions) {
 TEST(CoreAsyncTest, PoolsWithDifferentIdsDoNotShareSlots) {
   using A = async::StaticTask<192, 2, Pools::Main>;
   using B = async::StaticTask<192, 2, Pools::Other>;
-  auto make_a = []() -> A { co_await async::yield(); };
-  auto make_b = []() -> B { co_await async::yield(); };
+  auto make_a = []() -> A {
+    co_await async::yield();
+  };
+  auto make_b = []() -> B {
+    co_await async::yield();
+  };
 
   auto a1 = make_a();
   auto a2 = make_a();
@@ -321,7 +329,9 @@ TEST(CoreAsyncTest, YieldRequeuesBehindReadyTasksAndKeepsTheExecutorAwake) {
   unsigned idle_calls = 0;
 
   ASSERT_TRUE(exec.spawn(yield_n_times(3, runs)));
-  exec.run_until_complete([&] { ++idle_calls; });
+  exec.run_until_complete([&] {
+    ++idle_calls;
+  });
 
   EXPECT_EQ(runs, 3);
   EXPECT_EQ(idle_calls, 0u);

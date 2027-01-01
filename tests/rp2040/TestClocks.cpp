@@ -175,7 +175,9 @@ TEST(Rp2040ClocksTest, Full125MHzBringUpAndLiveFrequencyReadback) {
 
   // Reconfiguring an already-locked PLL with identical config must be a no-op (0 polls).
   unsigned reconfig_polls = 0;
-  clk.configure_pll_sys<rp2040::hal::kPllSys125MHz>([&] { ++reconfig_polls; });
+  clk.configure_pll_sys<rp2040::hal::kPllSys125MHz>([&] {
+    ++reconfig_polls;
+  });
   EXPECT_EQ(reconfig_polls, 0u);
 
   // Stopping CLK_PERI reports 0 Hz.
@@ -202,7 +204,11 @@ TEST(Rp2040ClocksTest, MeasuringADeadClockCanGiveUp) {
   auto clk = hw.hal();
   auto polls = 0u;
 
-  EXPECT_EQ(clk.measure_khz(rp2040::hal::Fc0Src::Gpin0, 12'000u, 10u, [&] { return ++polls < 5u; }), 0u);
+  EXPECT_EQ(clk.measure_khz(rp2040::hal::Fc0Src::Gpin0, 12'000u, 10u,
+                            [&] {
+                              return ++polls < 5u;
+                            }),
+            0u);
 
   EXPECT_EQ(polls, 5u);
   EXPECT_EQ(hw.clocks.fc0.src.read<SimClocksRegs::FreqCounter::Src::Value>(), rp2040::hal::Fc0Src::ClkRef);
@@ -214,7 +220,9 @@ TEST(Rp2040ClocksTest, ARescuedClockIsPutOnTheCrystalByChoiceAndTheRescueStaysOn
   using Ctrl = SimClocksRegs::Resus::Ctrl;
   MockClockTree hw;
   auto clk = hw.hal();
-  clk.init_default_125mhz([&] { hw.step_hardware(); });
+  clk.init_default_125mhz([&] {
+    hw.step_hardware();
+  });
   clk.enable_rescue(20u);
   EXPECT_EQ(hw.clocks.inte.read(), 1u);
   EXPECT_EQ(hw.clocks.resus.ctrl.read(), 0x114u);  // enabled, 20 cycles
@@ -256,7 +264,9 @@ TEST(Rp2040ClocksTest, SettingTheClocksUpAgainEndsARescueFirst) {
   clk.enable_rescue();
   mmio::simulate_hw_state(hw.clocks.resus.status, 1u);
   SimOps::writes.clear();
-  clk.init_default_125mhz([&] { hw.step_hardware(); });
+  clk.init_default_125mhz([&] {
+    hw.step_hardware();
+  });
   auto steps = std::vector<std::uint32_t>{};
   for (const auto& [address, value] : SimOps::writes) {
     if (address == &hw.clocks.resus.ctrl) {
@@ -278,7 +288,9 @@ struct LowPowerBench {
     return rp2040::hal::LowPower<SimOps>(hw.clocks, hw.xosc, hw.pll_sys, hw.pll_usb, hw.watchdog, hw.resets, scb);
   }
   auto step() noexcept {
-    return [this] { hw.step_hardware(); };
+    return [this] {
+      hw.step_hardware();
+    };
   }
 };
 
@@ -333,7 +345,10 @@ TEST(Rp2040LowPowerTest, SleepGatesClocksAndSetsSleepDeepOnlyWhileAsleep) {
   unsigned wakes = 0u;
 
   power.sleep_until(
-      rp2040::hal::kWakeOnRtc | rp2040::hal::kWakeOnGpio, [&] { return wakes == 3u; },
+      rp2040::hal::kWakeOnRtc | rp2040::hal::kWakeOnGpio,
+      [&] {
+        return wakes == 3u;
+      },
       [&] {
         const auto keep = rp2040::hal::kWakeOnRtc | rp2040::hal::kWakeOnGpio;
         EXPECT_EQ(bench.hw.clocks.sleep_en0.read(), keep.en0);
@@ -353,7 +368,14 @@ TEST(Rp2040LowPowerTest, AWakeThatAlreadyHappenedDoesNotSleep) {
   auto power = bench.power();
   unsigned sleeps = 0u;
 
-  power.sleep_until(rp2040::hal::kWakeOnTimer, [] { return true; }, [&] { ++sleeps; });
+  power.sleep_until(
+      rp2040::hal::kWakeOnTimer,
+      [] {
+        return true;
+      },
+      [&] {
+        ++sleeps;
+      });
 
   EXPECT_EQ(sleeps, 0u);
 }
@@ -375,7 +397,9 @@ TEST(Rp2040LowPowerTest, DormantStopsTheCrystalWithThePinArmedAndDisarmsItOnWake
   bench.hw.hal().init_default_125mhz(bench.step());  // starts the crystal, as boot does
   power.run_from_xosc(bench.step());
   mmio::simulate_hw_state(bench.hw.xosc.status, 0u);
-  const auto wake_bits = [&] { return board.io.dormant_wake_irq_ctrl.inte[14 / 8].read(); };
+  const auto wake_bits = [&] {
+    return board.io.dormant_wake_irq_ctrl.inte[14 / 8].read();
+  };
   auto armed_while_dormant = std::uint32_t{0u};
 
   power.dormant_until(pin, rp2040::hal::IrqEvent::EdgeFall, [&] {

@@ -139,7 +139,9 @@ int main() {
   auto scanning = false;
 
   // A failed one leaves a scan that is under way alone.
-  const auto scan = [&] { scanning = start_scan(radio, led) || scanning; };
+  const auto scan = [&] {
+    scanning = start_scan(radio, led) || scanning;
+  };
 
   auto commands = io::CommandTable{
       io::Command{"s", "scan", scan},

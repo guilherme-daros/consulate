@@ -38,8 +38,10 @@ constexpr shell::Node greet_node{"greet", "greet someone", "<name>", 1, 1, &shel
 struct Capture {
   std::string text;
   io::OutputStream stream() {
-    return io::OutputStream{
-        [](void* ctx, std::string_view chunk) noexcept { static_cast<Capture*>(ctx)->text.append(chunk); }, this};
+    return io::OutputStream{[](void* ctx, std::string_view chunk) noexcept {
+                              static_cast<Capture*>(ctx)->text.append(chunk);
+                            },
+                            this};
   }
 };
 
@@ -64,8 +66,9 @@ TEST(ShellSectionTest, CollectsCommandsFromEveryTranslationUnit) {
 TEST(ShellSectionTest, SectionNodesAreDescribedCorrectly) {
   const auto registry = shell::SectionRegistry{};
   const auto nodes = registry.nodes();
-  const auto greet =
-      std::find_if(nodes.begin(), nodes.end(), [](const shell::Node& node) { return node.name == "greet"; });
+  const auto greet = std::find_if(nodes.begin(), nodes.end(), [](const shell::Node& node) {
+    return node.name == "greet";
+  });
   ASSERT_NE(greet, nodes.end());
   EXPECT_EQ(greet->help, "greet someone");
   EXPECT_EQ(greet->usage, "<name>");
@@ -92,9 +95,12 @@ TEST(ShellSectionTest, ShellRunsSectionCommands) {
 TEST(ShellSectionTest, SectionAndTupleRegistriesMixAndEarlierOnesWin) {
   auto tuple =
       shell::TupleRegistry{shell::Command{"ping", "tuple ping", "", 0, 0,
-                                          [](shell::Args, io::OutputStream out) { out.write("tuple pong\r\n"); }},
-                           shell::Command{"local", "needs a capture", "", 0, 0,
-                                          [](shell::Args, io::OutputStream out) { out.write("local\r\n"); }}};
+                                          [](shell::Args, io::OutputStream out) {
+                                            out.write("tuple pong\r\n");
+                                          }},
+                           shell::Command{"local", "needs a capture", "", 0, 0, [](shell::Args, io::OutputStream out) {
+                                            out.write("local\r\n");
+                                          }}};
   auto section = shell::SectionRegistry{};
   auto sh = shell::Shell{tuple, section};
   auto capture = Capture{};

@@ -61,7 +61,9 @@ class BootSlots {
     if (boot_other && select_other()) {
       return;
     }
-    plan_ = plan_boot(rec, [this](std::size_t index) noexcept { return has_image(index); });
+    plan_ = plan_boot(rec, [this](std::size_t index) noexcept {
+      return has_image(index);
+    });
     plan_applies_ = true;
     auto_ready_ = plan_.slot != kNoSlot;
     if (auto_ready_) {

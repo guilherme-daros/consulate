@@ -63,7 +63,9 @@ class Screen {
 };
 
 io::OutputStream stream_for(Screen& screen) {
-  return io::OutputStream{[](void* ctx, std::string_view text) noexcept { static_cast<Screen*>(ctx)->write(text); },
+  return io::OutputStream{[](void* ctx, std::string_view text) noexcept {
+                            static_cast<Screen*>(ctx)->write(text);
+                          },
                           &screen};
 }
 

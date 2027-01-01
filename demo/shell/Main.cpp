@@ -325,7 +325,9 @@ int main() {
                        return shell::kOk;
                      }},
       shell::Command{"pins", "list the GPIOs that have an owner; `twice` faults on purpose", "[twice]", 0, 1,
-                     [](shell::Args args, io::OutputStream out) { return list_pins(args, out); }},
+                     [](shell::Args args, io::OutputStream out) {
+                       return list_pins(args, out);
+                     }},
   };
   auto section = shell::SectionRegistry{};
   auto sh = shell::Shell{board, section};

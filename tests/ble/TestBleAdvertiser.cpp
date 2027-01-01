@@ -56,10 +56,16 @@ constexpr auto kAddress = ble::Address{0x28u, 0xcdu, 0xc1u, 0x01u, 0x02u, 0x03u}
 constexpr auto kSetAddress = std::uint16_t{0xfc01u};
 
 constexpr auto kController = ble::Controller{
-    .address = []() noexcept { return kAddress; },
+    .address =
+        []() noexcept {
+          return kAddress;
+        },
     .send = FakeHci::send,
     .receive = FakeHci::receive,
-    .poll = []() noexcept { ++FakeHci::polls; },
+    .poll =
+        []() noexcept {
+          ++FakeHci::polls;
+        },
     .max_send_length = 259u,
     .set_address_command = kSetAddress,
 };
@@ -176,7 +182,9 @@ TEST_F(BleAdvertiserTest, ReplacesTheDataWhileItAdvertises) {
   EXPECT_EQ(FakeHci::sent[0][3], 2u);
   EXPECT_EQ(FakeHci::sent[0][4], 7u);
   // Nothing is left of the longer data before it.
-  EXPECT_TRUE(std::all_of(FakeHci::sent[0].begin() + 6, FakeHci::sent[0].end(), [](auto byte) { return byte == 0u; }));
+  EXPECT_TRUE(std::all_of(FakeHci::sent[0].begin() + 6, FakeHci::sent[0].end(), [](auto byte) {
+    return byte == 0u;
+  }));
 }
 
 TEST_F(BleAdvertiserTest, IgnoresOtherEventsAndAcceptsCommandStatus) {

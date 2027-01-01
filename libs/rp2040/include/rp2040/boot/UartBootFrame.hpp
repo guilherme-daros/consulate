@@ -151,9 +151,15 @@ struct FrameTransitionTable {
     constexpr auto read_header = state<ReadHeader>;
     constexpr auto read_body = state<ReadBodyAndCrc>;
 
-    constexpr auto is_magic0 = [](const RxByte& ev) noexcept { return ev.byte == kFrameMagic0; };
-    constexpr auto is_magic1 = [](const RxByte& ev) noexcept { return ev.byte == kFrameMagic1; };
-    constexpr auto need_more_header = [](const FrameContext& ctx) noexcept { return ctx.pos < 3u; };
+    constexpr auto is_magic0 = [](const RxByte& ev) noexcept {
+      return ev.byte == kFrameMagic0;
+    };
+    constexpr auto is_magic1 = [](const RxByte& ev) noexcept {
+      return ev.byte == kFrameMagic1;
+    };
+    constexpr auto need_more_header = [](const FrameContext& ctx) noexcept {
+      return ctx.pos < 3u;
+    };
     constexpr auto header_len_invalid = [](const FrameContext& ctx, const RxByte& ev) noexcept {
       if (ctx.pos != 3u) {
         return false;
@@ -165,8 +171,12 @@ struct FrameTransitionTable {
       return (ctx.pos + 1u) < ctx.expected_total;
     };
 
-    constexpr auto start_frame = [](FrameContext& ctx) noexcept { ctx.pos = 0u; };
-    constexpr auto append_byte = [](FrameContext& ctx, const RxByte& ev) noexcept { ctx.body[ctx.pos++] = ev.byte; };
+    constexpr auto start_frame = [](FrameContext& ctx) noexcept {
+      ctx.pos = 0u;
+    };
+    constexpr auto append_byte = [](FrameContext& ctx, const RxByte& ev) noexcept {
+      ctx.body[ctx.pos++] = ev.byte;
+    };
     constexpr auto reject_invalid_len = [](FrameContext& ctx, const RxByte& ev) noexcept {
       ctx.body[ctx.pos++] = ev.byte;
       ctx.result = FrameResult::BadLength;

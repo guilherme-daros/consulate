@@ -149,8 +149,14 @@ int main() {
   auto usb = rp2040::usb::UsbSerial{};
 
   auto commands = io::CommandTable{
-      io::Command{"d", "check the hardware divider", [] { run_divider(); }},
-      io::Command{"i", "check the interpolators", [] { run_interp(); }},
+      io::Command{"d", "check the hardware divider",
+                  [] {
+                    run_divider();
+                  }},
+      io::Command{"i", "check the interpolators",
+                  [] {
+                    run_interp();
+                  }},
       io::HelpCommand{"h"},
   };
 

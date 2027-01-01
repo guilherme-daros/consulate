@@ -78,19 +78,45 @@ TEST(SlotTableRecord, UnsafeButWellFormedRecordsAreRejected) {
     const auto rec = mutate_and_recrc(fresh(), mutate);
     return !decode_record(encode_record(rec), kFlashBytes).has_value();
   };
-  EXPECT_TRUE(bad([](TableRecord& r) { r.slot_count = 0u; }));
-  EXPECT_TRUE(bad([](TableRecord& r) { r.slot_count = 4u; }));
-  EXPECT_TRUE(bad([](TableRecord& r) { r.active = 2u; }));
-  EXPECT_TRUE(bad([](TableRecord& r) { r.fallback = 2u; }));
-  EXPECT_TRUE(bad([](TableRecord& r) { r.fallback = r.active; }));
-  EXPECT_TRUE(bad([](TableRecord& r) { r.slots[0].offset = 0x0C000u; }));  // inside the table
-  EXPECT_TRUE(bad([](TableRecord& r) { r.slots[0].offset = 0x10001u; }));  // unaligned
-  EXPECT_TRUE(bad([](TableRecord& r) { r.slots[0].size = 0u; }));
-  EXPECT_TRUE(bad([](TableRecord& r) { r.slots[0].size = 0x10001u; }));        // unaligned
-  EXPECT_TRUE(bad([](TableRecord& r) { r.slots[1].offset = 0x38000u; }));      // runs past the end of flash
-  EXPECT_TRUE(bad([](TableRecord& r) { r.slots[1].offset = 0x18000u; }));      // overlaps slot 0
-  EXPECT_TRUE(bad([](TableRecord& r) { r.slots[0].image_size = 0x10001u; }));  // image larger than the slot
-  EXPECT_TRUE(bad([](TableRecord& r) { r.slots[0].state = static_cast<SlotState>(9); }));
+  EXPECT_TRUE(bad([](TableRecord& r) {
+    r.slot_count = 0u;
+  }));
+  EXPECT_TRUE(bad([](TableRecord& r) {
+    r.slot_count = 4u;
+  }));
+  EXPECT_TRUE(bad([](TableRecord& r) {
+    r.active = 2u;
+  }));
+  EXPECT_TRUE(bad([](TableRecord& r) {
+    r.fallback = 2u;
+  }));
+  EXPECT_TRUE(bad([](TableRecord& r) {
+    r.fallback = r.active;
+  }));
+  EXPECT_TRUE(bad([](TableRecord& r) {
+    r.slots[0].offset = 0x0C000u;
+  }));  // inside the table
+  EXPECT_TRUE(bad([](TableRecord& r) {
+    r.slots[0].offset = 0x10001u;
+  }));  // unaligned
+  EXPECT_TRUE(bad([](TableRecord& r) {
+    r.slots[0].size = 0u;
+  }));
+  EXPECT_TRUE(bad([](TableRecord& r) {
+    r.slots[0].size = 0x10001u;
+  }));  // unaligned
+  EXPECT_TRUE(bad([](TableRecord& r) {
+    r.slots[1].offset = 0x38000u;
+  }));  // runs past the end of flash
+  EXPECT_TRUE(bad([](TableRecord& r) {
+    r.slots[1].offset = 0x18000u;
+  }));  // overlaps slot 0
+  EXPECT_TRUE(bad([](TableRecord& r) {
+    r.slots[0].image_size = 0x10001u;
+  }));  // image larger than the slot
+  EXPECT_TRUE(bad([](TableRecord& r) {
+    r.slots[0].state = static_cast<SlotState>(9);
+  }));
   EXPECT_FALSE(bad([](TableRecord&) {}));
 }
 
@@ -111,7 +137,9 @@ TEST(SlotTableRecord, GarbageNeverDecodesToAnInvalidSelection) {
   }
 }
 
-constexpr auto all_bootable_fn = [](std::size_t) { return true; };
+constexpr auto all_bootable_fn = [](std::size_t) {
+  return true;
+};
 
 // ---- state machine ------------------------------------------------------------------------------------------------
 
@@ -284,7 +312,9 @@ TEST(SlotTableMachine, RollbackSwapsBackAndForth) {
 
 // ---- boot plan ----------------------------------------------------------------------------------------------------
 
-constexpr auto all_bootable = [](std::size_t) { return true; };
+constexpr auto all_bootable = [](std::size_t) {
+  return true;
+};
 
 TEST(SlotTableBoot, ConfirmedActiveBootsWithoutChange) {
   const auto plan = plan_boot(with_states(SlotState::Confirmed, SlotState::Empty), all_bootable);
@@ -322,7 +352,9 @@ TEST(SlotTableBoot, TrialSpendsABootAndThenRollsBack) {
 
 TEST(SlotTableBoot, InvalidImageIsMarkedBadAndFallsBack) {
   const auto rec = with_states(SlotState::Confirmed, SlotState::Confirmed, 1u, 0u);
-  const auto plan = plan_boot(rec, [](std::size_t slot) { return slot != 1u; });
+  const auto plan = plan_boot(rec, [](std::size_t slot) {
+    return slot != 1u;
+  });
   EXPECT_EQ(plan.slot, 0u);
   EXPECT_EQ(plan.next.slots[1].state, SlotState::Bad);
   EXPECT_TRUE(plan.changed);
@@ -330,7 +362,9 @@ TEST(SlotTableBoot, InvalidImageIsMarkedBadAndFallsBack) {
 
 TEST(SlotTableBoot, NoBootableFallbackMeansTheBootloader) {
   const auto rec = with_states(SlotState::Confirmed, SlotState::Confirmed, 1u, 0u);
-  const auto plan = plan_boot(rec, [](std::size_t) { return false; });
+  const auto plan = plan_boot(rec, [](std::size_t) {
+    return false;
+  });
   EXPECT_EQ(plan.slot, kNoSlot);
   EXPECT_EQ(plan.next.slots[1].state, SlotState::Bad);
 }

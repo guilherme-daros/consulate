@@ -225,9 +225,18 @@ int main() {
                     stop(audio);
                     loopback(audio, 24u);
                   }},
-      io::Command{"t", "440 Hz tone", [&] { play(audio, Mode::Tone); }},
-      io::Command{"p", "pass input through", [&] { play(audio, Mode::Through); }},
-      io::Command{"x", "stop", [&] { stop(audio); }},
+      io::Command{"t", "440 Hz tone",
+                  [&] {
+                    play(audio, Mode::Tone);
+                  }},
+      io::Command{"p", "pass input through",
+                  [&] {
+                    play(audio, Mode::Through);
+                  }},
+      io::Command{"x", "stop",
+                  [&] {
+                    stop(audio);
+                  }},
       io::HelpCommand{"h"},
   };
 

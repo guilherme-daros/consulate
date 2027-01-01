@@ -80,7 +80,9 @@ class CoreRunner<Result(Argument), Depth> {
     }
   }
   [[nodiscard]] std::optional<Result> take() noexcept {
-    return take([] { detail::wait_for_event(); });
+    return take([] {
+      detail::wait_for_event();
+    });
   }
 
   // Jobs submitted whose results were not taken yet.

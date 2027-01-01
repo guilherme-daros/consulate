@@ -150,7 +150,11 @@ class CorePark {
   template <typename WaitFn = core_park_detail::WaitForEvent>
   void poll(WaitFn&& wait = {}) noexcept {
     drain();
-    park([this] { drain(); }, wait);
+    park(
+        [this] {
+          drain();
+        },
+        wait);
   }
 
  private:
