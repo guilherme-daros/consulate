@@ -10,6 +10,7 @@ document where the work is described. For what is already built see
 |------|---------|--------|
 | Check on a board that each USB composition still enumerates after the descriptors were made to share code (CDC, bootloader, HID, MSC/MIDI) | [usb-descriptor-cleanup.md](usb-descriptor-cleanup.md) | implemented, not run on a board |
 | Guitar effect pedal: mono effects (distortion, tremolo, delay, chorus) on the Pico, first with the built-in ADC and PWM, then an I2S codec | [guitar-pedal.md](guitar-pedal.md) | planned |
+| CI and board tests on a Linux machine of our own, in Docker, with a Pico W and a probe connected all the time | [ci-and-board-runner.md](ci-and-board-runner.md) | planned, waits for the machine |
 
 ## Described in other documents
 
