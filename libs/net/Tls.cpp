@@ -167,6 +167,33 @@ struct TlsSocket::Io {
     }
     return mbedtls_ssl_set_hostname(&session.ssl, host);
   }
+
+  // Takes the session for `socket` and sets mbedTLS up. What goes wrong is the socket's error().
+  static void start(TlsSocket& socket, const char* host, const TlsPeer& peer) noexcept {
+    auto& session = g_session;
+    session.owner = &socket;
+    session.time = peer.time;
+    mbedtls_memory_buffer_alloc_init(session.memory.data(), session.memory.size());
+    mbedtls_ssl_init(&session.ssl);
+    mbedtls_ssl_config_init(&session.config);
+    mbedtls_x509_crt_init(&session.roots);
+
+    // Also takes new random numbers from the chip, as release() ends it.
+    if (const auto status = psa_crypto_init(); status != PSA_SUCCESS) {
+      socket.fail(status);
+      return;
+    }
+    psa_interruptible_set_max_ops(kOpsPerUpdate);
+    if (const auto code = parse_roots(session.roots, peer.roots); code != 0) {
+      const auto error = to_error(code, false) == TlsError::NoMemory ? TlsError::NoMemory : TlsError::BadRoots;
+      socket.abort();
+      socket.error_ = error;
+      return;
+    }
+    if (const auto code = configure(socket, host); code != 0) {
+      socket.fail(code);
+    }
+  }
 };
 
 std::expected<void, NetError> TlsSocket::connect(Ipv4Address address, std::uint16_t port,
@@ -189,30 +216,7 @@ std::expected<void, NetError> TlsSocket::connect(Ipv4Address address, std::uint1
   error_.reset();
   state_ = State::Connecting;
 
-  auto& session = g_session;
-  session.owner = this;
-  session.time = peer.time;
-  mbedtls_memory_buffer_alloc_init(session.memory.data(), session.memory.size());
-  mbedtls_ssl_init(&session.ssl);
-  mbedtls_ssl_config_init(&session.config);
-  mbedtls_x509_crt_init(&session.roots);
-
-  // Also takes new random numbers from the chip, as release() ends it.
-  if (const auto status = psa_crypto_init(); status != PSA_SUCCESS) {
-    fail(status);
-    return {};
-  }
-  psa_interruptible_set_max_ops(kOpsPerUpdate);
-  if (const auto bad_roots = parse_roots(session.roots, peer.roots); bad_roots != 0) {
-    const auto error = to_error(bad_roots, false) == TlsError::NoMemory ? TlsError::NoMemory : TlsError::BadRoots;
-    abort();
-    error_ = error;
-    return {};
-  }
-  const auto code = Io::configure(*this, host.data());
-  if (code != 0) {
-    fail(code);
-  }
+  Io::start(*this, host.data(), peer);
   return {};
 }
 
