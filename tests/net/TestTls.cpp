@@ -7,7 +7,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <functional>
 #include <optional>
 #include <random>
@@ -18,12 +17,9 @@
 #include <vector>
 
 #include "TestCertificates.hpp"
-#include "mbedtls/chachapoly.h"
-#include "mbedtls/entropy.h"
-#include "mbedtls/hmac_drbg.h"
-#include "mbedtls/pk.h"
+#include "TlsTestServer.hpp"
+#include "mbedtls/platform.h"
 #include "mbedtls/ssl.h"
-#include "mbedtls/x509_crt.h"
 #include "net/Net.hpp"
 #include "net/Sockets.hpp"
 #include "net/Tls.hpp"
@@ -163,118 +159,31 @@ constexpr auto kRsa = ServerKind{.certificate = test_certificates::kRsaServer, .
 
 constexpr auto kChaCha = ServerKind{.cipher = MBEDTLS_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256};
 
-// While one exists, mbedTLS takes its memory from the PC and not from the TlsSocket's block. See
-// __wrap_mbedtls_calloc().
-class PcMemory {
- public:
-  PcMemory() { ++users; }
-  ~PcMemory() { --users; }
-  PcMemory(const PcMemory&) = delete;
-  PcMemory& operator=(const PcMemory&) = delete;
-
-  static inline int users = 0;
-};
-
-// An mbedTLS server.
+// An mbedTLS server on the router's side of a connection.
 class Server {
  public:
-  explicit Server(const ServerKind& kind) {
-    const auto memory = PcMemory{};
-    mbedtls_ssl_init(&ssl);
-    mbedtls_ssl_config_init(&config_);
-    mbedtls_hmac_drbg_init(&random_);
-    mbedtls_entropy_init(&entropy_);
-    mbedtls_x509_crt_init(&certificate_);
-    mbedtls_pk_init(&key_);
-    EXPECT_EQ(mbedtls_hmac_drbg_seed(&random_, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), mbedtls_entropy_func,
-                                     &entropy_, nullptr, 0u),
-              0);
-    EXPECT_EQ(mbedtls_x509_crt_parse_der(&certificate_, kind.certificate.data(), kind.certificate.size()), 0);
-    EXPECT_EQ(
-        mbedtls_pk_parse_key(&key_, kind.key.data(), kind.key.size(), nullptr, 0u, mbedtls_hmac_drbg_random, &random_),
-        0);
-    EXPECT_EQ(mbedtls_ssl_config_defaults(&config_, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_TRANSPORT_STREAM,
-                                          MBEDTLS_SSL_PRESET_DEFAULT),
-              0);
-    mbedtls_ssl_conf_rng(&config_, mbedtls_hmac_drbg_random, &random_);
-    ciphers_[0] = kind.cipher;
-    if (kind.cipher != 0) {
-      mbedtls_ssl_conf_ciphersuites(&config_, ciphers_.data());
-    }
-    EXPECT_EQ(mbedtls_ssl_conf_own_cert(&config_, &certificate_, &key_), 0);
-    own_raw_ = certificate_.raw;
-    if (!kind.shown.empty()) {
-      certificate_.raw.p = const_cast<unsigned char*>(kind.shown.data());
-      certificate_.raw.len = kind.shown.size();
-    }
-    mbedtls_ssl_conf_sni(
-        &config_,
-        [](void* self, mbedtls_ssl_context*, const unsigned char* name, std::size_t size) {
-          static_cast<Server*>(self)->asked_for.assign(reinterpret_cast<const char*>(name), size);
-          return 0;
-        },
-        this);
-    EXPECT_EQ(mbedtls_ssl_setup(&ssl, &config_), 0);
-    mbedtls_ssl_set_export_keys_cb(
-        &ssl,
-        [](void* self, mbedtls_ssl_key_export_type, const unsigned char* secret, std::size_t size,
-           const unsigned char* client_random, const unsigned char* server_random, mbedtls_tls_prf_types prf) {
-          auto random = std::array<unsigned char, 64>{};
-          std::copy_n(server_random, 32, random.begin());
-          std::copy_n(client_random, 32, random.begin() + 32);
-          auto& keys = static_cast<Server*>(self)->keys_;
-          EXPECT_EQ(mbedtls_ssl_tls_prf(prf, secret, size, "key expansion", random.data(), random.size(), keys.data(),
-                                        keys.size()),
-                    0);
-        },
-        this);
-    mbedtls_ssl_set_bio(
-        &ssl, this,
-        [](void* self, const unsigned char* data, std::size_t size) {
-          auto& server = *static_cast<Server*>(self);
-          auto copy = Bytes(data, data + size);
-          if (server.tamper && server.done) {
-            copy.back() ^= 1u;
-          }
-          const auto taken = server.tcp.write(std::as_bytes(std::span{copy}));
-          server.tcp.flush();
-          return taken == 0u ? MBEDTLS_ERR_SSL_WANT_WRITE : static_cast<int>(taken);
-        },
-        [](void* self, unsigned char* data, std::size_t size) {
-          const auto taken = static_cast<Server*>(self)->tcp.read(std::as_writable_bytes(std::span{data, size}));
-          auto& heard = static_cast<Server*>(self)->heard;
-          heard.insert(heard.end(), data, data + taken);
-          return taken == 0u ? MBEDTLS_ERR_SSL_WANT_READ : static_cast<int>(taken);
-        },
-        nullptr);
+  explicit Server(const ServerKind& kind)
+      : tls_{{.certificate = kind.certificate, .key = kind.key, .cipher = kind.cipher, .shown = kind.shown},
+             {.self = this, .send = send_bytes, .receive = receive_bytes}} {
+    EXPECT_TRUE(tls_.ready());
   }
-  ~Server() {
-    const auto memory = PcMemory{};
-    certificate_.raw = own_raw_;
-    mbedtls_ssl_free(&ssl);
-    mbedtls_ssl_config_free(&config_);
-    mbedtls_hmac_drbg_free(&random_);
-    mbedtls_entropy_free(&entropy_);
-    mbedtls_x509_crt_free(&certificate_);
-    mbedtls_pk_free(&key_);
-  }
+  ~Server() { EXPECT_TRUE(tls_.ready()); }
   Server(const Server&) = delete;
   Server& operator=(const Server&) = delete;
 
   void update() {
-    const auto memory = PcMemory{};
     waiting.erase(waiting.begin(),
                   waiting.begin() + static_cast<std::ptrdiff_t>(tcp.write(std::as_bytes(std::span{waiting}))));
     tcp.flush();
     if (!done && tcp.connected()) {
-      result = mbedtls_ssl_handshake(&ssl);
+      result = tls_.handshake();
       was_told_off = was_told_off || result == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE;
       done = result == 0;
       tcp.flush();
     }
     if (done && !deaf) {
       auto buffer = std::array<unsigned char, 1024>{};
-      while ((result = mbedtls_ssl_read(&ssl, buffer.data(), buffer.size())) > 0) {
+      while ((result = tls_.read(buffer)) > 0) {
         text.append(reinterpret_cast<const char*>(buffer.data()), static_cast<std::size_t>(result));
       }
     }
@@ -282,65 +191,50 @@ class Server {
 
   // Returns how much it took.
   std::size_t send(std::string_view data) {
-    const auto memory = PcMemory{};
-    const auto code = mbedtls_ssl_write(&ssl, reinterpret_cast<const unsigned char*>(data.data()), data.size());
+    const auto code = tls_.write(data);
     return code > 0 ? static_cast<std::size_t>(code) : 0u;
   }
 
-  // Sends a record made by hand: larger than the socket's own mbedTLS would make it, or one that it would not send.
-  // Needs kChaCha, and send() does not work any more afterwards.
-  void send_record(std::uint8_t type, std::string_view text) {
-    auto head = std::array<std::uint8_t, 13>{};  // what is signed too: a number, the type, the version and the size
-    head[7] = ++sequence_;                       // 0 was the end of the handshake
-    head[8] = type;
-    head[9] = 3u;
-    head[10] = 3u;
-    head[11] = static_cast<std::uint8_t>(text.size() >> 8u);
-    head[12] = static_cast<std::uint8_t>(text.size());
-    auto nonce = std::array<std::uint8_t, 12>{};
-    std::copy_n(keys_.begin() + 76, 12, nonce.begin());
-    nonce[11] ^= sequence_;
-    const auto size = text.size() + 16u;
-    auto record = Bytes{type, 3u, 3u, static_cast<std::uint8_t>(size >> 8u), static_cast<std::uint8_t>(size)};
-    record.resize(5u + size);
-    auto cipher = mbedtls_chachapoly_context{};
-    mbedtls_chachapoly_init(&cipher);
-    EXPECT_EQ(mbedtls_chachapoly_setkey(&cipher, keys_.data() + 32), 0);
-    EXPECT_EQ(mbedtls_chachapoly_encrypt_and_tag(&cipher, text.size(), nonce.data(), head.data(), head.size(),
-                                                 reinterpret_cast<const unsigned char*>(text.data()),
-                                                 record.data() + 5u, record.data() + 5u + text.size()),
-              0);
-    mbedtls_chachapoly_free(&cipher);
+  // See TlsTestServer::record(). Needs kChaCha, and send() does not work any more afterwards.
+  void send_record(std::uint8_t type, std::string_view data) {
+    const auto record = tls_.record(type, data);
     waiting.insert(waiting.end(), record.begin(), record.end());
   }
 
-  void say_goodbye() {
-    const auto memory = PcMemory{};
-    EXPECT_EQ(mbedtls_ssl_close_notify(&ssl), 0);
-  }
+  void say_goodbye() { EXPECT_EQ(tls_.say_goodbye(), 0); }
+
+  [[nodiscard]] const std::string& asked_for() const { return tls_.asked_for(); }
 
   net::TcpSocket tcp{};
-  mbedtls_ssl_context ssl{};
   bool done{false};
   bool deaf{false};
   bool tamper{false};
   bool was_told_off{false};  // the client sent a fatal alert during the handshake
   int result{0};
   std::string text{};
-  std::string asked_for{};  // the name in the client's first message
-  Bytes heard{};            // all that came, as it was on the way
-  Bytes waiting{};          // to be sent as it is
+  Bytes heard{};    // all that came, as it was on the way
+  Bytes waiting{};  // to be sent as it is
 
  private:
-  std::array<int, 2> ciphers_{};
-  std::array<std::uint8_t, 88> keys_{};  // of ChaCha20: the client's and the server's key, then their nonces
-  std::uint8_t sequence_{0u};
-  mbedtls_x509_buf own_raw_{};
-  mbedtls_ssl_config config_{};
-  mbedtls_hmac_drbg_context random_{};
-  mbedtls_entropy_context entropy_{};
-  mbedtls_x509_crt certificate_{};
-  mbedtls_pk_context key_{};
+  static int send_bytes(void* self, const unsigned char* data, std::size_t size) {
+    auto& server = *static_cast<Server*>(self);
+    auto copy = Bytes(data, data + size);
+    if (server.tamper && server.done) {
+      copy.back() ^= 1u;
+    }
+    const auto taken = server.tcp.write(std::as_bytes(std::span{copy}));
+    server.tcp.flush();
+    return taken == 0u ? MBEDTLS_ERR_SSL_WANT_WRITE : static_cast<int>(taken);
+  }
+
+  static int receive_bytes(void* self, unsigned char* data, std::size_t size) {
+    auto& server = *static_cast<Server*>(self);
+    const auto taken = server.tcp.read(std::as_writable_bytes(std::span{data, size}));
+    server.heard.insert(server.heard.end(), data, data + taken);
+    return taken == 0u ? MBEDTLS_ERR_SSL_WANT_READ : static_cast<int>(taken);
+  }
+
+  TlsTestServer tls_;
 };
 
 class TlsTest : public testing::Test {
@@ -470,7 +364,7 @@ TEST_F(TlsTest, CalculatesInSlices) {
   ASSERT_TRUE(run_until([&] {
     return socket.connected();
   }));
-  EXPECT_EQ(server->asked_for, "board.test");
+  EXPECT_EQ(server->asked_for(), "board.test");
   EXPECT_GT(slices, 65);  // 52 if each calculation is done at once
 }
 
@@ -992,11 +886,7 @@ extern "C" unsigned int consulate_lwip_rand(void) {
 }
 // The linker sends mbedTLS's calls here (tests/CMakeLists.txt).
 extern "C" void* __real_mbedtls_calloc(std::size_t count, std::size_t size);
-extern "C" void __real_mbedtls_free(void* memory);
 extern "C" void* __wrap_mbedtls_calloc(std::size_t count, std::size_t size) {
-  if (PcMemory::users > 0) {
-    return std::calloc(count, size);
-  }
   if (g_allocations_left == 0) {
     return nullptr;
   }
@@ -1008,14 +898,12 @@ extern "C" void* __wrap_mbedtls_calloc(std::size_t count, std::size_t size) {
   }
   return memory;
 }
-extern "C" void __wrap_mbedtls_free(void* memory) {
-  PcMemory::users > 0 ? std::free(memory) : __real_mbedtls_free(memory);
-}
-extern "C" int mbedtls_hardware_poll(void*, unsigned char* out, std::size_t size, std::size_t* written) {
+extern "C" int mbedtls_platform_get_entropy(psa_driver_get_entropy_flags_t, std::size_t* estimate_bits,
+                                            unsigned char* out, std::size_t size) {
   static auto device = std::random_device{};
   std::generate_n(out, size, [] {
     return static_cast<unsigned char>(device());
   });
-  *written = size;
-  return g_random_works ? 0 : MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
+  *estimate_bits = size * 8u;
+  return g_random_works ? 0 : PSA_ERROR_INSUFFICIENT_ENTROPY;
 }

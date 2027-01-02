@@ -32,12 +32,14 @@ RP2040 silicon register maps, peripheral HAL drivers, and Raspberry Pi Pico boar
 
 ## Encrypted connections on the RP2040
 
-The times are at 125 MHz, with the network over a serial cable:
+The times are at 125 MHz, over Wi-Fi:
 
 | Server | Its certificates | Calculating | Longest `update()` | Memory used, of 48 KB |
 | --- | --- | ---: | ---: | ---: |
-| `letsencrypt.org` | P-256, and three with P-384 | 4.4 s | 0.12 s | 31 KB |
-| `www.howsmyssl.com` | RSA 2048 and 4096 | 1.7 s | 1.06 s | 25 KB |
+| `letsencrypt.org` | P-256, and three with P-384 | 4.8 s | 0.48 s | 30 KB |
+| `www.howsmyssl.com` | RSA 2048 and 4096 | 1.7 s | 1.7 s | 36 KB |
+
+The 0.48 s are the key exchange, which mbedTLS 4.1 does in one go; the other calls took 0.14 s at most. The smaller P-256 code that comes with mbedTLS (`MBEDTLS_PSA_P256M_DRIVER_ENABLED`) is no help: with it the second server took 2.6 s, and the first one failed each time, probably because it does not go together with `MBEDTLS_ECP_RESTARTABLE`.
 
 The RP2040 has no certified source of random numbers. `TlsPort.cpp` reads the ring oscillator, four times as often as needed, and mbedTLS hashes that. What was measured, on one board at room temperature:
 

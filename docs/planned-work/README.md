@@ -17,8 +17,6 @@ document where the work is described. For what is already built see
 |------|-------|--------|
 | The remaining `pico-examples` parity phases: 5.3-5.4 Pico W (the rest of TCP/IP) | [../parity-roadmap.md](../parity-roadmap.md) | planned |
 | Play a tone and pass audio through a codec with `demo/i2s` (its self-checks, and the `dma`, `adc_dma`, `pio_blink`, `ws2812` and `counters` demos, are verified on a board) | [../parity-roadmap.md](../parity-roadmap.md) (Phase 2.5) | not started, needs a codec |
-| Move from mbedTLS 3.6 to its next branch with long-term support (4.1, until March 2029): 3.6 gets fixes until March 2027 only | [../../libs/net/README.md](../../libs/net/README.md#encrypted-connections) | not started |
-| Fetch a page with `WifiTlsStation` over a real Wi-Fi network: on a board it has only been done with the network over a serial cable | [../../libs/net/README.md](../../libs/net/README.md#encrypted-connections) | not started |
 | Check `demo/wifi_station` on a Pico W: why nothing reaches it from outside on a phone's hotspot, the message when the access point is too far away, and coming back after it was off (the rest is verified) | [../parity-roadmap.md](../parity-roadmap.md) (Phase 5.3) | partly done |
 | Check `demo/wifi_ap` on a Pico W with a phone: that it joins, gets an address and the page | [../parity-roadmap.md](../parity-roadmap.md) (Phase 5.3) | not started |
 | Join a network that is WPA3 only, with `demo/wifi_station`: neither tried nor seen in a scan | [../parity-roadmap.md](../parity-roadmap.md) (Phase 5.3) | not started |

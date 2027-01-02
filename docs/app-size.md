@@ -19,7 +19,7 @@ that `./scripts/rpimg inspect` prints; RAM is static data, without the stack.
 | `WifiOtaApp` | Wi-Fi, TCP/IP, updates | 315,760 | 31.1 % | 72,524 |
 | `BleExplorerApp` | Bluetooth central | 320,604 | 31.6 % | 12,860 |
 | `WifiBleStationApp` | Wi-Fi, TCP/IP and Bluetooth | 360,124 | 35.5 % | 42,928 |
-| `WifiTlsStationApp` | Wi-Fi, TCP/IP, TLS | 384,656 | 37.9 % | 89,988 |
+| `WifiTlsStationApp` | Wi-Fi, TCP/IP, TLS | 394,352 | 38.9 % | 90,548 |
 
 ## The wireless chip's firmware
 

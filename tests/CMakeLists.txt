@@ -125,16 +125,21 @@ target_link_libraries(consulate-net-access-point-tests PRIVATE consulate-net-hos
 target_compile_options(consulate-net-access-point-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-net-access-point-tests)
 
-# The real mbedTLS with the firmware's configuration, and a server on it.
+# The real mbedTLS with the firmware's configuration. The server of the tests has one of its own, hidden in a shared
+# library, because mbedTLS has global variables.
 include("${PROJECT_SOURCE_DIR}/cmake/mbedtls.cmake")
 consulate_add_tls(consulate-tls-host consulate-net-host)
 get_target_property(TLS_INCLUDES consulate-tls-host INCLUDE_DIRECTORIES)
-target_compile_definitions(consulate-tls-host PUBLIC
-  CONSULATE_TLS_TEST_SERVER=1 MBEDTLS_CONFIG_FILE="consulate_mbedtls_config.h")
+get_target_property(TLS_DEFINITIONS consulate-tls-host COMPILE_DEFINITIONS)
+add_library(consulate-tls-test-server SHARED net/TlsTestServer.cpp)
+consulate_add_mbedtls(consulate-tls-test-server)
+target_compile_definitions(consulate-tls-test-server PRIVATE CONSULATE_TLS_TEST_SERVER=1)
+set_target_properties(consulate-tls-test-server PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden)
 add_executable(consulate-tls-tests net/TestTls.cpp)
 target_include_directories(consulate-tls-tests SYSTEM PRIVATE ${TLS_INCLUDES})
-target_link_libraries(consulate-tls-tests PRIVATE consulate-tls-host gtest_main)
-target_link_options(consulate-tls-tests PRIVATE "-Wl,--wrap=mbedtls_calloc,--wrap=mbedtls_free")
+target_compile_definitions(consulate-tls-tests PRIVATE ${TLS_DEFINITIONS})
+target_link_libraries(consulate-tls-tests PRIVATE consulate-tls-host consulate-tls-test-server gtest_main)
+target_link_options(consulate-tls-tests PRIVATE "-Wl,--wrap=mbedtls_calloc")
 target_compile_options(consulate-tls-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 gtest_discover_tests(consulate-tls-tests)
 
