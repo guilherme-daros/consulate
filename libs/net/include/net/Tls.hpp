@@ -27,7 +27,7 @@ namespace net {
 
 enum class TlsError : std::uint8_t {
   Network,      // network_error() says what
-  NoMemory,     // the server's certificates are too large. It may look like Untrusted too
+  NoMemory,     // the server's certificates are too large. It may look like another error too
   NoRandom,     // the source of random numbers does not work
   BadRoots,     // `roots` has something that is not a certificate, or nothing
   Untrusted,    // none of `roots` vouches for the server, or its certificate is not for servers

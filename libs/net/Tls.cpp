@@ -5,17 +5,12 @@
 #include <algorithm>
 #include <array>
 
-#include "mbedtls/asn1.h"
-#include "mbedtls/cipher.h"
-#include "mbedtls/ecp.h"
-#include "mbedtls/entropy.h"
-#include "mbedtls/hmac_drbg.h"
-#include "mbedtls/md.h"
 #include "mbedtls/memory_buffer_alloc.h"
 #include "mbedtls/pk.h"
 #include "mbedtls/platform_util.h"
 #include "mbedtls/ssl.h"
 #include "mbedtls/x509_crt.h"
+#include "psa/crypto.h"
 
 // Not in mbedTLS's public headers: sends what an earlier call could not. 0 once nothing is left.
 extern "C" int mbedtls_ssl_flush_output(mbedtls_ssl_context* ssl);
@@ -28,7 +23,7 @@ namespace {
 #define CONSULATE_TLS_MEMORY (48u * 1024u)
 #endif
 
-// How much of a calculation on an elliptic curve is done at a time, in mbedTLS's unit.
+// How much of the check of an elliptic-curve signature is done at a time, in mbedTLS's unit.
 constexpr auto kOpsPerUpdate = 400u;
 
 constexpr auto kAlertSize = std::size_t{2u};
@@ -38,8 +33,6 @@ struct Session {
   std::optional<std::uint64_t> time{};
   mbedtls_ssl_context ssl{};
   mbedtls_ssl_config config{};
-  mbedtls_hmac_drbg_context random{};
-  mbedtls_entropy_context entropy{};
   mbedtls_x509_crt roots{};
   alignas(8) std::array<unsigned char, CONSULATE_TLS_MEMORY> memory{};
 };
@@ -77,18 +70,6 @@ int check_dates(void*, mbedtls_x509_crt* certificate, int, std::uint32_t* flags)
   return 0;
 }
 
-// Many errors are a sum: what was being done, and in the last seven bits why that failed.
-[[nodiscard]] constexpr bool is_out_of_memory(int code) noexcept {
-  const auto why = (-code) & 0x7f;
-  return why == -MBEDTLS_ERR_MPI_ALLOC_FAILED || why == -MBEDTLS_ERR_ASN1_ALLOC_FAILED;
-}
-
-// A kind of signature that mbedTLS does not know, or that is not compiled in.
-[[nodiscard]] constexpr bool is_unknown_signature(int code) noexcept {
-  const auto what = -(-code & ~0x7f);
-  return what == MBEDTLS_ERR_X509_UNKNOWN_SIG_ALG || what == MBEDTLS_ERR_X509_INVALID_ALG;
-}
-
 // What is wrong with the server's certificate.
 [[nodiscard]] TlsError verify_error() noexcept {
   const auto flags = mbedtls_ssl_get_verify_result(&g_session.ssl);
@@ -113,22 +94,13 @@ constexpr auto kKnownCodes = std::to_array<KnownCode>({
     {MBEDTLS_ERR_SSL_BAD_PROTOCOL_VERSION, TlsError::NoAgreement},
     {MBEDTLS_ERR_PK_UNKNOWN_PK_ALG, TlsError::NoAgreement},
     {MBEDTLS_ERR_PK_UNKNOWN_NAMED_CURVE, TlsError::NoAgreement},
-    {MBEDTLS_ERR_SSL_ALLOC_FAILED, TlsError::NoMemory},
-    {MBEDTLS_ERR_X509_ALLOC_FAILED, TlsError::NoMemory},
-    {MBEDTLS_ERR_ECP_ALLOC_FAILED, TlsError::NoMemory},
-    {MBEDTLS_ERR_PK_ALLOC_FAILED, TlsError::NoMemory},
-    {MBEDTLS_ERR_MD_ALLOC_FAILED, TlsError::NoMemory},
-    {MBEDTLS_ERR_CIPHER_ALLOC_FAILED, TlsError::NoMemory},
-    {MBEDTLS_ERR_HMAC_DRBG_ENTROPY_SOURCE_FAILED, TlsError::NoRandom},
+    {MBEDTLS_ERR_X509_UNKNOWN_SIG_ALG, TlsError::NoAgreement},  // a signature that is not compiled in
+    {MBEDTLS_ERR_X509_INVALID_ALG, TlsError::NoAgreement},
+    {PSA_ERROR_INSUFFICIENT_MEMORY, TlsError::NoMemory},
+    {PSA_ERROR_INSUFFICIENT_ENTROPY, TlsError::NoRandom},
 });
 
 [[nodiscard]] TlsError to_error(int code, bool was_connected) noexcept {
-  if (is_out_of_memory(code)) {
-    return TlsError::NoMemory;
-  }
-  if (is_unknown_signature(code)) {
-    return TlsError::NoAgreement;
-  }
   if (code == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) {
     return verify_error();
   }
@@ -181,11 +153,6 @@ struct TlsSocket::Io {
   // Returns mbedTLS's error, or 0.
   [[nodiscard]] static int configure(TlsSocket& socket, const char* host) noexcept {
     auto& session = g_session;
-    if (const auto code = mbedtls_hmac_drbg_seed(&session.random, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
-                                                 mbedtls_entropy_func, &session.entropy, nullptr, 0u);
-        code != 0) {
-      return code;
-    }
     if (const auto code = mbedtls_ssl_config_defaults(&session.config, MBEDTLS_SSL_IS_CLIENT,
                                                       MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
         code != 0) {
@@ -194,7 +161,6 @@ struct TlsSocket::Io {
     mbedtls_ssl_conf_authmode(&session.config, MBEDTLS_SSL_VERIFY_REQUIRED);
     mbedtls_ssl_conf_ca_chain(&session.config, &session.roots, nullptr);
     mbedtls_ssl_conf_verify(&session.config, check_dates, nullptr);
-    mbedtls_ssl_conf_rng(&session.config, mbedtls_hmac_drbg_random, &session.random);
     mbedtls_ssl_set_bio(&session.ssl, &socket, send, receive, nullptr);
     if (const auto code = mbedtls_ssl_setup(&session.ssl, &session.config); code != 0) {
       return code;
@@ -229,11 +195,14 @@ std::expected<void, NetError> TlsSocket::connect(Ipv4Address address, std::uint1
   mbedtls_memory_buffer_alloc_init(session.memory.data(), session.memory.size());
   mbedtls_ssl_init(&session.ssl);
   mbedtls_ssl_config_init(&session.config);
-  mbedtls_hmac_drbg_init(&session.random);
-  mbedtls_entropy_init(&session.entropy);
   mbedtls_x509_crt_init(&session.roots);
-  mbedtls_ecp_set_max_ops(kOpsPerUpdate);
 
+  // Also takes new random numbers from the chip, as release() ends it.
+  if (const auto status = psa_crypto_init(); status != PSA_SUCCESS) {
+    fail(status);
+    return {};
+  }
+  psa_interruptible_set_max_ops(kOpsPerUpdate);
   if (const auto bad_roots = parse_roots(session.roots, peer.roots); bad_roots != 0) {
     const auto error = to_error(bad_roots, false) == TlsError::NoMemory ? TlsError::NoMemory : TlsError::BadRoots;
     abort();
@@ -351,9 +320,8 @@ void TlsSocket::release() noexcept {
   g_session.owner = nullptr;
   mbedtls_ssl_free(&g_session.ssl);
   mbedtls_ssl_config_free(&g_session.config);
-  mbedtls_hmac_drbg_free(&g_session.random);
-  mbedtls_entropy_free(&g_session.entropy);
   mbedtls_x509_crt_free(&g_session.roots);
+  mbedtls_psa_crypto_free();
   mbedtls_memory_buffer_alloc_free();
   mbedtls_platform_zeroize(g_session.memory.data(), g_session.memory.size());
 }
