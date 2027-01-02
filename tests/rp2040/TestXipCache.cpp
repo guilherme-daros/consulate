@@ -35,7 +35,6 @@ TEST(Rp2040XipCacheTest, HitRateAtTheLimits) {
 TEST(Rp2040XipCacheTest, FlushAndResetWriteTheirRegisters) {
   auto regs = SimXip{};
   const auto cache = hal::XipCache{regs};
-  mmio::simulate_hw_state(regs.stat, 1u);  // FLUSH_READY
 
   cache.flush();
   EXPECT_EQ(regs.flush.read(), 1u);
@@ -61,19 +60,18 @@ TEST(Rp2040XipCacheTest, OnlyFlashHasACacheLine) {
 
 namespace {
 
-// A cache that needs three polls to flush, and that is read by something else between any two register reads.
+// A cache that is read by something else between any two register reads. Counts the reads of FLUSH after it was
+// written.
 struct BusyOps : mmio::MemoryOps {
   static inline rp2040::regs::svd::XipCtrl<BusyOps>* regs = nullptr;
-  static inline unsigned stat_reads = 0u;
+  static inline unsigned flush_reads = 0u;
 
   template <typename T>
   static T raw_read(const volatile T* addr) noexcept {
-    const auto value = [&]() -> T {
-      if (static_cast<const volatile void*>(addr) == &regs->stat) {
-        return ++stat_reads >= 3u ? 1u : 0u;
-      }
-      return *addr;
-    }();
+    const auto value = *addr;
+    if (static_cast<const volatile void*>(addr) == &regs->flush && value == 1u) {
+      ++flush_reads;
+    }
     mmio::simulate_hw_state(regs->ctr_hit, hits += 1u);
     mmio::simulate_hw_state(regs->ctr_acc, hits);
     return value;
@@ -84,14 +82,14 @@ struct BusyOps : mmio::MemoryOps {
 
 }  // namespace
 
-TEST(Rp2040XipCacheTest, FlushWaitsUntilItIsDone) {
+TEST(Rp2040XipCacheTest, FlushReadsTheRegisterBackToWaitUntilItIsDone) {
   auto regs = rp2040::regs::svd::XipCtrl<BusyOps>{};
   BusyOps::regs = &regs;
-  BusyOps::stat_reads = 0u;
+  BusyOps::flush_reads = 0u;
 
   hal::XipCache<BusyOps>{regs}.flush();
 
-  EXPECT_EQ(BusyOps::stat_reads, 3u);
+  EXPECT_EQ(BusyOps::flush_reads, 1u);
 }
 
 TEST(Rp2040XipCacheTest, OtherReadsNeverMakeMoreHitsThanAccesses) {

@@ -212,8 +212,9 @@ alignas(8) constexpr auto kFlashData = std::array<std::uint32_t, 2>{0x12345678u,
 struct CacheSteps {
   hal::XipCounts first;
   hal::XipCounts second;
-  hal::XipCounts same_line;
+  hal::XipCounts other_half;
   hal::XipCounts invalidated;
+  hal::XipCounts other_half_invalidated;
 };
 
 // In RAM, with everything it calls: reading this code from flash would count too.
@@ -228,10 +229,12 @@ struct CacheSteps {
   static_cast<void>(data[0]);
   steps.second = cache.counts();
   static_cast<void>(data[1]);
-  steps.same_line = cache.counts();
+  steps.other_half = cache.counts();
   cache.invalidate(const_cast<const std::uint32_t*>(data));
   static_cast<void>(data[0]);
   steps.invalidated = cache.counts();
+  static_cast<void>(data[1]);
+  steps.other_half_invalidated = cache.counts();
 }
 
 [[gnu::noinline]] std::uint32_t loop_in_flash(std::uint32_t rounds) {
@@ -267,8 +270,9 @@ void run_cache() {
   };
   check_counts("first read after a flush", steps.first, 0u, 1u);
   check_counts("the same word again", steps.second, 1u, 1u);
-  check_counts("the word next to it", steps.same_line, 2u, 1u);
-  check_counts("after invalidate()", steps.invalidated, 2u, 2u);
+  check_counts("the other half of the line", steps.other_half, 1u, 2u);
+  check_counts("after invalidate()", steps.invalidated, 1u, 3u);
+  check_counts("and its other half", steps.other_half_invalidated, 1u, 4u);
 
   const auto cold = measure_loop(true);
   const auto warm = measure_loop(false);

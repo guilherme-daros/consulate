@@ -91,7 +91,7 @@ Finish the remaining hardware capabilities on peripherals whose base HALs alread
 
 ### 2.4 PWM Input Capture, Clocks Extras & Flash Cache/Stream (`hal/Pwm.hpp`, `hal/ClockOutput.hpp`, `hal/Clocks.hpp`, `hal/XipCache.hpp`, `hal/FlashDma.hpp`)
 
-> **Status:** `hal::PwmInput`, `hal::ClockOutput` and `hal::XipCache` (counters, flush, invalidate) are in, with `demo/counters`, which checks itself (verified on a Pico). So are `Clocks::enable_rescue()` (`hello_resus`) with `demo/clock_rescue`, and `hal::FlashStream` (`xip_stream`) and `hal::read_flash_bulk` (`ssi_dma`) with `demo/flash_dma`; both check themselves (verified on a Pico W).
+> **Status:** `hal::PwmInput`, `hal::ClockOutput` and `hal::XipCache` (counters, flush, invalidate) are in, with `demo/counters`, which checks itself (verified on a Pico W). So are `Clocks::enable_rescue()` (`hello_resus`) with `demo/clock_rescue`, and `hal::FlashStream` (`xip_stream`) and `hal::read_flash_bulk` (`ssi_dma`) with `demo/flash_dma`; both check themselves (verified on a Pico W).
 
 - **Covers:** `pwm/measure_duty_cycle`, `clocks/hello_gpout`, `clocks/hello_resus`, `flash/cache_perfctr`, `flash/xip_stream`, `flash/ssi_dma`
 - **Implementation:**
