@@ -9,6 +9,31 @@
 
 namespace rp2040::hal {
 
+namespace detail {
+
+// What follows, instructions included, sees the cache as it is now.
+inline void cache_barrier() noexcept {
+#if defined(__arm__)
+  asm volatile("dsb\n\tisb" ::: "memory");
+#endif
+}
+
+// Reading the register back holds the bus until the flush is done.
+template <typename AtomicOps>
+[[gnu::always_inline]] inline void flush_and_wait(regs::svd::XipCtrl<AtomicOps>& regs) noexcept {
+  regs.flush.clear_flags_mask(1u);
+  static_cast<void>(regs.flush.read());
+  cache_barrier();
+}
+
+// In RAM: code in flash would be read through the cache that is being flushed.
+[[gnu::noinline, gnu::section(".time_critical.xip_cache.flush")]] inline void flush_in_sram(
+    regs::svd::XipCtrl<rp2040::HwAtomicOps>& regs) noexcept {
+  flush_and_wait(regs);
+}
+
+}  // namespace detail
+
 // What the flash cache did since reset_counters(). Both numbers stop at 0xffffffff instead of wrapping.
 struct XipCounts {
   std::uint32_t hits = 0u;
@@ -22,8 +47,8 @@ struct XipCounts {
   }
 };
 
-// The 16 KB cache in front of the flash, and its counters. Code and constants are read through it 8 bytes at a time, so
-// the hit rate says how well a loop fits.
+// The 16 KB cache in front of the flash, and its counters. The hit rate says how well a loop fits. A cache line is 8
+// bytes, but each half is valid on its own: a miss reads 4 bytes, and the other half of the line misses too.
 //
 // The counters see every read of flash, by both cores and by DMA, including the code that reads the counters. For exact
 // numbers measure from a function in RAM with interrupts disabled, and give it [[gnu::flatten]] so that the calls below
@@ -54,18 +79,24 @@ class XipCache {
 
   // Forgets everything in the cache, and waits until it has.
   void flush() const noexcept {
-    regs_.flush.clear_flags_mask(1u);
-    while (!regs_.stat.template read<typename Regs::Stat::FlushReady>()) {
+    if constexpr (std::is_same_v<AtomicOps, rp2040::HwAtomicOps>) {
+      detail::flush_in_sram(regs_);
+    } else {
+      detail::flush_and_wait(regs_);
     }
   }
 
-  // Forgets the 8 bytes of flash that `address` is in. Writing to the cached address does that; the flash itself does
-  // not change. Does nothing for an address outside flash, which is not in the cache.
+  // Forgets the 8 bytes of flash that `address` is in. Writing to the cached address does that, for each half of the
+  // line on its own; the flash itself does not change. Does nothing for an address outside flash, which is not in the
+  // cache.
   void invalidate(const void* address) const noexcept
     requires std::is_same_v<AtomicOps, rp2040::HwAtomicOps>
   {
     if (const auto line = cache_line(reinterpret_cast<std::uintptr_t>(address)); line != 0u) {
-      *reinterpret_cast<volatile std::uint32_t*>(line) = 0u;
+      auto* halves = reinterpret_cast<volatile std::uint32_t*>(line);
+      halves[0] = 0u;
+      halves[1] = 0u;
+      detail::cache_barrier();
     }
   }
 
